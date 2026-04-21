@@ -1,6 +1,6 @@
 #!/bin/bash
 # PatchPOC Benchmark - Build vulnerable and patched binaries
-# Expanded dataset from Patch2QL paper (Wang et al., 2024)
+# Build benchmark binaries for PatchPOC evaluation dataset (52 CVEs, 8 projects)
 # 52 CVEs across 8 projects: curl, openssl, libtiff, libxml2, openjpeg, ffmpeg, php-src, binutils
 set -euo pipefail
 

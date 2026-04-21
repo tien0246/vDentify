@@ -4,7 +4,7 @@ This document describes the PatchPOC benchmark dataset, evaluation methodology, 
 
 ## Dataset
 
-The benchmark dataset consists of **52 real CVEs** across **8 open-source C projects**, drawn from the [Patch2QL evaluation corpus](https://arxiv.org/abs/2404.00324).
+The benchmark dataset consists of **52 real CVEs** across **8 open-source C projects**, curated from NVD records with CVE selection guided by prior binary analysis research.
 
 ### Project Distribution
 

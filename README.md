@@ -249,7 +249,7 @@ Detects and classifies:
 
 ## Benchmark Results
 
-Evaluated on 52 real CVEs across 8 open-source C projects from the [Patch2QL](https://arxiv.org/abs/2404.00324) evaluation corpus.
+Evaluated on 52 real CVEs across 8 open-source C projects, with CVE selection guided by prior binary analysis literature and NVD records.
 
 | Metric | Value |
 |--------|-------|

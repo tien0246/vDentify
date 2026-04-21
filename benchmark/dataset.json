@@ -1,9 +1,18 @@
 {
   "metadata": {
-    "description": "PatchPOC benchmark dataset - expanded from Patch2QL paper (Wang et al., 2024)",
+    "description": "PatchPOC benchmark dataset - 52 CVEs across 8 open-source C projects",
     "version": "2.0",
     "num_cves": 52,
-    "projects": ["curl", "openssl", "libtiff", "libxml2", "openjpeg", "ffmpeg", "php-src", "binutils"],
+    "projects": [
+      "curl",
+      "openssl",
+      "libtiff",
+      "libxml2",
+      "openjpeg",
+      "ffmpeg",
+      "php-src",
+      "binutils"
+    ],
     "cwe_categories": {
       "memory_safety": "CWE-119 family (buffer overflow, OOB read/write)",
       "integer_issues": "CWE-190, CWE-191, CWE-681 (overflow, underflow, conversion)",
