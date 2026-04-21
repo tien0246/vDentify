@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from patchpoc.agents.console import console, format_quality_bar
+from patchpoc.cwe_taxonomy import normalize_cwe
 from patchpoc.schemas.models import VulnerabilityReport
 
 logger = logging.getLogger(__name__)
@@ -503,7 +504,46 @@ class AnalysisLoop:
                 f"{self.config.max_iterations} iterations"
             )
 
+        # Post-process: normalize CWE classifications to canonical forms
+        self._best_result = self._normalize_cwes(self._best_result)
+
         return self._best_result
+
+    def _normalize_cwes(self, result: Any) -> Any:
+        """Normalize CWE identifiers in findings to canonical forms.
+
+        Maps common aliases (e.g. CWE-122 -> CWE-787, CWE-415 -> CWE-416)
+        using the CWE taxonomy hierarchy to reduce symptom-vs-root-cause
+        classification errors.
+        """
+        report = self._extract_report(result)
+        if report is None or not report.findings:
+            return result
+
+        changed = False
+        for finding in report.findings:
+            if not finding.vulnerability_type:
+                continue
+            # Extract CWE-NNN from the vulnerability_type string
+            import re
+            cwe_match = re.search(r"CWE-(\d+)", finding.vulnerability_type)
+            if cwe_match:
+                original = f"CWE-{cwe_match.group(1)}"
+                normalized = normalize_cwe(original)
+                if normalized != original:
+                    finding.vulnerability_type = finding.vulnerability_type.replace(
+                        original, normalized,
+                    )
+                    logger.info(
+                        "CWE normalized: %s -> %s for %s",
+                        original, normalized, finding.function_name,
+                    )
+                    changed = True
+
+        if changed:
+            logger.info("Applied CWE normalization to %d findings", len(report.findings))
+
+        return result
 
     def _extract_report(self, result: Any) -> VulnerabilityReport | None:
         """Try to extract a VulnerabilityReport from a crew result."""

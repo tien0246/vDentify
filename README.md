@@ -247,11 +247,46 @@ Detects and classifies:
 - **DuckDuckGo Search** - Feature context discovery
 - **Python 3.12+** - Core runtime
 
+## Benchmark Results
+
+Evaluated on 52 real CVEs across 8 open-source C projects from the [Patch2QL](https://arxiv.org/abs/2404.00324) evaluation corpus.
+
+| Metric | Value |
+|--------|-------|
+| **Dataset** | 52 CVEs, 8 projects (curl, openssl, libtiff, libxml2, openjpeg, ffmpeg, php-src, binutils) |
+| **VIR** (detection) | 98.1% (51/52) |
+| **VCA-exact** (CWE match) | 63.5% (33/52) |
+| **VCA-hierarchy** (CWE hierarchy-aware) | 92.3% (48/52) |
+| **Mean CVSS delta** | 1.37 |
+| **Mean confidence** | 0.88 |
+| **Mean analysis time** | 232.9s per binary pair |
+
+**Per-project breakdown:**
+
+| Project | N | VIR% | VCA-exact% | VCA-hier% | CVSS delta | Conf |
+|---------|---|------|-----------|-----------|------------|------|
+| binutils | 6 | 100.0 | 66.7 | 100.0 | 1.02 | 0.87 |
+| curl | 6 | 100.0 | 100.0 | 100.0 | 1.87 | 0.87 |
+| ffmpeg | 8 | 100.0 | 50.0 | 100.0 | 1.51 | 0.84 |
+| libtiff | 7 | 100.0 | 57.1 | 85.7 | 1.16 | 0.89 |
+| libxml2 | 7 | 85.7 | 71.4 | 71.4 | 1.30 | 0.88 |
+| openjpeg | 5 | 100.0 | 60.0 | 100.0 | 1.14 | 0.91 |
+| openssl | 8 | 100.0 | 50.0 | 87.5 | 1.54 | 0.91 |
+| php-src | 5 | 100.0 | 60.0 | 100.0 | 1.36 | 0.89 |
+
+CWE hierarchy-aware matching uses a taxonomy of 110 CWEs with parent-child relationships. A detected CWE scores 1.0 for exact match, 0.8 for parent/child, 0.6 for grandparent, and 0.4 for same-category. VCA-hierarchy counts any match scoring >= 0.6.
+
+Run the evaluation:
+
+```bash
+PYTHONPATH=src python3 benchmark/scripts/evaluate.py
+```
+
 ## Development
 
 ```bash
 make dev-install
-make test
+make test       # 648 tests
 make lint
 make format
 ```
