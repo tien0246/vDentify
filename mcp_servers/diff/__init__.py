@@ -1,0 +1,1 @@
+"""Diff MCP Server package."""

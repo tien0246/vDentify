@@ -1,21 +1,22 @@
 services:
-  # Preprocessing container — runs IDA + BinExport + BinDiff + TRAP + CodeQL DB
+  # ── Preprocessing container ─────────────────────────────────────────
+  # Runs IDA + BinExport + BinDiff + TRAP + CodeQL DB construction
   preprocessor:
     build:
-      context: docker
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: preprocessor/Dockerfile
     volumes:
-      - ./input:/data/input:ro
+      - ./input:/data/input
       - ./output:/data/output
     profiles:
       - preprocess
 
-  # Diff MCP Server — query-only against pre-computed BinDiff results
+  # ── Diff MCP Server ─────────────────────────────────────────────────
+  # Query-only against pre-computed BinDiff results
   diff-server:
     build:
-      context: .
-      dockerfile: docker/Dockerfile.mcp
-    command: python3 /app/mcp_servers/diff_server.py
+      context: mcp_servers/diff
+      dockerfile: Dockerfile
     environment:
       - PORT=8891
     ports:
@@ -24,34 +25,29 @@ services:
       - ./output:/data/output:ro
     restart: unless-stopped
 
-  # BinQL MCP Server — query pre-built CodeQL databases
+  # ── BinQL MCP Server ────────────────────────────────────────────────
+  # Query pre-built CodeQL databases
   binql-server:
     build:
-      context: .
-      dockerfile: docker/Dockerfile.mcp
-    command: python3 /app/mcp_servers/binql_server.py
+      context: mcp_servers/binql
+      dockerfile: Dockerfile
     environment:
       - PORT=8892
-      - CODEQL_BINARY_PATH=/codeql/binary
+      - CODEQL_BINARY_PATH=/opt/codeql
     ports:
       - "8892:8892"
     volumes:
       - ./output:/data/output:ro
     restart: unless-stopped
 
-  # CVE Crawler MCP Server — optional CVE lookup
+  # ── CVE Crawler MCP Server ──────────────────────────────────────────
+  # CVE lookup for vulnerability enrichment and classification
   cve-server:
     build:
-      context: .
-      dockerfile: docker/Dockerfile.mcp
-    command: python3 /app/mcp_servers/cve_crawler_server.py
+      context: mcp_servers/cve
+      dockerfile: Dockerfile
     environment:
       - PORT=8893
     ports:
       - "8893:8893"
     restart: unless-stopped
-    profiles:
-      - cve
-
-volumes:
-  output:

@@ -1,0 +1,13 @@
+# Ignore for Docker builds with repo-root context
+.git
+__pycache__
+*.pyc
+.pytest_cache
+output/
+input/
+docs/
+tests/
+*.md
+!preprocessor/**
+!schemas/**
+!ql/**

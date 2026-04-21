@@ -57,29 +57,29 @@ INPUT: V_vuln + V_patched (ELF x86_64 binaries)
 
 ```
 patchpoc/
-├── docker/                    # Preprocessing container
-│   ├── Dockerfile
-│   ├── app/
-│   │   ├── scripts/preprocess.py
-│   │   ├── pipeline/          # IDA, BinExport, BinDiff, TRAP, CodeQL
-│   │   └── extractor/         # Binary extractors (from binary2codeql)
-├── mcp_servers/               # Query-only MCP servers
-│   ├── diff_server.py         # BinDiff results
-│   ├── binql_server.py        # CodeQL databases
-│   └── cve_crawler_server.py  # CVE lookup
-├── agents/                    # CrewAI agents & tasks
-│   ├── agents.py              # 5 agent definitions
-│   ├── tasks.py               # 5 task definitions
-│   └── crew.py                # Crew assembly
-├── schemas/
-│   ├── models.py              # Pydantic output models
-│   └── binary.dbscheme        # CodeQL schema
+├── preprocessor/              # Preprocessing container
+│   ├── Dockerfile             # Build context: repo root
+│   ├── scripts/preprocess.py
+│   ├── pipeline/              # IDA, BinExport, BinDiff, TRAP, CodeQL
+│   ├── extractor/             # Binary extractors (from binary2codeql)
+│   └── codeql-pack/binary/    # CodeQL extractor pack
+├── mcp_servers/               # Query-only MCP servers (each with own Dockerfile)
+│   ├── diff/server.py         # BinDiff results (:8891)
+│   ├── binql/server.py        # CodeQL databases (:8892)
+│   └── cve/server.py          # CVE intelligence (:8893)
+├── src/patchpoc/              # Main Python package (installed via uv/pip)
+│   ├── cli.py                 # CLI entry point
+│   ├── agents/                # 5 CrewAI agent definitions
+│   ├── agents/tasks/          # 5 task definitions
+│   ├── agents/crew.py         # Crew assembly
+│   ├── schemas/models.py      # Pydantic output models
+│   └── config/llm_config.py   # Multi-backend LLM config
+├── schemas/                   # Shared schemas (single source of truth)
+│   └── binary.dbscheme        # CodeQL database schema
 ├── ql/
 │   └── Binary.qll             # QL class library
-├── config/
-│   └── llm_config.py          # Multi-backend LLM config
-├── src/patchpoc/              # Legacy CLI (preserved)
-├── main.py                    # Main entry point
+├── tests/                     # Test suite
+├── docs/                      # Documentation
 ├── pyproject.toml
 └── docker-compose.yml
 ```
@@ -114,28 +114,28 @@ cp config.example.yml ~/.patchpoc/config.yml
 
 ```bash
 # Run complete analysis: preprocessing + multi-agent analysis
-python main.py --vuln ./bins/vulnerable --patched ./bins/patched
+patchpoc --vuln ./bins/vulnerable --patched ./bins/patched --cve CVE-2024-1234
 
 # With JSON output
-python main.py --vuln ./bins/vulnerable --patched ./bins/patched --output-json report.json
+patchpoc --vuln ./bins/vulnerable --patched ./bins/patched --cve CVE-2024-1234 --output-json report.json
 
 # Analyze more candidate functions
-python main.py --vuln ./bins/vulnerable --patched ./bins/patched --count 20
+patchpoc --vuln ./bins/vulnerable --patched ./bins/patched --cve CVE-2024-1234 --count 20
 ```
 
 #### Skip Preprocessing (use pre-computed outputs)
 
 ```bash
-python main.py --vuln ./bins/vulnerable --patched ./bins/patched \
+patchpoc --vuln ./bins/vulnerable --patched ./bins/patched --cve CVE-2024-1234 \
   --skip-preprocessing --output ./precomputed/
 ```
 
 #### Using Make
 
 ```bash
-make run VULN=./bins/vulnerable PATCHED=./bins/patched
+make run VULN=./bins/vulnerable PATCHED=./bins/patched CVE=CVE-2024-1234
 make preprocess VULN=./bins/vulnerable PATCHED=./bins/patched
-make analyze OUTPUT=./output
+make analyze OUTPUT=./output CVE=CVE-2024-1234
 ```
 
 #### Docker Services

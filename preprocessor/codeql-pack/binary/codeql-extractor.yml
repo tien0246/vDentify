@@ -1,0 +1,20 @@
+name: "binary"
+display_name: "Binary Analysis"
+version: 0.1.0
+column_kind: "utf8"
+legacy_qltest_extraction: true
+build_modes:
+  - none
+github_api_languages:
+  - Binary
+file_types:
+  - name: binary
+    display_name: Binary files
+    extensions:
+      - .elf
+      - .exe
+      - .so
+      - .dll
+      - .o
+      - .obj
+      - .bin
