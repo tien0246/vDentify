@@ -192,3 +192,75 @@ select f.getName(), c.getCallee().getName()
 4. **Always check both databases**: Differences between vuln and patched reveal the fix
 5. **Prefer `get_function_context` tool**: It returns decompiled code + callers + callees in one call. Use `run_query` only when you need custom analysis (e.g., 2-level call chains, pattern matching across functions)
 6. **Query budget**: Aim for 5-15 targeted queries. One precise query is worth more than 50 broad ones.
+
+## Semantic & Type Inference Queries
+
+Use CodeQL to infer whether data reaching a vulnerable function is actually
+attacker-controllable. This is CRITICAL — a function is only exploitable if
+user input of the right type and value range can reach it.
+
+### Trace input propagation: who calls the vulnerable function and what do they pass?
+```ql
+// Get decompiled code of all CALLERS of a vulnerable function
+// to see what arguments they pass — are they user-controlled or internal?
+import Binary
+from Binary::Call c
+where c.getCallee().getName() = "VULNERABLE_FUNCTION"
+select c.getCaller().getName(),
+       c.getCaller().getDecompiledCodeString(),
+       c.getInstruction().getAddress()
+```
+
+### Find validation/sanitization between source and sink
+```ql
+// Identify functions that perform bounds checking or input validation
+// If these sit between the source and the vulnerable function, the
+// vulnerability may not be exploitable
+import Binary
+from Binary::Call c
+where c.getCallee().getName().matches("%check%")
+   or c.getCallee().getName().matches("%valid%")
+   or c.getCallee().getName().matches("%sanitiz%")
+   or c.getCallee().getName().matches("%bound%")
+   or c.getCallee().getName().matches("%limit%")
+   or c.getCallee().getName().matches("%clamp%")
+select c.getCaller().getName(), c.getCallee().getName()
+```
+
+### Identify command dispatch tables (enum vs string input)
+```ql
+// Find functions that appear in a dispatch pattern — reached through a
+// command table. The dispatch function name tells you the entry point;
+// its decompiled code shows whether it's string-dispatched (controllable)
+// or enum-dispatched (limited controllability)
+import Binary
+from Binary::Function f, Binary::Call c
+where f.getName().matches("%dispatch%")
+   or f.getName().matches("%handle_%")
+   or f.getName().matches("%process_%")
+   or f.getName().matches("%cmd_%")
+   or f.getName().matches("%command%")
+select f.getName(), c.getCallee().getName(),
+       f.getDecompiledCodeString()
+```
+
+### Determine if a function processes external data (string reference heuristic)
+```ql
+// Functions referencing error/format strings about input, request, client,
+// or user are likely processing external data
+import Binary
+from Binary::Function f, Binary::Instruction i, Binary::Operand o, Binary::String s
+where i.getFunction() = f
+  and o.getInstruction() = i
+  and o.getValue() = s.getAddress()
+  and (s.getValue().matches("%request%")
+    or s.getValue().matches("%client%")
+    or s.getValue().matches("%input%")
+    or s.getValue().matches("%user%")
+    or s.getValue().matches("%invalid%")
+    or s.getValue().matches("%malform%")
+    or s.getValue().matches("%overflow%")
+    or s.getValue().matches("%too long%")
+    or s.getValue().matches("%too large%"))
+select f.getName(), s.getValue()
+```

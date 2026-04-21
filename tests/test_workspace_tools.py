@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import pytest
-from pathlib import Path
 
-from patchpoc.workspace_tools import (
+from patchpoc.tools.workspace import (
     _safe_resolve,
     create_workspace_tools,
     WorkspaceWriteTool,

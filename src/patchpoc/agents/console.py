@@ -15,7 +15,7 @@ from __future__ import annotations
 import threading
 import textwrap
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 from rich.console import Console, Group
@@ -164,6 +164,11 @@ class ToolEntry:
     origin: str = ""          # mcp | ws | ""
     kind: str = "tool"        # tool | llm_think | llm_tool
     content_preview: str = "" # short snippet of LLM response content
+    # Rich content for Claude Code-style display
+    prompt_preview: str = ""  # last user/system message snippet
+    response_body: str = ""   # full LLM response text (truncated for display)
+    tool_args_str: str = ""   # formatted tool arguments
+    tool_result_str: str = "" # formatted tool output
 
 
 class ActivityLog:
@@ -178,11 +183,11 @@ class ActivityLog:
     - Stats footer (LLM calls, tool calls, timing)
     """
 
-    MAX_VISIBLE = 10
+    MAX_VISIBLE = 12
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self.entries: deque[ToolEntry] = deque(maxlen=50)
+        self.entries: deque[ToolEntry] = deque(maxlen=80)
         self.agent_name: str = ""
         self.agent_icon: str = "🤖"
         self.step: int = 0
@@ -241,20 +246,39 @@ class ActivityLog:
 
     # ── Rich renderable ─────────────────────────────────────────────
 
+    @staticmethod
+    def _wrap_body(text: str, *, max_lines: int = 4, indent: str = "      ",
+                   style: str = "dim") -> list[Text]:
+        """Wrap a body text into indented lines, truncating after *max_lines*."""
+        if not text:
+            return []
+        raw_lines = text.splitlines()
+        out: list[Text] = []
+        for raw in raw_lines[:max_lines]:
+            t = Text(indent)
+            t.append(textwrap.shorten(raw, 120), style=style)
+            out.append(t)
+        if len(raw_lines) > max_lines:
+            t = Text(indent)
+            t.append(f"… +{len(raw_lines) - max_lines} more lines", style="dim italic")
+            out.append(t)
+        return out
+
     def __rich__(self) -> Panel:
         import time as _time
 
         with self._lock:
             lines: list[Text] = []
 
-            # Show most recent MAX_VISIBLE entries
+            # Show most recent MAX_VISIBLE entries (each entry may produce
+            # multiple rendered lines, so budget carefully).
             visible = list(self.entries)[-self.MAX_VISIBLE:]
 
             for entry in visible:
                 line = Text("  ")
 
                 if entry.kind in ("llm_think", "llm_tool"):
-                    # LLM call entry
+                    # ── LLM call entry ──────────────────────────────────
                     if entry.status == "running":
                         elapsed_now = _time.time() - self.thinking_start if self.thinking_start else 0.0
                         line.append(f"{entry.icon} ", style="bright_yellow")
@@ -263,7 +287,23 @@ class ActivityLog:
                         line.append(" ⏳", style="bright_yellow")
                         if entry.detail:
                             line.append(f"  {entry.detail}", style="dim")
+                        lines.append(line)
+
+                        # Show prompt preview while thinking
+                        if entry.prompt_preview:
+                            p = Text("    📝 ", style="dim bright_magenta")
+                            p.append(textwrap.shorten(entry.prompt_preview, 110),
+                                     style="dim bright_magenta")
+                            lines.append(p)
+
+                        # Show streaming response body as it comes in
+                        if entry.response_body:
+                            lines.extend(self._wrap_body(
+                                entry.response_body, max_lines=3,
+                                indent="      ", style="dim bright_white",
+                            ))
                     else:
+                        # Completed LLM call
                         style = "bold bright_white" if entry.kind == "llm_think" else "bold bright_cyan"
                         line.append(f"{entry.icon} ", style=style)
                         line.append(entry.name, style=style)
@@ -271,18 +311,30 @@ class ActivityLog:
                         line.append_text(format_timing(entry.elapsed))
                         if entry.detail:
                             line.append(f" · {entry.detail}", style="dim")
-                    lines.append(line)
+                        lines.append(line)
 
-                    # Content preview on a second line (only for completed entries)
-                    if entry.content_preview and entry.status != "running":
-                        preview_line = Text("    ")
-                        preview_line.append(
-                            textwrap.shorten(entry.content_preview, 100),
-                            style="dim italic",
-                        )
-                        lines.append(preview_line)
+                        # Prompt preview (dim)
+                        if entry.prompt_preview:
+                            p = Text("    📝 ", style="dim")
+                            p.append(textwrap.shorten(entry.prompt_preview, 110),
+                                     style="dim")
+                            lines.append(p)
+
+                        # Response body preview
+                        if entry.response_body:
+                            lines.extend(self._wrap_body(
+                                entry.response_body, max_lines=4,
+                                indent="      ", style="dim bright_white",
+                            ))
+                        elif entry.content_preview:
+                            preview_line = Text("      ")
+                            preview_line.append(
+                                textwrap.shorten(entry.content_preview, 100),
+                                style="dim italic",
+                            )
+                            lines.append(preview_line)
                 else:
-                    # Tool call entry
+                    # ── Tool call entry ─────────────────────────────────
                     icon_style = "bold red" if entry.status == "error" else "bold bright_cyan"
                     line.append(f"{entry.icon} ", style=icon_style)
 
@@ -316,6 +368,20 @@ class ActivityLog:
                         line.append(f" · {entry.detail}", style="dim")
 
                     lines.append(line)
+
+                    # Tool arguments
+                    if entry.tool_args_str:
+                        a = Text("    ▸ ", style="dim bright_cyan")
+                        a.append(textwrap.shorten(entry.tool_args_str, 110),
+                                 style="dim")
+                        lines.append(a)
+
+                    # Tool result (output)
+                    if entry.tool_result_str and entry.status != "running":
+                        lines.extend(self._wrap_body(
+                            entry.tool_result_str, max_lines=3,
+                            indent="      ", style="dim green",
+                        ))
 
             # Scrolled-off indicator
             total_entries = len(self.entries)

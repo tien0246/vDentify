@@ -1,11 +1,8 @@
 """Tests for the vulnerability pattern knowledge base loader."""
 
-from pathlib import Path
 
-import pytest
 
 from patchpoc.knowledge_loader import (
-    _KB_DIR,
     _extract_section,
     _extract_title,
     get_available_patterns,

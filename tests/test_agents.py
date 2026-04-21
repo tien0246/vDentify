@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
-import pytest
 
 
 class _FakeAgent:
@@ -34,7 +33,7 @@ class TestVulnAnalysisAgent:
         from patchpoc.agents.vuln_analysis import create_vuln_analysis_agent
 
         # CVE tools are no longer injected — CVE intelligence is pre-fetched
-        # by the analysis loop via patchpoc.cve_client (no MCP).
+        # by the analysis loop via patchpoc.tools.cve (no MCP).
         agent = create_vuln_analysis_agent()
         assert agent.tools == []
 

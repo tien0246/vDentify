@@ -332,7 +332,7 @@ class TestCVEPreFetch:
         result = loop._fetch_cve_context()
         assert "No CVE ID provided" in result
 
-    @patch("patchpoc.cve_client.get_cve_detail")
+    @patch("patchpoc.tools.cve.get_cve_detail")
     def test_successful_fetch_formats_context(self, mock_get_detail):
         mock_get_detail.return_value = {
             "status": "success",
@@ -356,7 +356,7 @@ class TestCVEPreFetch:
         assert "0.42" in result
         mock_get_detail.assert_called_once_with("CVE-2025-9999")
 
-    @patch("patchpoc.cve_client.get_cve_detail")
+    @patch("patchpoc.tools.cve.get_cve_detail")
     def test_fetch_failure_returns_error_context(self, mock_get_detail):
         mock_get_detail.side_effect = RuntimeError("connection refused")
         loop = self._make_loop_with_cve("CVE-2025-0001")
@@ -365,7 +365,7 @@ class TestCVEPreFetch:
         assert "CVE-2025-0001" in result
         assert "failed" in result.lower()
 
-    @patch("patchpoc.cve_client.get_cve_detail")
+    @patch("patchpoc.tools.cve.get_cve_detail")
     @patch("patchpoc.agents.crew.create_crew")
     @patch("patchpoc.agents.llm_hooks.reset_tool_call_counter")
     @patch("patchpoc.agents.llm_hooks.get_tool_call_count", return_value=5)

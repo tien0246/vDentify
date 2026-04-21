@@ -1111,7 +1111,7 @@ class TestBuildCallGraph:
 class TestResolveFeatureContext:
     """Tests for _resolve_feature_context (web search + CVE client, no MCP tools)."""
 
-    @patch("patchpoc.web_client.web_search", return_value={"status": "success", "results": []})
+    @patch("patchpoc.tools.web_search.web_search", return_value={"status": "success", "results": []})
     def test_unknown_function_empty_search(self, mock_ws):
         from patchpoc.cli import _resolve_feature_context
 
@@ -1122,7 +1122,7 @@ class TestResolveFeatureContext:
         )
         assert ctx == ""
 
-    @patch("patchpoc.web_client.web_search")
+    @patch("patchpoc.tools.web_search.web_search")
     def test_web_search_returns_context(self, mock_ws):
         from patchpoc.cli import _resolve_feature_context
 
@@ -1138,8 +1138,8 @@ class TestResolveFeatureContext:
         )
         assert "hash table" in ctx.lower() or "Source Code Reference" in ctx
 
-    @patch("patchpoc.cve_client.get_cve_detail")
-    @patch("patchpoc.web_client.web_search", return_value={"status": "success", "results": []})
+    @patch("patchpoc.tools.cve.get_cve_detail")
+    @patch("patchpoc.tools.web_search.web_search", return_value={"status": "success", "results": []})
     def test_cve_detail_fallback(self, mock_ws, mock_cve):
         from patchpoc.cli import _resolve_feature_context
 
@@ -1160,7 +1160,7 @@ class TestResolveFeatureContext:
 class TestResolveFeatureContextsBatch:
     """Tests for batch feature context resolution."""
 
-    @patch("patchpoc.web_client.web_search", return_value={"status": "success", "results": []})
+    @patch("patchpoc.tools.web_search.web_search", return_value={"status": "success", "results": []})
     def test_resolves_multiple(self, mock_ws):
         from patchpoc.cli import _resolve_feature_contexts_batch
         from patchpoc.schemas.models import FunctionContext

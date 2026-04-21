@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from crewai import Crew
 
-from patchpoc.agents.console import agent_icon, console, format_timing
+from patchpoc.agents.console import console
 from patchpoc.agents.llm_hooks import _emit_tool_summary, stop_live_panel
 from patchpoc.agents.codeql_query import create_codeql_query_agent
 from patchpoc.agents.deep_code_analyst import create_deep_code_analyst_agent
@@ -201,7 +201,7 @@ def _task_completion_callback(output: Any) -> None:
 
     raw_name = getattr(output, "name", None) or f"Task {_TASK_COUNTER}"
     agent_name = getattr(output, "agent", "unknown")
-    summary = getattr(output, "summary", None) or ""
+    getattr(output, "summary", None) or ""
 
     task_name = _shorten_task_name(raw_name)
 
@@ -460,7 +460,7 @@ def _format_data_summary(data: dict, model_name: str) -> str:
                 verified = f.get("verified", False)
                 if verified:
                     lines.append(
-                        f"           [bold green]✓ verified[/bold green]"
+                        "           [bold green]✓ verified[/bold green]"
                     )
                     prim = f.get("exploitation_primitive", "")
                     if prim:
@@ -469,7 +469,7 @@ def _format_data_summary(data: dict, model_name: str) -> str:
                         )
                 else:
                     lines.append(
-                        f"           [yellow]○ unverified[/yellow]"
+                        "           [yellow]○ unverified[/yellow]"
                     )
 
                 # Show call chain if present
@@ -696,7 +696,6 @@ def create_crew(
     # and bypass the Deep Code Analyst entirely.
     deep_analysis_context_task = None
     if prebuilt_deep_analysis is not None:
-        from patchpoc.schemas.models import DeepAnalysisResult
         deep_analysis_context_task = Task(
             description="Deterministic deep analysis (pre-computed diffs + call chains).",
             expected_output="DeepAnalysisResult with deep analysis entries.",

@@ -24,7 +24,7 @@ CodeQL Query → Code Analysis → Vulnerability Analysis → Report Writer
 
 ## BinDiff Candidate Selection (Preprocessing)
 
-BinDiff candidate selection runs deterministically in the CLI before the agent crew starts. It analyzes BinDiff results to find functions where confidence ≥ 0.6 and similarity < 0.95 — high-confidence matches with meaningful code changes that are the most likely security patches. No LLM is involved.
+BinDiff candidate selection runs deterministically in the CLI before the agent crew starts. It analyzes BinDiff results to find functions where confidence ≥ 0.6 and similarity < 0.95 - high-confidence matches with meaningful code changes that are the most likely security patches. No LLM is involved.
 
 **Output Schema:**
 ```python

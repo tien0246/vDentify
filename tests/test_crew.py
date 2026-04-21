@@ -1,9 +1,7 @@
 """Tests for crew task completion callback and formatting."""
 
 from types import SimpleNamespace
-from unittest.mock import patch
 
-import pytest
 
 
 class TestFormatPydanticSummary:

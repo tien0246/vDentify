@@ -1,6 +1,6 @@
 # Architecture Overview
 
-PatchPOC is a multi-agent AI system for **1-day binary patch vulnerability analysis**. It analyzes two ELF x86_64 binaries (vulnerable and patched versions) to localize exploitable vulnerabilities in the unpatched binary. No hardcoded binary-specific knowledge is used — works for any target.
+PatchPOC is a multi-agent AI system for **1-day binary patch vulnerability analysis**. It analyzes two ELF x86_64 binaries (vulnerable and patched versions) to localize exploitable vulnerabilities in the unpatched binary. No hardcoded binary-specific knowledge is used - works for any target.
 
 ## System Architecture
 
@@ -108,11 +108,11 @@ All agents have sandboxed file I/O within the output directory:
 
 Workspace tools enable cross-agent knowledge sharing. For example, the Code Analysis agent
 can write CVE research to `cve_context.md`, which the Vuln Analysis agent then reads.
-All paths are sandboxed — traversal attempts are rejected.
+All paths are sandboxed - traversal attempts are rejected.
 
 ## 1-Day Analysis Focus
 
-PatchPOC is designed for **1-day vulnerability analysis** — analyzing patches for
+PatchPOC is designed for **1-day vulnerability analysis** - analyzing patches for
 vulnerabilities where public exploits typically do not yet exist. Web search
 queries target vendor advisories, CVE descriptions, function documentation,
 and source code context rather than exploit databases or PoC repositories.
@@ -132,16 +132,16 @@ and source code context rather than exploit databases or PoC repositories.
 
 ### Key Invariants
 
-1. **Docker completes before agents start** — no streaming/async between phases
-2. **BinDiff candidate selection is deterministic** — no LLM needed
-3. **CodeQL context extraction is deterministic** — data gathering only
-4. **Code Analysis and Vuln Analysis use LLM** — GenAI-driven reasoning
-5. **MCP servers are query-only** — they never trigger computation
-6. **Each agent has a single focused responsibility** — no monolithic mega-prompts
-7. **All inter-agent communication is typed** — Pydantic models enforce structure
-8. **LLM backend is swappable** — any agent can use any supported LLM
-9. **No hardcoded binary-specific knowledge** — works for any target
-10. **Web search focuses on advisories, not exploits** — 1-day analysis paradigm
+1. **Docker completes before agents start** - no streaming/async between phases
+2. **BinDiff candidate selection is deterministic** - no LLM needed
+3. **CodeQL context extraction is deterministic** - data gathering only
+4. **Code Analysis and Vuln Analysis use LLM** - GenAI-driven reasoning
+5. **MCP servers are query-only** - they never trigger computation
+6. **Each agent has a single focused responsibility** - no monolithic mega-prompts
+7. **All inter-agent communication is typed** - Pydantic models enforce structure
+8. **LLM backend is swappable** - any agent can use any supported LLM
+9. **No hardcoded binary-specific knowledge** - works for any target
+10. **Web search focuses on advisories, not exploits** - 1-day analysis paradigm
 
 ## Data Flow
 

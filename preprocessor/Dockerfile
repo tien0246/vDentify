@@ -79,7 +79,11 @@ ENV BINDIFF_PATH="/opt/bindiff/bin"
 ENV TVHEADLESS=1
 
 # Install IDA Python bindings + idalib
-RUN pip install --no-cache-dir idapro ida-domain && \
+# NOTE: idapro pip package conflicts with idat subprocess mode
+# (it auto-initializes idalib on import, blocking idat).
+# Install ida-domain and idalib bindings but NOT the idapro pip package.
+# The TRAP extractor uses idalib directly; BinExport uses idat subprocess.
+RUN pip install --no-cache-dir ida-domain && \
     cd ${IDA_INSTALL_DIR}/idalib/python && pip install --no-cache-dir .
 
 # Set up application directory

@@ -21,12 +21,11 @@ Architecture:
 from __future__ import annotations
 
 import logging
-import time
 from dataclasses import dataclass, field
 from typing import Any
 
 from patchpoc.agents.console import console, format_quality_bar
-from patchpoc.schemas.models import VulnerabilityReport, VulnerabilityReportEntry
+from patchpoc.schemas.models import VulnerabilityReport
 
 logger = logging.getLogger(__name__)
 
@@ -236,7 +235,7 @@ class AnalysisLoop:
     def _fetch_cve_context(self) -> str:
         """Deterministically fetch CVE details before crew runs.
 
-        Calls ``patchpoc.cve_client.get_cve_detail()`` directly (no MCP).
+        Calls ``patchpoc.tools.cve.get_cve_detail()`` directly (no MCP).
         Returns a formatted string injected into task descriptions via
         the ``{cve_context}`` template variable.
         """
@@ -245,7 +244,7 @@ class AnalysisLoop:
             return "(No CVE ID provided — classify from code-level evidence only.)"
 
         try:
-            from patchpoc.cve_client import get_cve_detail
+            from patchpoc.tools.cve import get_cve_detail
 
             logger.info("Pre-fetching CVE intelligence for %s", cve_id)
             payload = get_cve_detail(cve_id)
@@ -365,12 +364,10 @@ class AnalysisLoop:
 
             reset_tool_call_counter()
             result = None
-            crew_error = None
 
             try:
                 result = crew.kickoff(inputs=self.inputs)
             except Exception as e:
-                crew_error = e
                 logger.warning(
                     "Loop iteration %d: crew failed: %s", iteration, e,
                 )
@@ -541,11 +538,11 @@ class AnalysisLoop:
 
         Returns (prebuilt_codeql, prebuilt_deep_analysis, prebuilt_vuln_analysis).
         """
-        # Import the deterministic builders from cli.py
-        from patchpoc.cli import (
-            _build_deterministic_codeql_context,
-            _build_deterministic_deep_analysis,
-            _build_deterministic_vuln_analysis,
+        # Import the deterministic builders from tools package
+        from patchpoc.tools.codeql_builder import (
+            build_deterministic_codeql_context,
+            build_deterministic_deep_analysis,
+            build_deterministic_vuln_analysis,
         )
 
         prebuilt_codeql = None
@@ -553,7 +550,7 @@ class AnalysisLoop:
         prebuilt_vuln_analysis = None
 
         try:
-            prebuilt_codeql = _build_deterministic_codeql_context(
+            prebuilt_codeql = build_deterministic_codeql_context(
                 binql_tools=self.mcp.binql_tools,
                 vuln_db=self.inputs["vuln_db"],
                 patched_db=self.inputs["patched_db"],
@@ -565,7 +562,7 @@ class AnalysisLoop:
 
         if prebuilt_codeql:
             try:
-                prebuilt_deep_analysis = _build_deterministic_deep_analysis(
+                prebuilt_deep_analysis = build_deterministic_deep_analysis(
                     prebuilt_codeql,
                 )
             except Exception as e:
@@ -573,7 +570,7 @@ class AnalysisLoop:
 
         if prebuilt_deep_analysis and prebuilt_codeql:
             try:
-                prebuilt_vuln_analysis = _build_deterministic_vuln_analysis(
+                prebuilt_vuln_analysis = build_deterministic_vuln_analysis(
                     prebuilt_deep_analysis,
                     prebuilt_codeql,
                     cve_id=self.inputs.get("cve_id"),

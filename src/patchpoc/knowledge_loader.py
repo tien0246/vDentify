@@ -63,6 +63,7 @@ _CATEGORIES = {
     "resource-management.md": "Resource Management",
     "crypto-weaknesses.md": "Cryptographic",
     "info-disclosure.md": "Information Disclosure",
+    "input-controllability.md": "Exploitability Assessment",
 }
 
 

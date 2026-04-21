@@ -276,11 +276,25 @@ Step 8 - VERIFICATION (CRITICAL — this is what separates real findings from gu
     • QUOTE the fix (e.g., "Added: if (user_len > sizeof(buf)) return -1;").
     • If the patch doesn't address the claimed vulnerability, reclassify.
 
-  8c. Confirm exploitability (source → sink reachability):
+  8c. Confirm exploitability (source → sink reachability WITH TYPE CHECK):
     • Use trace_callers on the vulnerable function to find paths from input sources.
     • Verify that attacker-controlled data can actually reach the vulnerable code.
+    • CRITICAL TYPE CHECK: Determine the TYPE of input that reaches the \
+      vulnerable parameter:
+      - String/buffer from network (recv, read) → HIGH controllability → EXPLOITABLE
+      - Integer parsed from untrusted input → HIGH controllability → EXPLOITABLE
+      - Enum/bool from a fixed switch/case set → LOW controllability → likely NOT exploitable
+      - sizeof()/compile-time constant → NOT controllable → NOT EXPLOITABLE
+      - Internally computed value with no input dependency → NOT EXPLOITABLE
+    • Read the CALLERS' decompiled code to see what they pass to the vulnerable \
+      function. IDA type annotations (char*, int, enum_t) reveal parameter types.
+    • Check for validation/sanitization between source and sink: functions matching \
+      check/valid/bound/limit/clamp may block the exploit path.
     • If the function is only called internally with hardcoded safe values, the \
       "vulnerability" may not be exploitable — lower confidence significantly.
+    • If the parameter type is an enum or boolean, explain WHY it's still exploitable \
+      (e.g., "despite being cast to int, the value originates from a parsed header \
+      field with no validation") or lower confidence to < 0.5.
 
   8d. Determine the exploitation primitive:
     • What exactly does the attacker control? (buffer content? length? index? pointer?)

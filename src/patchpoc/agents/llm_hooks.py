@@ -81,6 +81,58 @@ def _extract_preview(text: str, max_len: int = 100) -> str:
 
     return textwrap.shorten(s, max_len) if s else ""
 
+
+def _extract_prompt_preview(messages: Any, max_len: int = 120) -> str:
+    """Extract a short preview of the last user/system message from messages list."""
+    if not isinstance(messages, list) or not messages:
+        return ""
+    # Walk backwards to find the last user or system message
+    for msg in reversed(messages):
+        if not isinstance(msg, dict):
+            continue
+        role = msg.get("role", "")
+        content = msg.get("content", "")
+        if role in ("user", "system") and isinstance(content, str) and len(content) > 5:
+            # Strip common CrewAI boilerplate prefixes
+            text = content.strip()
+            for prefix in ("You are ", "Current Task:", "This is the summary", "Begin!"):
+                if text.startswith(prefix):
+                    text = text[len(prefix):]
+                    break
+            return textwrap.shorten(text.replace("\n", " ").strip(), max_len)
+    return ""
+
+
+def _format_tool_args(args: Any, max_len: int = 200) -> str:
+    """Format tool arguments into a compact display string."""
+    if not args:
+        return ""
+    if isinstance(args, str):
+        return textwrap.shorten(args.replace("\n", " "), max_len)
+    if isinstance(args, dict):
+        parts: list[str] = []
+        for k, v in args.items():
+            sv = str(v).replace("\n", " ")
+            if len(sv) > 60:
+                sv = sv[:57] + "…"
+            parts.append(f"{k}={sv}")
+        return textwrap.shorten(", ".join(parts), max_len)
+    return textwrap.shorten(str(args).replace("\n", " "), max_len)
+
+
+def _format_tool_result(output: Any, max_len: int = 300) -> str:
+    """Format tool output into a compact multi-line display string."""
+    if output is None:
+        return ""
+    s = str(output).strip()
+    if not s:
+        return ""
+    # Truncate very long results
+    if len(s) > max_len:
+        s = s[:max_len] + f"… (+{len(str(output)) - max_len} chars)"
+    return s
+
+
 # ── State ───────────────────────────────────────────────────────────────────
 
 # Track timing per LLM call (keyed by call_id)
@@ -201,7 +253,6 @@ class _EventLogger:
             LLMCallCompletedEvent,
             LLMCallFailedEvent,
             LLMCallStartedEvent,
-            LLMCallType,
             LLMStreamChunkEvent,
             LLMThinkingChunkEvent,
         )
@@ -353,12 +404,14 @@ class _EventLogger:
 
             tool_name = event.tool_name or "?"
             origin = tool_origin(tool_name)
+            args_str = _format_tool_args(event.tool_args)
 
             _activity_log.add(ToolEntry(
                 icon="🔧",
                 name=tool_name,
                 status="running",
                 origin=origin,
+                tool_args_str=args_str,
             ))
 
             # Fallback: print to console when Live panel is not active
@@ -391,10 +444,12 @@ class _EventLogger:
             _step_tool_time += elapsed
 
             status = "cached" if event.from_cache else "done"
+            result_str = _format_tool_result(event.output)
             _activity_log.update_running(
                 tool_name,
                 status=status,
                 elapsed=elapsed,
+                tool_result_str=result_str,
             )
             _activity_log.tool_count += 1
             _activity_log.tool_total_time += elapsed
@@ -444,195 +499,273 @@ class _EventLogger:
                 console.print(line)
 
 
-def _patch_crewai_llm_emit() -> None:
-    """Monkey-patch BaseLLM emit methods to update activity log synchronously.
+def _log_call_started(llm_self: Any, messages: Any = None,
+                      tools: Any = None) -> str:
+    """Shared logic: record LLM call start in activity log. Returns call_key."""
+    call_key = str(id(llm_self)) + str(time.monotonic())
+    try:
+        _call_starts[call_key] = time.time()
+        _activity_log.thinking = True
+        _activity_log.thinking_start = time.time()
 
-    CrewAI's event bus runs sync handlers in a ThreadPoolExecutor, which means
-    our event handlers run on a different thread.  When the LLM call completes,
-    the event bus ``emit()`` returns immediately and our handler might not run
-    until much later — after the Live panel has already been stopped/reset for
-    the next agent.
+        model = getattr(llm_self, "model", "") or ""
+        if model:
+            short = model.rsplit("/", 1)[-1] if "/" in model else model
+            _activity_log.model_name = short
 
-    This patch intercepts the emit methods on ``BaseLLM`` to update the
-    activity log directly on the calling thread, guaranteeing immediate
-    visibility in the floating panel.
-    """
-    import sys as _sys
-    from crewai.llms.base_llm import BaseLLM
+        msg_count = len(messages) if isinstance(messages, list) else 0
+        tool_count = len(tools) if isinstance(tools, list) else 0
 
-    _original_emit_completed = BaseLLM._emit_call_completed_event
-    _original_emit_failed = BaseLLM._emit_call_failed_event
-    _original_emit_started = BaseLLM._emit_call_started_event
+        parts: list[str] = []
+        if msg_count:
+            parts.append(f"{msg_count} msgs")
+        if tool_count:
+            parts.append(f"{tool_count} tools")
 
-    def _patched_emit_started(self, **kwargs):
-        """Intercept LLM call start to update activity log synchronously."""
-        try:
-            call_id_val = kwargs.get("call_id") or ""
-            _call_starts[call_id_val if call_id_val else str(id(self))] = time.time()
-            _activity_log.thinking = True
-            _activity_log.thinking_start = time.time()
+        prompt_preview = _extract_prompt_preview(messages)
 
-            model = getattr(self, "model", "") or ""
-            if model:
-                short = model.rsplit("/", 1)[-1] if "/" in model else model
-                _activity_log.model_name = short
+        _activity_log.add(ToolEntry(
+            icon="💭", name="Thinking", status="running",
+            detail=" · ".join(parts), kind="llm_think",
+            prompt_preview=prompt_preview,
+        ))
+    except Exception:
+        pass
+    return call_key
 
-            messages = kwargs.get("messages")
-            msg_count = len(messages) if isinstance(messages, list) else 0
-            tools = kwargs.get("tools")
-            tool_count = len(tools) if isinstance(tools, list) else 0
 
-            parts = []
-            if msg_count:
-                parts.append(f"{msg_count} msgs")
-            if tool_count:
-                parts.append(f"{tool_count} tools")
-
-            _activity_log.add(ToolEntry(
-                icon="💭", name="Thinking", status="running",
-                detail=" · ".join(parts), kind="llm_think",
-            ))
-        except Exception:
-            pass
-        return _original_emit_started(self, **kwargs)
-
-    def _patched_emit_completed(self, **kwargs):
-        """Intercept LLM call completion to update activity log synchronously."""
-        try:
-            response = kwargs.get("response")
-            call_type = kwargs.get("call_type")
-            usage = kwargs.get("usage") or {}
-
-            # Resolve elapsed — match call_id from kwargs, fall back to first entry
-            call_id_val = kwargs.get("call_id") or ""
-            if call_id_val and call_id_val in _call_starts:
-                start = _call_starts.pop(call_id_val)
+def _log_call_completed(call_key: str | None, response: Any = None,
+                        call_type: Any = None, usage: Any = None) -> None:
+    """Shared logic: record LLM call completion in activity log."""
+    try:
+        if call_key and call_key in _call_starts:
+            start = _call_starts.pop(call_key)
+        else:
+            for k in list(_call_starts):
+                start = _call_starts.pop(k, None)
+                break
             else:
-                # Fallback: pop first entry (single concurrent call case)
-                for k in list(_call_starts):
-                    start = _call_starts.pop(k, None)
-                    break
-                else:
-                    start = None
-            elapsed = time.time() - start if start else 0.0
+                start = None
+        elapsed = time.time() - start if start else 0.0
 
-            _activity_log.thinking = False
-            _activity_log.thinking_start = 0.0
-            _activity_log.llm_calls += 1
-            _activity_log.llm_total_time += elapsed
+        _activity_log.thinking = False
+        _activity_log.thinking_start = 0.0
+        _activity_log.llm_calls += 1
+        _activity_log.llm_total_time += elapsed
 
-            # Token usage
-            in_tok = usage.get("prompt_tokens", 0) or usage.get("input_tokens", 0) or 0
-            out_tok = usage.get("completion_tokens", 0) or usage.get("output_tokens", 0) or 0
-            _activity_log.input_tokens += in_tok
-            _activity_log.output_tokens += out_tok
+        # Token usage
+        usage_dict = usage or {}
+        in_tok = usage_dict.get("prompt_tokens", 0) or usage_dict.get("input_tokens", 0) or 0
+        out_tok = usage_dict.get("completion_tokens", 0) or usage_dict.get("output_tokens", 0) or 0
+        _activity_log.input_tokens += in_tok
+        _activity_log.output_tokens += out_tok
 
-            from crewai.events.types.llm_events import LLMCallType
-            is_tool_call = (call_type == LLMCallType.TOOL_CALL)
+        from crewai.events.types.llm_events import LLMCallType
+        is_tool_call = (call_type == LLMCallType.TOOL_CALL)
 
-            if isinstance(response, str):
-                resp_len = len(response)
-            elif isinstance(response, list):
-                resp_len = len(response)
-            else:
-                resp_len = 0
+        if isinstance(response, str):
+            resp_len = len(response)
+        elif isinstance(response, list):
+            resp_len = len(response)
+        else:
+            resp_len = 0
 
-            detail_parts = []
-            if is_tool_call:
-                if isinstance(response, list):
-                    detail_parts.append(f"{resp_len} call{'s' if resp_len != 1 else ''}")
-                else:
-                    detail_parts.append(f"{resp_len:,} chars")
+        detail_parts: list[str] = []
+        if is_tool_call:
+            if isinstance(response, list):
+                detail_parts.append(f"{resp_len} call{'s' if resp_len != 1 else ''}")
             else:
                 detail_parts.append(f"{resp_len:,} chars")
-            if out_tok:
-                detail_parts.append(f"{out_tok:,} tok")
-            detail = " · ".join(detail_parts)
+        else:
+            detail_parts.append(f"{resp_len:,} chars")
+        if out_tok:
+            detail_parts.append(f"{out_tok:,} tok")
+        detail = " · ".join(detail_parts)
 
-            # Content preview
-            content_preview = ""
-            if isinstance(response, str) and response.strip():
-                content_preview = _extract_preview(response)
-            elif isinstance(response, list):
-                tool_names = []
-                for tc in response:
-                    if isinstance(tc, dict):
-                        fn = tc.get("function", {})
-                        name = fn.get("name", "") if isinstance(fn, dict) else ""
-                    else:
-                        name = getattr(getattr(tc, "function", None), "name", "")
-                    if name:
-                        tool_names.append(name)
-                if tool_names:
-                    content_preview = "→ " + ", ".join(tool_names)
-
-            if is_tool_call:
-                _activity_log.update_running_by_kind(
-                    "llm_think", icon="⚡", name="Tool dispatch", status="done",
-                    elapsed=elapsed, detail=detail, kind="llm_tool",
-                    content_preview=content_preview,
-                )
-            else:
-                _activity_log.update_running_by_kind(
-                    "llm_think", icon="💬", name="Response", status="done",
-                    elapsed=elapsed, detail=detail,
-                    content_preview=content_preview,
-                )
-
-            # Print to console when Live not active
-            if _live is None:
-                line = Text("    ")
-                if is_tool_call:
-                    line.append("⚡ tool call", style="bold bright_cyan")
+        content_preview = ""
+        response_body = ""
+        if isinstance(response, str) and response.strip():
+            content_preview = _extract_preview(response)
+            response_body = response.strip()
+            if len(response_body) > 500:
+                response_body = response_body[:500] + f"… (+{len(response) - 500} chars)"
+        elif isinstance(response, list):
+            tool_names: list[str] = []
+            tool_details: list[str] = []
+            for tc in response:
+                if isinstance(tc, dict):
+                    fn = tc.get("function", {})
+                    name = fn.get("name", "") if isinstance(fn, dict) else ""
+                    args = fn.get("arguments", "") if isinstance(fn, dict) else ""
                 else:
-                    line.append("💬 response", style="bold bright_white")
-                line.append(" ")
-                line.append_text(format_timing(elapsed))
-                line.append(f" · {detail}", style="dim")
-                console.print(line)
-                if content_preview:
-                    pline = Text("      ")
-                    pline.append(textwrap.shorten(content_preview, 120), style="dim italic")
-                    console.print(pline)
-        except Exception:
-            pass
-        return _original_emit_completed(self, **kwargs)
+                    name = getattr(getattr(tc, "function", None), "name", "")
+                    args = getattr(getattr(tc, "function", None), "arguments", "")
+                if name:
+                    tool_names.append(name)
+                    args_short = textwrap.shorten(str(args).replace("\n", " "), 80) if args else ""
+                    tool_details.append(f"→ {name}({args_short})")
+            if tool_names:
+                content_preview = "→ " + ", ".join(tool_names)
+            if tool_details:
+                response_body = "\n".join(tool_details)
 
-    def _patched_emit_failed(self, **kwargs):
-        """Intercept LLM call failure to update activity log synchronously."""
-        try:
-            error = kwargs.get("error", "unknown")
-            call_id_val = kwargs.get("call_id") or ""
-            if call_id_val and call_id_val in _call_starts:
-                start = _call_starts.pop(call_id_val)
-            else:
-                for k in list(_call_starts):
-                    start = _call_starts.pop(k, None)
-                    break
-                else:
-                    start = None
-            elapsed = time.time() - start if start else 0.0
-
-            _activity_log.thinking = False
-            _activity_log.thinking_start = 0.0
-            error_msg = textwrap.shorten(str(error), 80)
+        if is_tool_call:
             _activity_log.update_running_by_kind(
-                "llm_think", icon="❌", name="LLM Error", status="error",
-                elapsed=elapsed, detail=error_msg,
+                "llm_think", icon="⚡", name="Tool dispatch", status="done",
+                elapsed=elapsed, detail=detail, kind="llm_tool",
+                content_preview=content_preview,
+                response_body=response_body,
             )
-            if _live is None:
-                line = Text("    ")
-                line.append("❌ LLM failed", style="bold red")
-                line.append(f" · {error_msg}", style="dim red")
-                console.print(line)
+        else:
+            _activity_log.update_running_by_kind(
+                "llm_think", icon="💬", name="Response", status="done",
+                elapsed=elapsed, detail=detail,
+                content_preview=content_preview,
+                response_body=response_body,
+            )
+
+        if _live is None:
+            line = Text("    ")
+            if is_tool_call:
+                line.append("⚡ tool call", style="bold bright_cyan")
+            else:
+                line.append("💬 response", style="bold bright_white")
+            line.append(" ")
+            line.append_text(format_timing(elapsed))
+            line.append(f" · {detail}", style="dim")
+            console.print(line)
+            if content_preview:
+                pline = Text("      ")
+                pline.append(textwrap.shorten(content_preview, 120), style="dim italic")
+                console.print(pline)
+    except Exception:
+        pass
+
+
+def _log_call_failed(call_key: str | None, error: Any = None) -> None:
+    """Shared logic: record LLM call failure in activity log."""
+    try:
+        if call_key and call_key in _call_starts:
+            start = _call_starts.pop(call_key)
+        else:
+            for k in list(_call_starts):
+                start = _call_starts.pop(k, None)
+                break
+            else:
+                start = None
+        elapsed = time.time() - start if start else 0.0
+
+        _activity_log.thinking = False
+        _activity_log.thinking_start = 0.0
+        error_msg = textwrap.shorten(str(error), 80)
+        _activity_log.update_running_by_kind(
+            "llm_think", icon="❌", name="LLM Error", status="error",
+            elapsed=elapsed, detail=error_msg,
+        )
+        if _live is None:
+            line = Text("    ")
+            line.append("❌ LLM failed", style="bold red")
+            line.append(f" · {error_msg}", style="dim red")
+            console.print(line)
+    except Exception:
+        pass
+
+
+def _patch_crewai_llm_emit() -> None:
+    """Monkey-patch both ``LLM`` (litellm) and ``BaseLLM`` (native providers)
+    to update the activity log synchronously on the calling thread.
+
+    CrewAI ≥1.14 has **two** LLM code paths:
+
+    1. **LiteLLM path** — ``crewai.llm.LLM`` emits events directly in
+       ``call()`` and ``_handle_emit_call_events()``; never calls the
+       ``BaseLLM._emit_call_*`` helpers.
+
+    2. **Native provider path** — subclasses like ``OpenAICompletion``,
+       ``AnthropicCompletion`` etc. extend ``BaseLLM`` directly and DO
+       call ``self._emit_call_started_event()`` / ``_emit_call_completed_event()``.
+
+    We patch **both** paths so the activity log works regardless of which
+    provider is active.
+    """
+    from crewai.llm import LLM
+    from crewai.llms.base_llm import BaseLLM
+
+    # ── Path 1: LiteLLM (LLM.call + _handle_emit_call_events) ─────────
+
+    _original_llm_call = LLM.call
+    _original_handle_emit = LLM._handle_emit_call_events
+
+    def _patched_llm_call(self, messages=None, tools=None, callbacks=None,
+                          available_functions=None, from_task=None,
+                          from_agent=None, response_model=None):
+        call_key = _log_call_started(self, messages, tools)
+        self._patchpoc_call_key = call_key
+        try:
+            return _original_llm_call(
+                self, messages=messages, tools=tools, callbacks=callbacks,
+                available_functions=available_functions, from_task=from_task,
+                from_agent=from_agent, response_model=response_model,
+            )
         except Exception:
-            pass
-        return _original_emit_failed(self, **kwargs)
+            _log_call_failed(call_key, "call failed")
+            raise
+
+    def _patched_handle_emit(self, response=None, call_type=None,
+                             from_task=None, from_agent=None,
+                             messages=None, usage=None):
+        call_key = getattr(self, "_patchpoc_call_key", None)
+        _log_call_completed(call_key, response, call_type, usage)
+        return _original_handle_emit(
+            self, response=response, call_type=call_type,
+            from_task=from_task, from_agent=from_agent,
+            messages=messages, usage=usage,
+        )
+
+    LLM.call = _patched_llm_call
+    LLM._handle_emit_call_events = _patched_handle_emit
+
+    # ── Path 2: Native providers (BaseLLM._emit_call_* helpers) ────────
+
+    _original_emit_started = BaseLLM._emit_call_started_event
+    _original_emit_completed = BaseLLM._emit_call_completed_event
+    _original_emit_failed = BaseLLM._emit_call_failed_event
+
+    def _patched_emit_started(self, messages=None, tools=None,
+                              callbacks=None, available_functions=None,
+                              from_task=None, from_agent=None):
+        call_key = _log_call_started(self, messages, tools)
+        self._patchpoc_call_key = call_key
+        return _original_emit_started(
+            self, messages=messages, tools=tools,
+            callbacks=callbacks, available_functions=available_functions,
+            from_task=from_task, from_agent=from_agent,
+        )
+
+    def _patched_emit_completed(self, response=None, call_type=None,
+                                from_task=None, from_agent=None,
+                                messages=None, usage=None):
+        call_key = getattr(self, "_patchpoc_call_key", None)
+        _log_call_completed(call_key, response, call_type, usage)
+        return _original_emit_completed(
+            self, response=response, call_type=call_type,
+            from_task=from_task, from_agent=from_agent,
+            messages=messages, usage=usage,
+        )
+
+    def _patched_emit_failed(self, error=None, from_task=None,
+                             from_agent=None):
+        call_key = getattr(self, "_patchpoc_call_key", None)
+        _log_call_failed(call_key, error)
+        return _original_emit_failed(
+            self, error=error, from_task=from_task, from_agent=from_agent,
+        )
 
     BaseLLM._emit_call_started_event = _patched_emit_started
     BaseLLM._emit_call_completed_event = _patched_emit_completed
     BaseLLM._emit_call_failed_event = _patched_emit_failed
-    logger.debug("Patched BaseLLM emit methods for synchronous activity log updates")
+
+    logger.debug("Patched LLM + BaseLLM for activity log (litellm + native providers)")
 
 
 # ── JSON parser patch (still needed) ────────────────────────────────────────

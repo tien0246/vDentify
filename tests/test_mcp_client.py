@@ -2,9 +2,8 @@
 
 from unittest.mock import MagicMock, patch
 
-import pytest
 
-from patchpoc.mcp_client import (
+from patchpoc.tools.mcp import (
     DEFAULT_BINQL_URL,
     DEFAULT_DIFF_URL,
     MCP_ENDPOINT,
@@ -29,18 +28,18 @@ class TestBuildServerParams:
 
 
 class TestCheckHealth:
-    @patch("patchpoc.mcp_client.httpx.get")
+    @patch("patchpoc.tools.mcp.httpx.get")
     def test_healthy_server(self, mock_get):
         mock_get.return_value = MagicMock(status_code=200)
         assert _check_health("http://localhost:8891") is True
         mock_get.assert_called_once_with("http://localhost:8891/health", timeout=5.0)
 
-    @patch("patchpoc.mcp_client.httpx.get")
+    @patch("patchpoc.tools.mcp.httpx.get")
     def test_unhealthy_server(self, mock_get):
         mock_get.return_value = MagicMock(status_code=500)
         assert _check_health("http://localhost:8891") is False
 
-    @patch("patchpoc.mcp_client.httpx.get")
+    @patch("patchpoc.tools.mcp.httpx.get")
     def test_connection_error(self, mock_get):
         mock_get.side_effect = ConnectionError("refused")
         assert _check_health("http://localhost:8891") is False
@@ -72,8 +71,8 @@ class TestMCPConnection:
         assert "✗ Diff: not connected" in summary
         assert "✗ BinQL: not connected" in summary
 
-    @patch("patchpoc.mcp_client.MCPConnection.connect")
-    @patch("patchpoc.mcp_client.MCPConnection.close")
+    @patch("patchpoc.tools.mcp.MCPConnection.connect")
+    @patch("patchpoc.tools.mcp.MCPConnection.close")
     def test_context_manager(self, mock_close, mock_connect):
         with MCPConnection() as mcp:
             mock_connect.assert_called_once()
@@ -86,13 +85,13 @@ class TestMCPConnection:
 
     def test_check_servers(self):
         conn = MCPConnection()
-        with patch("patchpoc.mcp_client._check_health") as mock_health:
+        with patch("patchpoc.tools.mcp._check_health") as mock_health:
             mock_health.side_effect = [True, False]
             result = conn.check_servers()
             assert result == {"diff": True, "binql": False}
 
-    @patch("patchpoc.mcp_client.MCPConnection.connect")
-    @patch("patchpoc.mcp_client.MCPConnection.close")
+    @patch("patchpoc.tools.mcp.MCPConnection.connect")
+    @patch("patchpoc.tools.mcp.MCPConnection.close")
     def test_connect_failure_graceful(self, mock_close, mock_connect):
         """Connect failures should not raise - tools just stay empty."""
         conn = MCPConnection()

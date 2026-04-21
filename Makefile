@@ -90,7 +90,7 @@ docker-build-preprocessor:
 	@echo "Removed existing preprocessor image (if any)"
 	docker rmi patchpoc-preprocessor 2>/dev/null || true
 	@echo "Building preprocessor image..."
-	docker build -t patchpoc-preprocessor -f preprocessor/Dockerfile .
+	docker build --platform linux/amd64 -t patchpoc-preprocessor -f preprocessor/Dockerfile .
 
 docker-build-diff:
 	@echo "Removed existing Diff MCP server image (if any)"

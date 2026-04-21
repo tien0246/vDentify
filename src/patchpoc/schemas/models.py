@@ -6,6 +6,7 @@ return validated, typed data conforming to these schemas.
 """
 
 import re
+from dataclasses import dataclass, field as dc_field
 from enum import Enum
 from typing import Optional
 
@@ -509,3 +510,205 @@ class VulnerabilityReport(BaseModel):
         """Ensure total_findings matches the actual findings list length."""
         self.total_findings = len(self.findings)
         return self
+
+
+# --- CVE Correlation Agent Output ---
+
+
+class CVEMatch(BaseModel):
+    """Result of correlating analysis findings with a known CVE."""
+
+    cve_id: str = Field(description="The CVE being matched against")
+    matched: bool = Field(description="Whether findings match the CVE")
+    confidence: float = Field(
+        ge=0.0, le=1.0,
+        description="Confidence in the match (0.0 = no match, 1.0 = certain)",
+    )
+    matched_finding: Optional[str] = Field(
+        default=None,
+        description="Function name of the finding that best matches the CVE",
+    )
+    reasoning: str = Field(
+        description="Detailed explanation of why findings do or don't match the CVE"
+    )
+    cwe_match: bool = Field(
+        default=False,
+        description="Whether the discovered CWE matches the CVE's official CWE",
+    )
+    cvss_delta: Optional[float] = Field(
+        default=None,
+        description="Difference between estimated and official CVSS scores",
+    )
+
+    @field_validator("cve_id")
+    @classmethod
+    def validate_cve_format(cls, v: str) -> str:
+        if not re.match(r"^CVE-\d{4}-\d{4,}$", v):
+            raise ValueError(f"Invalid CVE format: {v!r}")
+        return v
+
+
+# --- Exploit Synthesis Agent Output ---
+
+
+class TriggerStep(BaseModel):
+    """A single step in an exploit trigger sequence."""
+
+    step_number: int = Field(ge=1, description="Sequence number")
+    action: str = Field(description="What to do (e.g., 'send HTTP POST to /api/eval')")
+    purpose: str = Field(description="Why this step is needed")
+    input_data: str = Field(
+        default="",
+        description="Specific input bytes/payload for this step",
+    )
+    expected_state: str = Field(
+        default="",
+        description="Expected program state after this step",
+    )
+
+
+class ExploitArtifact(BaseModel):
+    """Proof-of-concept exploit generated for a confirmed vulnerability."""
+
+    target_finding: str = Field(
+        description="Function name of the vulnerability being exploited"
+    )
+    vulnerability_type: str = Field(
+        description="Type of vulnerability (e.g., Use-After-Free, Buffer Overflow)"
+    )
+    trigger_steps: list[TriggerStep] = Field(
+        min_length=1,
+        description="Ordered sequence of steps to trigger the vulnerability",
+    )
+    input_bytes: str = Field(
+        default="",
+        description="Raw input payload (hex-encoded or base64) that triggers the bug",
+    )
+    crash_signature: str = Field(
+        default="",
+        description="Expected crash: signal, register state, crash address pattern",
+    )
+    exploitation_strategy: str = Field(
+        description="High-level strategy: what primitive is leveraged and how"
+    )
+    prerequisites: list[str] = Field(
+        default_factory=list,
+        description="Required conditions (auth, state, config) before exploitation",
+    )
+    mitigations: list[str] = Field(
+        default_factory=list,
+        description="Active mitigations that may prevent exploitation (ASLR, canary, CFI)",
+    )
+    poc_code: str = Field(
+        default="",
+        description="Python/C proof-of-concept code (if feasible to generate)",
+    )
+    confidence: float = Field(
+        ge=0.0, le=1.0,
+        description="Confidence that this PoC would work against the vulnerable binary",
+    )
+
+
+# --- TRAP Report (Final Pipeline Output) ---
+
+
+class PipelineMetadata(BaseModel):
+    """Metadata about the analysis pipeline run."""
+
+    vuln_binary_hash: str = Field(default="", description="SHA-256 of vulnerable binary")
+    patched_binary_hash: str = Field(default="", description="SHA-256 of patched binary")
+    vuln_binary_name: str = Field(default="", description="Filename of vulnerable binary")
+    patched_binary_name: str = Field(default="", description="Filename of patched binary")
+    tool_versions: dict[str, str] = Field(
+        default_factory=dict,
+        description="Versions of tools used (ida, codeql, bindiff, llm_model)",
+    )
+    total_duration_seconds: float = Field(
+        default=0.0, description="Total pipeline wall-clock time"
+    )
+    iterations: int = Field(default=1, description="Number of analysis loop iterations")
+    quality_score: float = Field(
+        default=0.0, ge=0.0, le=1.0, description="Final quality score"
+    )
+
+
+class TRAPReport(BaseModel):
+    """Final structured output of the entire PatchPOC pipeline.
+
+    TRAP = Triage, Research, Analysis, and PoC — the four phases of the pipeline.
+    """
+
+    metadata: PipelineMetadata = Field(default_factory=PipelineMetadata)
+    diff_result: Optional[DiffCheckResult] = Field(
+        default=None, description="Diff triage results"
+    )
+    vulnerability_report: Optional[VulnerabilityReport] = Field(
+        default=None, description="Full vulnerability analysis report"
+    )
+    cve_match: Optional[CVEMatch] = Field(
+        default=None, description="CVE correlation result (if CVE was provided)"
+    )
+    exploit_artifacts: list[ExploitArtifact] = Field(
+        default_factory=list, description="Generated PoC/exploit artifacts"
+    )
+
+
+# --- Tool Error ---
+
+
+class ToolError(BaseModel):
+    """Structured error from a tool invocation.
+
+    Tools return this instead of raising exceptions, so agents can
+    reason about failures and retry or adjust their approach.
+    """
+
+    tool_name: str = Field(description="Name of the tool that failed")
+    error_type: str = Field(
+        description="Error category: timeout, invalid_input, not_found, internal"
+    )
+    message: str = Field(description="Human-readable error message")
+    retryable: bool = Field(default=True, description="Whether the tool call can be retried")
+    suggestion: str = Field(
+        default="",
+        description="Suggested corrective action for the agent",
+    )
+
+
+# --- Shared Pipeline State ---
+
+
+@dataclass
+class AnalysisContext:
+    """Shared mutable state passed through the analysis pipeline.
+
+    This replaces agents reading files directly. Each pipeline stage
+    reads from and writes to this context object.
+    """
+
+    # Input configuration
+    vuln_binary: str = ""
+    patched_binary: str = ""
+    cve_id: str = ""
+    output_dir: str = ""
+
+    # Preprocessing artifacts
+    vuln_db: str = ""
+    patched_db: str = ""
+    diff_path: str = ""
+    vuln_binexport: str = ""
+    patched_binexport: str = ""
+
+    # Pipeline state (populated as pipeline progresses)
+    cve_context: Optional[CVEContext] = None
+    diff_result: Optional[DiffCheckResult] = None
+    codeql_result: Optional[CodeQLQueryResult] = None
+    deep_analysis: Optional[DeepAnalysisResult] = None
+    vuln_analysis: Optional[VulnAnalysisResult] = None
+    cve_match: Optional[CVEMatch] = None
+    report: Optional[VulnerabilityReport] = None
+    exploit_artifacts: list = dc_field(default_factory=list)
+
+    # Metadata
+    iteration: int = 0
+    quality_score: float = 0.0

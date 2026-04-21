@@ -3,7 +3,6 @@
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-import pytest
 
 from patchpoc.cli import _extract_context_gaps, _extract_findings, _merge_findings
 

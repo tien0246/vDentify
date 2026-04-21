@@ -6,7 +6,6 @@ import json
 from io import StringIO
 from types import SimpleNamespace
 
-import pytest
 from rich.console import Console
 
 from patchpoc.report_formatter import _badge, format_report

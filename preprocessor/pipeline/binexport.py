@@ -23,18 +23,7 @@ EXPORT_SCRIPT = Path(__file__).parent.parent / "scripts" / "export_binexport.py"
 
 
 def generate_binexport(binary_path: Path, output_path: Path) -> Path:
-    """Generate a BinExport2 file by running idat with export script.
-
-    Args:
-        binary_path: Path to the input binary file.
-        output_path: Path for the output .BinExport file.
-
-    Returns:
-        Path to the generated BinExport file.
-
-    Raises:
-        RuntimeError: If BinExport generation fails.
-    """
+    """Generate a BinExport2 file by running idat with export script."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
     logger.info(f"Generating BinExport: {binary_path} -> {output_path}")
@@ -77,26 +66,52 @@ def _run_ida_export(binary_path: Path, output_path: Path) -> None:
     env["TVHEADLESS"] = "1"
     env["TERM"] = "xterm"
 
-    # Use -S to run script, -A for autonomous mode, -c for new database
-    script_arg = f'{EXPORT_SCRIPT} {output_path}'
-    cmd = [
-        idat, "-A", "-c",
-        f"-S{script_arg}",
-        str(binary_path),
-    ]
+    # Temporarily hide the idapro package from idat's Python to prevent
+    # "Failed to initialize IDA as library" conflict.
+    # idat and idalib cannot coexist - idat runs its own IDA instance,
+    # but the idapro package tries to init idalib on import.
+    import site
+    sp = site.getsitepackages()[0] if site.getsitepackages() else None
+    idapro_dir = Path(sp) / "idapro" if sp else None
+    idapro_hidden = Path(sp) / "_idapro_hidden" if sp else None
+    renamed = False
+    if idapro_dir and idapro_dir.exists():
+        try:
+            idapro_dir.rename(idapro_hidden)
+            renamed = True
+            logger.debug("Temporarily hid idapro package for idat subprocess")
+        except OSError:
+            pass
 
-    logger.info(f"Running: {' '.join(cmd)}")
-    result = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=600)
+    try:
+        script_arg = f'{EXPORT_SCRIPT} {output_path}'
+        idb_prefix = output_path.parent / binary_path.stem
+        cmd = [
+            idat, "-A", "-c",
+            f"-o{idb_prefix}",
+            f"-S{script_arg}",
+            str(binary_path),
+        ]
 
-    # Log any output from the script
-    if result.stdout:
-        for line in result.stdout.strip().split("\n"):
-            if line.strip():
-                logger.info(f"IDA: {line.strip()}")
+        logger.info(f"Running: {' '.join(cmd)}")
+        result = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=600)
 
-    if result.returncode != 0:
-        raise RuntimeError(
-            f"idat exited with code {result.returncode}. "
-            f"stdout: {result.stdout[-500:] if result.stdout else '(empty)'}, "
-            f"stderr: {result.stderr[-500:] if result.stderr else '(empty)'}"
-        )
+        if result.stdout:
+            for line in result.stdout.strip().split("\n"):
+                if line.strip():
+                    logger.info(f"IDA: {line.strip()}")
+
+        if result.returncode != 0:
+            raise RuntimeError(
+                f"idat exited with code {result.returncode}. "
+                f"stdout: {result.stdout[-500:] if result.stdout else '(empty)'}, "
+                f"stderr: {result.stderr[-500:] if result.stderr else '(empty)'}"
+            )
+    finally:
+        # Restore idapro package
+        if renamed and idapro_hidden and idapro_hidden.exists():
+            try:
+                idapro_hidden.rename(idapro_dir)
+                logger.debug("Restored idapro package")
+            except OSError:
+                pass

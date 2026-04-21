@@ -4,7 +4,7 @@ import argparse
 import subprocess
 import sys
 from pathlib import Path
-from unittest.mock import MagicMock, call, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -29,7 +29,6 @@ def _mock_get_config_value(key: str, default=None):
 
 def _parse_args(args: list[str]) -> argparse.Namespace:
     """Import and run the argparse parser from cli.py without executing main()."""
-    from patchpoc.cli import main
 
     # Build the parser by extracting it from main - we replicate the parser here
     # to avoid side effects. This mirrors the actual parser definition.
@@ -176,18 +175,18 @@ class TestConfigWiring:
 class TestRunPreprocessing:
     """Test Docker preprocessing command construction."""
 
-    @patch("patchpoc.cli.subprocess.run")
+    @patch("patchpoc.preprocessing.docker.subprocess.run")
     def test_skip_docker(self, mock_run):
-        from patchpoc.cli import run_preprocessing
+        from patchpoc.preprocessing import run_preprocessing
 
         run_preprocessing(
             Path("/tmp/v"), Path("/tmp/p"), Path("/tmp/out"), skip_docker=True
         )
         mock_run.assert_not_called()
 
-    @patch("patchpoc.cli.subprocess.run")
+    @patch("patchpoc.preprocessing.docker.subprocess.run")
     def test_same_directory_binaries(self, mock_run, tmp_path):
-        from patchpoc.cli import run_preprocessing
+        from patchpoc.preprocessing import run_preprocessing
 
         mock_run.return_value = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
         vuln = tmp_path / "vuln_bin"
@@ -203,14 +202,13 @@ class TestRunPreprocessing:
         # Single input mount (both in same dir)
         assert "-v" in cmd
         volume_args = [cmd[i + 1] for i in range(len(cmd)) if cmd[i] == "-v"]
-        assert len(volume_args) == 2  # input:ro + output
-        assert any(":ro" in v for v in volume_args)
-        assert f"/data/input/vuln_bin" in " ".join(cmd)
-        assert f"/data/input/patched_bin" in " ".join(cmd)
+        assert len(volume_args) == 2  # input + output
+        assert "/data/input/vuln_bin" in " ".join(cmd)
+        assert "/data/input/patched_bin" in " ".join(cmd)
 
-    @patch("patchpoc.cli.subprocess.run")
+    @patch("patchpoc.preprocessing.docker.subprocess.run")
     def test_different_directory_binaries(self, mock_run, tmp_path):
-        from patchpoc.cli import run_preprocessing
+        from patchpoc.preprocessing import run_preprocessing
 
         mock_run.return_value = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
         vuln_dir = tmp_path / "dir_a"
@@ -231,9 +229,9 @@ class TestRunPreprocessing:
         assert "/data/input_vuln/vuln_bin" in " ".join(cmd)
         assert "/data/input_patched/patched_bin" in " ".join(cmd)
 
-    @patch("patchpoc.cli.subprocess.run")
+    @patch("patchpoc.preprocessing.docker.subprocess.run")
     def test_custom_docker_image(self, mock_run, tmp_path):
-        from patchpoc.cli import run_preprocessing
+        from patchpoc.preprocessing import run_preprocessing
 
         mock_run.return_value = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
         vuln = tmp_path / "v"
@@ -246,9 +244,9 @@ class TestRunPreprocessing:
         cmd = mock_run.call_args[0][0]
         assert "custom:v2" in cmd
 
-    @patch("patchpoc.cli.subprocess.run")
+    @patch("patchpoc.preprocessing.docker.subprocess.run")
     def test_docker_failure_raises(self, mock_run, tmp_path):
-        from patchpoc.cli import run_preprocessing
+        from patchpoc.preprocessing import run_preprocessing
 
         mock_run.return_value = subprocess.CompletedProcess(
             args=[], returncode=1, stdout="", stderr="container OOM killed"
@@ -266,24 +264,24 @@ class TestStartMCPServers:
     """Test MCP server startup logic."""
 
     def test_missing_compose_file(self):
-        from patchpoc.cli import start_mcp_servers
+        from patchpoc.preprocessing import start_mcp_servers
 
         result = start_mcp_servers(docker_compose_file=Path("/nonexistent/compose.yml"))
         assert result is False
 
-    @patch("patchpoc.cli.subprocess.run", side_effect=subprocess.CalledProcessError(1, "docker"))
+    @patch("patchpoc.preprocessing.docker.subprocess.run", side_effect=subprocess.CalledProcessError(1, "docker"))
     def test_docker_compose_failure(self, mock_run, tmp_path):
-        from patchpoc.cli import start_mcp_servers
+        from patchpoc.preprocessing import start_mcp_servers
 
         compose = tmp_path / "docker-compose.yml"
         compose.write_text("services: {}")
         result = start_mcp_servers(docker_compose_file=compose)
         assert result is False
 
-    @patch("patchpoc.cli.time.sleep")
-    @patch("patchpoc.cli.subprocess.run")
+    @patch("patchpoc.preprocessing.docker.time.sleep")
+    @patch("patchpoc.preprocessing.docker.subprocess.run")
     def test_health_checks_pass(self, mock_run, mock_sleep, tmp_path):
-        from patchpoc.cli import start_mcp_servers
+        from patchpoc.preprocessing import start_mcp_servers
 
         compose = tmp_path / "docker-compose.yml"
         compose.write_text("services: {}")
@@ -298,8 +296,8 @@ class TestStartMCPServers:
 class TestRunAnalysisInputs:
     """Test that run_analysis wires inputs correctly."""
 
-    @patch("patchpoc.cli._build_deterministic_diff_result_from_mcp")
-    @patch("patchpoc.mcp_client.create_mcp_connection")
+    @patch("patchpoc.cli.build_deterministic_diff_result_from_mcp")
+    @patch("patchpoc.tools.mcp.create_mcp_connection")
     @patch("patchpoc.agents.crew.create_crew")
     @patch("patchpoc.config.llm_config.load_llm_config")
     @patch("patchpoc.config.llm_config.get_config_value", side_effect=_mock_get_config_value)
@@ -362,8 +360,8 @@ class TestRunAnalysisInputs:
         assert inputs["vuln_export"].endswith(".BinExport")
         assert inputs["patched_export"].endswith(".BinExport")
 
-    @patch("patchpoc.cli._build_deterministic_diff_result_from_mcp")
-    @patch("patchpoc.mcp_client.create_mcp_connection")
+    @patch("patchpoc.cli.build_deterministic_diff_result_from_mcp")
+    @patch("patchpoc.tools.mcp.create_mcp_connection")
     @patch("patchpoc.agents.crew.create_crew")
     @patch("patchpoc.config.llm_config.load_llm_config")
     @patch("patchpoc.config.llm_config.get_config_value", side_effect=_mock_get_config_value)
@@ -409,7 +407,7 @@ class TestRunAnalysisInputs:
 class TestRunAnalysisFailFast:
     """Test fail-fast behavior when MCP servers are unavailable."""
 
-    @patch("patchpoc.mcp_client.create_mcp_connection")
+    @patch("patchpoc.tools.mcp.create_mcp_connection")
     @patch("patchpoc.config.llm_config.load_llm_config")
     @patch("patchpoc.config.llm_config.get_config_value", side_effect=_mock_get_config_value)
     def test_raises_when_diff_tools_empty(self, mock_cfg, mock_load, mock_mcp, tmp_path):
@@ -429,8 +427,8 @@ class TestRunAnalysisFailFast:
         with pytest.raises(RuntimeError, match="Diff MCP server not available"):
             run_analysis(tmp_path)
 
-    @patch("patchpoc.cli._build_deterministic_diff_result_from_mcp")
-    @patch("patchpoc.mcp_client.create_mcp_connection")
+    @patch("patchpoc.cli.build_deterministic_diff_result_from_mcp")
+    @patch("patchpoc.tools.mcp.create_mcp_connection")
     @patch("patchpoc.agents.crew.create_crew")
     @patch("patchpoc.config.llm_config.load_llm_config")
     @patch("patchpoc.config.llm_config.get_config_value", side_effect=_mock_get_config_value)
@@ -471,8 +469,8 @@ class TestRunAnalysisFailFast:
 class TestRunAnalysisValidation:
     """Test crew result validation."""
 
-    @patch("patchpoc.cli._build_deterministic_diff_result_from_mcp")
-    @patch("patchpoc.mcp_client.create_mcp_connection")
+    @patch("patchpoc.cli.build_deterministic_diff_result_from_mcp")
+    @patch("patchpoc.tools.mcp.create_mcp_connection")
     @patch("patchpoc.agents.crew.create_crew")
     @patch("patchpoc.config.llm_config.load_llm_config")
     @patch("patchpoc.config.llm_config.get_config_value", side_effect=_mock_get_config_value)

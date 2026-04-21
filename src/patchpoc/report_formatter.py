@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from rich.columns import Columns
 from rich.console import Console, Group
 from rich.markup import escape
 from rich.panel import Panel
@@ -252,7 +251,7 @@ def _render_finding_detail(console: Console, i: int, f: dict) -> None:
 
     cvss = f.get("cvss_estimate", 0)
     if isinstance(cvss, (int, float)):
-        bar = _bar(cvss)
+        _bar(cvss)
         # We need to build a renderable group for this line
         lines.append(_kv("CVSS Score", f"[{_cvss_color(cvss)}]{cvss:.1f}/10.0[/{_cvss_color(cvss)}]"))
 

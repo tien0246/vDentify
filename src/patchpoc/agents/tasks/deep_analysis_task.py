@@ -105,16 +105,52 @@ Step 2 — DEEP CALL CHAIN TRACING (Tool Calls Required):
 
   Record all explored callers and callees in the entry.
 
-Step 3 — SECURITY CLASSIFICATION with Code Evidence:
+Step 3 — INPUT CONTROLLABILITY & TYPE VERIFICATION (Critical):
+  Before marking ANY function as security-relevant, verify the input is \
+  actually attacker-controllable. Many "dangerous" functions are false \
+  positives because the input type or value range prevents exploitation.
+
+  3a. IDENTIFY THE VULNERABLE PARAMETER:
+    In the decompiled code, identify WHICH parameter or variable is \
+    involved in the dangerous operation:
+    • memcpy(dst, src, len) → which of dst/src/len comes from user input?
+    • free(ptr) → where was ptr allocated? Can attacker control timing?
+    • system(cmd) → is cmd a user string or a hardcoded constant?
+
+  3b. DETERMINE PARAMETER TYPE via CodeQL:
+    Query get_function_context on the CALLERS to see what they pass:
+    • char* / void* buffer from network → HIGH controllability
+    • size_t derived from parsing → HIGH controllability
+    • sizeof(struct) or compile-time constant → NOT controllable
+    • enum/bool from a fixed switch → LOW controllability (limited values)
+
+  3c. CHECK FOR SANITIZATION IN THE PATH:
+    Use CodeQL to find validation/check functions between source and sink:
+    • Functions matching check/valid/bound/limit/clamp/sanitiz
+    • If validation exists, analyze whether it can be bypassed
+    • If bounds check caps the value, the overflow may not be reachable
+
+  3d. ASSESS VALUE RANGE:
+    Can the attacker provide values that ACTUALLY trigger the bug?
+    • Buffer overflow: can len exceed buffer_size, or is it capped?
+    • Integer overflow: can operands be large enough to wrap?
+    • UAF: can attacker control alloc→free→use ordering?
+    • Command injection: does the string pass through filtering?
+
+  If controllability is LOW or NONE, the function may still be listed but \
+  confidence should be adjusted downward and reasoning must explain why.
+
+Step 4 — SECURITY CLASSIFICATION with Code Evidence:
   For each change identified in Step 1, enrich the classification with the \
-  call chain context from Step 2:
+  call chain context from Step 2 and type analysis from Step 3:
   • Does the function sit on a path from an input source to a dangerous sink?
   • Does the patch break a taint path (adds validation before sink)?
   • Does the patch fix a memory lifetime issue visible across functions?
+  • Is the vulnerable parameter actually controllable by an attacker?
   • Use the CVE intelligence to calibrate: if CVE says UAF, look for \
     memory lifecycle patterns first.
 
-Step 4 — CROSS-FUNCTION VULNERABILITY CORRELATION:
+Step 5 — CROSS-FUNCTION VULNERABILITY CORRELATION:
   After analyzing each function individually, correlate findings across functions:
 
   • OBJECT LIFECYCLE: For any memory object (struct, buffer, handle):
@@ -143,7 +179,7 @@ Step 4 — CROSS-FUNCTION VULNERABILITY CORRELATION:
     - Include ALL related functions in the data_flow_paths and callers_explored
     - Set interesting_patterns to describe the cross-function pattern
 
-Step 5 — DATA FLOW PATH CONSTRUCTION:
+Step 6 — DATA FLOW PATH CONSTRUCTION:
   For each source→sink combination discovered, construct a DataFlowPath:
   • source_function: the external input entry point
   • sink_function: the dangerous operation
@@ -155,14 +191,14 @@ Step 5 — DATA FLOW PATH CONSTRUCTION:
 
   Compare vuln vs patched paths: does the patch add validation along the path?
 
-Step 6 — MEMORY LIFETIME ANALYSIS (cross-function UAF/double-free):
+Step 7 — MEMORY LIFETIME ANALYSIS (cross-function UAF/double-free):
   For functions touching memory lifecycle (malloc, free, realloc, delete, etc.):
   • Trace pointer origin (allocated locally, parameter, struct field)
   • Map pointer lifetime in vuln version (where freed, still accessible?)
   • Identify what the patch changes about pointer lifetime
   • For cross-function lifetime issues, query related functions via tools
 
-Step 7 — PATTERN RECOGNITION & SUMMARY:
+Step 8 — PATTERN RECOGNITION & SUMMARY:
   Record interesting_patterns for each function:
   • "malloc in caller A, free in callee B, pointer reused → potential UAF"
   • "sprintf(stack_buf, user_fmt, ...) → format string vulnerability"
@@ -171,7 +207,7 @@ Step 7 — PATTERN RECOGNITION & SUMMARY:
   Write a concise summary covering attack surfaces, most dangerous paths, \
   likely exploitation scenario, and what the patch fixes.
 
-Step 8 — TRIGGER PATH ANALYSIS (for PoC/exploit):
+Step 9 — TRIGGER PATH ANALYSIS (for PoC/exploit):
   For each security-relevant vulnerability, determine HOW an attacker triggers it:
 
   • ENTRY POINT: What external interface leads to the vulnerable code?
@@ -211,8 +247,10 @@ SELF-CHECK BEFORE FINISHING:
 □ Does each security-relevant entry have at least 1 DataFlowPath?
 □ Did I trace at least 2-3 levels of callers AND callees for security-relevant functions?
 □ Does each entry reference specific code constructs in change_description?
-□ Did I correlate findings across functions (Step 4) for multi-function vulns?
-□ Did I analyze trigger paths (Step 8) for security-relevant findings?
+□ Did I correlate findings across functions (Step 5) for multi-function vulns?
+□ Did I verify input controllability (Step 3) for each security-relevant finding?
+□ Did I analyze trigger paths (Step 9) for security-relevant findings?
+□ For each "vulnerable" function, can I answer: what specific input bytes trigger this?
 If any answer is NO, go back and investigate more before finishing.
 """
 

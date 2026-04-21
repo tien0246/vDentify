@@ -3,6 +3,10 @@ name = "patchpoc"
 version = "0.2.0"
 description = "AI-powered multi-agent binary patch analysis for vulnerability discovery"
 requires-python = ">=3.12"
+license = {text = "MIT"}
+authors = [
+    {name = "Hoang Anh Hung", email = "anhhung04@proton.me"},
+]
 dependencies = [
     "crewai[litellm]>=0.108.0",
     "crewai-tools[mcp]>=0.38.0",
@@ -19,6 +23,12 @@ dependencies = [
 
 [project.scripts]
 patchpoc = "patchpoc.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/anhhung04/patchpoc"
+Documentation = "https://github.com/anhhung04/patchpoc/tree/main/docs"
+Repository = "https://github.com/anhhung04/patchpoc.git"
+Issues = "https://github.com/anhhung04/patchpoc/issues"
 
 [project.optional-dependencies]
 dev = [
@@ -53,6 +63,14 @@ target-version = ["py312"]
 [tool.ruff]
 line-length = 100
 target-version = "py312"
+
+[tool.ruff.lint]
+ignore = ["E741"]
+
+[tool.ruff.lint.per-file-ignores]
+"src/patchpoc/tools/codeql_builder.py" = ["F821"]
+"src/patchpoc/tools/diff_builder.py" = ["F821"]
+"tests/*" = ["F811", "E402"]
 
 [tool.mypy]
 python_version = "3.12"

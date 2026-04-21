@@ -1,107 +1,145 @@
-# PatchPOC - Multi-Agent Binary Patch Analyzer
+# PatchPOC
 
-AI-powered multi-agent binary patch analysis for vulnerability discovery using CrewAI and Model Context Protocol (MCP).
+> Binary patch diffing and vulnerability analysis with multi-agent AI
 
 [![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
 [![CrewAI](https://img.shields.io/badge/CrewAI-Multi--Agent-purple.svg)](https://crewai.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
-## Overview
+## Features
 
-Automated analysis of binary patches to identify security vulnerabilities using a multi-agent AI pipeline. The system analyzes two ELF x86_64 binaries (vulnerable and patched versions) to localize exploitable vulnerabilities in the unpatched binary.
-
-### Features
-
-- **Multi-agent architecture** - 4 specialized CrewAI agents with sequential task flow
-- **Deterministic candidate selection** - BinDiff analysis runs without LLM in preprocessing
-- **Docker-based preprocessing** - IDA + BinExport + BinDiff + TRAP + CodeQL in a container
-- **MCP integration** - query-only servers for BinDiff and CodeQL results
-- **Multi-LLM support** - OpenAI, Google Gemini, Anthropic Claude, DeepSeek
-- **Structured outputs** - Pydantic models for validated vulnerability reports
-- **Per-agent model selection** - different agents can use different LLMs
+- **Two pipeline variants** - sequential 4-agent crew + conditional 5-agent pipeline with CVE-mode branching
+- **Autonomous analysis loop** - Sisyphus-style iteration that re-runs the crew until quality converges
+- **Deterministic preprocessing** - BinDiff candidate selection, CodeQL context extraction, and CVE enrichment run before any LLM call
+- **Docker-based binary analysis** - IDA + BinExport + BinDiff + TRAP + CodeQL in a container
+- **MCP integration** - query-only servers for BinDiff results and CodeQL databases
+- **Multi-LLM support** - OpenAI, Google Gemini, Anthropic Claude, DeepSeek with per-agent model selection
+- **Structured outputs** - Pydantic models for validated TRAP reports (Triage → Research → Analysis → PoC)
 
 ## Architecture
+
+### Pipeline Overview
 
 ```
 INPUT: V_vuln + V_patched (ELF x86_64 binaries)
           │
           ▼
 ┌─────────────────────────────────────────────┐
-│       Docker Container - Preprocessing       │
+│  Docker Container - Preprocessing            │
 │                                              │
-│   IDA Headless Analysis (both binaries)      │
-│          │                                   │
-│    ┌─────┴─────┐                             │
-│    ▼           ▼          (parallel)         │
-│  Branch A    Branch B                        │
-│  BinExport   TRAP Extraction                 │
-│    → BinDiff   → CodeQL DB Construction      │
+│  IDA Headless Analysis (both binaries)       │
+│         │                                    │
+│   ┌─────┴─────┐                              │
+│   ▼           ▼           (parallel)         │
+│ BinExport   TRAP Extraction                  │
+│   → BinDiff   → CodeQL DB Construction       │
 └─────┬──────────┬────────────────────────────┘
       │          │
       ▼          ▼
 ┌─────────────────────────────────────────────┐
-│       MCP Servers (Tool Layer)               │
-│  Diff MCP    BinQL MCP    CVE Crawler MCP    │
-└─────┬──────────┬──────────┬─────────────────┘
-      ▼          ▼          ▼
+│  Deterministic Seed Layer (no LLM)           │
+│                                              │
+│  • BinDiff candidate ranking                 │
+│  • CodeQL semantic context extraction        │
+│  • CVE intelligence pre-fetch (NVD, EPSS,    │
+│    CISA KEV, GitHub PoC Index, ExploitDB)    │
+│  • Web search for feature context            │
+└──────────────────┬──────────────────────────┘
+                   │
+                   ▼
 ┌─────────────────────────────────────────────┐
-│       CrewAI - Multi-Agent Crew              │
-│  [BinDiff candidates (deterministic)] →     │
-│  ① CodeQL Query → ② Code Analysis →         │
-│  ③ Vuln Analysis → ④ Report Writer           │
-└─────────────────────────────────────────────┘
-        ▼
-  Vulnerability Report (Pydantic structured output)
+│  AnalysisLoop - Autonomous Iteration         │
+│                                              │
+│  for each iteration:                         │
+│    1. Create crew (sequential or conditional) │
+│    2. Inject pre-built context + learnings   │
+│    3. Run kickoff → score quality            │
+│    4. Accumulate findings across iterations  │
+│                                              │
+│  Stop when:                                  │
+│    • Quality ≥ threshold (default 0.7)       │
+│    • Findings converge (<5% improvement)     │
+│    • Max iterations reached                  │
+└──────────────────┬──────────────────────────┘
+                   ▼
+         TRAPReport (structured output)
 ```
 
-### Project Structure
+### Agent Architecture
 
+#### Sequential Pipeline (`agents/crew.py`)
+
+The 4-agent sequential crew:
+
+| Agent | Role | Tools | Output |
+|-------|------|-------|--------|
+| ① CodeQL Query | CodeQL Query Specialist | BinQL MCP | `CodeQLQueryResult` |
+| ② Code Analysis | Deep Code Analyst | None (reasoning) | `DeepAnalysisResult` |
+| ③ Vuln Analysis | Vulnerability Classifier | CVE intelligence | `VulnAnalysisResult` |
+| ④ Report Writer | Security Report Writer | None (synthesis) | `VulnerabilityReport` |
+
+BinDiff candidate selection runs deterministically in the CLI before the crew starts. Results are injected as context into the first agent.
+
+#### Conditional Pipeline (`pipeline/crew.py`) - with CVE branching
+
+The 5-agent conditional pipeline inserts a CVE correlation agent when a CVE ID is provided:
+
+**Discovery mode** (no CVE):
 ```
-patchpoc/
-├── preprocessor/              # Preprocessing container
-│   ├── Dockerfile             # Build context: repo root
-│   ├── scripts/preprocess.py
-│   ├── pipeline/              # IDA, BinExport, BinDiff, TRAP, CodeQL
-│   ├── extractor/             # Binary extractors (from binary2codeql)
-│   └── codeql-pack/binary/    # CodeQL extractor pack
-├── mcp_servers/               # Query-only MCP servers (each with own Dockerfile)
-│   ├── diff/server.py         # BinDiff results (:8891)
-│   ├── binql/server.py        # CodeQL databases (:8892)
-│   └── cve/server.py          # CVE intelligence (:8893)
-├── src/patchpoc/              # Main Python package (installed via uv/pip)
-│   ├── cli.py                 # CLI entry point
-│   ├── agents/                # 4 CrewAI agent definitions
-│   ├── agents/tasks/          # 4 task definitions
-│   ├── agents/crew.py         # Crew assembly
-│   ├── schemas/models.py      # Pydantic output models
-│   └── config/llm_config.py   # Multi-backend LLM config
-├── schemas/                   # Shared schemas (single source of truth)
-│   └── binary.dbscheme        # CodeQL database schema
-├── ql/
-│   └── Binary.qll             # QL class library
-├── tests/                     # Test suite
-├── docs/                      # Documentation
-├── pyproject.toml
-└── docker-compose.yml
+DiffTriage → FunctionAnalyst → VulnClassifier → ExploitSynthesis
 ```
 
-## Quick Start
+**Correlation mode** (CVE provided):
+```
+DiffTriage → FunctionAnalyst → VulnClassifier → CVECorrelation → ExploitSynthesis
+```
 
-### Prerequisites
+The CVE correlation agent links discovered findings to known advisory data, enriching the report with CVSS, CWE, EPSS, CISA KEV status, and public exploit references.
 
-- Python 3.12+
-- Docker (for preprocessing)
-- IDA Pro license (for binary analysis)
-- API key for at least one LLM provider
+### Module Structure
 
-### Installation
+```
+src/patchpoc/
+├── cli.py                     # CLI entry point & orchestration
+├── agents/                    # Sequential pipeline
+│   ├── crew.py                # 4-agent crew assembly
+│   ├── analysis_loop.py       # Autonomous iteration loop (AnalysisLoop)
+│   ├── llm_hooks.py           # LLM call logging & tool-call counters
+│   └── tasks/                 # Task definitions for sequential agents
+├── pipeline/                  # Conditional pipeline
+│   ├── crew.py                # 5-agent crew with CVE-mode branching
+│   ├── loop.py                # Pipeline iteration driver
+│   └── context.py             # Pipeline context management
+├── tools/                     # Shared tool modules
+│   ├── cve.py                 # CVE intelligence (NVD, EPSS, KEV, GitHub PoCs)
+│   ├── web_search.py          # DuckDuckGo search + page fetch
+│   ├── mcp.py                 # MCP client (Diff :8891, BinQL :8892)
+│   ├── workspace.py           # Sandboxed file I/O for agent memory
+│   ├── codeql_builder.py      # Deterministic CodeQL context extraction
+│   └── diff_builder.py        # Deterministic BinDiff candidate seeding
+├── preprocessing/             # Docker preprocessing orchestration
+│   ├── artifacts.py           # Locate & validate BinExport/CodeQL/BinDiff outputs
+│   ├── cache.py               # SHA-256 hash-based binary pair caching
+│   └── docker.py              # Container execution & docker-compose control
+├── ui/                        # Console display
+│   └── display.py             # Rich formatting for task progress & results
+├── schemas/
+│   └── models.py              # Pydantic output models (TRAPReport, etc.)
+└── config/
+    └── llm_config.py          # Multi-backend LLM configuration
+```
+
+## Installation
 
 ```bash
 git clone https://github.com/anhhung04/patchpoc.git
 cd patchpoc
 git submodule update --init --recursive
 
-# Install dependencies
+# Install with uv (recommended)
+uv pip install -e .
+
+# Or with pip
 pip install -e .
 
 # Configure
@@ -109,61 +147,31 @@ cp config.example.yml ~/.patchpoc/config.yml
 # Edit config with your API keys and preferences
 ```
 
-### Usage
-
-#### Full Pipeline
+## Quick Start
 
 ```bash
-# Run complete analysis: preprocessing + multi-agent analysis
+# Full pipeline: preprocessing + multi-agent analysis
 patchpoc --vuln ./bins/vulnerable --patched ./bins/patched --cve CVE-2024-1234
 
-# With JSON output
+# JSON output
 patchpoc --vuln ./bins/vulnerable --patched ./bins/patched --cve CVE-2024-1234 --output-json report.json
 
 # Analyze more candidate functions
 patchpoc --vuln ./bins/vulnerable --patched ./bins/patched --cve CVE-2024-1234 --count 20
-```
 
-#### Skip Preprocessing (use pre-computed outputs)
-
-```bash
+# Skip preprocessing (use pre-computed outputs)
 patchpoc --vuln ./bins/vulnerable --patched ./bins/patched --cve CVE-2024-1234 \
   --skip-preprocessing --output ./precomputed/
-```
 
-#### Using Make
-
-```bash
+# Using Make
 make run VULN=./bins/vulnerable PATCHED=./bins/patched CVE=CVE-2024-1234
 make preprocess VULN=./bins/vulnerable PATCHED=./bins/patched
 make analyze OUTPUT=./output CVE=CVE-2024-1234
 ```
 
-#### Docker Services
+## Configuration
 
-```bash
-# Build preprocessing image
-make docker-build-preprocessor
-
-# Start MCP servers
-make docker-up
-
-# View logs
-make docker-logs
-```
-
-## Multi-Agent Pipeline
-
-BinDiff candidate selection runs deterministically in the CLI before the agent crew starts (no LLM involved). The result is injected as context into the first agent.
-
-| Agent | Role | Tools | Output |
-|-------|------|-------|--------|
-| ① CodeQL Query | CodeQL Query Specialist | BinQL MCP | `CodeQLQueryResult` |
-| ② Code Analysis | Code Analysis Expert | None (reasoning) | `CodeAnalysisResult` |
-| ③ Vuln Analysis | Vulnerability Classifier | CVE Crawler MCP | `VulnAnalysisResult` |
-| ④ Report Writer | Security Report Writer | None (synthesis) | `VulnerabilityReport` |
-
-## LLM Configuration
+### LLM Configuration
 
 Set your preferred provider via environment or config:
 
@@ -179,6 +187,41 @@ agent_models:
   vuln_analysis: anthropic/claude-sonnet-4-20250514
 ```
 
+Supported providers: OpenAI, Anthropic Claude, Google Gemini, DeepSeek.
+
+### Docker Services
+
+```bash
+# Build preprocessing image
+make docker-build-preprocessor
+
+# Start MCP servers
+make docker-up
+
+# View logs
+make docker-logs
+```
+
+MCP servers:
+- **Diff MCP** (`:8891`) - BinDiff results query
+- **BinQL MCP** (`:8892`) - CodeQL database queries
+
+## Models & Output
+
+### TRAP Report
+
+The final output is a **TRAPReport** (Triage, Research, Analysis, PoC):
+
+| Section | Content |
+|---------|---------|
+| **Metadata** | Binary hashes, tool versions, duration, iteration count, quality score |
+| **DiffCheckResult** | Triage: ranked candidate functions from BinDiff |
+| **VulnerabilityReport** | Research + Analysis: classified findings with CWE, CVSS, root cause, exploitability |
+| **CVEMatch** | CVE correlation (when CVE ID provided) |
+| **ExploitArtifacts** | PoC exploits with trigger steps, crash signatures, proof-of-concept code |
+
+Each vulnerability finding includes: function name, CWE ID, severity, CVSS estimate, root cause, patch description, source→sink paths, call chains, exploitation primitives, and trigger analysis.
+
 ## Vulnerability Detection
 
 Detects and classifies:
@@ -192,7 +235,17 @@ Detects and classifies:
 - Race Condition (CWE-362)
 - And other CWE classifications
 
-Each finding includes function name, CWE ID, root cause, CVSS estimate, exploitability assessment, and attack vectors.
+## Tech Stack
+
+- **CrewAI** - Multi-agent orchestration
+- **FastMCP** - Model Context Protocol servers
+- **Pydantic** - Structured output schemas
+- **IDA Pro** - Binary disassembly / decompilation
+- **BinDiff** - Binary diffing
+- **CodeQL** - Semantic code analysis
+- **Docker** - Preprocessing containerization
+- **DuckDuckGo Search** - Feature context discovery
+- **Python 3.12+** - Core runtime
 
 ## Development
 
@@ -202,17 +255,6 @@ make test
 make lint
 make format
 ```
-
-## Tech Stack
-
-- **CrewAI** - Multi-agent orchestration
-- **FastMCP** - Model Context Protocol servers
-- **Pydantic** - Structured output schemas
-- **IDA Pro** - Binary disassembly/decompilation
-- **BinDiff** - Binary diffing
-- **CodeQL** - Semantic code analysis
-- **Docker** - Preprocessing containerization
-- **Python 3.12+** - Core runtime
 
 ## License
 
