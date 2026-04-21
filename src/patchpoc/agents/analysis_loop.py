@@ -25,7 +25,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from patchpoc.agents.console import console
+from patchpoc.agents.console import console, format_quality_bar
 from patchpoc.schemas.models import VulnerabilityReport, VulnerabilityReportEntry
 
 logger = logging.getLogger(__name__)
@@ -35,20 +35,30 @@ logger = logging.getLogger(__name__)
 
 @dataclass
 class QualityScore:
-    """Quantitative assessment of a VulnerabilityReport's completeness."""
+    """Quantitative assessment of a VulnerabilityReport's completeness.
+
+    Scoring is tuned for **1-day analysis**: the CVE is already known, so the
+    score rewards *verification* of the actual vulnerability and the
+    *exploitation primitive* — not merely matching the CVE ID or echoing its
+    CVSS score.
+    """
 
     findings_count: int = 0
     avg_confidence: float = 0.0
-    has_call_chains: float = 0.0  # fraction of findings with non-empty call_chain
-    has_source_sink: float = 0.0  # fraction with source_function AND sink_function
-    has_root_cause: float = 0.0   # fraction with root_cause > 20 chars
-    has_cve_match: bool = False   # at least one finding has cve_id set
-    score: float = 0.0            # composite 0.0–1.0
+    has_call_chains: float = 0.0     # fraction with non-empty call_chain
+    has_source_sink: float = 0.0     # fraction with source_function AND sink_function
+    has_root_cause: float = 0.0      # fraction with root_cause > 20 chars
+    has_cve_match: bool = False      # at least one finding has cve_id set
+    has_verification: float = 0.0    # fraction with verified=True
+    has_exploit_prim: float = 0.0    # fraction with non-empty exploitation_primitive
+    score: float = 0.0               # composite 0.0–1.0
 
     def __str__(self) -> str:
         return (
             f"quality={self.score:.2f} "
             f"(findings={self.findings_count}, "
+            f"verified={self.has_verification:.0%}, "
+            f"exploit_prim={self.has_exploit_prim:.0%}, "
             f"avg_conf={self.avg_confidence:.2f}, "
             f"chains={self.has_call_chains:.0%}, "
             f"src_sink={self.has_source_sink:.0%}, "
@@ -58,7 +68,18 @@ class QualityScore:
 
 
 def score_report(report: VulnerabilityReport, has_cve: bool = False) -> QualityScore:
-    """Score a VulnerabilityReport on completeness and evidence quality."""
+    """Score a VulnerabilityReport on completeness and evidence quality.
+
+    Weights are designed for **1-day vulnerability analysis** where the CVE is
+    already known input.  What matters is whether the agent:
+      1. Actually *verified* the vulnerability (not just labelled the diff)
+      2. Identified a concrete exploitation primitive
+      3. Traced the call chain / source→sink path
+      4. Provided a substantive root cause explanation
+
+    CVE ID matching is a trivial sanity check (the agent was *told* the CVE)
+    so it receives near-zero weight.
+    """
     qs = QualityScore()
     findings = report.findings or []
     qs.findings_count = len(findings)
@@ -77,23 +98,38 @@ def score_report(report: VulnerabilityReport, has_cve: bool = False) -> QualityS
         1 for f in findings if len(f.root_cause or "") > 20
     ) / len(findings)
     qs.has_cve_match = any(f.cve_id for f in findings)
+    qs.has_verification = sum(
+        1 for f in findings if getattr(f, "verified", False)
+    ) / len(findings)
+    qs.has_exploit_prim = sum(
+        1 for f in findings if len(getattr(f, "exploitation_primitive", "") or "") > 10
+    ) / len(findings)
 
-    # Composite score: weighted sum of dimensions
-    w_conf = 0.30      # confidence is primary
-    w_chains = 0.20    # call chains show real analysis
-    w_src_sink = 0.15  # source→sink proves exploitability
-    w_root = 0.15      # detailed root cause shows understanding
-    w_count = 0.10     # having findings at all
-    w_cve = 0.10       # CVE correlation when expected
+    # ── Weights (1-day analysis) ─────────────────────────────────────
+    #
+    # Verification + exploitation primitive = 55% of the score.
+    # These are what separate "the diff touches this function" (easy,
+    # iteration 1) from "we confirmed the UAF and can trigger it via
+    # X" (hard, requires deep analysis).
+    w_verify = 0.35     # did we actually confirm the vuln?
+    w_exploit = 0.20    # do we know HOW to exploit it?
+    w_src_sink = 0.15   # source→sink path (proves reachability)
+    w_chains = 0.10     # call chains (shows structural understanding)
+    w_root = 0.10       # detailed root cause explanation
+    w_conf = 0.05       # agent self-assessed confidence
+    w_count = 0.03      # having findings at all
+    w_cve = 0.02        # CVE match — trivial for 1-day (already known)
 
-    count_score = min(qs.findings_count / 3.0, 1.0)  # cap at 3 findings
+    count_score = min(qs.findings_count / 3.0, 1.0)
     cve_score = 1.0 if qs.has_cve_match else (0.0 if has_cve else 1.0)
 
     qs.score = (
-        w_conf * qs.avg_confidence
-        + w_chains * qs.has_call_chains
+        w_verify * qs.has_verification
+        + w_exploit * qs.has_exploit_prim
         + w_src_sink * qs.has_source_sink
+        + w_chains * qs.has_call_chains
         + w_root * qs.has_root_cause
+        + w_conf * qs.avg_confidence
         + w_count * count_score
         + w_cve * cve_score
     )
@@ -175,7 +211,7 @@ class AnalysisLoop:
         can_call_tools: bool,
         has_cve: bool = False,
         initial_codeql: Any = None,
-        initial_code_analysis: Any = None,
+        initial_deep_analysis: Any = None,
         initial_vuln_analysis: Any = None,
     ):
         self.config = config
@@ -189,28 +225,126 @@ class AnalysisLoop:
 
         # Pre-built context from the caller (e.g. when model can't call tools)
         self._initial_codeql = initial_codeql
-        self._initial_code_analysis = initial_code_analysis
+        self._initial_deep_analysis = initial_deep_analysis
         self._initial_vuln_analysis = initial_vuln_analysis
 
         self._best_result: Any = None
         self._best_score: float = -1.0
+
+    # ── CVE pre-fetch ──────────────────────────────────────────────
+
+    def _fetch_cve_context(self) -> str:
+        """Deterministically fetch CVE details before crew runs.
+
+        Calls ``patchpoc.cve_client.get_cve_detail()`` directly (no MCP).
+        Returns a formatted string injected into task descriptions via
+        the ``{cve_context}`` template variable.
+        """
+        cve_id = self.inputs.get("cve_id", "")
+        if not cve_id:
+            return "(No CVE ID provided — classify from code-level evidence only.)"
+
+        try:
+            from patchpoc.cve_client import get_cve_detail
+
+            logger.info("Pre-fetching CVE intelligence for %s", cve_id)
+            payload = get_cve_detail(cve_id)
+
+            if payload.get("status") != "success":
+                logger.warning("CVE pre-fetch returned non-success: %s", payload.get("status"))
+                return f"(CVE {cve_id} was provided but detail fetch returned: {payload.get('status', 'unknown')})"
+
+            detail = payload.get("detail", payload)
+
+            # Format CVE intelligence for injection
+            parts = [f"PRE-FETCHED CVE INTELLIGENCE FOR {cve_id}:"]
+            parts.append("=" * 60)
+
+            desc = detail.get("description", "")
+            if desc:
+                parts.append(f"Description: {desc}")
+
+            cwes = detail.get("cwes", [])
+            if cwes:
+                parts.append(f"Official CWE(s): {', '.join(cwes) if isinstance(cwes, list) else cwes}")
+            cvss = detail.get("cvss_score")
+            if cvss:
+                parts.append(f"Official CVSS Score: {cvss}")
+            cvss_vector = detail.get("cvss_vector")
+            if cvss_vector:
+                parts.append(f"CVSS Vector: {cvss_vector}")
+            severity = detail.get("cvss_severity")
+            if severity:
+                parts.append(f"Severity: {severity}")
+
+            epss = detail.get("epss_score")
+            if epss:
+                parts.append(f"EPSS Score: {epss}")
+
+            kev = detail.get("cisa_kev")
+            if kev and kev.get("in_kev"):
+                parts.append(f"CISA KEV: ACTIVELY EXPLOITED — {kev.get('vulnerability_name', '')}")
+            elif kev:
+                parts.append("CISA KEV: Not in KEV catalog")
+
+            if detail.get("has_public_exploits"):
+                parts.append(f"Public Exploits: {detail.get('total_exploit_count', 0)} found")
+                poc_intel = detail.get("poc_intelligence", "")
+                if poc_intel:
+                    parts.append(f"PoC Intelligence:\n{poc_intel[:1000]}")
+            else:
+                parts.append("Public Exploits: None found")
+
+            priority = detail.get("priority_rating")
+            if priority:
+                parts.append(f"Priority Rating: {priority}")
+
+            refs = detail.get("references", [])
+            if refs:
+                ref_strs = [r if isinstance(r, str) else r.get("url", str(r)) for r in refs[:5]]
+                parts.append(f"Key References: {'; '.join(ref_strs)}")
+
+            parts.append("=" * 60)
+            context = "\n".join(parts)
+
+            logger.info(
+                "CVE pre-fetch complete for %s: %d chars of intelligence",
+                cve_id, len(context),
+            )
+            console.print(
+                f"  [green]✓[/green] Pre-fetched CVE intelligence for "
+                f"[bold]{cve_id}[/bold] ({len(context)} chars)",
+            )
+            return context
+
+        except Exception as e:
+            logger.warning("CVE pre-fetch failed for %s: %s", cve_id, e)
+            return f"(CVE {cve_id} was provided but detail fetch failed: {e})"
+
+    # ── Main loop ───────────────────────────────────────────────────
 
     def run(self) -> Any:
         """Execute the autonomous analysis loop.  Returns the best crew result."""
         from patchpoc.agents.crew import create_crew
         from patchpoc.agents.llm_hooks import reset_tool_call_counter, get_tool_call_count
 
+        # Pre-fetch CVE intelligence and inject into inputs for template substitution
+        cve_context = self._fetch_cve_context()
+        self.inputs["cve_context"] = cve_context
+
         prebuilt_codeql = self._initial_codeql
-        prebuilt_code_analysis = self._initial_code_analysis
+        prebuilt_deep_analysis = self._initial_deep_analysis
         prebuilt_vuln_analysis = self._initial_vuln_analysis
 
         for iteration in range(1, self.config.max_iterations + 1):
             self.memory.iteration = iteration
 
             if iteration > 1:
-                console.rule(
-                    f"[bold bright_yellow]🔄 Autonomous Loop — Iteration {iteration}/{self.config.max_iterations}[/]",
-                    style="bright_yellow",
+                console.print()
+                console.print(
+                    f"  [bold bright_yellow]🔄 Iteration {iteration}/{self.config.max_iterations}[/bold bright_yellow]"
+                    f"  [dim]best score: {self._best_score:.2f} · "
+                    f"{len(self.memory.all_findings)} findings accumulated[/dim]",
                 )
                 logger.info(
                     "Loop iteration %d/%d — best score so far: %.2f, "
@@ -222,11 +356,10 @@ class AnalysisLoop:
             # Build crew with accumulated context from previous iterations
             crew = create_crew(
                 binql_mcp_tools=self.mcp.binql_tools,
-                cve_tools=self.mcp.cve_tools,
                 workspace_tools=self.ws_tools,
                 prebuilt_diff_result=self.prebuilt_diff,
                 prebuilt_codeql_result=prebuilt_codeql,
-                prebuilt_code_analysis=prebuilt_code_analysis,
+                prebuilt_deep_analysis=prebuilt_deep_analysis,
                 prebuilt_vuln_analysis=prebuilt_vuln_analysis,
             )
 
@@ -256,7 +389,7 @@ class AnalysisLoop:
                         "building deterministic context for next iteration",
                         iteration,
                     )
-                    prebuilt_codeql, prebuilt_code_analysis, prebuilt_vuln_analysis = (
+                    prebuilt_codeql, prebuilt_deep_analysis, prebuilt_vuln_analysis = (
                         self._build_deterministic_context()
                     )
                     continue
@@ -279,6 +412,25 @@ class AnalysisLoop:
             logger.info(
                 "Loop iteration %d: %s, new_findings=%d, tool_calls=%d",
                 iteration, qs, new_findings, tool_calls,
+            )
+
+            # Visual quality display
+            quality_bar = format_quality_bar(
+                qs.score, self.config.accept_threshold,
+            )
+            verified_n = int(qs.has_verification * max(qs.findings_count, 1))
+            exploit_n = int(qs.has_exploit_prim * max(qs.findings_count, 1))
+            chains_n = int(qs.has_call_chains * max(qs.findings_count, 1))
+            console.print()
+            console.print(
+                f"  📈 Iteration {iteration}/{self.config.max_iterations} · "
+                f"Quality: {quality_bar}"
+            )
+            console.print(
+                f"     [dim]Findings: {qs.findings_count} · "
+                f"Verified: {verified_n}/{qs.findings_count} · "
+                f"Exploit primitive: {exploit_n}/{qs.findings_count} · "
+                f"Call chains: {chains_n}/{qs.findings_count}[/dim]"
             )
 
             # Track best result
@@ -321,7 +473,7 @@ class AnalysisLoop:
                 self._prepare_next_iteration(
                     report, qs,
                     prebuilt_codeql_ref=prebuilt_codeql,
-                    prebuilt_code_analysis_ref=prebuilt_code_analysis,
+                    prebuilt_deep_analysis_ref=prebuilt_deep_analysis,
                     prebuilt_vuln_analysis_ref=prebuilt_vuln_analysis,
                 )
 
@@ -334,7 +486,7 @@ class AnalysisLoop:
                         "deterministic context for next iteration",
                         iteration,
                     )
-                    (prebuilt_codeql, prebuilt_code_analysis,
+                    (prebuilt_codeql, prebuilt_deep_analysis,
                      prebuilt_vuln_analysis) = self._build_deterministic_context()
         else:
             # Max iterations reached without acceptance
@@ -387,17 +539,17 @@ class AnalysisLoop:
     def _build_deterministic_context(self) -> tuple:
         """Build deterministic CodeQL context via MCP calls.
 
-        Returns (prebuilt_codeql, prebuilt_code_analysis, prebuilt_vuln_analysis).
+        Returns (prebuilt_codeql, prebuilt_deep_analysis, prebuilt_vuln_analysis).
         """
         # Import the deterministic builders from cli.py
         from patchpoc.cli import (
             _build_deterministic_codeql_context,
-            _build_deterministic_code_analysis,
+            _build_deterministic_deep_analysis,
             _build_deterministic_vuln_analysis,
         )
 
         prebuilt_codeql = None
-        prebuilt_code_analysis = None
+        prebuilt_deep_analysis = None
         prebuilt_vuln_analysis = None
 
         try:
@@ -406,7 +558,6 @@ class AnalysisLoop:
                 vuln_db=self.inputs["vuln_db"],
                 patched_db=self.inputs["patched_db"],
                 candidate_functions=self.prebuilt_diff.candidate_functions,
-                cve_tools=self.mcp.cve_tools,
                 cve_id=self.inputs.get("cve_id"),
             )
         except Exception as e:
@@ -414,23 +565,23 @@ class AnalysisLoop:
 
         if prebuilt_codeql:
             try:
-                prebuilt_code_analysis = _build_deterministic_code_analysis(
+                prebuilt_deep_analysis = _build_deterministic_deep_analysis(
                     prebuilt_codeql,
                 )
             except Exception as e:
-                logger.warning("Deterministic code analysis failed: %s", e)
+                logger.warning("Deterministic deep analysis failed: %s", e)
 
-        if prebuilt_code_analysis and prebuilt_codeql:
+        if prebuilt_deep_analysis and prebuilt_codeql:
             try:
                 prebuilt_vuln_analysis = _build_deterministic_vuln_analysis(
-                    prebuilt_code_analysis,
+                    prebuilt_deep_analysis,
                     prebuilt_codeql,
                     cve_id=self.inputs.get("cve_id"),
                 )
             except Exception as e:
                 logger.warning("Deterministic vuln analysis failed: %s", e)
 
-        return prebuilt_codeql, prebuilt_code_analysis, prebuilt_vuln_analysis
+        return prebuilt_codeql, prebuilt_deep_analysis, prebuilt_vuln_analysis
 
     def _prepare_next_iteration(
         self,
@@ -438,11 +589,85 @@ class AnalysisLoop:
         quality: QualityScore,
         *,
         prebuilt_codeql_ref: Any,
-        prebuilt_code_analysis_ref: Any,
+        prebuilt_deep_analysis_ref: Any,
         prebuilt_vuln_analysis_ref: Any,
     ) -> None:
-        """Accumulate learnings for the next iteration."""
-        # Record what we learned
+        """Accumulate learnings and verification directives for the next iteration."""
+        # --- Unverified findings: generate specific verification tasks ---
+        unverified = [
+            f for f in (report.findings or [])
+            if not getattr(f, "verified", False)
+        ]
+        if unverified:
+            for f in unverified:
+                directive = (
+                    f"VERIFY '{f.function_name}' ({f.vulnerability_type}, "
+                    f"{f.cwe_id}): "
+                )
+                # Generate CWE-specific verification instructions
+                cwe = f.cwe_id or ""
+                if cwe in ("CWE-121", "CWE-122", "CWE-120", "CWE-787", "CWE-125"):
+                    directive += (
+                        f"Query the vulnerable version of {f.function_name} and "
+                        f"confirm: (1) identify the buffer and its allocated size, "
+                        f"(2) find the write/read operation and its length argument, "
+                        f"(3) verify NO bounds check exists before the operation, "
+                        f"(4) confirm the patched version ADDS a bounds check. "
+                        f"Quote the specific code lines."
+                    )
+                elif cwe in ("CWE-416", "CWE-415"):
+                    directive += (
+                        f"Query callers and callees of {f.function_name} to confirm: "
+                        f"(1) where the pointer is freed (which function, which line), "
+                        f"(2) where the freed pointer is dereferenced/reused, "
+                        f"(3) that free and use can occur in sequence without "
+                        f"re-initialization. Check BOTH vuln and patched versions."
+                    )
+                elif cwe in ("CWE-476",):
+                    directive += (
+                        f"Query {f.function_name} to confirm: "
+                        f"(1) which pointer can be NULL (return value? parameter?), "
+                        f"(2) that it is dereferenced without a NULL check in vuln, "
+                        f"(3) that the patch adds a NULL guard before dereference."
+                    )
+                elif cwe in ("CWE-190", "CWE-191", "CWE-681"):
+                    directive += (
+                        f"Query {f.function_name} to confirm: "
+                        f"(1) the arithmetic operation that overflows/wraps, "
+                        f"(2) how the result is used (as allocation size? index?), "
+                        f"(3) that the patch adds overflow/truncation checks."
+                    )
+                elif cwe in ("CWE-78", "CWE-89", "CWE-22", "CWE-134"):
+                    directive += (
+                        f"Trace from source to {f.function_name} to confirm: "
+                        f"(1) attacker-controlled input reaches the injection point, "
+                        f"(2) no sanitization/escaping exists in the vuln version, "
+                        f"(3) the patch adds sanitization or uses a safe API."
+                    )
+                else:
+                    directive += (
+                        f"Query BOTH vuln and patched versions of {f.function_name}. "
+                        f"Identify the SPECIFIC code construct that is vulnerable "
+                        f"in the old version and fixed in the new version. "
+                        f"Quote the relevant code lines as evidence."
+                    )
+
+                if f.source_function and f.sink_function:
+                    directive += (
+                        f" Also verify the call chain from {f.source_function} → "
+                        f"{f.sink_function} is reachable with attacker-controlled data."
+                    )
+
+                self.memory.learnings.append(directive)
+
+            self.memory.learnings.append(
+                f"Iteration {self.memory.iteration}: {len(unverified)} unverified "
+                f"finding(s) — set verified=true and provide verification_evidence "
+                f"and exploitation_primitive for each finding after confirming with "
+                f"CodeQL queries."
+            )
+
+        # --- Low-confidence findings ---
         weak_findings = [
             f for f in (report.findings or [])
             if (f.confidence or 0) < 0.7
@@ -454,6 +679,7 @@ class AnalysisLoop:
                 f"for {', '.join(names)} — need deeper analysis"
             )
 
+        # --- Missing call chains ---
         missing_chains = [
             f for f in (report.findings or [])
             if not f.call_chain
@@ -465,6 +691,7 @@ class AnalysisLoop:
                 f"for {', '.join(names)} — trace callers/callees"
             )
 
+        # --- Missing CVE match ---
         if self.has_cve and not quality.has_cve_match:
             self.memory.learnings.append(
                 f"Iteration {self.memory.iteration}: no finding matched "

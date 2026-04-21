@@ -19,9 +19,13 @@ for both engineering and security stakeholders.
 
 INPUT ARTIFACTS (from context):
 • DiffCheckResult: patch scope, candidate function list, summary
-• CodeAnalysisResult: detailed code changes with security relevance assessments
+• DeepAnalysisResult: detailed code changes with security relevance assessments, \
+  data flow paths, call chain research, and pattern analysis
 • VulnAnalysisResult: classified findings with CWE, CVSS, exploitability, CVE correlation
 • CVE identifier (if provided): {cve_id}
+
+CVE INTELLIGENCE (pre-fetched — do NOT call get_cve_detail yourself):
+{cve_context}
 
 CONSTRAINTS:
 • Never invent findings, addresses, CWE IDs, CVSS scores, or attack vectors.
@@ -62,9 +66,9 @@ REPORT STRUCTURE:
      input CVE
    • root_cause: from the finding - preserve the specific technical description
    • patch_description: Create a PatchDescription with:
-     - what_changed: describe the code modification (from CodeAnalysisResult).
-       Match to the CodeChange with the same function_name. If multiple CodeChanges
-       affect the same function, prefer the one marked is_security_relevant=True.
+     - what_changed: describe the code modification (from DeepAnalysisResult).
+       Match to the DeepAnalysisEntry with the same function_name. If multiple
+       entries affect the same function, prefer the one marked is_security_relevant=True.
      - how_it_fixes: explain the security mechanism (e.g., "The added bounds \
        check prevents writes beyond the allocated buffer size")
    • severity: from the finding
@@ -80,6 +84,16 @@ REPORT STRUCTURE:
    • feature_context: from the finding — short description of the application
      feature or subsystem this function belongs to (e.g. "Lua script parser",
      "TLS handshake handler"). Preserve the text exactly as given.
+   • verified: from the finding — whether the vulnerability was confirmed by
+     targeted CodeQL queries (true/false). Preserve exactly.
+   • verification_evidence: from the finding — quoted code evidence confirming
+     the vulnerability. Preserve the text exactly as given.
+   • exploitation_primitive: from the finding — concrete description of the
+     attack capability (what attacker controls, what gets corrupted, outcome).
+     Preserve the text exactly as given.
+    • trigger_analysis: from the finding — how to trigger this vulnerability
+      from external input (entry point, prerequisites, input sequence).
+      Preserve the text exactly as given.
 
 4. RISK ASSESSMENT (overall_risk_assessment):
    Provide a holistic risk evaluation:
@@ -144,7 +158,7 @@ EXPECTED_OUTPUT = (
 def create_report_writing_task(
     agent: Agent,
     vuln_analysis_task: Task,
-    code_analysis_task: Task,
+    deep_analysis_task: Task,
     diff_context_task: Task | None = None,
 ) -> Task:
     """Create the Report Writing task.
@@ -152,13 +166,13 @@ def create_report_writing_task(
     Args:
         agent: The Report Writer agent.
         vuln_analysis_task: Upstream vulnerability analysis task.
-        code_analysis_task: Upstream code analysis task.
+        deep_analysis_task: Upstream deep analysis task.
         diff_context_task: Optional task whose output contains the DiffCheckResult.
     """
     from crewai import Task
     from patchpoc.agents.tasks import JSON_OUTPUT_CONSTRAINT
 
-    context = [vuln_analysis_task, code_analysis_task]
+    context = [vuln_analysis_task, deep_analysis_task]
     if diff_context_task:
         context.append(diff_context_task)
 

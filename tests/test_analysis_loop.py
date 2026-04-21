@@ -26,6 +26,9 @@ def _make_entry(
     source: str | None = "recv",
     sink: str | None = "memcpy",
     root_cause: str = "Missing bounds check on user-supplied buffer length",
+    verified: bool = False,
+    verification_evidence: str = "",
+    exploitation_primitive: str = "",
 ) -> VulnerabilityReportEntry:
     return VulnerabilityReportEntry(
         function_name=func_name,
@@ -45,6 +48,9 @@ def _make_entry(
         sink_function=sink,
         call_chain=call_chain or ["recv", "parse", "test_func", "memcpy"],
         confidence=confidence,
+        verified=verified,
+        verification_evidence=verification_evidence,
+        exploitation_primitive=exploitation_primitive,
     )
 
 
@@ -76,13 +82,18 @@ class TestQualityScoring:
 
     def test_good_report_scores_high(self):
         report = _make_report(findings=[
-            _make_entry(confidence=0.9),
-            _make_entry(func_name="func2", vuln_type="UAF", confidence=0.85),
+            _make_entry(confidence=0.9, verified=True,
+                       verification_evidence="memcpy(buf, src, len) with buf=256 and unchecked len",
+                       exploitation_primitive="Stack buffer overflow via unchecked memcpy length"),
+            _make_entry(func_name="func2", vuln_type="UAF", confidence=0.85, verified=True,
+                       verification_evidence="free(ptr) at line 15, ptr->fd at line 42",
+                       exploitation_primitive="Use-after-free on heap object via dangling pointer"),
         ])
         qs = score_report(report)
         assert qs.score > 0.7
         assert qs.findings_count == 2
         assert qs.avg_confidence > 0.85
+        assert qs.has_verification == 1.0
 
     def test_low_confidence_scores_lower(self):
         report = _make_report(findings=[
@@ -120,12 +131,44 @@ class TestQualityScoring:
             has_source_sink=0.5,
             has_root_cause=1.0,
             has_cve_match=True,
+            has_verification=0.5,
+            has_exploit_prim=0.5,
             score=0.82,
         )
         s = str(qs)
         assert "quality=0.82" in s
         assert "findings=2" in s
         assert "cve_match=✓" in s
+        assert "verified=50%" in s
+        assert "exploit_prim=50%" in s
+
+    def test_verified_findings_score_higher(self):
+        """Verified findings should score significantly higher than unverified."""
+        unverified_report = _make_report(findings=[
+            _make_entry(confidence=0.9),
+        ])
+        verified_report = _make_report(findings=[
+            _make_entry(
+                confidence=0.9,
+                verified=True,
+                verification_evidence="memcpy(buf, src, len) where buf is 256 bytes and len is unchecked",
+            ),
+        ])
+        qs_unverified = score_report(unverified_report)
+        qs_verified = score_report(verified_report)
+        assert qs_verified.score > qs_unverified.score
+        assert qs_verified.has_verification == 1.0
+        assert qs_unverified.has_verification == 0.0
+
+    def test_partial_verification(self):
+        """Reports with some verified and some unverified findings."""
+        report = _make_report(findings=[
+            _make_entry(func_name="f1", verified=True,
+                       verification_evidence="confirmed bounds check missing"),
+            _make_entry(func_name="f2", vuln_type="UAF", verified=False),
+        ])
+        qs = score_report(report)
+        assert qs.has_verification == 0.5
 
 
 class TestIterationMemory:
@@ -194,7 +237,14 @@ class TestAnalysisLoop:
         self, mock_tc, mock_reset, mock_crew
     ):
         """Loop should accept a high-quality result immediately."""
-        report = _make_report()
+        report = _make_report(findings=[
+            _make_entry(
+                confidence=0.9,
+                verified=True,
+                verification_evidence="memcpy(buf, src, len) with buf=256 and unchecked len",
+                exploitation_primitive="Write beyond stack buffer via unchecked memcpy length",
+            ),
+        ])
         mock_result = MagicMock()
         mock_result.pydantic = report
 
@@ -259,3 +309,190 @@ class TestAnalysisLoop:
         assert result is mock_result
         # Should converge after 3 iterations (window=2, need 3 data points)
         assert mock_crew_instance.kickoff.call_count == 3
+
+
+class TestCVEPreFetch:
+    """Tests for deterministic CVE intelligence pre-fetching."""
+
+    def _make_loop_with_cve(self, cve_id):
+        mock_mcp = MagicMock()
+        mock_mcp.binql_tools = []
+        return AnalysisLoop(
+            config=LoopConfig(max_iterations=1),
+            mcp=mock_mcp,
+            workspace_tools=[],
+            inputs={"vuln_db": "/db/v", "patched_db": "/db/p", "cve_id": cve_id},
+            prebuilt_diff_result=MagicMock(),
+            can_call_tools=True,
+            has_cve=bool(cve_id),
+        )
+
+    def test_no_cve_returns_placeholder(self):
+        loop = self._make_loop_with_cve("")
+        result = loop._fetch_cve_context()
+        assert "No CVE ID provided" in result
+
+    @patch("patchpoc.cve_client.get_cve_detail")
+    def test_successful_fetch_formats_context(self, mock_get_detail):
+        mock_get_detail.return_value = {
+            "status": "success",
+            "detail": {
+                "description": "A heap buffer overflow in libfoo",
+                "cwes": ["CWE-122"],
+                "cvss_score": 8.8,
+                "cvss_severity": "HIGH",
+                "epss_score": 0.42,
+                "cisa_kev": {"in_kev": False},
+                "has_public_exploits": False,
+            },
+        }
+        loop = self._make_loop_with_cve("CVE-2025-9999")
+        result = loop._fetch_cve_context()
+
+        assert "CVE-2025-9999" in result
+        assert "heap buffer overflow" in result
+        assert "CWE-122" in result
+        assert "8.8" in result
+        assert "0.42" in result
+        mock_get_detail.assert_called_once_with("CVE-2025-9999")
+
+    @patch("patchpoc.cve_client.get_cve_detail")
+    def test_fetch_failure_returns_error_context(self, mock_get_detail):
+        mock_get_detail.side_effect = RuntimeError("connection refused")
+        loop = self._make_loop_with_cve("CVE-2025-0001")
+        result = loop._fetch_cve_context()
+
+        assert "CVE-2025-0001" in result
+        assert "failed" in result.lower()
+
+    @patch("patchpoc.cve_client.get_cve_detail")
+    @patch("patchpoc.agents.crew.create_crew")
+    @patch("patchpoc.agents.llm_hooks.reset_tool_call_counter")
+    @patch("patchpoc.agents.llm_hooks.get_tool_call_count", return_value=5)
+    def test_cve_context_injected_into_inputs(
+        self, mock_tc, mock_reset, mock_crew, mock_get_detail
+    ):
+        """The loop's run() should inject cve_context into inputs."""
+        mock_get_detail.return_value = {
+            "status": "success",
+            "detail": {
+                "description": "Test vuln",
+                "cisa_kev": {"in_kev": False},
+                "has_public_exploits": False,
+            },
+        }
+
+        report = _make_report()
+        mock_result = MagicMock()
+        mock_result.pydantic = report
+
+        mock_crew_instance = MagicMock()
+        mock_crew_instance.kickoff.return_value = mock_result
+        mock_crew.return_value = mock_crew_instance
+
+        loop = self._make_loop_with_cve("CVE-2025-5555")
+        loop.run()
+
+        # Verify cve_context was set in inputs
+        assert "cve_context" in loop.inputs
+        assert "CVE-2025-5555" in loop.inputs["cve_context"]
+        assert "Test vuln" in loop.inputs["cve_context"]
+
+
+class TestVerificationDirectives:
+    """Test that refinement feedback generates CWE-specific verification directives."""
+
+    def _make_loop(self) -> AnalysisLoop:
+        """Create a minimal AnalysisLoop for testing _prepare_next_iteration."""
+        mock_mcp = MagicMock()
+        mock_mcp.binql_tools = []
+        loop = AnalysisLoop.__new__(AnalysisLoop)
+        loop.mcp = mock_mcp
+        loop.ws_tools = []
+        loop.inputs = {"cve_id": "CVE-2025-1234"}
+        loop.prebuilt_diff = MagicMock()
+        loop.memory = IterationMemory()
+        loop.memory.iteration = 1
+        loop.has_cve = True
+        loop._best_score = 0.0
+        loop._best_result = None
+        loop._initial_codeql = None
+        loop._initial_deep_analysis = None
+        loop._initial_vuln_analysis = None
+        loop.config = MagicMock()
+        return loop
+
+    def test_unverified_buffer_overflow_generates_bounds_check_directive(self):
+        loop = self._make_loop()
+        entry = _make_entry(verified=False)
+        entry.cwe_id = "CWE-121"
+        report = _make_report(findings=[entry])
+        qs = score_report(report)
+
+        loop._prepare_next_iteration(
+            report, qs,
+            prebuilt_codeql_ref=None,
+            prebuilt_deep_analysis_ref=None,
+            prebuilt_vuln_analysis_ref=None,
+        )
+
+        # Should have a verification directive mentioning bounds check
+        verify_learnings = [l for l in loop.memory.learnings if "VERIFY" in l]
+        assert len(verify_learnings) >= 1
+        assert "bounds check" in verify_learnings[0].lower() or "buffer" in verify_learnings[0].lower()
+
+    def test_unverified_uaf_generates_lifetime_directive(self):
+        loop = self._make_loop()
+        entry = _make_entry(verified=False, vuln_type="Use After Free")
+        entry.cwe_id = "CWE-416"
+        report = _make_report(findings=[entry])
+        qs = score_report(report)
+
+        loop._prepare_next_iteration(
+            report, qs,
+            prebuilt_codeql_ref=None,
+            prebuilt_deep_analysis_ref=None,
+            prebuilt_vuln_analysis_ref=None,
+        )
+
+        verify_learnings = [l for l in loop.memory.learnings if "VERIFY" in l]
+        assert len(verify_learnings) >= 1
+        assert "free" in verify_learnings[0].lower()
+
+    def test_verified_findings_skip_verification_directives(self):
+        loop = self._make_loop()
+        entry = _make_entry(
+            verified=True,
+            verification_evidence="confirmed buffer overflow via memcpy",
+        )
+        report = _make_report(findings=[entry])
+        qs = score_report(report)
+
+        loop._prepare_next_iteration(
+            report, qs,
+            prebuilt_codeql_ref=None,
+            prebuilt_deep_analysis_ref=None,
+            prebuilt_vuln_analysis_ref=None,
+        )
+
+        verify_learnings = [l for l in loop.memory.learnings if "VERIFY" in l]
+        assert len(verify_learnings) == 0
+
+    def test_unverified_count_in_learnings(self):
+        loop = self._make_loop()
+        report = _make_report(findings=[
+            _make_entry(func_name="f1", verified=False),
+            _make_entry(func_name="f2", vuln_type="UAF", verified=False),
+        ])
+        qs = score_report(report)
+
+        loop._prepare_next_iteration(
+            report, qs,
+            prebuilt_codeql_ref=None,
+            prebuilt_deep_analysis_ref=None,
+            prebuilt_vuln_analysis_ref=None,
+        )
+
+        count_learnings = [l for l in loop.memory.learnings if "unverified" in l]
+        assert len(count_learnings) >= 1
+        assert "2 unverified" in count_learnings[0]

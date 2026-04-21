@@ -48,7 +48,6 @@ temperature: 0.1
 # MCP Server Configuration
 mcp_diff_server_url: http://localhost:8891
 mcp_binql_server_url: http://localhost:8892
-mcp_cve_server_url: http://localhost:8893
 
 # CodeQL Configuration
 # codeql_binary_path: /path/to/codeql/binary

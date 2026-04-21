@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from unittest.mock import patch
+
 import pytest
 
 from patchpoc.cli import (
@@ -203,7 +205,7 @@ class TestParseJsonPayload:
             _parse_json_payload("")
 
 
-# ── _build_deterministic_code_analysis ──────────────────────────────
+# ── _build_deterministic_deep_analysis ──────────────────────────────
 
 
 class TestBuildDeterministicCodeAnalysis:
@@ -232,7 +234,7 @@ class TestBuildDeterministicCodeAnalysis:
         return _make
 
     def test_detects_security_relevant_stack_growth(self, make_codeql_result):
-        from patchpoc.cli import _build_deterministic_code_analysis
+        from patchpoc.cli import _build_deterministic_deep_analysis
 
         vuln = "v8 = alloc_str(a1, s, v7);\nset_input(a1, v13, a2, v8);"
         patched = (
@@ -248,32 +250,32 @@ class TestBuildDeterministicCodeAnalysis:
             "patched": patched,
             "diff": "+grow_stack",
         }])
-        analysis = _build_deterministic_code_analysis(result)
+        analysis = _build_deterministic_deep_analysis(result)
         assert analysis is not None
-        assert len(analysis.changes) == 1
-        assert analysis.changes[0].is_security_relevant is True
-        assert analysis.changes[0].function_name == "parse_input"
+        assert len(analysis.analyses) == 1
+        assert analysis.analyses[0].is_security_relevant is True
+        assert analysis.analyses[0].function_name == "parse_input"
 
     def test_identical_code_skipped(self, make_codeql_result):
-        from patchpoc.cli import _build_deterministic_code_analysis
+        from patchpoc.cli import _build_deterministic_deep_analysis
 
         code = "int foo(void) { return 0; }"
         result = make_codeql_result([{"vuln": code, "patched": code}])
-        analysis = _build_deterministic_code_analysis(result)
+        analysis = _build_deterministic_deep_analysis(result)
         assert analysis is None
 
     def test_unavailable_code_skipped(self, make_codeql_result):
-        from patchpoc.cli import _build_deterministic_code_analysis
+        from patchpoc.cli import _build_deterministic_deep_analysis
 
         result = make_codeql_result([{
             "vuln": "(not available)",
             "patched": "(not available)",
         }])
-        analysis = _build_deterministic_code_analysis(result)
+        analysis = _build_deterministic_deep_analysis(result)
         assert analysis is None
 
     def test_added_bounds_check_is_security_relevant(self, make_codeql_result):
-        from patchpoc.cli import _build_deterministic_code_analysis
+        from patchpoc.cli import _build_deterministic_deep_analysis
 
         vuln = "memcpy(dst, src, len);"
         patched = "if (len > MAX_SIZE) return;\nmemcpy(dst, src, len);"
@@ -282,12 +284,12 @@ class TestBuildDeterministicCodeAnalysis:
             "patched": patched,
             "diff": "+if (len > MAX_SIZE) return;",
         }])
-        analysis = _build_deterministic_code_analysis(result)
+        analysis = _build_deterministic_deep_analysis(result)
         assert analysis is not None
-        assert analysis.changes[0].is_security_relevant is True
+        assert analysis.analyses[0].is_security_relevant is True
 
     def test_multiple_functions_analyzed(self, make_codeql_result):
-        from patchpoc.cli import _build_deterministic_code_analysis
+        from patchpoc.cli import _build_deterministic_deep_analysis
 
         result = make_codeql_result([
             {
@@ -303,19 +305,19 @@ class TestBuildDeterministicCodeAnalysis:
                 "diff": "+ptr = NULL;",
             },
         ])
-        analysis = _build_deterministic_code_analysis(result)
+        analysis = _build_deterministic_deep_analysis(result)
         assert analysis is not None
-        assert len(analysis.changes) == 2
+        assert len(analysis.analyses) == 2
 
     def test_empty_context_list_returns_none(self, make_codeql_result):
-        from patchpoc.cli import _build_deterministic_code_analysis
+        from patchpoc.cli import _build_deterministic_deep_analysis
 
         result = make_codeql_result([])
-        analysis = _build_deterministic_code_analysis(result)
+        analysis = _build_deterministic_deep_analysis(result)
         assert analysis is None
 
     def test_change_description_includes_diff(self, make_codeql_result):
-        from patchpoc.cli import _build_deterministic_code_analysis
+        from patchpoc.cli import _build_deterministic_deep_analysis
 
         vuln = "x = 1;"
         patched = "x = 2;\ngrow_stack(a, 1);"
@@ -325,9 +327,9 @@ class TestBuildDeterministicCodeAnalysis:
             "patched": patched,
             "diff": diff_text,
         }])
-        analysis = _build_deterministic_code_analysis(result)
+        analysis = _build_deterministic_deep_analysis(result)
         assert analysis is not None
-        assert "Unified diff:" in analysis.changes[0].change_description
+        assert "Unified diff:" in analysis.analyses[0].change_description
 
 
 # ── crew.py bypass logic ────────────────────────────────────────────
@@ -435,7 +437,7 @@ class TestCrewBypassDecisions:
     def test_no_dead_tasks_when_bypassed(self):
         """Verify that bypassed agents don't create unused tasks (Bug #1 fix)."""
         # This tests the fix: when codeql is bypassed, no codeql_query_task
-        # is created. When code_analysis is bypassed, no code_analysis_task
+        # is created. When deep_analysis is bypassed, no deep_analysis_task
         # is created.
         from patchpoc.agents import crew as crew_mod
         import inspect
@@ -455,10 +457,10 @@ class TestCrewBypassDecisions:
 
         code_analysis_creates = [
             i for i, l in enumerate(lines)
-            if 'create_code_analysis_task' in l
+            if 'create_deep_analysis_task' in l
         ]
         assert len(code_analysis_creates) == 1, \
-            f"create_code_analysis_task should appear exactly once, found {len(code_analysis_creates)}"
+            f"create_deep_analysis_task should appear exactly once, found {len(code_analysis_creates)}"
 
         vuln_analysis_creates = [
             i for i, l in enumerate(lines)
@@ -476,10 +478,10 @@ class TestBuildDeterministicVulnAnalysis:
 
     @pytest.fixture
     def make_inputs(self):
-        """Create CodeAnalysisResult and CodeQLQueryResult with given changes."""
+        """Create DeepAnalysisResult and CodeQLQueryResult with given changes."""
         from patchpoc.schemas.models import (
-            CodeAnalysisResult,
-            CodeChange,
+            DeepAnalysisResult,
+            DeepAnalysisEntry,
             CodeQLQueryResult,
             FunctionContext,
         )
@@ -487,13 +489,13 @@ class TestBuildDeterministicVulnAnalysis:
         def _make(changes_data: list[dict], contexts: list[dict] | None = None):
             changes = []
             for cd in changes_data:
-                changes.append(CodeChange(
+                changes.append(DeepAnalysisEntry(
                     function_name=cd.get("name", "test_func"),
                     change_description=cd.get("desc", "some change"),
                     is_security_relevant=cd.get("sec", True),
                     reasoning=cd.get("reason", "test reason"),
                 ))
-            code_analysis = CodeAnalysisResult(changes=changes)
+            deep_analysis = DeepAnalysisResult(analyses=changes)
 
             fcs = []
             if contexts:
@@ -510,20 +512,20 @@ class TestBuildDeterministicVulnAnalysis:
                         callee_chain=ctx.get("callee_chain", []),
                     ))
             codeql_result = CodeQLQueryResult(function_contexts=fcs)
-            return code_analysis, codeql_result
+            return deep_analysis, codeql_result
 
         return _make
 
     def test_uaf_pattern_detection(self, make_inputs):
         from patchpoc.cli import _build_deterministic_vuln_analysis
 
-        code_analysis, codeql = make_inputs(
+        deep_analysis, codeql = make_inputs(
             [{"name": "parse_input", "desc": "Added stack anchor before allocation",
               "reason": "Prevents use-after-free via dangling pointer"}],
             [{"name": "parse_input", "addr": "0x22ef30",
               "callers": ["handle_request"], "callees": ["free"]}],
         )
-        result = _build_deterministic_vuln_analysis(code_analysis, codeql, cve_id="CVE-2025-49844")
+        result = _build_deterministic_vuln_analysis(deep_analysis, codeql, cve_id="CVE-2025-49844")
         assert result is not None
         assert len(result.findings) == 1
         f = result.findings[0]
@@ -539,7 +541,7 @@ class TestBuildDeterministicVulnAnalysis:
         """When caller_chain/callee_chain are populated, uses them for source/sink."""
         from patchpoc.cli import _build_deterministic_vuln_analysis
 
-        code_analysis, codeql = make_inputs(
+        deep_analysis, codeql = make_inputs(
             [{"name": "parse_input", "desc": "Anchors buffer before free (use-after-free fix)",
               "reason": "Prevents UAF via dangling pointer"}],
             [{"name": "parse_input", "addr": "0x22ef30",
@@ -553,7 +555,7 @@ class TestBuildDeterministicVulnAnalysis:
                   "parse_input → malloc",
               ]}],
         )
-        result = _build_deterministic_vuln_analysis(code_analysis, codeql, cve_id="CVE-2025-49844")
+        result = _build_deterministic_vuln_analysis(deep_analysis, codeql, cve_id="CVE-2025-49844")
         assert result is not None
         f = result.findings[0]
         # Should pick "recv" as source (known source function)
@@ -568,20 +570,20 @@ class TestBuildDeterministicVulnAnalysis:
     def test_buffer_overflow_pattern(self, make_inputs):
         from patchpoc.cli import _build_deterministic_vuln_analysis
 
-        code_analysis, codeql = make_inputs(
+        deep_analysis, codeql = make_inputs(
             [{"name": "parse_buf", "desc": "Added bounds check before memcpy"}],
         )
-        result = _build_deterministic_vuln_analysis(code_analysis, codeql)
+        result = _build_deterministic_vuln_analysis(deep_analysis, codeql)
         assert result is not None
         assert result.findings[0].cwe_id == "CWE-120"
 
     def test_command_injection_pattern(self, make_inputs):
         from patchpoc.cli import _build_deterministic_vuln_analysis
 
-        code_analysis, codeql = make_inputs(
+        deep_analysis, codeql = make_inputs(
             [{"name": "run_cmd", "desc": "Sanitize input before system() call"}],
         )
-        result = _build_deterministic_vuln_analysis(code_analysis, codeql)
+        result = _build_deterministic_vuln_analysis(deep_analysis, codeql)
         assert result is not None
         assert result.findings[0].cwe_id == "CWE-78"
         assert result.findings[0].cvss_estimate >= 9.0
@@ -590,10 +592,10 @@ class TestBuildDeterministicVulnAnalysis:
         """Non-security changes are now included with low confidence (0.3)."""
         from patchpoc.cli import _build_deterministic_vuln_analysis
 
-        code_analysis, codeql = make_inputs(
+        deep_analysis, codeql = make_inputs(
             [{"name": "helper", "desc": "refactored logging", "sec": False}],
         )
-        result = _build_deterministic_vuln_analysis(code_analysis, codeql)
+        result = _build_deterministic_vuln_analysis(deep_analysis, codeql)
         assert result is not None
         assert len(result.findings) == 1
         f = result.findings[0]
@@ -604,17 +606,17 @@ class TestBuildDeterministicVulnAnalysis:
     def test_empty_changes_returns_none(self, make_inputs):
         from patchpoc.cli import _build_deterministic_vuln_analysis
 
-        code_analysis, codeql = make_inputs([])
-        result = _build_deterministic_vuln_analysis(code_analysis, codeql)
+        deep_analysis, codeql = make_inputs([])
+        result = _build_deterministic_vuln_analysis(deep_analysis, codeql)
         assert result is None
 
     def test_no_context_uses_unknown_address(self, make_inputs):
         from patchpoc.cli import _build_deterministic_vuln_analysis
 
-        code_analysis, codeql = make_inputs(
+        deep_analysis, codeql = make_inputs(
             [{"name": "no_ctx_func", "desc": "freed buffer without anchor"}],
         )
-        result = _build_deterministic_vuln_analysis(code_analysis, codeql)
+        result = _build_deterministic_vuln_analysis(deep_analysis, codeql)
         assert result is not None
         assert result.findings[0].function_address == "unknown"
 
@@ -640,11 +642,11 @@ class TestBuildDeterministicVulnAnalysis:
     def test_multiple_findings(self, make_inputs):
         from patchpoc.cli import _build_deterministic_vuln_analysis
 
-        code_analysis, codeql = make_inputs([
+        deep_analysis, codeql = make_inputs([
             {"name": "func_a", "desc": "freed memory use-after-free"},
             {"name": "func_b", "desc": "bounds check overflow"},
         ])
-        result = _build_deterministic_vuln_analysis(code_analysis, codeql)
+        result = _build_deterministic_vuln_analysis(deep_analysis, codeql)
         assert result is not None
         assert len(result.findings) == 2
         names = {f.function_name for f in result.findings}
@@ -1107,60 +1109,49 @@ class TestBuildCallGraph:
 
 
 class TestResolveFeatureContext:
-    """Tests for _resolve_feature_context (web-search-only, no static map)."""
+    """Tests for _resolve_feature_context (web search + CVE client, no MCP tools)."""
 
-    def test_unknown_function_no_tools(self):
+    @patch("patchpoc.web_client.web_search", return_value={"status": "success", "results": []})
+    def test_unknown_function_empty_search(self, mock_ws):
         from patchpoc.cli import _resolve_feature_context
 
         ctx = _resolve_feature_context(
             function_name="obscure_internal_func_xyz",
             caller_chain=[],
             callee_chain=[],
-            cve_tools=None,
         )
         assert ctx == ""
 
-    def test_web_search_fallback(self):
+    @patch("patchpoc.web_client.web_search")
+    def test_web_search_returns_context(self, mock_ws):
         from patchpoc.cli import _resolve_feature_context
-        from types import SimpleNamespace
-        import json
 
-        search_response = json.dumps({
+        mock_ws.return_value = {
             "status": "success",
             "results": [{"title": "Source Code Reference", "snippet": "Internal hash table resizing", "url": "http://example.com"}],
-        })
-        search_tool = SimpleNamespace(
-            name="web_search",
-            run=lambda **kw: search_response,
-        )
+        }
 
         ctx = _resolve_feature_context(
             function_name="dictResize",
             caller_chain=[],
             callee_chain=[],
-            cve_tools=[search_tool],
         )
         assert "hash table" in ctx.lower() or "Source Code Reference" in ctx
 
-    def test_cve_detail_fallback(self):
+    @patch("patchpoc.cve_client.get_cve_detail")
+    @patch("patchpoc.web_client.web_search", return_value={"status": "success", "results": []})
+    def test_cve_detail_fallback(self, mock_ws, mock_cve):
         from patchpoc.cli import _resolve_feature_context
-        from types import SimpleNamespace
-        import json
 
-        cve_response = json.dumps({
+        mock_cve.return_value = {
             "status": "success",
-            "description": "Parser UAF via garbage collection race",
-        })
-        cve_tool = SimpleNamespace(
-            name="get_cve_detail",
-            run=lambda **kw: cve_response,
-        )
+            "detail": {"description": "Parser UAF via garbage collection race"},
+        }
 
         ctx = _resolve_feature_context(
             function_name="unknown_func",
             caller_chain=[],
             callee_chain=[],
-            cve_tools=[cve_tool],
             cve_id="CVE-2025-49844",
         )
         assert "parser" in ctx.lower() or "garbage collection" in ctx
@@ -1169,7 +1160,8 @@ class TestResolveFeatureContext:
 class TestResolveFeatureContextsBatch:
     """Tests for batch feature context resolution."""
 
-    def test_resolves_multiple(self):
+    @patch("patchpoc.web_client.web_search", return_value={"status": "success", "results": []})
+    def test_resolves_multiple(self, mock_ws):
         from patchpoc.cli import _resolve_feature_contexts_batch
         from patchpoc.schemas.models import FunctionContext
 
@@ -1188,14 +1180,13 @@ class TestResolveFeatureContextsBatch:
                 patched_decompiled_code="...",
             ),
         ]
-        # Without CVE tools, web search is unavailable → empty results
-        result = _resolve_feature_contexts_batch(fcs, cve_tools=None)
+        result = _resolve_feature_contexts_batch(fcs)
         assert isinstance(result, dict)
 
     def test_empty_list(self):
         from patchpoc.cli import _resolve_feature_contexts_batch
 
-        result = _resolve_feature_contexts_batch([], cve_tools=None)
+        result = _resolve_feature_contexts_batch([])
         assert result == {}
 
 
@@ -1205,14 +1196,14 @@ class TestVulnAnalysisFeatureContext:
     def test_feature_context_propagated(self):
         from patchpoc.cli import _build_deterministic_vuln_analysis
         from patchpoc.schemas.models import (
-            CodeAnalysisResult,
-            CodeChange,
+            DeepAnalysisResult,
+            DeepAnalysisEntry,
             CodeQLQueryResult,
             FunctionContext,
         )
 
-        code_analysis = CodeAnalysisResult(changes=[
-            CodeChange(
+        deep_analysis = DeepAnalysisResult(analyses=[
+            DeepAnalysisEntry(
                 function_name="parse_input",
                 change_description="Added anchor to prevent use-after-free",
                 is_security_relevant=True,
@@ -1228,7 +1219,7 @@ class TestVulnAnalysisFeatureContext:
                 feature_context="network protocol — input parsing and validation",
             ),
         ])
-        result = _build_deterministic_vuln_analysis(code_analysis, codeql)
+        result = _build_deterministic_vuln_analysis(deep_analysis, codeql)
         assert result is not None
         assert result.findings[0].feature_context == "network protocol — input parsing and validation"
 
@@ -1285,8 +1276,8 @@ class TestTieredConfidence:
     @pytest.fixture()
     def make_inputs(self):
         from patchpoc.schemas.models import (
-            CodeAnalysisResult,
-            CodeChange,
+            DeepAnalysisResult,
+            DeepAnalysisEntry,
             CodeQLQueryResult,
             FunctionContext,
         )
@@ -1295,7 +1286,7 @@ class TestTieredConfidence:
             changes = []
             contexts = []
             for spec in changes_spec:
-                changes.append(CodeChange(
+                changes.append(DeepAnalysisEntry(
                     function_name=spec["name"],
                     change_description=spec.get("desc", "changed"),
                     is_security_relevant=spec.get("sec", True),
@@ -1309,7 +1300,7 @@ class TestTieredConfidence:
                     code_diff=spec.get("diff", ""),
                 ))
             return (
-                CodeAnalysisResult(changes=changes),
+                DeepAnalysisResult(analyses=changes),
                 CodeQLQueryResult(function_contexts=contexts),
             )
         return _make
@@ -1385,15 +1376,15 @@ class TestExpandedCWEPatterns:
     @pytest.fixture()
     def make_inputs(self):
         from patchpoc.schemas.models import (
-            CodeAnalysisResult,
-            CodeChange,
+            DeepAnalysisResult,
+            DeepAnalysisEntry,
             CodeQLQueryResult,
             FunctionContext,
         )
 
         def _make(desc, sec=True):
-            ca = CodeAnalysisResult(changes=[
-                CodeChange(
+            ca = DeepAnalysisResult(analyses=[
+                DeepAnalysisEntry(
                     function_name="target",
                     change_description=desc,
                     is_security_relevant=sec,
@@ -1629,7 +1620,7 @@ class TestDiscoverRelatedFunctions:
 
     def test_discovers_from_code_analysis_diff(self):
         from patchpoc.cli import _discover_related_functions
-        from patchpoc.schemas.models import FunctionContext, CodeAnalysisResult, CodeChange
+        from patchpoc.schemas.models import FunctionContext, DeepAnalysisResult, DeepAnalysisEntry
 
         fc = FunctionContext(
             function_name="target",
@@ -1637,8 +1628,8 @@ class TestDiscoverRelatedFunctions:
             vuln_decompiled_code="code",
             patched_decompiled_code="code2",
         )
-        code_analysis = CodeAnalysisResult(changes=[
-            CodeChange(
+        deep_analysis = DeepAnalysisResult(analyses=[
+            DeepAnalysisEntry(
                 function_name="target",
                 change_description="Added calls: grow_stack, check_gc\nRemoved calls: oldFunc",
                 is_security_relevant=True,
@@ -1646,7 +1637,7 @@ class TestDiscoverRelatedFunctions:
             ),
         ])
         visited = {"target"}
-        result = _discover_related_functions([fc], code_analysis=code_analysis, visited=visited)
+        result = _discover_related_functions([fc], code_analysis=deep_analysis, visited=visited)
 
         names = {c["primary_name"] for c in result}
         assert "grow_stack" in names
@@ -1709,10 +1700,6 @@ class TestPreflightCheck:
                 SimpleNamespace(name="get_function_context"),
                 SimpleNamespace(name="run_query"),
             ],
-            cve_tools=[
-                SimpleNamespace(name="get_cve_detail"),
-                SimpleNamespace(name="web_search"),
-            ],
         )
         crew = SimpleNamespace(agents=["a1", "a2"], tasks=["t1", "t2"])
 
@@ -1725,20 +1712,19 @@ class TestPreflightCheck:
         from patchpoc.cli import _preflight_check
         from types import SimpleNamespace
 
-        mcp = SimpleNamespace(binql_tools=[], cve_tools=[])
+        mcp = SimpleNamespace(binql_tools=[])
         crew = SimpleNamespace(agents=["a1"], tasks=["t1"])
 
         import logging
         with caplog.at_level(logging.WARNING):
             _preflight_check(mcp, crew)
         assert "BinQL MCP missing tools" in caplog.text
-        assert "CVE MCP missing tools" in caplog.text
 
     def test_no_agents_logged_as_error(self, caplog):
         from patchpoc.cli import _preflight_check
         from types import SimpleNamespace
 
-        mcp = SimpleNamespace(binql_tools=[], cve_tools=[])
+        mcp = SimpleNamespace(binql_tools=[])
         crew = SimpleNamespace(agents=[], tasks=[])
 
         import logging

@@ -1,5 +1,5 @@
 .PHONY: install dev-install clean test lint format type-check run help \
-	docker-build-preprocessor docker-build-diff docker-build-binql docker-build-cve \
+	docker-build-preprocessor docker-build-diff docker-build-binql \
 	docker-build-all docker-up docker-down docker-logs preprocess analyze sync-schemas \
 	check lint-fix
 
@@ -25,7 +25,6 @@ help:
 	@echo "    make docker-build-preprocessor  - Build preprocessing image"
 	@echo "    make docker-build-diff          - Build Diff MCP server image"
 	@echo "    make docker-build-binql         - Build BinQL MCP server image"
-	@echo "    make docker-build-cve           - Build CVE MCP server image"
 	@echo "    make docker-build-all           - Build all Docker images"
 	@echo "    make docker-up                  - Start MCP server containers"
 	@echo "    make docker-down                - Stop Docker containers"
@@ -105,20 +104,13 @@ docker-build-binql: sync-schemas
 	@echo "Building BinQL MCP server image..."
 	docker build -t patchpoc-binql-server mcp_servers/binql/
 
-docker-build-cve:
-	@echo "Removed existing CVE MCP server image (if any)"
-	docker rmi patchpoc-cve-server 2>/dev/null || true
-	@echo "Building CVE MCP server image..."
-	docker build -t patchpoc-cve-server mcp_servers/cve/
-
-docker-build-all: sync-schemas docker-build-preprocessor docker-build-diff docker-build-binql docker-build-cve
+docker-build-all: sync-schemas docker-build-preprocessor docker-build-diff docker-build-binql
 
 docker-up: sync-schemas
-	docker compose up -d diff-server binql-server cve-server
+	docker compose up -d diff-server binql-server
 	@echo "MCP servers started:"
 	@echo "  Diff Server:  http://localhost:8891"
 	@echo "  BinQL Server: http://localhost:8892"
-	@echo "  CVE Server:   http://localhost:8893"
 
 docker-down:
 	docker compose down

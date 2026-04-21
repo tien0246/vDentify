@@ -323,7 +323,6 @@ class TestRunAnalysisInputs:
         mock_conn = MagicMock()
         mock_conn.diff_tools = [MagicMock()]
         mock_conn.binql_tools = [MagicMock()]
-        mock_conn.cve_tools = [MagicMock()]
         mock_conn.__enter__ = MagicMock(return_value=mock_conn)
         mock_conn.__exit__ = MagicMock(return_value=False)
         mock_mcp.return_value = mock_conn
@@ -381,7 +380,6 @@ class TestRunAnalysisInputs:
         mock_conn = MagicMock()
         mock_conn.diff_tools = [MagicMock()]
         mock_conn.binql_tools = []
-        mock_conn.cve_tools = []
         mock_conn.__enter__ = MagicMock(return_value=mock_conn)
         mock_conn.__exit__ = MagicMock(return_value=False)
         mock_mcp.return_value = mock_conn
@@ -424,7 +422,6 @@ class TestRunAnalysisFailFast:
         mock_conn = MagicMock()
         mock_conn.diff_tools = []  # no diff tools
         mock_conn.binql_tools = [MagicMock()]
-        mock_conn.cve_tools = [MagicMock()]
         mock_conn.__enter__ = MagicMock(return_value=mock_conn)
         mock_conn.__exit__ = MagicMock(return_value=False)
         mock_mcp.return_value = mock_conn
@@ -448,7 +445,6 @@ class TestRunAnalysisFailFast:
         mock_conn = MagicMock()
         mock_conn.diff_tools = [MagicMock()]
         mock_conn.binql_tools = []  # no binql tools
-        mock_conn.cve_tools = []
         mock_conn.__enter__ = MagicMock(return_value=mock_conn)
         mock_conn.__exit__ = MagicMock(return_value=False)
         mock_mcp.return_value = mock_conn
@@ -491,7 +487,6 @@ class TestRunAnalysisValidation:
         mock_conn = MagicMock()
         mock_conn.diff_tools = [MagicMock()]
         mock_conn.binql_tools = [MagicMock()]
-        mock_conn.cve_tools = []
         mock_conn.__enter__ = MagicMock(return_value=mock_conn)
         mock_conn.__exit__ = MagicMock(return_value=False)
         mock_mcp.return_value = mock_conn

@@ -5,9 +5,9 @@ import pytest
 from patchpoc.schemas.models import (
     CVEContext,
     CandidateFunction,
-    CodeAnalysisResult,
-    CodeChange,
     CodeQLQueryResult,
+    DeepAnalysisEntry,
+    DeepAnalysisResult,
     DiffCheckResult,
     FunctionContext,
     PatchDescription,
@@ -160,30 +160,6 @@ class TestFunctionContext:
         )
         assert len(ctx.callers) == 2
         assert "memcpy" in ctx.callees
-
-
-class TestCodeChange:
-    def test_security_relevant(self):
-        change = CodeChange(
-            function_name="parse_header",
-            change_description="Added bounds check before memcpy",
-            is_security_relevant=True,
-            reasoning="Prevents buffer overflow by validating input length",
-        )
-        assert change.is_security_relevant is True
-        assert change.needs_more_context is False
-
-    def test_needs_more_context(self):
-        change = CodeChange(
-            function_name="wrapper",
-            change_description="Changed call to inner_func",
-            is_security_relevant=False,
-            reasoning="Need to examine inner_func implementation",
-            needs_more_context=True,
-            additional_functions_needed=["inner_func"],
-        )
-        assert change.needs_more_context is True
-        assert "inner_func" in change.additional_functions_needed
 
 
 class TestSeverityLevel:
@@ -358,33 +334,6 @@ class TestCodeQLQueryResult:
         assert restored.function_contexts[0].callers == ["main"]
 
 
-class TestCodeAnalysisResult:
-    def test_empty_changes(self):
-        result = CodeAnalysisResult(changes=[])
-        assert result.changes == []
-
-    def test_with_changes(self):
-        result = CodeAnalysisResult(
-            changes=[
-                CodeChange(
-                    function_name="parse",
-                    change_description="Added size check",
-                    is_security_relevant=True,
-                    reasoning="Prevents OOB write",
-                ),
-                CodeChange(
-                    function_name="log_msg",
-                    change_description="Changed format string",
-                    is_security_relevant=False,
-                    reasoning="Cosmetic logging change",
-                ),
-            ]
-        )
-        assert len(result.changes) == 2
-        security_changes = [c for c in result.changes if c.is_security_relevant]
-        assert len(security_changes) == 1
-
-
 class TestVulnAnalysisResult:
     def test_empty_findings(self):
         result = VulnAnalysisResult(findings=[])
@@ -409,6 +358,107 @@ class TestVulnAnalysisResult:
         )
         assert len(result.findings) == 1
         assert result.findings[0].severity == SeverityLevel.CRITICAL
+
+
+class TestDeepAnalysisEntry:
+    def test_minimal(self):
+        entry = DeepAnalysisEntry(
+            function_name="process_cmd",
+            change_description="Added bounds check before memcpy",
+            is_security_relevant=True,
+            reasoning="Prevents buffer overflow by validating input length",
+        )
+        assert entry.function_name == "process_cmd"
+        assert entry.is_security_relevant is True
+        assert entry.data_flow_paths == []
+        assert entry.callers_explored == []
+        assert entry.summary == ""
+        assert entry.needs_more_context is False
+
+    def test_full(self):
+        from patchpoc.schemas.models import DataFlowPath
+        entry = DeepAnalysisEntry(
+            function_name="parse_header",
+            function_address="0x401234",
+            change_description="Added length validation",
+            is_security_relevant=True,
+            reasoning="Prevents heap overflow",
+            data_flow_paths=[
+                DataFlowPath(
+                    source_function="recv",
+                    sink_function="memcpy",
+                    call_chain=["recv", "parse_header", "memcpy"],
+                    taint_description="recv reads into buf, parse_header passes length to memcpy",
+                    confidence=0.9,
+                ),
+            ],
+            callers_explored=["main", "handle_conn"],
+            callees_explored=["memcpy", "strlen"],
+            max_caller_depth=2,
+            max_callee_depth=1,
+            interesting_patterns=["unchecked size from network input"],
+            summary="Network-reachable buffer overflow",
+        )
+        assert len(entry.data_flow_paths) == 1
+        assert entry.max_caller_depth == 2
+        assert "unchecked size" in entry.interesting_patterns[0]
+
+    def test_needs_more_context(self):
+        entry = DeepAnalysisEntry(
+            function_name="wrapper",
+            change_description="Changed call to inner_func",
+            is_security_relevant=False,
+            reasoning="Need to examine inner_func",
+            needs_more_context=True,
+            additional_functions_needed=["inner_func"],
+        )
+        assert entry.needs_more_context is True
+        assert "inner_func" in entry.additional_functions_needed
+
+
+class TestDeepAnalysisResult:
+    def test_empty(self):
+        result = DeepAnalysisResult(analyses=[])
+        assert result.analyses == []
+        assert result.total_functions_explored == 0
+
+    def test_with_entries(self):
+        result = DeepAnalysisResult(
+            analyses=[
+                DeepAnalysisEntry(
+                    function_name="func_a",
+                    change_description="Added check",
+                    is_security_relevant=True,
+                    reasoning="Security fix",
+                ),
+                DeepAnalysisEntry(
+                    function_name="func_b",
+                    change_description="Refactored code",
+                    is_security_relevant=False,
+                    reasoning="Cosmetic change",
+                ),
+            ],
+            total_functions_explored=8,
+        )
+        assert len(result.analyses) == 2
+        assert result.total_functions_explored == 8
+
+    def test_json_roundtrip(self):
+        result = DeepAnalysisResult(
+            analyses=[
+                DeepAnalysisEntry(
+                    function_name="test",
+                    change_description="test change",
+                    is_security_relevant=False,
+                    reasoning="test reason",
+                ),
+            ],
+            total_functions_explored=1,
+        )
+        json_str = result.model_dump_json()
+        restored = DeepAnalysisResult.model_validate_json(json_str)
+        assert restored.analyses[0].function_name == "test"
+        assert restored.total_functions_explored == 1
 
 
 class TestPatchDescription:

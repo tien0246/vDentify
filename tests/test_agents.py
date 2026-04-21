@@ -14,53 +14,6 @@ class _FakeAgent:
             setattr(self, k, v)
 
 
-class TestCodeAnalysisAgent:
-    """Tests for create_code_analysis_agent() — validates KB injection."""
-
-    @patch("crewai.Agent", _FakeAgent)
-    @patch("patchpoc.agents.code_analysis.get_patch_pattern_reference", return_value="PATCH PATTERNS")
-    @patch("patchpoc.agents.code_analysis.get_indicator_summary", return_value="INDICATORS")
-    @patch("patchpoc.agents.code_analysis.get_llm", return_value="fake-llm")
-    def test_injects_knowledge_base(self, mock_llm, mock_indicators, mock_patches):
-        from patchpoc.agents.code_analysis import create_code_analysis_agent
-
-        agent = create_code_analysis_agent()
-        assert "KNOWLEDGE BASE" in agent.backstory
-        assert "INDICATORS" in agent.backstory
-        assert "PATCH PATTERNS" in agent.backstory
-
-    @patch("crewai.Agent", _FakeAgent)
-    @patch("patchpoc.agents.code_analysis.get_patch_pattern_reference", return_value="")
-    @patch("patchpoc.agents.code_analysis.get_indicator_summary", return_value="")
-    @patch("patchpoc.agents.code_analysis.get_llm", return_value="fake-llm")
-    def test_creates_agent_with_empty_kb(self, mock_llm, mock_i, mock_p):
-        from patchpoc.agents.code_analysis import create_code_analysis_agent, ROLE
-
-        agent = create_code_analysis_agent()
-        assert agent.role == ROLE
-
-    @patch("crewai.Agent", _FakeAgent)
-    @patch("patchpoc.agents.code_analysis.get_patch_pattern_reference", return_value="")
-    @patch("patchpoc.agents.code_analysis.get_indicator_summary", return_value="")
-    @patch("patchpoc.agents.code_analysis.get_llm", return_value="fake-llm")
-    def test_binql_tools_injected(self, mock_llm, mock_i, mock_p):
-        from patchpoc.agents.code_analysis import create_code_analysis_agent
-
-        tools = [MagicMock(), MagicMock(), MagicMock()]
-        agent = create_code_analysis_agent(binql_mcp_tools=tools)
-        assert len(agent.tools) == 3
-
-    @patch("crewai.Agent", _FakeAgent)
-    @patch("patchpoc.agents.code_analysis.get_patch_pattern_reference", return_value="")
-    @patch("patchpoc.agents.code_analysis.get_indicator_summary", return_value="")
-    @patch("patchpoc.agents.code_analysis.get_llm", return_value="fake-llm")
-    def test_backstory_contains_memory_lifetime(self, mock_llm, mock_i, mock_p):
-        from patchpoc.agents.code_analysis import create_code_analysis_agent
-
-        agent = create_code_analysis_agent()
-        assert "MEMORY LIFETIME" in agent.backstory
-
-
 class TestVulnAnalysisAgent:
     """Tests for create_vuln_analysis_agent() — validates KB injection."""
 
@@ -77,21 +30,22 @@ class TestVulnAnalysisAgent:
     @patch("crewai.Agent", _FakeAgent)
     @patch("patchpoc.agents.vuln_analysis.get_classification_reference", return_value="")
     @patch("patchpoc.agents.vuln_analysis.get_llm", return_value="fake-llm")
-    def test_cve_tools_injected(self, mock_llm, mock_ref):
+    def test_no_cve_tools_parameter(self, mock_llm, mock_ref):
         from patchpoc.agents.vuln_analysis import create_vuln_analysis_agent
 
-        tools = [MagicMock(), MagicMock()]
-        agent = create_vuln_analysis_agent(cve_tools=tools)
-        assert len(agent.tools) == 2
+        # CVE tools are no longer injected — CVE intelligence is pre-fetched
+        # by the analysis loop via patchpoc.cve_client (no MCP).
+        agent = create_vuln_analysis_agent()
+        assert agent.tools == []
 
     @patch("crewai.Agent", _FakeAgent)
     @patch("patchpoc.agents.vuln_analysis.get_classification_reference", return_value="")
     @patch("patchpoc.agents.vuln_analysis.get_llm", return_value="fake-llm")
-    def test_backstory_contains_cve_enrichment(self, mock_llm, mock_ref):
+    def test_backstory_contains_cve_intelligence(self, mock_llm, mock_ref):
         from patchpoc.agents.vuln_analysis import create_vuln_analysis_agent
 
         agent = create_vuln_analysis_agent()
-        assert "CVE ENRICHMENT" in agent.backstory
+        assert "CVE INTELLIGENCE" in agent.backstory
 
     @patch("crewai.Agent", _FakeAgent)
     @patch("patchpoc.agents.vuln_analysis.get_classification_reference", return_value="")
@@ -142,3 +96,78 @@ class TestReportWriterAgent:
 
         agent = create_report_writer_agent()
         assert agent.tools == []
+
+
+class TestDeepCodeAnalystAgent:
+    """Tests for create_deep_code_analyst_agent() — validates KB injection and config."""
+
+    @patch("crewai.Agent", _FakeAgent)
+    @patch("patchpoc.agents.deep_code_analyst.get_patch_pattern_reference", return_value="PATCH PATTERNS")
+    @patch("patchpoc.agents.deep_code_analyst.get_indicator_summary", return_value="INDICATORS")
+    @patch("patchpoc.agents.deep_code_analyst.get_codeql_query_reference", return_value="QL REF")
+    @patch("patchpoc.agents.deep_code_analyst.get_llm", return_value="fake-llm")
+    def test_injects_knowledge_base(self, mock_llm, mock_ql, mock_indicators, mock_patches):
+        from patchpoc.agents.deep_code_analyst import create_deep_code_analyst_agent
+
+        agent = create_deep_code_analyst_agent()
+        assert "KNOWLEDGE BASE" in agent.backstory
+        assert "INDICATORS" in agent.backstory
+        assert "PATCH PATTERNS" in agent.backstory
+
+    @patch("crewai.Agent", _FakeAgent)
+    @patch("patchpoc.agents.deep_code_analyst.get_patch_pattern_reference", return_value="")
+    @patch("patchpoc.agents.deep_code_analyst.get_indicator_summary", return_value="")
+    @patch("patchpoc.agents.deep_code_analyst.get_codeql_query_reference", return_value="")
+    @patch("patchpoc.agents.deep_code_analyst.get_llm", return_value="fake-llm")
+    def test_creates_agent_with_correct_role(self, mock_llm, mock_ql, mock_i, mock_p):
+        from patchpoc.agents.deep_code_analyst import create_deep_code_analyst_agent, ROLE
+
+        agent = create_deep_code_analyst_agent()
+        assert agent.role == ROLE
+        assert agent.role == "Deep Binary Security Analyst"
+
+    @patch("crewai.Agent", _FakeAgent)
+    @patch("patchpoc.agents.deep_code_analyst.get_patch_pattern_reference", return_value="")
+    @patch("patchpoc.agents.deep_code_analyst.get_indicator_summary", return_value="")
+    @patch("patchpoc.agents.deep_code_analyst.get_codeql_query_reference", return_value="")
+    @patch("patchpoc.agents.deep_code_analyst.get_llm", return_value="fake-llm")
+    def test_binql_tools_injected(self, mock_llm, mock_ql, mock_i, mock_p):
+        from patchpoc.agents.deep_code_analyst import create_deep_code_analyst_agent
+
+        tools = [MagicMock(), MagicMock(), MagicMock()]
+        agent = create_deep_code_analyst_agent(binql_mcp_tools=tools)
+        assert len(agent.tools) == 3
+
+    @patch("crewai.Agent", _FakeAgent)
+    @patch("patchpoc.agents.deep_code_analyst.get_patch_pattern_reference", return_value="")
+    @patch("patchpoc.agents.deep_code_analyst.get_indicator_summary", return_value="")
+    @patch("patchpoc.agents.deep_code_analyst.get_codeql_query_reference", return_value="")
+    @patch("patchpoc.agents.deep_code_analyst.get_llm", return_value="fake-llm")
+    def test_backstory_contains_memory_lifetime(self, mock_llm, mock_ql, mock_i, mock_p):
+        from patchpoc.agents.deep_code_analyst import create_deep_code_analyst_agent
+
+        agent = create_deep_code_analyst_agent()
+        assert "MEMORY LIFETIME" in agent.backstory
+
+    @patch("crewai.Agent", _FakeAgent)
+    @patch("patchpoc.agents.deep_code_analyst.get_patch_pattern_reference", return_value="")
+    @patch("patchpoc.agents.deep_code_analyst.get_indicator_summary", return_value="")
+    @patch("patchpoc.agents.deep_code_analyst.get_codeql_query_reference", return_value="")
+    @patch("patchpoc.agents.deep_code_analyst.get_llm", return_value="fake-llm")
+    def test_allows_delegation(self, mock_llm, mock_ql, mock_i, mock_p):
+        from patchpoc.agents.deep_code_analyst import create_deep_code_analyst_agent
+
+        agent = create_deep_code_analyst_agent()
+        assert agent.allow_delegation is True
+
+    @patch("crewai.Agent", _FakeAgent)
+    @patch("patchpoc.agents.deep_code_analyst.get_patch_pattern_reference", return_value="")
+    @patch("patchpoc.agents.deep_code_analyst.get_indicator_summary", return_value="")
+    @patch("patchpoc.agents.deep_code_analyst.get_codeql_query_reference", return_value="")
+    @patch("patchpoc.agents.deep_code_analyst.get_llm", return_value="fake-llm")
+    def test_backstory_contains_upward_tracing(self, mock_llm, mock_ql, mock_i, mock_p):
+        from patchpoc.agents.deep_code_analyst import create_deep_code_analyst_agent
+
+        agent = create_deep_code_analyst_agent()
+        assert "UPWARD TRACING" in agent.backstory
+        assert "DOWNWARD TRACING" in agent.backstory

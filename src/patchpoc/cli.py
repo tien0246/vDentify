@@ -661,9 +661,12 @@ def _discover_related_functions(
                         "_discovered_via": f"call chain of {fname}",
                     })
 
-    # 3. Functions added/removed in code diffs (from code analysis)
+    # 3. Functions added/removed in code diffs (from deep analysis)
     if code_analysis is not None:
-        for change in getattr(code_analysis, "changes", []):
+        entries = getattr(code_analysis, "analyses", None)
+        if entries is None:
+            entries = getattr(code_analysis, "changes", [])
+        for change in entries:
             desc = getattr(change, "change_description", "")
             # Extract "Added calls: func1, func2" from description
             for line in desc.split("\n"):
@@ -692,7 +695,6 @@ def _build_deterministic_codeql_context(
     vuln_db: str,
     patched_db: str,
     candidate_functions: list,
-    cve_tools: list | None = None,
     cve_id: str | None = None,
 ) -> "CodeQLQueryResult | None":
     """Build CodeQLQueryResult deterministically by querying both CodeQL databases.
@@ -738,7 +740,6 @@ def _build_deterministic_codeql_context(
     # Resolve feature context for each function using web search grounding
     feature_map = _resolve_feature_contexts_batch(
         function_contexts=function_contexts,
-        cve_tools=cve_tools,
         cve_id=cve_id,
     )
     for fc in function_contexts:
@@ -819,7 +820,6 @@ def _resolve_feature_context(
     function_name: str,
     caller_chain: list[str],
     callee_chain: list[str],
-    cve_tools: list | None,
     cve_id: str | None = None,
 ) -> str:
     """Map a function and its call chains to application feature context.
@@ -834,6 +834,8 @@ def _resolve_feature_context(
 
     Returns a human-readable feature context string.
     """
+    from patchpoc.web_client import web_search as ws_search
+
     parts: list[str] = []
 
     # Collect chain function names for search context
@@ -844,50 +846,39 @@ def _resolve_feature_context(
         chain_funcs.extend(p.strip() for p in chain_str.split(" → "))
 
     # Use web search to discover function purpose dynamically
-    if cve_tools:
-        web_search_tool = next(
-            (t for t in cve_tools if getattr(t, "name", "") == "web_search"),
-            None,
-        )
-        if web_search_tool:
-            search_terms = [function_name]
-            if cve_id:
-                search_terms.append(cve_id)
-            for fn in chain_funcs[:3]:
-                if fn != function_name and fn not in ("main", "_start"):
-                    search_terms.append(fn)
-                    break
+    search_terms = [function_name]
+    if cve_id:
+        search_terms.append(cve_id)
+    for fn in chain_funcs[:3]:
+        if fn != function_name and fn not in ("main", "_start"):
+            search_terms.append(fn)
+            break
 
-            query = " ".join(search_terms) + " function source code"
-            try:
-                raw = _call_tool(web_search_tool, query=query, max_results=3)
-                payload = _parse_json_payload(raw)
-                if payload.get("status") == "success":
-                    for r in payload.get("results", []):
-                        snippet = r.get("snippet", "")
-                        title = r.get("title", "")
-                        if snippet:
-                            parts.append(f"Web: {title} — {snippet[:200]}")
-                            break
-            except Exception as e:
-                logger.warning("Web search for feature context failed for %s: %s", function_name, e)
+    query = " ".join(search_terms) + " function source code"
+    try:
+        payload = ws_search(query=query, max_results=3)
+        if payload.get("status") == "success":
+            for r in payload.get("results", []):
+                snippet = r.get("snippet", "")
+                title = r.get("title", "")
+                if snippet:
+                    parts.append(f"Web: {title} — {snippet[:200]}")
+                    break
+    except Exception as e:
+        logger.warning("Web search for feature context failed for %s: %s", function_name, e)
 
     # Fall back to CVE-based feature context
-    if not parts and cve_id and cve_tools:
-        cve_detail_tool = next(
-            (t for t in cve_tools if getattr(t, "name", "") == "get_cve_detail"),
-            None,
-        )
-        if cve_detail_tool:
-            try:
-                raw = _call_tool(cve_detail_tool, cve_id=cve_id)
-                payload = _parse_json_payload(raw)
-                if payload.get("status") == "success":
-                    desc = payload.get("description", "")
-                    if desc:
-                        parts.append(f"CVE context: {desc[:300]}")
-            except Exception as e:
-                logger.warning("CVE detail fetch for feature context failed (%s): %s", cve_id, e)
+    if not parts and cve_id:
+        try:
+            from patchpoc.cve_client import get_cve_detail
+            result = get_cve_detail(cve_id)
+            detail = result.get("detail", result)
+            if result.get("status") == "success":
+                desc = detail.get("description", "")
+                if desc:
+                    parts.append(f"CVE context: {desc[:300]}")
+        except Exception as e:
+            logger.warning("CVE detail fetch for feature context failed (%s): %s", cve_id, e)
 
     if not parts:
         return ""
@@ -897,7 +888,6 @@ def _resolve_feature_context(
 
 def _resolve_feature_contexts_batch(
     function_contexts: list,
-    cve_tools: list | None,
     cve_id: str | None = None,
 ) -> dict[str, str]:
     """Resolve feature context for multiple functions at once.
@@ -916,7 +906,6 @@ def _resolve_feature_contexts_batch(
             function_name=name,
             caller_chain=caller_chain,
             callee_chain=callee_chain,
-            cve_tools=cve_tools,
             cve_id=cve_id,
         )
         if ctx:
@@ -1079,20 +1068,20 @@ def _pick_best_chain(
     return best
 
 
-def _build_deterministic_code_analysis(
+def _build_deterministic_deep_analysis(
     codeql_result: "CodeQLQueryResult",
-) -> "CodeAnalysisResult | None":
-    """Build CodeAnalysisResult deterministically from CodeQL context diffs.
+) -> "DeepAnalysisResult | None":
+    """Build DeepAnalysisResult deterministically from CodeQL context diffs.
 
-    For each function with different vuln/patched code, creates a CodeChange
-    entry describing the difference. This eliminates the need for the LLM
+    For each function with different vuln/patched code, creates a DeepAnalysisEntry
+    describing the difference. This eliminates the need for the LLM
     to parse and compare decompiled code itself.
 
     Returns None if no changes were found.
     """
-    from patchpoc.schemas.models import CodeAnalysisResult, CodeChange
+    from patchpoc.schemas.models import DeepAnalysisEntry, DeepAnalysisResult
 
-    changes: list[CodeChange] = []
+    entries: list[DeepAnalysisEntry] = []
 
     for ctx in codeql_result.function_contexts:
         vuln = ctx.vuln_decompiled_code
@@ -1256,32 +1245,33 @@ def _build_deterministic_code_analysis(
                 "requires further analysis of the specific modifications"
             )
 
-        change = CodeChange(
+        entry = DeepAnalysisEntry(
             function_name=ctx.function_name,
             change_description="\n".join(desc_parts),
             is_security_relevant=is_security,
             reasoning="; ".join(reasoning_parts),
             needs_more_context=False,
             additional_functions_needed=[],
+            summary="",
         )
-        changes.append(change)
+        entries.append(entry)
         logger.info(
             "Code analysis: %s — security_relevant=%s, added_calls=%s",
             ctx.function_name, is_security, added_calls,
         )
 
-    if not changes:
+    if not entries:
         return None
 
-    return CodeAnalysisResult(changes=changes)
+    return DeepAnalysisResult(analyses=entries, total_functions_explored=len(entries))
 
 
 def _build_deterministic_vuln_analysis(
-    code_analysis: "CodeAnalysisResult",
+    deep_analysis: "DeepAnalysisResult",
     codeql_result: "CodeQLQueryResult",
     cve_id: str | None = None,
 ) -> "VulnAnalysisResult | None":
-    """Build VulnAnalysisResult deterministically from code analysis and CodeQL context.
+    """Build VulnAnalysisResult deterministically from deep analysis and CodeQL context.
 
     Maps ALL code changes to vulnerability findings using pattern matching on
     change descriptions and code diffs. Findings are assigned tiered confidence:
@@ -1352,7 +1342,7 @@ def _build_deterministic_vuln_analysis(
 
     findings: list[VulnerabilityFinding] = []
 
-    for change in code_analysis.changes:
+    for change in deep_analysis.analyses:
         # Tiered confidence: security-relevant changes get higher confidence
         is_sec = change.is_security_relevant
 
@@ -1662,7 +1652,7 @@ def start_mcp_servers(docker_compose_file: Path | None = None) -> bool:
     try:
         subprocess.run(
             ["docker", "compose", "-f", str(compose_file), "up", "-d",
-             "diff-server", "binql-server", "cve-server"],
+             "diff-server", "binql-server"],
             check=True, capture_output=True, text=True,
         )
         # Wait for servers to become healthy
@@ -1672,7 +1662,7 @@ def start_mcp_servers(docker_compose_file: Path | None = None) -> bool:
             try:
                 if all(
                     httpx.get(f"http://localhost:{port}/health", timeout=2).status_code == 200
-                    for port in (8891, 8892, 8893)
+                    for port in (8891, 8892)
                 ):
                     logger.info("All MCP servers are healthy")
                     return True
@@ -1750,6 +1740,7 @@ def run_analysis(
             "patched_export": _to_mcp_path(output_dir / "patched", output_dir),
             "count": count,
             "cve_id": cve_id or "",
+            "cve_context": "(No CVE ID provided — classify from code-level evidence only.)",
         }
 
         # Find the actual BinExport files
@@ -1822,7 +1813,7 @@ def run_analysis(
 
         # ── Pre-fetch context if model cannot call tools ──────────────
         prebuilt_codeql_result = None
-        prebuilt_code_analysis = None
+        prebuilt_deep_analysis = None
         prebuilt_vuln_analysis = None
 
         if not can_call_tools and mcp.binql_tools:
@@ -1832,7 +1823,6 @@ def run_analysis(
                     vuln_db=inputs["vuln_db"],
                     patched_db=inputs["patched_db"],
                     candidate_functions=prebuilt_diff_result.candidate_functions,
-                    cve_tools=mcp.cve_tools,
                     cve_id=inputs.get("cve_id"),
                 )
             except Exception as e:
@@ -1844,20 +1834,20 @@ def run_analysis(
                     len(prebuilt_codeql_result.function_contexts),
                 )
                 try:
-                    prebuilt_code_analysis = _build_deterministic_code_analysis(
+                    prebuilt_deep_analysis = _build_deterministic_deep_analysis(
                         prebuilt_codeql_result,
                     )
                 except Exception as e:
-                    logger.warning("Deterministic code analysis failed: %s", e)
+                    logger.warning("Deterministic deep analysis failed: %s", e)
 
-            if prebuilt_code_analysis and prebuilt_codeql_result:
+            if prebuilt_deep_analysis and prebuilt_codeql_result:
                 logger.info(
-                    "Pre-built code analysis with %d changes",
-                    len(prebuilt_code_analysis.changes),
+                    "Pre-built deep analysis with %d analyses",
+                    len(prebuilt_deep_analysis.analyses),
                 )
                 try:
                     prebuilt_vuln_analysis = _build_deterministic_vuln_analysis(
-                        prebuilt_code_analysis,
+                        prebuilt_deep_analysis,
                         prebuilt_codeql_result,
                         cve_id=inputs.get("cve_id"),
                     )
@@ -1895,7 +1885,7 @@ def run_analysis(
             can_call_tools=can_call_tools,
             has_cve=bool(cve_id),
             initial_codeql=prebuilt_codeql_result,
-            initial_code_analysis=prebuilt_code_analysis,
+            initial_deep_analysis=prebuilt_deep_analysis,
             initial_vuln_analysis=prebuilt_vuln_analysis,
         )
 
@@ -1979,13 +1969,13 @@ def run_analysis(
             refinement_crew = create_refinement_crew(
                 target_functions=needed_functions,
                 binql_mcp_tools=mcp.binql_tools,
-                cve_tools=mcp.cve_tools,
                 workspace_tools=ws_tools,
             )
             refinement_inputs = {
                 "vuln_db": inputs["vuln_db"],
                 "patched_db": inputs["patched_db"],
                 "cve_id": cve_id or "",
+                "cve_context": inputs.get("cve_context", "(No CVE ID provided.)"),
             }
 
             try:
@@ -2042,17 +2032,6 @@ def _preflight_check(mcp: object, crew: object) -> None:
             ", ".join(sorted(missing_binql)),
         )
 
-    # Check CVE tools (needed by Vuln Analysis agent)
-    cve_tools = getattr(mcp, "cve_tools", None) or []
-    cve_names = {getattr(t, "name", "") for t in cve_tools}
-    required_cve = {"get_cve_detail", "web_search"}
-    missing_cve = required_cve - cve_names
-    if missing_cve:
-        logger.warning(
-            "CVE MCP missing tools: %s — vulnerability enrichment will be limited",
-            ", ".join(sorted(missing_cve)),
-        )
-
     # Check crew has agents (should never be empty but guards against wiring bugs)
     agents = getattr(crew, "agents", [])
     tasks = getattr(crew, "tasks", [])
@@ -2072,9 +2051,9 @@ def _preflight_check(mcp: object, crew: object) -> None:
         logger.error("Crew has no tasks — analysis will fail")
     else:
         logger.info(
-            "Pre-flight OK: %d agents, %d tasks, binql_tools=%d, cve_tools=%d, "
+            "Pre-flight OK: %d agents, %d tasks, binql_tools=%d, "
             "workspace_enabled=%d/%d agents",
-            len(agents), len(tasks), len(binql_tools), len(cve_tools),
+            len(agents), len(tasks), len(binql_tools),
             ws_count, len(agents),
         )
 
@@ -2083,14 +2062,16 @@ def _extract_context_gaps(result: object, already_queried: set[str]) -> list[str
     """Extract function names that need more context from a crew result."""
     needed: list[str] = []
 
-    # Navigate through CrewOutput → task outputs → CodeAnalysisResult
+    # Navigate through CrewOutput → task outputs → DeepAnalysisResult
     tasks_output = getattr(result, "tasks_output", [])
     for task_out in tasks_output:
         pydantic_out = getattr(task_out, "pydantic", None)
         if pydantic_out is None:
             continue
-        # Check for CodeAnalysisResult with changes
-        changes = getattr(pydantic_out, "changes", None)
+        # Check for DeepAnalysisResult with analyses (or legacy .changes)
+        changes = getattr(pydantic_out, "analyses", None)
+        if changes is None:
+            changes = getattr(pydantic_out, "changes", None)
         if changes is None:
             continue
         for change in changes:

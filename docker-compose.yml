@@ -39,15 +39,3 @@ services:
     volumes:
       - ./output:/data/output
     restart: unless-stopped
-
-  # ── CVE Crawler MCP Server ──────────────────────────────────────────
-  # CVE lookup for vulnerability enrichment and classification
-  cve-server:
-    build:
-      context: mcp_servers/cve
-      dockerfile: Dockerfile
-    environment:
-      - PORT=8893
-    ports:
-      - "8893:8893"
-    restart: unless-stopped

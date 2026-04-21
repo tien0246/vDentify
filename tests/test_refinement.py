@@ -12,7 +12,7 @@ class TestExtractContextGaps:
     """Tests for _extract_context_gaps()."""
 
     def _make_result(self, changes):
-        """Build a mock crew result with CodeAnalysisResult-like task output."""
+        """Build a mock crew result with DeepAnalysisResult-like task output."""
         task_out = SimpleNamespace(
             pydantic=SimpleNamespace(changes=changes)
         )

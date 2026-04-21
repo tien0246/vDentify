@@ -1,20 +1,17 @@
-"""Tests for CVE Intelligence MCP Server - pure logic and mocked HTTP."""
+"""Tests for patchpoc.cve_client — CVE intelligence functions (pure logic + mocked HTTP).
+
+These tests previously tested the MCP CVE server (mcp_servers/cve/server.py).
+After migration, CVE functions are plain Python in patchpoc.cve_client and
+web functions are in patchpoc.web_client.
+"""
 
 from __future__ import annotations
 
-import json
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-# Import the server module internals
-import sys
-from pathlib import Path
-
-# Add mcp_servers to path so we can import
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "mcp_servers" / "cve"))
-
-from server import (
+from patchpoc.cve_client import (
     _build_cve_github_url,
     _calculate_priority,
     _extract_cve_github_details,
@@ -204,14 +201,14 @@ class TestExtractCveGithubDetails:
 
 
 # ══════════════════════════════════════════════════════════════════════
-# Mocked HTTP tests — test tool functions with fake API responses
+# Mocked HTTP tests — test internal fetchers with fake API responses
 # ══════════════════════════════════════════════════════════════════════
 
 
 class TestFetchEpss:
     """Tests for _fetch_epss()."""
 
-    @patch("server._safe_get")
+    @patch("patchpoc.cve_client._safe_get")
     def test_returns_score_and_percentile(self, mock_get):
         mock_get.return_value = {
             "data": [{"epss": "0.95", "percentile": "0.99"}]
@@ -220,12 +217,12 @@ class TestFetchEpss:
         assert result["epss_score"] == 0.95
         assert result["epss_percentile"] == 0.99
 
-    @patch("server._safe_get")
+    @patch("patchpoc.cve_client._safe_get")
     def test_returns_none_on_failure(self, mock_get):
         mock_get.return_value = None
         assert _fetch_epss("CVE-2024-9999") is None
 
-    @patch("server._safe_get")
+    @patch("patchpoc.cve_client._safe_get")
     def test_returns_none_on_empty_data(self, mock_get):
         mock_get.return_value = {"data": []}
         assert _fetch_epss("CVE-2024-0000") is None
@@ -234,8 +231,8 @@ class TestFetchEpss:
 class TestFetchCisaKev:
     """Tests for _fetch_cisa_kev()."""
 
-    @patch("server._cisa_cache", None)
-    @patch("server._safe_get")
+    @patch("patchpoc.cve_client._cisa_cache", None)
+    @patch("patchpoc.cve_client._safe_get")
     def test_found_in_kev(self, mock_get):
         mock_get.return_value = {
             "vulnerabilities": [
@@ -256,7 +253,7 @@ class TestFetchCisaKev:
         assert result["vendor"] == "Acme"
         assert result["ransomware_use"] == "Known"
 
-    @patch("server._cisa_cache", {"vulnerabilities": []})
+    @patch("patchpoc.cve_client._cisa_cache", {"vulnerabilities": []})
     def test_not_in_kev(self):
         result = _fetch_cisa_kev("CVE-2024-9999")
         assert result["in_kev"] is False
@@ -265,7 +262,7 @@ class TestFetchCisaKev:
 class TestFetchFromNvd:
     """Tests for _fetch_from_nvd()."""
 
-    @patch("server._safe_get")
+    @patch("patchpoc.cve_client._safe_get")
     def test_parses_nvd_response(self, mock_get):
         mock_get.return_value = {
             "vulnerabilities": [{
@@ -299,12 +296,12 @@ class TestFetchFromNvd:
         assert result["cvss_score"] == 7.5
         assert "CWE-476" in result["cwes"]
 
-    @patch("server._safe_get")
+    @patch("patchpoc.cve_client._safe_get")
     def test_returns_none_on_no_data(self, mock_get):
         mock_get.return_value = None
         assert _fetch_from_nvd("CVE-0000-0000") is None
 
-    @patch("server._safe_get")
+    @patch("patchpoc.cve_client._safe_get")
     def test_returns_none_on_empty_vulns(self, mock_get):
         mock_get.return_value = {"vulnerabilities": []}
         assert _fetch_from_nvd("CVE-0000-0001") is None
@@ -313,9 +310,9 @@ class TestFetchFromNvd:
 class TestFetchGithubPocs:
     """Tests for _fetch_github_pocs() (merged pipeline)."""
 
-    @patch("server._fetch_poc_readme", return_value=None)
-    @patch("server._search_github_repos", return_value=[])
-    @patch("server._fetch_pocs_from_index")
+    @patch("patchpoc.cve_client._fetch_poc_readme", return_value=None)
+    @patch("patchpoc.cve_client._search_github_repos", return_value=[])
+    @patch("patchpoc.cve_client._fetch_pocs_from_index")
     def test_returns_pocs_from_index(self, mock_index, mock_search, mock_readme):
         mock_index.return_value = [
             {
@@ -329,15 +326,15 @@ class TestFetchGithubPocs:
         assert len(pocs) == 1
         assert pocs[0]["stars"] == 42
 
-    @patch("server._fetch_poc_readme", return_value=None)
-    @patch("server._search_github_repos", return_value=[])
-    @patch("server._fetch_pocs_from_index", return_value=[])
+    @patch("patchpoc.cve_client._fetch_poc_readme", return_value=None)
+    @patch("patchpoc.cve_client._search_github_repos", return_value=[])
+    @patch("patchpoc.cve_client._fetch_pocs_from_index", return_value=[])
     def test_returns_empty_on_no_results(self, mock_index, mock_search, mock_readme):
         assert _fetch_github_pocs("CVE-0000-0000") == []
 
-    @patch("server._fetch_poc_readme", return_value="# PoC\nThis exploits a UAF in parse_input")
-    @patch("server._search_github_repos", return_value=[])
-    @patch("server._fetch_pocs_from_index")
+    @patch("patchpoc.cve_client._fetch_poc_readme", return_value="# PoC\nThis exploits a UAF in parse_input")
+    @patch("patchpoc.cve_client._search_github_repos", return_value=[])
+    @patch("patchpoc.cve_client._fetch_pocs_from_index")
     def test_enriches_with_readme(self, mock_index, mock_search, mock_readme):
         mock_index.return_value = [
             {
@@ -352,9 +349,9 @@ class TestFetchGithubPocs:
         assert "readme_excerpt" in pocs[0]
         assert "parse_input" in pocs[0]["readme_excerpt"]
 
-    @patch("server._fetch_poc_readme", return_value=None)
-    @patch("server._search_github_repos")
-    @patch("server._fetch_pocs_from_index")
+    @patch("patchpoc.cve_client._fetch_poc_readme", return_value=None)
+    @patch("patchpoc.cve_client._search_github_repos")
+    @patch("patchpoc.cve_client._fetch_pocs_from_index")
     def test_deduplicates_by_url(self, mock_index, mock_search, mock_readme):
         mock_index.return_value = [
             {"url": "https://github.com/user/repo", "description": "from index",
@@ -367,9 +364,9 @@ class TestFetchGithubPocs:
         pocs = _fetch_github_pocs("CVE-2024-1234")
         assert len(pocs) == 1
 
-    @patch("server._fetch_poc_readme", return_value=None)
-    @patch("server._search_github_repos")
-    @patch("server._fetch_pocs_from_index")
+    @patch("patchpoc.cve_client._fetch_poc_readme", return_value=None)
+    @patch("patchpoc.cve_client._search_github_repos")
+    @patch("patchpoc.cve_client._fetch_pocs_from_index")
     def test_merges_both_sources(self, mock_index, mock_search, mock_readme):
         mock_index.return_value = [
             {"url": "https://github.com/user/poc1", "description": "index poc",
@@ -389,7 +386,7 @@ class TestFetchGithubPocs:
 class TestFetchPocsFromIndex:
     """Tests for _fetch_pocs_from_index()."""
 
-    @patch("server._safe_get")
+    @patch("patchpoc.cve_client._safe_get")
     def test_returns_pocs(self, mock_get):
         mock_get.return_value = {
             "pocs": [
@@ -405,7 +402,7 @@ class TestFetchPocsFromIndex:
         assert len(pocs) == 1
         assert pocs[0]["stars"] == 42
 
-    @patch("server._safe_get")
+    @patch("patchpoc.cve_client._safe_get")
     def test_returns_empty_on_failure(self, mock_get):
         mock_get.return_value = None
         assert _fetch_pocs_from_index("CVE-0000-0000") == []
@@ -414,7 +411,7 @@ class TestFetchPocsFromIndex:
 class TestSearchGithubRepos:
     """Tests for _search_github_repos()."""
 
-    @patch("server._get_client")
+    @patch("patchpoc.cve_client._get_client")
     def test_returns_repos(self, mock_client):
         mock_response = MagicMock()
         mock_response.status_code = 200
@@ -433,14 +430,14 @@ class TestSearchGithubRepos:
         assert len(repos) == 1
         assert repos[0]["description"] == "UAF in parser function"
 
-    @patch("server._get_client")
+    @patch("patchpoc.cve_client._get_client")
     def test_returns_empty_on_rate_limit(self, mock_client):
         mock_response = MagicMock()
         mock_response.status_code = 403
         mock_client.return_value.get.return_value = mock_response
         assert _search_github_repos("CVE-2024-1234") == []
 
-    @patch("server._get_client")
+    @patch("patchpoc.cve_client._get_client")
     def test_returns_empty_on_exception(self, mock_client):
         mock_client.return_value.get.side_effect = Exception("connection error")
         assert _search_github_repos("CVE-2024-1234") == []
@@ -449,7 +446,7 @@ class TestSearchGithubRepos:
 class TestFetchPocReadme:
     """Tests for _fetch_poc_readme()."""
 
-    @patch("server._safe_get_text")
+    @patch("patchpoc.cve_client._safe_get_text")
     def test_fetches_readme_main(self, mock_text):
         mock_text.side_effect = lambda url: (
             "# CVE PoC\nExploits a UAF in parse_input" if "main" in url else None
@@ -458,7 +455,7 @@ class TestFetchPocReadme:
         assert result is not None
         assert "parse_input" in result
 
-    @patch("server._safe_get_text")
+    @patch("patchpoc.cve_client._safe_get_text")
     def test_fallback_to_master(self, mock_text):
         call_count = 0
         def side_effect(url):
@@ -472,7 +469,7 @@ class TestFetchPocReadme:
         assert result is not None
         assert "PoC README" in result
 
-    @patch("server._safe_get_text")
+    @patch("patchpoc.cve_client._safe_get_text")
     def test_truncates_long_readme(self, mock_text):
         long_content = "A" * 5000
         mock_text.return_value = long_content
@@ -486,7 +483,7 @@ class TestFetchPocReadme:
     def test_returns_none_for_invalid_url(self):
         assert _fetch_poc_readme("not-a-url") is None
 
-    @patch("server._safe_get_text", return_value=None)
+    @patch("patchpoc.cve_client._safe_get_text", return_value=None)
     def test_returns_none_when_no_readme(self, mock_text):
         assert _fetch_poc_readme("https://github.com/user/repo") is None
 
@@ -494,7 +491,7 @@ class TestFetchPocReadme:
 class TestFetchExploitdb:
     """Tests for _fetch_exploitdb()."""
 
-    @patch("server._safe_get_text")
+    @patch("patchpoc.cve_client._safe_get_text")
     def test_finds_matching_exploit(self, mock_text):
         mock_text.return_value = (
             "id,file,description,date_published,author,platform,type,port,codes\n"
@@ -506,7 +503,7 @@ class TestFetchExploitdb:
         assert results[0]["exploit_id"] == "12345"
         assert "exploit-db.com" in results[0]["url"]
 
-    @patch("server._safe_get_text")
+    @patch("patchpoc.cve_client._safe_get_text")
     def test_returns_empty_no_match(self, mock_text):
         mock_text.return_value = (
             "id,file,description,date_published,author,platform,type,port,codes\n"
@@ -514,61 +511,62 @@ class TestFetchExploitdb:
         )
         assert _fetch_exploitdb("CVE-2024-1234") == []
 
-    @patch("server._safe_get_text")
+    @patch("patchpoc.cve_client._safe_get_text")
     def test_returns_empty_on_failure(self, mock_text):
         mock_text.return_value = None
         assert _fetch_exploitdb("CVE-2024-1234") == []
 
 
 # ══════════════════════════════════════════════════════════════════════
-# Tool function tests — full integration with mocked fetchers
+# Public API tests — full integration with mocked fetchers
+# Functions now return dicts directly (no json.dumps wrapping).
 # ══════════════════════════════════════════════════════════════════════
 
 
 class TestGetCveDetail:
-    """Tests for get_cve_detail() tool."""
+    """Tests for get_cve_detail() — returns dict directly."""
 
-    @patch("server._fetch_exploitdb", return_value=[])
-    @patch("server._fetch_github_pocs", return_value=[])
-    @patch("server._fetch_cisa_kev", return_value={"in_kev": False})
-    @patch("server._fetch_epss", return_value={"epss_score": 0.5, "epss_percentile": 0.85})
-    @patch("server._fetch_cve_from_github")
+    @patch("patchpoc.cve_client._fetch_exploitdb", return_value=[])
+    @patch("patchpoc.cve_client._fetch_github_pocs", return_value=[])
+    @patch("patchpoc.cve_client._fetch_cisa_kev", return_value={"in_kev": False})
+    @patch("patchpoc.cve_client._fetch_epss", return_value={"epss_score": 0.5, "epss_percentile": 0.85})
+    @patch("patchpoc.cve_client._fetch_cve_from_github")
     def test_success_with_github_data(self, mock_github, mock_epss, mock_kev, mock_pocs, mock_edb):
         mock_github.return_value = TestExtractCveGithubDetails.SAMPLE_CVE_DATA
-        result = json.loads(get_cve_detail("CVE-2024-1234"))
+        result = get_cve_detail("CVE-2024-1234")
         assert result["status"] == "success"
         assert result["detail"]["cve_id"] == "CVE-2024-1234"
         assert result["detail"]["epss_score"] == 0.5
         assert result["detail"]["priority_rating"] in ("A+", "A", "B", "C", "D")
 
-    @patch("server._fetch_exploitdb", return_value=[])
-    @patch("server._fetch_github_pocs", return_value=[])
-    @patch("server._fetch_cisa_kev", return_value={"in_kev": False})
-    @patch("server._fetch_epss", return_value=None)
-    @patch("server._fetch_from_nvd")
-    @patch("server._fetch_cve_from_github", return_value=None)
+    @patch("patchpoc.cve_client._fetch_exploitdb", return_value=[])
+    @patch("patchpoc.cve_client._fetch_github_pocs", return_value=[])
+    @patch("patchpoc.cve_client._fetch_cisa_kev", return_value={"in_kev": False})
+    @patch("patchpoc.cve_client._fetch_epss", return_value=None)
+    @patch("patchpoc.cve_client._fetch_from_nvd")
+    @patch("patchpoc.cve_client._fetch_cve_from_github", return_value=None)
     def test_fallback_to_nvd(self, mock_github, mock_nvd, mock_epss, mock_kev, mock_pocs, mock_edb):
         mock_nvd.return_value = {
             "cve_id": "CVE-2024-5678",
             "description": "Test vuln",
             "cvss_score": 7.5,
         }
-        result = json.loads(get_cve_detail("CVE-2024-5678"))
+        result = get_cve_detail("CVE-2024-5678")
         assert result["status"] == "success"
         assert result["detail"]["cvss_score"] == 7.5
 
-    @patch("server._fetch_from_nvd", return_value=None)
-    @patch("server._fetch_cve_from_github", return_value=None)
+    @patch("patchpoc.cve_client._fetch_from_nvd", return_value=None)
+    @patch("patchpoc.cve_client._fetch_cve_from_github", return_value=None)
     def test_not_found(self, mock_github, mock_nvd):
-        result = json.loads(get_cve_detail("CVE-2099-99999"))
+        result = get_cve_detail("CVE-2099-99999")
         assert result["status"] == "failure"
         assert "not found" in result["error"]
 
-    @patch("server._fetch_exploitdb", return_value=[])
-    @patch("server._fetch_github_pocs")
-    @patch("server._fetch_cisa_kev", return_value={"in_kev": False})
-    @patch("server._fetch_epss", return_value=None)
-    @patch("server._fetch_cve_from_github")
+    @patch("patchpoc.cve_client._fetch_exploitdb", return_value=[])
+    @patch("patchpoc.cve_client._fetch_github_pocs")
+    @patch("patchpoc.cve_client._fetch_cisa_kev", return_value={"in_kev": False})
+    @patch("patchpoc.cve_client._fetch_epss", return_value=None)
+    @patch("patchpoc.cve_client._fetch_cve_from_github")
     def test_poc_intelligence_included(self, mock_github, mock_epss, mock_kev, mock_pocs, mock_edb):
         mock_github.return_value = TestExtractCveGithubDetails.SAMPLE_CVE_DATA
         mock_pocs.return_value = [
@@ -580,7 +578,7 @@ class TestGetCveDetail:
                 "readme_excerpt": "# PoC\nExploits a UAF in parse_input where the buffer is not anchored.",
             },
         ]
-        result = json.loads(get_cve_detail("CVE-2024-1234"))
+        result = get_cve_detail("CVE-2024-1234")
         assert result["status"] == "success"
         assert "poc_intelligence" in result["detail"]
         assert "parse_input" in result["detail"]["poc_intelligence"]
@@ -588,47 +586,47 @@ class TestGetCveDetail:
 
 
 class TestGetEpssScore:
-    """Tests for get_epss_score() tool."""
+    """Tests for get_epss_score() — returns dict directly."""
 
-    @patch("server._fetch_epss")
+    @patch("patchpoc.cve_client._fetch_epss")
     def test_returns_score(self, mock_fetch):
         mock_fetch.return_value = {"epss_score": 0.42, "epss_percentile": 0.75}
-        result = json.loads(get_epss_score("CVE-2024-1234"))
+        result = get_epss_score("CVE-2024-1234")
         assert result["status"] == "success"
         assert result["epss_score"] == 0.42
 
-    @patch("server._fetch_epss", return_value=None)
+    @patch("patchpoc.cve_client._fetch_epss", return_value=None)
     def test_not_found(self, mock_fetch):
-        result = json.loads(get_epss_score("CVE-2099-99999"))
+        result = get_epss_score("CVE-2099-99999")
         assert result["status"] == "failure"
 
 
 class TestGetExploitAvailability:
-    """Tests for get_exploit_availability() tool."""
+    """Tests for get_exploit_availability() — returns dict directly."""
 
-    @patch("server._fetch_cisa_kev", return_value={"in_kev": True})
-    @patch("server._fetch_exploitdb", return_value=[{"exploit_id": "123"}])
-    @patch("server._fetch_github_pocs", return_value=[{"url": "https://github.com/poc"}])
+    @patch("patchpoc.cve_client._fetch_cisa_kev", return_value={"in_kev": True})
+    @patch("patchpoc.cve_client._fetch_exploitdb", return_value=[{"exploit_id": "123"}])
+    @patch("patchpoc.cve_client._fetch_github_pocs", return_value=[{"url": "https://github.com/poc"}])
     def test_with_exploits(self, mock_pocs, mock_edb, mock_kev):
-        result = json.loads(get_exploit_availability("CVE-2024-1234"))
+        result = get_exploit_availability("CVE-2024-1234")
         assert result["status"] == "success"
         assert result["has_public_exploits"] is True
         assert result["actively_exploited"] is True
         assert result["total_exploit_count"] == 2
 
-    @patch("server._fetch_cisa_kev", return_value={"in_kev": False})
-    @patch("server._fetch_exploitdb", return_value=[])
-    @patch("server._fetch_github_pocs", return_value=[])
+    @patch("patchpoc.cve_client._fetch_cisa_kev", return_value={"in_kev": False})
+    @patch("patchpoc.cve_client._fetch_exploitdb", return_value=[])
+    @patch("patchpoc.cve_client._fetch_github_pocs", return_value=[])
     def test_no_exploits(self, mock_pocs, mock_edb, mock_kev):
-        result = json.loads(get_exploit_availability("CVE-2024-0000"))
+        result = get_exploit_availability("CVE-2024-0000")
         assert result["has_public_exploits"] is False
         assert result["total_exploit_count"] == 0
 
 
 class TestSearchCve:
-    """Tests for search_cve() tool."""
+    """Tests for search_cve() — returns dict directly."""
 
-    @patch("server._safe_get")
+    @patch("patchpoc.cve_client._safe_get")
     def test_returns_results(self, mock_get):
         mock_get.return_value = {
             "vulnerabilities": [{
@@ -642,37 +640,142 @@ class TestSearchCve:
                 }
             }]
         }
-        result = json.loads(search_cve("buffer overflow"))
+        result = search_cve("buffer overflow")
         assert result["status"] == "success"
         assert len(result["results"]) == 1
         assert result["results"][0]["cvss_score"] == 8.1
 
-    @patch("server._safe_get", return_value=None)
+    @patch("patchpoc.cve_client._safe_get", return_value=None)
     def test_api_failure(self, mock_get):
-        result = json.loads(search_cve("nonexistent"))
+        result = search_cve("nonexistent")
         assert result["status"] == "failure"
 
 
 class TestGetCvePriority:
-    """Tests for get_cve_priority() tool."""
+    """Tests for get_cve_priority() — returns dict directly."""
 
-    @patch("server._fetch_exploitdb", return_value=[])
-    @patch("server._fetch_github_pocs", return_value=[{"url": "https://github.com/poc"}])
-    @patch("server._fetch_cisa_kev", return_value={"in_kev": False})
-    @patch("server._fetch_epss", return_value={"epss_score": 0.1})
-    @patch("server._fetch_cve_from_github")
+    @patch("patchpoc.cve_client._fetch_exploitdb", return_value=[])
+    @patch("patchpoc.cve_client._fetch_github_pocs", return_value=[{"url": "https://github.com/poc"}])
+    @patch("patchpoc.cve_client._fetch_cisa_kev", return_value={"in_kev": False})
+    @patch("patchpoc.cve_client._fetch_epss", return_value={"epss_score": 0.1})
+    @patch("patchpoc.cve_client._fetch_cve_from_github")
     def test_priority_with_exploits(self, mock_github, mock_epss, mock_kev, mock_pocs, mock_edb):
         mock_github.return_value = TestExtractCveGithubDetails.SAMPLE_CVE_DATA
-        result = json.loads(get_cve_priority("CVE-2024-1234"))
+        result = get_cve_priority("CVE-2024-1234")
         assert result["status"] == "success"
         assert result["priority_rating"] == "A+"
 
-    @patch("server._fetch_exploitdb", return_value=[])
-    @patch("server._fetch_github_pocs", return_value=[])
-    @patch("server._fetch_cisa_kev", return_value={"in_kev": False})
-    @patch("server._fetch_epss", return_value=None)
-    @patch("server._fetch_cve_from_github", return_value=None)
-    @patch("server._fetch_from_nvd", return_value=None)
+    @patch("patchpoc.cve_client._fetch_exploitdb", return_value=[])
+    @patch("patchpoc.cve_client._fetch_github_pocs", return_value=[])
+    @patch("patchpoc.cve_client._fetch_cisa_kev", return_value={"in_kev": False})
+    @patch("patchpoc.cve_client._fetch_epss", return_value=None)
+    @patch("patchpoc.cve_client._fetch_cve_from_github", return_value=None)
+    @patch("patchpoc.cve_client._fetch_from_nvd", return_value=None)
     def test_priority_d_no_data(self, mock_nvd, mock_github, mock_epss, mock_kev, mock_pocs, mock_edb):
-        result = json.loads(get_cve_priority("CVE-2099-99999"))
+        result = get_cve_priority("CVE-2099-99999")
         assert result["priority_rating"] == "D"
+
+
+# ══════════════════════════════════════════════════════════════════════
+# Web client tests — patchpoc.web_client
+# ══════════════════════════════════════════════════════════════════════
+
+
+class TestWebSearch:
+    """Tests for web_client.web_search() using DDGS."""
+
+    @patch("patchpoc.web_client.DDGS")
+    def test_returns_results(self, mock_ddgs_cls):
+        mock_ddgs = MagicMock()
+        mock_ddgs.__enter__ = MagicMock(return_value=mock_ddgs)
+        mock_ddgs.__exit__ = MagicMock(return_value=False)
+        mock_ddgs.text.return_value = [
+            {"title": "Test Result", "href": "https://example.com", "body": "Test snippet"},
+        ]
+        mock_ddgs_cls.return_value = mock_ddgs
+
+        from patchpoc.web_client import web_search
+        result = web_search("test query", max_results=3)
+        assert result["status"] == "success"
+        assert result["result_count"] == 1
+        assert result["results"][0]["title"] == "Test Result"
+        assert result["results"][0]["url"] == "https://example.com"
+
+    @patch("patchpoc.web_client.DDGS")
+    def test_handles_search_failure(self, mock_ddgs_cls):
+        mock_ddgs = MagicMock()
+        mock_ddgs.__enter__ = MagicMock(return_value=mock_ddgs)
+        mock_ddgs.__exit__ = MagicMock(return_value=False)
+        mock_ddgs.text.side_effect = Exception("network error")
+        mock_ddgs_cls.return_value = mock_ddgs
+
+        from patchpoc.web_client import web_search
+        result = web_search("test query")
+        assert result["status"] == "success"
+        assert result["result_count"] == 0
+        assert result["results"] == []
+
+    @patch("patchpoc.web_client.DDGS")
+    def test_clamps_max_results(self, mock_ddgs_cls):
+        mock_ddgs = MagicMock()
+        mock_ddgs.__enter__ = MagicMock(return_value=mock_ddgs)
+        mock_ddgs.__exit__ = MagicMock(return_value=False)
+        mock_ddgs.text.return_value = []
+        mock_ddgs_cls.return_value = mock_ddgs
+
+        from patchpoc.web_client import web_search
+        result = web_search("test", max_results=100)
+        assert result["status"] == "success"
+        # max_results should be clamped to 10
+        mock_ddgs.text.assert_called_once_with("test", max_results=10)
+
+
+class TestWebFetch:
+    """Tests for web_client.web_fetch()."""
+
+    @patch("patchpoc.web_client._get_client")
+    def test_fetches_and_strips_html(self, mock_client):
+        mock_response = MagicMock()
+        mock_response.text = "<html><body><p>Hello World</p></body></html>"
+        mock_response.raise_for_status = MagicMock()
+        mock_client.return_value.get.return_value = mock_response
+
+        from patchpoc.web_client import web_fetch
+        result = web_fetch("https://example.com")
+        assert result["status"] == "success"
+        assert result["url"] == "https://example.com"
+        assert "Hello World" in result["text"]
+        assert "<html>" not in result["text"]
+
+    @patch("patchpoc.web_client._get_client")
+    def test_handles_fetch_failure(self, mock_client):
+        mock_client.return_value.get.side_effect = Exception("timeout")
+
+        from patchpoc.web_client import web_fetch
+        result = web_fetch("https://unreachable.example.com")
+        assert result["status"] == "success"
+        assert result["content_length"] == 0
+        assert result["text"] == ""
+
+    @patch("patchpoc.web_client._get_client")
+    def test_truncates_to_max_chars(self, mock_client):
+        mock_response = MagicMock()
+        mock_response.text = "A" * 10000
+        mock_response.raise_for_status = MagicMock()
+        mock_client.return_value.get.return_value = mock_response
+
+        from patchpoc.web_client import web_fetch
+        result = web_fetch("https://example.com", max_chars=1000)
+        assert result["content_length"] == 1000
+
+    @patch("patchpoc.web_client._get_client")
+    def test_clamps_max_chars(self, mock_client):
+        mock_response = MagicMock()
+        mock_response.text = "short page"
+        mock_response.raise_for_status = MagicMock()
+        mock_client.return_value.get.return_value = mock_response
+
+        from patchpoc.web_client import web_fetch
+        # max_chars below 500 should be clamped to 500
+        result = web_fetch("https://example.com", max_chars=10)
+        assert result["status"] == "success"

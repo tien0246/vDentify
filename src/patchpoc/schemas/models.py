@@ -160,36 +160,113 @@ class CodeQLQueryResult(BaseModel):
     function_contexts: list[FunctionContext]
 
 
-# --- Code Analysis Agent Output ---
+# --- Function Research Agent Output ---
 
 
-class CodeChange(BaseModel):
-    """Analysis of a specific code change between vulnerable and patched versions."""
+class DataFlowPath(BaseModel):
+    """A single traced data flow path from source to sink."""
+
+    source_function: str = Field(
+        description="Entry point where external/attacker data enters (e.g., recv, read, main)"
+    )
+    sink_function: str = Field(
+        description="Dangerous operation at the end of the path (e.g., memcpy, free, system)"
+    )
+    call_chain: list[str] = Field(
+        min_length=2,
+        description=(
+            "Complete ordered list of functions from source to sink, "
+            "e.g., ['recv', 'parse_request', 'process_cmd', 'memcpy']"
+        ),
+    )
+    taint_description: str = Field(
+        description=(
+            "How attacker-controlled data transforms through each hop: "
+            "what variable/argument carries the taint at each step"
+        ),
+    )
+    reaches_vuln_function: bool = Field(
+        default=True,
+        description="Whether this path passes through the candidate vulnerability function",
+    )
+    confidence: float = Field(
+        ge=0.0, le=1.0,
+        description="Confidence that this path is reachable with attacker-controlled data",
+    )
+
+
+class CallChainAnalysis(BaseModel):
+    """Deep-dive research result for a single candidate function."""
 
     function_name: str
-    change_description: str = Field(
-        description="What specifically changed in the code"
-    )
-    is_security_relevant: bool = Field(
-        description="Whether this change appears security-related"
-    )
-    reasoning: str = Field(
-        description="Why this is or isn't security-relevant"
-    )
-    needs_more_context: bool = Field(
-        default=False,
-        description="Whether additional callee context is needed for analysis",
-    )
-    additional_functions_needed: list[str] = Field(
+    function_address: str = Field(default="")
+    data_flow_paths: list[DataFlowPath] = Field(
         default_factory=list,
-        description="Functions to query for more context if needs_more_context is True",
+        description="All traced source→sink paths through or near this function",
+    )
+    callers_explored: list[str] = Field(
+        default_factory=list,
+        description="All caller functions explored during deep tracing (by name)",
+    )
+    callees_explored: list[str] = Field(
+        default_factory=list,
+        description="All callee functions explored during deep tracing (by name)",
+    )
+    max_caller_depth: int = Field(
+        default=0,
+        description="Maximum depth reached tracing callers upward",
+    )
+    max_callee_depth: int = Field(
+        default=0,
+        description="Maximum depth reached tracing callees downward",
+    )
+    interesting_patterns: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Notable patterns found during research: e.g., "
+            "'malloc in caller A, free in callee B — possible UAF', "
+            "'unchecked size parameter passed from network input'"
+        ),
+    )
+    summary: str = Field(
+        description=(
+            "Concise summary of the research findings for this function: "
+            "what attack surfaces exist, which paths are most dangerous, "
+            "and what the likely exploitation scenario is"
+        ),
     )
 
+# --- Deep Code Analyst Output (merged Function Research + Code Analysis) ---
 
-class CodeAnalysisResult(BaseModel):
-    """Output of the Code Analysis Agent: differential analysis of all changes."""
 
-    changes: list[CodeChange]
+class DeepAnalysisEntry(BaseModel):
+    """Combined call chain analysis + security-relevant code change for a function."""
+
+    function_name: str
+    function_address: str = Field(default="")
+
+    # Security-relevant code change fields
+    change_description: str = Field(description="What specifically changed in the code")
+    is_security_relevant: bool = Field(description="Whether this change appears security-related")
+    reasoning: str = Field(description="Why this is or isn't security-relevant")
+    needs_more_context: bool = Field(default=False)
+    additional_functions_needed: list[str] = Field(default_factory=list)
+
+    # From CallChainAnalysis
+    data_flow_paths: list[DataFlowPath] = Field(default_factory=list)
+    callers_explored: list[str] = Field(default_factory=list)
+    callees_explored: list[str] = Field(default_factory=list)
+    max_caller_depth: int = Field(default=0)
+    max_callee_depth: int = Field(default=0)
+    interesting_patterns: list[str] = Field(default_factory=list)
+    summary: str = Field(default="")
+
+
+class DeepAnalysisResult(BaseModel):
+    """Output of the Deep Code Analyst: combined structural + security analysis."""
+
+    analyses: list[DeepAnalysisEntry]
+    total_functions_explored: int = Field(default=0)
 
 
 # --- Vulnerability Analysis Agent Output ---
@@ -203,6 +280,9 @@ class SeverityLevel(str, Enum):
     MEDIUM = "medium"
     LOW = "low"
     INFO = "info"
+
+    def __str__(self) -> str:
+        return self.value
 
 
 class VulnerabilityFinding(BaseModel):
@@ -254,6 +334,43 @@ class VulnerabilityFinding(BaseModel):
             "Application feature that this vulnerability affects, derived from "
             "web search grounding. E.g. 'scripting engine — EVAL command "
             "parsing allows remote code execution via crafted scripts'."
+        ),
+    )
+    verified: bool = Field(
+        default=False,
+        description=(
+            "Whether this finding has been verified by targeted CodeQL queries "
+            "confirming the actual exploitable condition (not just diff-level "
+            "pattern matching). A verified finding has traced the vulnerable "
+            "code path and confirmed the specific bug class."
+        ),
+    )
+    verification_evidence: str = Field(
+        default="",
+        description=(
+            "Concrete evidence that confirms the vulnerability: specific code "
+            "constructs queried, bounds/NULL/free checks verified as missing in "
+            "vuln version and present in patched version, data flow traced from "
+            "source to sink. Empty if not yet verified."
+        ),
+    )
+    exploitation_primitive: str = Field(
+        default="",
+        description=(
+            "The specific exploitation primitive this vulnerability provides: "
+            "e.g. 'attacker controls 3rd arg (length) to memcpy, enabling "
+            "stack buffer overflow of up to N bytes past canary', "
+            "'freed chunk at offset+0x18 is reused by attacker-controlled "
+            "allocation, giving type-confused vtable pointer'. "
+            "Empty if exploitation path not yet determined."
+        ),
+    )
+    trigger_analysis: str = Field(
+        default="",
+        description=(
+            "How to trigger this vulnerability: entry point, prerequisite state, "
+            "required authentication, and minimum input sequence to reach the "
+            "vulnerable code path. Empty if trigger path is unknown."
         ),
     )
 
@@ -326,6 +443,31 @@ class VulnerabilityReportEntry(BaseModel):
             "Application feature this vulnerability affects, e.g. "
             "'scripting engine — EVAL command parsing'."
         ),
+    )
+    verified: bool = Field(
+        default=False,
+        description=(
+            "Whether this finding was verified by targeted CodeQL queries "
+            "confirming the actual exploitable condition."
+        ),
+    )
+    verification_evidence: str = Field(
+        default="",
+        description=(
+            "Concrete evidence confirming the vulnerability: specific code "
+            "constructs verified, missing checks confirmed, data flow traced."
+        ),
+    )
+    exploitation_primitive: str = Field(
+        default="",
+        description=(
+            "The specific exploitation primitive: what attacker controls, "
+            "what gets corrupted, and how."
+        ),
+    )
+    trigger_analysis: str = Field(
+        default="",
+        description="How to trigger this vulnerability from external input.",
     )
 
     @field_validator("cwe_id")

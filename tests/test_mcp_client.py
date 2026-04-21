@@ -6,7 +6,6 @@ import pytest
 
 from patchpoc.mcp_client import (
     DEFAULT_BINQL_URL,
-    DEFAULT_CVE_URL,
     DEFAULT_DIFF_URL,
     MCP_ENDPOINT,
     MCPConnection,
@@ -52,23 +51,19 @@ class TestMCPConnection:
         conn = MCPConnection()
         assert conn._diff_url == DEFAULT_DIFF_URL
         assert conn._binql_url == DEFAULT_BINQL_URL
-        assert conn._cve_url == DEFAULT_CVE_URL
 
     def test_custom_urls(self):
         conn = MCPConnection(
             diff_url="http://custom:1111",
             binql_url="http://custom:2222",
-            cve_url="http://custom:3333",
         )
         assert conn._diff_url == "http://custom:1111"
         assert conn._binql_url == "http://custom:2222"
-        assert conn._cve_url == "http://custom:3333"
 
     def test_tools_empty_before_connect(self):
         conn = MCPConnection()
         assert conn.diff_tools == []
         assert conn.binql_tools == []
-        assert conn.cve_tools == []
         assert conn.all_tools == []
 
     def test_summary_not_connected(self):
@@ -76,7 +71,6 @@ class TestMCPConnection:
         summary = conn.summary()
         assert "✗ Diff: not connected" in summary
         assert "✗ BinQL: not connected" in summary
-        assert "✗ CVE: not connected" in summary
 
     @patch("patchpoc.mcp_client.MCPConnection.connect")
     @patch("patchpoc.mcp_client.MCPConnection.close")
@@ -93,9 +87,9 @@ class TestMCPConnection:
     def test_check_servers(self):
         conn = MCPConnection()
         with patch("patchpoc.mcp_client._check_health") as mock_health:
-            mock_health.side_effect = [True, False, True]
+            mock_health.side_effect = [True, False]
             result = conn.check_servers()
-            assert result == {"diff": True, "binql": False, "cve": True}
+            assert result == {"diff": True, "binql": False}
 
     @patch("patchpoc.mcp_client.MCPConnection.connect")
     @patch("patchpoc.mcp_client.MCPConnection.close")
@@ -106,7 +100,6 @@ class TestMCPConnection:
         conn._connected = True
         assert conn.diff_tools == []
         assert conn.binql_tools == []
-        assert conn.cve_tools == []
 
 
 class TestCreateMCPConnection:
@@ -115,13 +108,11 @@ class TestCreateMCPConnection:
         mock_config.side_effect = lambda key, default: {
             "mcp_diff_server_url": "http://config:1111",
             "mcp_binql_server_url": "http://config:2222",
-            "mcp_cve_server_url": "http://config:3333",
         }.get(key, default)
 
         conn = create_mcp_connection()
         assert conn._diff_url == "http://config:1111"
         assert conn._binql_url == "http://config:2222"
-        assert conn._cve_url == "http://config:3333"
 
     @patch("patchpoc.config.llm_config.get_config_value")
     def test_explicit_overrides(self, mock_config):
@@ -130,11 +121,9 @@ class TestCreateMCPConnection:
         conn = create_mcp_connection(
             diff_url="http://override:1111",
             binql_url="http://override:2222",
-            cve_url="http://override:3333",
         )
         assert conn._diff_url == "http://override:1111"
         assert conn._binql_url == "http://override:2222"
-        assert conn._cve_url == "http://override:3333"
 
 
 class TestCLIStartServers:

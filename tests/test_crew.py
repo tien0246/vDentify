@@ -61,11 +61,13 @@ class TestFormatPydanticSummary:
         assert "2" in out
         assert "main" in out
 
-    def test_code_analysis_result(self):
-        model = self._make_model("CodeAnalysisResult", {
+    def test_deep_analysis_result_simple(self):
+        model = self._make_model("DeepAnalysisResult", {
             "analyses": [
-                {"function_name": "foo", "is_security_relevant": True},
-                {"function_name": "bar", "is_security_relevant": False},
+                {"function_name": "foo", "is_security_relevant": True,
+                 "change_description": "test", "reasoning": "test"},
+                {"function_name": "bar", "is_security_relevant": False,
+                 "change_description": "test", "reasoning": "test"},
             ],
         })
         out = self._format(model)
@@ -93,6 +95,42 @@ class TestFormatPydanticSummary:
         out = self._format(model)
         assert "SeverityLevel." not in out
         assert "CRITICAL" in out
+
+    def test_deep_analysis_result(self):
+        model = self._make_model("DeepAnalysisResult", {
+            "analyses": [
+                {
+                    "function_name": "process_cmd",
+                    "function_address": "0x1234",
+                    "change_description": "Added bounds check before memcpy",
+                    "is_security_relevant": True,
+                    "reasoning": "Prevents buffer overflow",
+                    "data_flow_paths": [
+                        {
+                            "source_function": "recv",
+                            "sink_function": "memcpy",
+                            "call_chain": ["recv", "parse_request", "process_cmd", "memcpy"],
+                            "taint_description": "recv reads user data → parse extracts length → memcpy uses unchecked length",
+                            "reaches_vuln_function": True,
+                            "confidence": 0.9,
+                        },
+                    ],
+                    "callers_explored": ["main", "handle_conn", "parse_request"],
+                    "callees_explored": ["memcpy", "strlen", "free"],
+                    "max_caller_depth": 3,
+                    "max_callee_depth": 2,
+                    "interesting_patterns": ["unchecked size from network input"],
+                    "summary": "Network-reachable buffer overflow via unchecked memcpy length",
+                },
+            ],
+            "total_functions_explored": 8,
+        })
+        out = self._format(model)
+        assert "process_cmd" in out
+        assert "8 functions explored" in out
+        assert "recv" in out
+        assert "memcpy" in out
+        assert "security-relevant" in out
 
     def test_vulnerability_report(self):
         model = self._make_model("VulnerabilityReport", {

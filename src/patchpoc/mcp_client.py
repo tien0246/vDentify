@@ -1,9 +1,10 @@
 """MCP client - connects to MCP servers and provides CrewAI-compatible tools.
 
-Manages connections to three MCP servers:
+Manages connections to two MCP servers:
 - Diff Server (BinDiff query)
 - BinQL Server (CodeQL database query)
-- CVE Intelligence Server (vulnerability enrichment)
+
+CVE intelligence is handled directly by patchpoc.cve_client (no MCP).
 
 Uses CrewAI's MCPServerAdapter with streamable-http transport.
 """
@@ -20,7 +21,6 @@ logger = logging.getLogger(__name__)
 # Default MCP server URLs
 DEFAULT_DIFF_URL = "http://localhost:8891"
 DEFAULT_BINQL_URL = "http://localhost:8892"
-DEFAULT_CVE_URL = "http://localhost:8893"
 
 # FastMCP streamable-http endpoint path
 MCP_ENDPOINT = "/mcp"
@@ -50,16 +50,15 @@ class MCPConnection:
     """Manages lifecycle of MCP server connections and provides CrewAI tools.
 
     Usage as context manager (recommended):
-        with MCPConnection(diff_url, binql_url, cve_url) as mcp:
+        with MCPConnection(diff_url, binql_url) as mcp:
             crew = create_crew(
                 diff_mcp_tools=mcp.diff_tools,
                 binql_mcp_tools=mcp.binql_tools,
-                cve_tools=mcp.cve_tools,
             )
             result = crew.kickoff(inputs=...)
 
     Usage with manual lifecycle:
-        mcp = MCPConnection(diff_url, binql_url, cve_url)
+        mcp = MCPConnection(diff_url, binql_url)
         mcp.connect()
         try:
             ...
@@ -71,17 +70,14 @@ class MCPConnection:
         self,
         diff_url: str = DEFAULT_DIFF_URL,
         binql_url: str = DEFAULT_BINQL_URL,
-        cve_url: str = DEFAULT_CVE_URL,
         connect_timeout: int = 30,
     ):
         self._diff_url = diff_url
         self._binql_url = binql_url
-        self._cve_url = cve_url
         self._connect_timeout = connect_timeout
 
         self._diff_adapter = None
         self._binql_adapter = None
-        self._cve_adapter = None
 
         self._connected = False
 
@@ -95,7 +91,6 @@ class MCPConnection:
         status = {
             "diff": _check_health(self._diff_url),
             "binql": _check_health(self._binql_url),
-            "cve": _check_health(self._cve_url),
         }
         for name, healthy in status.items():
             logger.info("  %s (%s): %s", name, getattr(self, f"_{name}_url"),
@@ -113,7 +108,6 @@ class MCPConnection:
         servers = {
             "diff": self._diff_url,
             "binql": self._binql_url,
-            "cve": self._cve_url,
         }
 
         for name, url in servers.items():
@@ -146,21 +140,14 @@ class MCPConnection:
         return list(self._binql_adapter.tools)
 
     @property
-    def cve_tools(self) -> list:
-        """CrewAI tools from the CVE Intelligence MCP server."""
-        if self._cve_adapter is None:
-            return []
-        return list(self._cve_adapter.tools)
-
-    @property
     def all_tools(self) -> list:
         """All CrewAI tools from all connected MCP servers."""
-        return self.diff_tools + self.binql_tools + self.cve_tools
+        return self.diff_tools + self.binql_tools
 
     def close(self) -> None:
         """Close all MCP server connections."""
         logger.info("Closing MCP server connections...")
-        for name in ("diff", "binql", "cve"):
+        for name in ("diff", "binql"):
             adapter = getattr(self, f"_{name}_adapter", None)
             if adapter is not None:
                 try:
@@ -184,7 +171,6 @@ class MCPConnection:
         for name, tools in [
             ("Diff", self.diff_tools),
             ("BinQL", self.binql_tools),
-            ("CVE", self.cve_tools),
         ]:
             if tools:
                 tool_names = ", ".join(t.name for t in tools)
@@ -197,7 +183,6 @@ class MCPConnection:
 def create_mcp_connection(
     diff_url: str | None = None,
     binql_url: str | None = None,
-    cve_url: str | None = None,
     connect_timeout: int = 30,
 ) -> MCPConnection:
     """Create an MCPConnection using config values with explicit overrides.
@@ -210,6 +195,5 @@ def create_mcp_connection(
     return MCPConnection(
         diff_url=diff_url or get_config_value("mcp_diff_server_url", DEFAULT_DIFF_URL),
         binql_url=binql_url or get_config_value("mcp_binql_server_url", DEFAULT_BINQL_URL),
-        cve_url=cve_url or get_config_value("mcp_cve_server_url", DEFAULT_CVE_URL),
         connect_timeout=connect_timeout,
     )

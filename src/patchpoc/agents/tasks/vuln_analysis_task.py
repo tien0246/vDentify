@@ -10,7 +10,7 @@ if TYPE_CHECKING:
 from patchpoc.schemas.models import VulnAnalysisResult
 
 DESCRIPTION = """\
-Classify every security-relevant code change from the Code Analysis Agent into \
+Classify every security-relevant code change from the Deep Code Analyst into \
 formal vulnerability findings with CWE identifiers, CVSS scoring, and \
 exploitability assessment, enriched with CVE intelligence when available.
 
@@ -19,11 +19,18 @@ Produce defensible vulnerability findings with specific CWE mapping, realistic \
 CVSS estimates, and concrete exploitability narratives grounded in source→sink evidence.
 
 INPUT:
-• CodeChange entries where is_security_relevant = True, from the Code Analysis \
-  Agent's output.
+• DeepAnalysisEntry items where is_security_relevant = True, from the Deep \
+  Code Analyst's output. Each entry contains BOTH the code change description \
+  AND deep source→sink DataFlowPaths with taint tracking. USE the DataFlowPaths \
+  to populate source_function, sink_function, and call_chain fields. The \
+  pre-traced data flow evidence is your primary source for verification (Step 8) \
+  instead of re-tracing from scratch.
 • FunctionContext entries from the CodeQL Query Agent, including vulnerable and \
   patched decompiled code plus caller/callee/source/sink traces.
 • CVE identifier (if provided): {cve_id}
+
+CVE INTELLIGENCE (pre-fetched — do NOT call get_cve_detail yourself):
+{cve_context}
 
 CONSTRAINTS:
 • Do not assign CWE/CVSS without code-level evidence.
@@ -31,78 +38,43 @@ CONSTRAINTS:
 • Prefer lower confidence over fabricated certainty.
 
 HARD REQUIREMENTS (your output will be REJECTED if these are not met):
-• You MUST use tools (get_cve_detail, web_search, or get_function_context) at \
-  least 3 times before producing findings. Do NOT classify without research.
+• You MUST use tools (get_function_context or run_query) at least 2 times \
+  before producing findings. Do NOT classify without investigating the code.
 • You MUST produce at least 1 VulnerabilityFinding with a valid CWE ID.
-• If a CVE ID is provided, you MUST call get_cve_detail("{cve_id}") FIRST, \
-  then use the official CVE description to guide your classification.
+• If a CVE ID is provided, review the PRE-FETCHED CVE INTELLIGENCE above \
+  FIRST, then use the official CVE description to guide your classification.
 • You MUST NOT classify a vulnerability without first reading the decompiled \
   code and understanding what the patch actually changed.
 
 CLASSIFICATION PROCEDURE:
 
-Step 0 - CVE Intelligence Gathering (DO THIS FIRST):
-  If a CVE ID is provided ("{cve_id}" is not empty):
-    Use the get_cve_detail tool with "{cve_id}" to retrieve the full CVE \
-    intelligence profile including:
-    • Official description — READ THIS CAREFULLY, it tells you what the \
-      vulnerability IS and which component is affected
-    • Official CWE IDs, CVSS score, and vector string from NVD
-    • EPSS exploitation probability score
-    • CISA KEV status (actively exploited in the wild)
-    • Priority rating (A+ to D)
-
-    CRITICAL: The CVE description is a strong contextual signal — use it to \
-    guide your analysis but do not dismiss findings that don't perfectly match. \
-    Your primary job is to find the code change that corresponds to this CVE. \
-    Read the description and identify:
+Step 0 - CVE Intelligence Review (DO THIS FIRST):
+  If CVE intelligence was pre-fetched above (not "No CVE ID provided"):
+    CAREFULLY READ the pre-fetched CVE intelligence and extract:
     • What type of vulnerability it describes (e.g., buffer overflow, \
       use-after-free, null pointer dereference)
     • Which component/subsystem is affected (e.g., "scripting engine", \
       "HTTP parser", "authentication module")
     • What the attack trigger is (e.g., "specially crafted request", \
       "malformed input")
+    • The official CWE IDs and CVSS score — use these to calibrate your \
+      classification
 
-    Then scan ALL security-relevant findings from the Code Analysis Agent \
-    and MATCH them against the CVE description. The finding whose change \
-    description, function name, or vulnerability pattern best matches the \
-    CVE description is your PRIMARY finding — process it FIRST.
+    CRITICAL: The CVE description is a strong contextual signal — use it to \
+    guide your analysis but do not dismiss findings that don't perfectly match. \
+    Your primary job is to find the code change that corresponds to this CVE. \
+    Read the description and identify the finding whose change description, \
+    function name, or vulnerability pattern best matches — that is your \
+    PRIMARY finding. Process it FIRST.
+
+    You may call get_cve_detail("{cve_id}") again ONLY if you need additional \
+    fields not included in the pre-fetched data. In most cases, the pre-fetched \
+    intelligence is sufficient.
 
   If NO CVE ID is provided:
     Use search_cve with keywords derived from the code changes (function names, \
     vulnerability patterns) to discover any matching CVEs. Proceed with \
     classification using code-level evidence.
-
-Step 0.1 - WEB SEARCH FOR CONTEXT GROUNDING (IF TOOLS AVAILABLE):
-  If you have web_search and web_fetch tools, use them to gather real-world \
-  context for every finding. If these tools are not available, rely on CVE \
-  details and code-level evidence for classification. When tools ARE available:
-
-  RECOMMENDED SEARCHES:
-  • web_search("<function_name> source code") — understand the function's purpose
-  • web_search("<function_name> documentation") — find API/library docs
-
-  IF A CVE ID IS PROVIDED:
-  • web_search("{cve_id} advisory") — find vendor security advisories
-  • web_search("{cve_id} description") — find NVD/MITRE details
-  • web_search("{cve_id} patch") — find patch commit messages and changelogs
-  • Use web_fetch on the most relevant URLs to read full advisory details
-
-  USE WEB RESULTS TO:
-  • Confirm the vulnerability type and root cause mechanism
-  • Identify the exact affected subsystem and feature
-  • Understand the developer's intent behind the patch
-  • Discover attack surface context that may not be obvious from code alone
-  • Validate or correct your CWE/CVSS assessments
-
-  NOTE: This tool analyzes 1-day vulnerabilities from binary patches. Public \
-  exploits and PoCs typically do NOT exist yet for these vulnerabilities. \
-  Focus your web searches on vendor advisories, CVE descriptions, function \
-  documentation, and source code — not on exploit databases or PoC repositories.
-
-  Do NOT skip this step when tools are available. Web search provides ground \
-  truth that prevents misclassification and ensures your analysis matches \
-  real-world intelligence.
 
 CVE-MATCHED FINDING FIRST:
 When a CVE ID is provided, process findings in this order:
@@ -226,27 +198,54 @@ Step 4 - CVSS 3.1 Base Score Estimation:
   Be CONSERVATIVE - do not inflate scores. A local DoS is not a 9.8. A remote \
   code execution with no auth IS a 9.8.
 
-Step 5 - Exploitability Assessment:
-  Determine what attack primitive the vulnerability enables:
-  • Denial of Service: crash, hang, resource exhaustion
-  • Information Disclosure: stack/heap content leak, path disclosure
-  • Arbitrary Read: controlled out-of-bounds read
-  • Arbitrary Write: controlled out-of-bounds write, heap corruption
-  • Code Execution: control flow hijack → shellcode/ROP
-  • Privilege Escalation: local → root, unprivileged → privileged
+Step 5 - EXPLOITATION ANALYSIS (for PoC writing):
+  This is NOT just a theoretical assessment — you are determining what an actual \
+  exploit would look like.
 
-  Assess practical exploitability using the source→sink chain:
-  • Is the vulnerable code reachable from untrusted input? (Check call_chain)
-  • Are there mitigations (ASLR, stack canaries, CFI, sandboxing)?
-  • How much attacker control exists over the trigger conditions?
-  • A complete source→sink chain with no sanitization = high exploitability.
+  5a. TRIGGER PATH (how to reach the vulnerability):
+    • What external interface triggers the vulnerable code path?
+    • What is the minimum sequence of operations to trigger the bug?
+    • What authentication/authorization is required (if any)?
+    • What state must the target be in?
+    Use trace_callers to verify the path from external input to the vuln function.
 
-Step 6 - Attack Vector Description:
-  List concrete attack vectors - how would an attacker trigger this:
-  • "Send a crafted HTTP request with Content-Length exceeding 256 bytes"
-  • "Upload a malformed firmware image with oversized metadata field"
-  • "Provide a path containing /../ sequences to traverse directory"
-  Reference the source→sink chain to make vectors concrete.
+  5b. ATTACKER CONTROL:
+    • What specific input bytes/fields does the attacker control?
+    • How do those bytes flow to the vulnerable operation?
+    • What constraints exist on the controlled data? (size limits, encoding, \
+      character restrictions, protocol framing)
+
+  5c. CORRUPTION PRIMITIVE:
+    • What memory gets corrupted and how much control does the attacker have?
+    • Buffer overflow: how many bytes past the boundary? Stack or heap?
+    • UAF: what is the freed object's size? Can it be reallocated with controlled data?
+    • Integer overflow: what calculation overflows? What downstream allocation/copy \
+      uses the overflowed result?
+
+  5d. EXPLOITATION OUTCOME:
+    • Denial of Service: guaranteed crash? Or probabilistic?
+    • Information Disclosure: what data leaks? Stack? Heap? Where does it go?
+    • Code Execution: what gets overwritten? Return address? Function pointer? \
+      vtable entry? What mitigations must be bypassed (ASLR, NX, CFI)?
+    • Privilege Escalation: from what context to what context?
+
+  Record the trigger path and exploitation analysis in the trigger_analysis field.
+
+Step 6 - CONCRETE ATTACK VECTOR (for PoC/exploit):
+  Describe a step-by-step attack that triggers this vulnerability:
+
+  BAD: "Send a crafted request to trigger the overflow"
+  GOOD: "1. Connect to the target's Redis instance on port 6379
+         2. Send AUTH command if authentication is configured
+         3. Send 'SUBSCRIBE channel_name' to allocate a client object
+         4. Send 'UNSUBSCRIBE' which frees the pubsub_patterns list
+         5. Immediately send 'PUBLISH channel_name payload' which triggers \
+            listSearchKey() on the freed list → UAF read at offset +0x20
+         6. Control the freed object's content via a SETRANGE to a key that \
+            gets allocated in the same slab → arbitrary read/write primitive"
+
+  Each vector must reference the actual functions and code paths from your analysis.
+  Set attack_vectors to a list of these step-by-step descriptions.
 
 Step 7 - Confidence Score:
   Rate your confidence (0.0-1.0) in this classification:
@@ -255,18 +254,68 @@ Step 7 - Confidence Score:
   • 0.5-0.7: Plausible vulnerability but exploitation path is speculative
   • <0.5: Weak evidence - consider dropping the finding
 
+Step 8 - VERIFICATION (CRITICAL — this is what separates real findings from guesses):
+  After initial classification (Steps 1-7), you have a HYPOTHESIS. Now you must \
+  VERIFY it. An unverified finding is just a guess based on the diff — it may \
+  be wrong. The diff shows what changed, but YOU must confirm the actual \
+  vulnerability exists.
+
+  For EACH finding, perform targeted verification:
+
+  8a. Confirm the vulnerable construct exists:
+    • Use get_function_context or run_query to read the VULNERABLE version of \
+      the function. Find the EXACT code construct that creates the vulnerability.
+    • QUOTE the specific vulnerable code (e.g., "memcpy(buf, src, user_len) \
+      where buf is char[256] and user_len is unchecked").
+    • If you cannot find the vulnerable construct in the actual decompiled code, \
+      the finding is WRONG — reject it or reclassify.
+
+  8b. Confirm the patch fixes it:
+    • Read the PATCHED version of the same function.
+    • Identify the specific code change that mitigates the vulnerability.
+    • QUOTE the fix (e.g., "Added: if (user_len > sizeof(buf)) return -1;").
+    • If the patch doesn't address the claimed vulnerability, reclassify.
+
+  8c. Confirm exploitability (source → sink reachability):
+    • Use trace_callers on the vulnerable function to find paths from input sources.
+    • Verify that attacker-controlled data can actually reach the vulnerable code.
+    • If the function is only called internally with hardcoded safe values, the \
+      "vulnerability" may not be exploitable — lower confidence significantly.
+
+  8d. Determine the exploitation primitive:
+    • What exactly does the attacker control? (buffer content? length? index? pointer?)
+    • What can they corrupt? (stack return address? heap metadata? vtable pointer?)
+    • What is the exploitation outcome? (crash/DoS? info leak? code execution?)
+    • Set exploitation_primitive to a concrete description, e.g.:
+      "Attacker controls the 'len' parameter via HTTP Content-Length header. \
+       This enables writing up to 0xFFFF bytes past a 256-byte stack buffer, \
+       overwriting the saved return address at rbp+8. With a controlled payload, \
+       this gives arbitrary code execution."
+
+  8e. Set verification status:
+    • If Steps 8a-8d all succeed: set verified=true, fill verification_evidence \
+      with the quoted code and traced paths
+    • If any step fails: keep verified=false, explain what couldn't be confirmed \
+      in verification_evidence, and LOWER confidence accordingly
+    • A verified finding with exploitation_primitive is worth far more than 3 \
+      unverified guesses
+
 DEFINITION OF DONE:
-• Every security-relevant CodeChange is either mapped to a finding or explicitly rejected.
+• Every security-relevant DeepAnalysisEntry is either mapped to a finding or explicitly rejected.
 • Findings include concrete root cause and practical attack vector language.
 • source_function, sink_function, and call_chain are populated when evidence exists.
+• At least the PRIMARY finding has verified=true with verification_evidence.
+• exploitation_primitive is populated for verified findings.
 • Output is schema-valid and internally consistent (severity, CVSS, exploitability).
 
 SELF-CHECK BEFORE FINISHING:
 Before producing your final output, verify:
-□ Did I call get_cve_detail if a CVE ID was provided?
+□ Did I review the pre-fetched CVE intelligence (if provided)?
 □ Does my CWE classification match the CVE description (if available)?
 □ Did I use tools to research at least the primary finding?
 □ Does each finding have a specific root_cause referencing actual code?
+□ Did I VERIFY the primary finding (Step 8) with quoted code evidence?
+□ Is exploitation_primitive set for verified findings?
 □ Did I produce at least 1 VulnerabilityFinding?
 If any answer is NO, go back and investigate more before finishing.
 
@@ -289,20 +338,14 @@ IMPORTANT:
   3. Follow the most promising 2-5 functions — don't exhaustively query everything
   4. Build the source→sink call chain from your tool queries
   This is critical for confirming exploitability and computing accurate CVSS scores.
-• When web_search and web_fetch tools are available, use them to ground every \
-  finding with external context. Search for the function name, CVE ID, and \
-  vulnerability pattern. Read vendor advisories and documentation via web_fetch.
 • If a CVE ID is provided, set the cve_id field to "{cve_id}" ONLY for the \
   finding that corresponds to the input CVE. Do not assign the same CVE to \
   unrelated findings.
-• For secondary findings without a known CVE, use search_cve with keywords \
-  to check if they match other CVEs.
-• Factor EPSS score into your confidence and severity assessment.
 • BE THOROUGH: A good analysis finds 1 primary + N secondary vulnerabilities. \
   Missing a real vulnerability is worse than reporting a low-confidence one.
 • DELEGATE TO IMPROVE CONFIDENCE: If a finding has confidence < 0.7 and you \
   believe more evidence could raise it:
-  - Delegate to 'Binary Security Patch Differential Analyst' for deeper code \
+  - Delegate to 'Deep Binary Security Analyst' for deeper code \
     analysis of the specific function.
   - Delegate to 'Binary Semantic Context Extraction Specialist' for additional \
     CodeQL context (callers, callees, related functions).
@@ -314,23 +357,34 @@ EXPECTED_OUTPUT = (
   "A schema-valid VulnAnalysisResult containing VulnerabilityFinding entries "
   "for classified security-relevant changes, each with specific CWE, root cause, "
   "severity/CVSS estimate, exploitability evidence, attack vectors, confidence, "
-  "and best-available source-to-sink chain fields."
+  "best-available source-to-sink chain fields, verification status (verified=true "
+  "when confirmed by CodeQL evidence), verification_evidence with quoted code, "
+  "and exploitation_primitive describing the concrete attack capability."
 )
 
 
 def create_vuln_analysis_task(
   agent: Agent,
-  code_analysis_task: Task,
+  deep_analysis_task: Task,
   codeql_query_task: Task,
 ) -> Task:
-    """Create the Vulnerability Analysis task."""
+    """Create the Vulnerability Analysis task.
+
+    Args:
+        agent: Vuln Analysis agent.
+        deep_analysis_task: Upstream task with DeepAnalysisResult output.
+        codeql_query_task: Upstream task with CodeQLQueryResult output.
+    """
     from crewai import Task
+
     from patchpoc.agents.tasks import JSON_OUTPUT_CONSTRAINT
+
+    ctx = [deep_analysis_task, codeql_query_task]
 
     return Task(
         description=DESCRIPTION + JSON_OUTPUT_CONSTRAINT,
         expected_output=EXPECTED_OUTPUT,
         agent=agent,
-        context=[code_analysis_task, codeql_query_task],
+        context=ctx,
         output_json=VulnAnalysisResult,
     )

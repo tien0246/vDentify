@@ -16,17 +16,15 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from crewai import Crew
 
-from rich.panel import Panel
-from rich.text import Text
-
-from patchpoc.agents.console import agent_icon, console
+from patchpoc.agents.console import agent_icon, console, format_timing
+from patchpoc.agents.llm_hooks import _emit_tool_summary, stop_live_panel
 from patchpoc.agents.codeql_query import create_codeql_query_agent
-from patchpoc.agents.code_analysis import create_code_analysis_agent
+from patchpoc.agents.deep_code_analyst import create_deep_code_analyst_agent
 from patchpoc.agents.vuln_analysis import create_vuln_analysis_agent
 from patchpoc.agents.report_writer import create_report_writer_agent
 from patchpoc.agents.tasks import (
-    create_code_analysis_task,
     create_codeql_query_task,
+    create_deep_analysis_task,
     create_report_writing_task,
     create_vuln_analysis_task,
 )
@@ -72,8 +70,10 @@ _TASK_SHORT_NAMES = [
     ("report", "Report Writing"),
     ("investigate candidate", "CodeQL Query"),
     ("codeql", "CodeQL Query"),
-    ("code analysis", "Code Analysis"),
-    ("differential analysis", "Code Analysis"),
+    ("deep analysis", "Deep Analysis"),
+    ("combined deep analysis", "Deep Analysis"),
+    ("code analysis", "Deep Analysis"),
+    ("differential analysis", "Deep Analysis"),
     ("vulnerability analysis", "Vulnerability Analysis"),
     ("vulnerability classification", "Vulnerability Analysis"),
     ("vuln", "Vulnerability Analysis"),
@@ -105,10 +105,12 @@ def _detect_model_name(data: dict) -> str:
         if any("patch_description" in f for f in data.get("findings", [])[:1]):
             return "VulnerabilityReport"
         return "VulnAnalysisResult"
-    if "changes" in data:
-        return "CodeAnalysisResult"
     if "analyses" in data:
-        return "CodeAnalysisResult"
+        # Check if it's DeepAnalysisResult (has change_description) or older format
+        analyses = data.get("analyses", [])
+        if analyses and "change_description" in analyses[0]:
+            return "DeepAnalysisResult"
+        return "DeepAnalysisResult"
     return "Unknown"
 
 
@@ -191,6 +193,12 @@ def _task_completion_callback(output: Any) -> None:
     global _TASK_COUNTER
     _TASK_COUNTER += 1
 
+    # Stop the floating Live panel so completion output prints cleanly
+    stop_live_panel()
+
+    # Emit tool summary for the step that just completed
+    _emit_tool_summary()
+
     raw_name = getattr(output, "name", None) or f"Task {_TASK_COUNTER}"
     agent_name = getattr(output, "agent", "unknown")
     summary = getattr(output, "summary", None) or ""
@@ -253,10 +261,8 @@ def _task_completion_callback(output: Any) -> None:
 
     # Pick an icon based on task name — use ⚠️ if output was tool calls (abnormal)
     icon = "✅"
-    border = "green"
     if tool_calls:
         icon = "⚠️"
-        border = "yellow"
     else:
         task_lower = task_name.lower()
         for keyword, task_icon in _TASK_ICONS.items():
@@ -264,36 +270,23 @@ def _task_completion_callback(output: Any) -> None:
                 icon = task_icon
                 break
 
-    # Build the title line
-    title = Text()
-    title.append(f"{icon} ", style="task.done")
-    title.append(task_name, style="task.name")
-    title.append(f"  {agent_name}", style="task.agent")
+    # Compact tree-style display (no Panel borders)
+    console.print()
+    title_style = "bold yellow" if tool_calls else "task.done"
+    console.print(
+        f"  [{title_style}]{icon} {task_name}[/{title_style}]"
+        f"  [task.agent]{agent_name}[/task.agent]"
+    )
 
-    # Build the body
-    body_parts = []
-    if summary and summary != raw_name:
-        short_summary = textwrap.shorten(summary, width=200, placeholder="...")
-        body_parts.append(f"[bold bright_white]Summary:[/bold bright_white] {short_summary}")
     if tool_calls:
-        body_parts.append(
-            "[bold yellow]⚠ Agent returned tool calls instead of a final answer "
+        console.print(
+            "     [bold yellow]⚠ Agent returned tool calls instead of a final answer "
             "(likely hit max iterations)[/bold yellow]"
         )
+
     if result_preview:
-        if body_parts:
-            body_parts.append("")
-        body_parts.append(result_preview)
-
-    body = "\n".join(body_parts) if body_parts else "[dim]No output[/dim]"
-
-    console.print()
-    console.print(Panel(
-        body,
-        title=title,
-        border_style=border,
-        padding=(0, 2),
-    ))
+        for line in result_preview.split("\n"):
+            console.print(f"     {line}")
 
 
 def _format_pydantic_summary(model: Any) -> str:
@@ -340,17 +333,42 @@ def _format_data_summary(data: dict, model_name: str) -> str:
         if len(results) > 5:
             lines.append(f"  [dim]… and {len(results) - 5} more[/dim]")
 
-    elif model_name == "CodeAnalysisResult":
-        analyses = data.get("analyses", data.get("changes", []))
+    elif model_name == "DeepAnalysisResult":
+        analyses = data.get("analyses", [])
+        total_explored = data.get("total_functions_explored", 0)
         relevant_count = sum(1 for a in analyses if a.get("is_security_relevant", False))
-        lines.append(f"[bold bright_white]Analyses:[/bold bright_white] {len(analyses)} total · [red]{relevant_count} security-relevant[/red]")
+        lines.append(
+            f"[bold bright_white]Functions analyzed:[/bold bright_white] "
+            f"[bright_cyan]{len(analyses)}[/bright_cyan] · "
+            f"[red]{relevant_count} security-relevant[/red] · "
+            f"{total_explored} functions explored"
+        )
         for a in analyses[:5]:
             name = a.get("function_name", "?")
             relevant = a.get("is_security_relevant", False)
-            if relevant:
-                lines.append(f"  [dim]•[/dim] [bright_cyan]{escape(name)}[/bright_cyan]  [red]⚠ security-relevant[/red]")
-            else:
-                lines.append(f"  [dim]•[/dim] [bright_cyan]{escape(name)}[/bright_cyan]  [dim]clean[/dim]")
+            paths = a.get("data_flow_paths", [])
+            patterns = a.get("interesting_patterns", [])
+            callers_n = len(a.get("callers_explored", []))
+            callees_n = len(a.get("callees_explored", []))
+            path_str = f"{len(paths)} path{'s' if len(paths) != 1 else ''}"
+            depth_str = f"↑{callers_n} ↓{callees_n}"
+            pattern_str = f" · {len(patterns)} pattern{'s' if len(patterns) != 1 else ''}" if patterns else ""
+            relevance_str = "  [red]⚠ security-relevant[/red]" if relevant else "  [dim]clean[/dim]"
+            lines.append(
+                f"  [dim]•[/dim] [bright_cyan]{escape(name)}[/bright_cyan]{relevance_str}"
+                f"  [dim]{path_str} · {depth_str}{pattern_str}[/dim]"
+            )
+            for p in paths[:2]:
+                src = p.get("source_function", "?")
+                snk = p.get("sink_function", "?")
+                chain = p.get("call_chain", [])
+                conf = p.get("confidence", 0)
+                chain_str = " → ".join(escape(c) for c in chain) if chain else f"{escape(src)} → … → {escape(snk)}"
+                lines.append(
+                    f"    [dim]{chain_str}[/dim]  [dim]conf={conf:.0%}[/dim]"
+                )
+            if len(paths) > 2:
+                lines.append(f"    [dim]… and {len(paths) - 2} more paths[/dim]")
         if len(analyses) > 5:
             lines.append(f"  [dim]… and {len(analyses) - 5} more[/dim]")
 
@@ -367,7 +385,9 @@ def _format_data_summary(data: dict, model_name: str) -> str:
             sev_style = _SEV_STYLES.get(sev, "white")
             cvss = f.get("cvss_estimate", "")
             cvss_str = f" [dim]CVSS {cvss:.1f}[/dim]" if isinstance(cvss, (int, float)) else ""
-            lines.append(f"  [dim]•[/dim] [bright_cyan]{escape(name)}[/bright_cyan]: {escape(vuln_type)} [{sev_style}]{sev}[/{sev_style}]{cvss_str}")
+            verified = f.get("verified", False)
+            vfy_str = " [bold green]✓[/bold green]" if verified else " [yellow]○[/yellow]"
+            lines.append(f"  [dim]•[/dim] [bright_cyan]{escape(name)}[/bright_cyan]: {escape(vuln_type)} [{sev_style}]{sev}[/{sev_style}]{cvss_str}{vfy_str}")
         if len(findings) > 5:
             lines.append(f"  [dim]… and {len(findings) - 5} more[/dim]")
 
@@ -436,6 +456,22 @@ def _format_data_summary(data: dict, model_name: str) -> str:
                     f"CVSS {cvss_str} · Conf {conf_str}"
                 )
 
+                # Show verification status
+                verified = f.get("verified", False)
+                if verified:
+                    lines.append(
+                        f"           [bold green]✓ verified[/bold green]"
+                    )
+                    prim = f.get("exploitation_primitive", "")
+                    if prim:
+                        lines.append(
+                            f"           [dim]primitive: {textwrap.shorten(escape(prim), 120)}[/dim]"
+                        )
+                else:
+                    lines.append(
+                        f"           [yellow]○ unverified[/yellow]"
+                    )
+
                 # Show call chain if present
                 chain = f.get("call_chain", [])
                 if chain:
@@ -465,11 +501,10 @@ def _format_data_summary(data: dict, model_name: str) -> str:
 
 def create_crew(
     binql_mcp_tools: list | None = None,
-    cve_tools: list | None = None,
     workspace_tools: list | None = None,
     prebuilt_diff_result: Any | None = None,
     prebuilt_codeql_result: Any | None = None,
-    prebuilt_code_analysis: Any | None = None,
+    prebuilt_deep_analysis: Any | None = None,
     prebuilt_vuln_analysis: Any | None = None,
 ) -> Crew:
     """Create and configure the PatchPOC analysis crew.
@@ -478,17 +513,20 @@ def create_crew(
     The prebuilt_diff_result is injected as context so downstream tasks
     (CodeQL query, report writer) can reference candidate functions.
 
+    CVE intelligence is pre-fetched deterministically by the analysis loop
+    and injected into task descriptions via the {cve_context} template
+    variable — no CVE tools are passed to agents.
+
     Args:
         binql_mcp_tools: MCP tools for the CodeQL Query Agent.
-        cve_tools: MCP tools for CVE intelligence enrichment.
         workspace_tools: Sandboxed file I/O tools (read, write, list)
             rooted at the output directory.
         prebuilt_diff_result: Pre-built DiffCheckResult from deterministic
             BinDiff analysis. Injected as context for downstream tasks.
         prebuilt_codeql_result: Pre-built CodeQLQueryResult from deterministic
             CodeQL queries. When provided, the CodeQL Query task is bypassed.
-        prebuilt_code_analysis: Pre-built CodeAnalysisResult from deterministic
-            diff analysis. When provided, the Code Analysis task is bypassed.
+        prebuilt_deep_analysis: Pre-built DeepAnalysisResult from deterministic
+            analysis. When provided, the Deep Analysis task is bypassed.
         prebuilt_vuln_analysis: Pre-built VulnAnalysisResult from deterministic
             classification. When provided, the Vuln Analysis task is bypassed.
 
@@ -500,11 +538,6 @@ def create_crew(
     # Suppress CrewAI's built-in console output (prints full task descriptions)
     from crewai.events.utils.console_formatter import set_suppress_console_output
     set_suppress_console_output(True)
-
-    if not cve_tools:
-        logger.warning(
-            "cve_tools not provided - CVE intelligence enrichment will be limited."
-        )
 
     ws_tools = list(workspace_tools or [])
 
@@ -525,15 +558,13 @@ def create_crew(
         max_iter=max_iter,
         verbose=agent_verbose,
     )
-    code_analysis_agent = create_code_analysis_agent(
+    deep_analyst_agent = create_deep_code_analyst_agent(
         binql_mcp_tools,
-        cve_tools,
         workspace_tools=ws_tools,
         max_iter=max_iter,
         verbose=agent_verbose,
     )
     vuln_analysis_agent = create_vuln_analysis_agent(
-        cve_tools,
         binql_tools=binql_mcp_tools,
         workspace_tools=ws_tools,
         max_iter=max_iter,
@@ -547,7 +578,7 @@ def create_crew(
 
     # Inject workspace instructions into agent backstories when tools are available
     if ws_tools:
-        for agent in [codeql_query_agent, code_analysis_agent,
+        for agent in [codeql_query_agent, deep_analyst_agent,
                       vuln_analysis_agent, report_writer_agent]:
             agent.backstory = (agent.backstory or "") + WORKSPACE_INSTRUCTIONS
 
@@ -555,7 +586,7 @@ def create_crew(
     from rich.table import Table
     agent_display = [
         ("codeql_query", codeql_query_agent),
-        ("code_analysis", code_analysis_agent),
+        ("deep_analyst", deep_analyst_agent),
         ("vuln_analysis", vuln_analysis_agent),
         ("report_writer", report_writer_agent),
     ]
@@ -651,7 +682,7 @@ def create_crew(
         )
 
     # Create tasks with context dependencies
-    # If we have a prebuilt CodeQL result, the code_analysis_task uses it
+    # If we have a prebuilt CodeQL result, the deep_analysis_task uses it
     # directly instead of the LLM-executed codeql_query_task.
     if codeql_context_task is not None:
         # CodeQL query agent is bypassed — use prebuilt result
@@ -661,31 +692,34 @@ def create_crew(
         codeql_query_task = create_codeql_query_task(codeql_query_agent, diff_context_task)
         effective_codeql_task = codeql_query_task
 
-    # If prebuilt code analysis is available, create a synthetic context task
-    # and bypass the Code Analysis agent entirely.
-    code_analysis_context_task = None
-    if prebuilt_code_analysis is not None:
-        code_analysis_context_task = Task(
-            description="Deterministic code analysis (pre-computed from diffs).",
-            expected_output="CodeAnalysisResult with code change entries.",
-            agent=code_analysis_agent,
+    # If prebuilt deep analysis is available, create a synthetic context task
+    # and bypass the Deep Code Analyst entirely.
+    deep_analysis_context_task = None
+    if prebuilt_deep_analysis is not None:
+        from patchpoc.schemas.models import DeepAnalysisResult
+        deep_analysis_context_task = Task(
+            description="Deterministic deep analysis (pre-computed diffs + call chains).",
+            expected_output="DeepAnalysisResult with deep analysis entries.",
+            agent=deep_analyst_agent,
         )
-        code_analysis_context_task.output = TaskOutput(
-            description=code_analysis_context_task.description,
-            raw=prebuilt_code_analysis.model_dump_json(),
-            pydantic=prebuilt_code_analysis,
-            agent="Deterministic Code Analysis Builder (pre-LLM)",
+        deep_analysis_context_task.output = TaskOutput(
+            description=deep_analysis_context_task.description,
+            raw=prebuilt_deep_analysis.model_dump_json(),
+            pydantic=prebuilt_deep_analysis,
+            agent="Deterministic Deep Analysis Builder (pre-LLM)",
         )
         logger.info(
-            "Code analysis injected: %d changes (deterministic, no LLM)",
-            len(prebuilt_code_analysis.changes),
+            "Deep analysis injected: %d analyses (deterministic, no LLM)",
+            len(prebuilt_deep_analysis.analyses),
         )
 
-    if code_analysis_context_task is not None:
-        effective_code_analysis_task = code_analysis_context_task
+    if deep_analysis_context_task is not None:
+        effective_deep_analysis_task = deep_analysis_context_task
     else:
-        code_analysis_task = create_code_analysis_task(code_analysis_agent, effective_codeql_task)
-        effective_code_analysis_task = code_analysis_task
+        deep_analysis_task = create_deep_analysis_task(
+            deep_analyst_agent, effective_codeql_task,
+        )
+        effective_deep_analysis_task = deep_analysis_task
 
     # If prebuilt vuln analysis is available, create a synthetic context task
     # and bypass the Vuln Analysis agent entirely.
@@ -712,7 +746,7 @@ def create_crew(
     else:
         vuln_analysis_task = create_vuln_analysis_task(
             vuln_analysis_agent,
-            effective_code_analysis_task,
+            effective_deep_analysis_task,
             effective_codeql_task,
         )
         effective_vuln_analysis_task = vuln_analysis_task
@@ -720,7 +754,7 @@ def create_crew(
     report_writing_task = create_report_writing_task(
         report_writer_agent,
         effective_vuln_analysis_task,
-        effective_code_analysis_task,
+        effective_deep_analysis_task,
         diff_context_task,
     )
 
@@ -733,7 +767,7 @@ def create_crew(
     # work back to them.
     all_agents = [
         codeql_query_agent,
-        code_analysis_agent,
+        deep_analyst_agent,
         vuln_analysis_agent,
         report_writer_agent,
     ]
@@ -743,8 +777,8 @@ def create_crew(
     if codeql_context_task is None:
         tasks_list.append(effective_codeql_task)
 
-    if code_analysis_context_task is None:
-        tasks_list.append(effective_code_analysis_task)
+    if deep_analysis_context_task is None:
+        tasks_list.append(effective_deep_analysis_task)
 
     if vuln_analysis_context_task is None:
         tasks_list.append(effective_vuln_analysis_task)
@@ -807,6 +841,9 @@ to fill context gaps from the previous analysis iteration.
 
 CVE ID (if provided): {cve_id}
 
+CVE INTELLIGENCE (pre-fetched):
+{cve_context}
+
 PREVIOUS CONTEXT:
 The previous Code Analysis iteration flagged certain changes as needing more \
 context about specific callees or callers. This iteration provides that context. \
@@ -828,6 +865,9 @@ previous iteration needed more context.
 
 CVE ID (if provided): {cve_id}
 
+CVE INTELLIGENCE (pre-fetched):
+{cve_context}
+
 Apply the SAME classification procedure as the main Vulnerability Analysis \
 task: CWE assignment, root cause, source-sink chain, CVSS, exploitability, \
 attack vectors, and confidence scoring.
@@ -845,7 +885,6 @@ description than the previous primary finding.
 def create_refinement_crew(
     target_functions: list[str],
     binql_mcp_tools: list | None = None,
-    cve_tools: list | None = None,
     workspace_tools: list | None = None,
 ) -> Crew:
     """Create a lightweight crew for iterative refinement.
@@ -856,7 +895,6 @@ def create_refinement_crew(
     Args:
         target_functions: Function names to query and analyze.
         binql_mcp_tools: MCP tools for CodeQL queries.
-        cve_tools: MCP tools for CVE enrichment.
         workspace_tools: Sandboxed file I/O tools.
 
     Returns:
@@ -865,7 +903,7 @@ def create_refinement_crew(
     from crewai import Crew, Process, Task
 
     from patchpoc.schemas.models import (
-        CodeAnalysisResult,
+        DeepAnalysisResult,
         CodeQLQueryResult,
         VulnAnalysisResult,
     )
@@ -886,15 +924,14 @@ def create_refinement_crew(
         max_iter=max_iter,
         verbose=agent_verbose,
     )
-    analysis_agent = create_code_analysis_agent(
-        binql_mcp_tools,
-        cve_tools,
+    analysis_agent = create_deep_code_analyst_agent(
+        binql_mcp_tools=binql_mcp_tools,
         workspace_tools=ws_tools,
         max_iter=max_iter,
         verbose=agent_verbose,
     )
     vuln_agent = create_vuln_analysis_agent(
-        cve_tools,
+        binql_tools=binql_mcp_tools,
         workspace_tools=ws_tools,
         max_iter=max_iter,
         verbose=agent_verbose,
@@ -921,11 +958,11 @@ def create_refinement_crew(
     analysis_task = Task(
         description=_REFINEMENT_ANALYSIS_DESC + JSON_OUTPUT_CONSTRAINT,
         expected_output=(
-            "A CodeAnalysisResult with CodeChange entries for each analyzed function."
+            "A DeepAnalysisResult with DeepAnalysisEntry entries for each analyzed function."
         ),
         agent=analysis_agent,
         context=[codeql_task],
-        output_json=CodeAnalysisResult,
+        output_json=DeepAnalysisResult,
     )
 
     vuln_task = Task(
