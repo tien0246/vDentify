@@ -28,7 +28,10 @@ llm_provider: openai
 llm_model: gpt-4o
 
 # API key (can also be set via environment variable)
-api_key: sk-...
+llm_api_key: sk-...
+
+# Custom API base URL (optional, for proxies or self-hosted)
+llm_base_url: null
 
 # Generation temperature (0.0 = deterministic, 1.0 = creative)
 temperature: 0.1
@@ -36,40 +39,34 @@ temperature: 0.1
 # Maximum tokens per response (optional)
 max_tokens: 4096
 
-# Custom API base URL (optional, for proxies or self-hosted)
-base_url: null
+# LLM timeout in seconds
+llm_timeout: 300
 
 # --- Per-Agent Model Overrides ---
 # Assign different models to different agents for cost/quality optimization
 agent_models:
-  diff_check: gpt-4o                         # Fast, good at tool use
   codeql_query: gpt-4o                       # Fast, good at tool use
   code_analysis: anthropic/claude-sonnet-4-20250514   # Deep reasoning
   vuln_analysis: anthropic/claude-sonnet-4-20250514   # Deep reasoning
   report_writer: gpt-4o                      # Good structured output
 
 # --- MCP Server URLs ---
-mcp_servers:
-  diff_server: http://localhost:8891
-  binql_server: http://localhost:8892
-  cve_server: http://localhost:8893
+mcp_diff_server_url: http://localhost:8891
+mcp_binql_server_url: http://localhost:8892
+mcp_cve_server_url: http://localhost:8893
 
 # --- Docker Configuration ---
-docker:
-  preprocessor_image: patchpoc-preprocessor
+docker_image: patchpoc-preprocessor
 
 # --- Agent Behavior ---
-agents:
-  max_iterations: 25        # Max tool-call iterations per agent
-  verbose: true              # Enable agent logging
+agent_max_iterations: 15     # Max tool-call iterations per agent
 
 # --- Analysis Settings ---
-analysis:
-  candidate_function_count: 10   # Top N candidate functions to analyze
+candidate_function_count: 10         # Top N candidate functions to analyze
+max_refinement_iterations: 2         # Iterative context expansion (0 to disable)
 
 # --- Logging ---
-logging:
-  log_level: INFO            # DEBUG | INFO | WARNING | ERROR
+log_level: INFO              # DEBUG | INFO | WARNING | ERROR
 ```
 
 ---
@@ -99,7 +96,7 @@ Environment variables override config file values:
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `CODEQL_BINARY_PATH` | — | Path to CodeQL CLI |
+| `CODEQL_BINARY_PATH` | - | Path to CodeQL CLI |
 | `PORT` | varies | MCP server port |
 | `TVHEADLESS` | `1` | IDA headless mode |
 
@@ -151,7 +148,6 @@ Different agents have different requirements:
 
 | Agent | Recommended Model | Rationale |
 |-------|------------------|-----------|
-| Diff Check | `gpt-4o` | Tool-heavy, needs fast responses |
 | CodeQL Query | `gpt-4o` | Tool-heavy, needs fast responses |
 | Code Analysis | `claude-sonnet-4-20250514` | Deep reasoning over decompiled code |
 | Vuln Analysis | `claude-sonnet-4-20250514` | Complex classification reasoning |
@@ -241,7 +237,8 @@ CLI arguments
 | `llm_provider` | `openai` |
 | `llm_model` | `gpt-4o` |
 | `temperature` | `0.1` |
+| `llm_timeout` | `300` |
+| `agent_max_iterations` | `15` |
 | `candidate_function_count` | `10` |
+| `max_refinement_iterations` | `2` |
 | `log_level` | `INFO` |
-| `verbose` | `true` |
-| `max_iterations` | `25` |

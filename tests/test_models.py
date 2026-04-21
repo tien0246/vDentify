@@ -112,6 +112,29 @@ class TestDiffCheckResult:
         assert len(result.candidate_functions) == 1
         assert result.candidate_functions[0].similarity == 0.72
 
+    def test_unmatched_defaults_empty(self):
+        result = DiffCheckResult(
+            total_functions=10,
+            candidate_functions=[],
+            summary="test",
+        )
+        assert result.unmatched_functions == []
+
+    def test_with_unmatched_functions(self):
+        from patchpoc.schemas.models import UnmatchedFunction
+        result = DiffCheckResult(
+            total_functions=10,
+            candidate_functions=[],
+            unmatched_functions=[
+                UnmatchedFunction(name="new_security_check", address="0x405000", binary="patched"),
+                UnmatchedFunction(name="old_unsafe_fn", address="0x404000", binary="vulnerable"),
+            ],
+            summary="2 unmatched functions found",
+        )
+        assert len(result.unmatched_functions) == 2
+        assert result.unmatched_functions[0].binary == "patched"
+        assert result.unmatched_functions[1].binary == "vulnerable"
+
 
 class TestFunctionContext:
     def test_defaults(self):
@@ -198,10 +221,10 @@ class TestVulnerabilityFinding:
             function_address="0x401500",
             vulnerability_type="Buffer Overflow",
             cwe_id="CWE-120",
-            root_cause="Missing length validation",
+            root_cause="Missing length validation on user-supplied input",
             severity=SeverityLevel.HIGH,
             cvss_estimate=8.1,
-            exploitability="RCE",
+            exploitability="Remote code execution via crafted packet",
             attack_vectors=["Network"],
             confidence=0.9,
         )
@@ -252,18 +275,18 @@ class TestVulnerabilityReport:
                     vulnerability_type="Buffer Overflow",
                     cwe_id="CWE-120",
                     cve_id="CVE-2024-1234",
-                    root_cause="Missing bounds check",
+                    root_cause="Missing bounds check on input buffer length",
                     patch_description=PatchDescription(
                         what_changed="Added length validation before memcpy",
                         how_it_fixes="Ensures copy size never exceeds buffer capacity",
                     ),
                     severity=SeverityLevel.HIGH,
                     cvss_estimate=8.1,
-                    exploitability="RCE",
+                    exploitability="Remote code execution via crafted packet",
                     attack_vectors=["Network"],
                 )
             ],
-            overall_risk_assessment="High risk — remote code execution possible",
+            overall_risk_assessment="High risk - remote code execution possible",
             cve_correlation="Findings match CVE-2024-1234 advisory description",
             recommendations=["Update to patched version immediately"],
         )
@@ -296,3 +319,272 @@ class TestVulnerabilityReport:
         json_str = report.model_dump_json()
         restored = VulnerabilityReport.model_validate_json(json_str)
         assert restored.executive_summary == "Test"
+
+
+class TestCodeQLQueryResult:
+    def test_empty_contexts(self):
+        result = CodeQLQueryResult(function_contexts=[])
+        assert result.function_contexts == []
+
+    def test_with_contexts(self):
+        result = CodeQLQueryResult(
+            function_contexts=[
+                FunctionContext(
+                    function_name="foo",
+                    address="0x1000",
+                    vuln_decompiled_code="int foo() { return 0; }",
+                    patched_decompiled_code="int foo() { return 1; }",
+                ),
+            ]
+        )
+        assert len(result.function_contexts) == 1
+        assert result.function_contexts[0].function_name == "foo"
+
+    def test_json_roundtrip(self):
+        result = CodeQLQueryResult(
+            function_contexts=[
+                FunctionContext(
+                    function_name="bar",
+                    address="0x2000",
+                    vuln_decompiled_code="void bar() {}",
+                    patched_decompiled_code="void bar(int n) {}",
+                    callers=["main"],
+                    callees=["malloc"],
+                    string_references=["error"],
+                ),
+            ]
+        )
+        restored = CodeQLQueryResult.model_validate_json(result.model_dump_json())
+        assert restored.function_contexts[0].callers == ["main"]
+
+
+class TestCodeAnalysisResult:
+    def test_empty_changes(self):
+        result = CodeAnalysisResult(changes=[])
+        assert result.changes == []
+
+    def test_with_changes(self):
+        result = CodeAnalysisResult(
+            changes=[
+                CodeChange(
+                    function_name="parse",
+                    change_description="Added size check",
+                    is_security_relevant=True,
+                    reasoning="Prevents OOB write",
+                ),
+                CodeChange(
+                    function_name="log_msg",
+                    change_description="Changed format string",
+                    is_security_relevant=False,
+                    reasoning="Cosmetic logging change",
+                ),
+            ]
+        )
+        assert len(result.changes) == 2
+        security_changes = [c for c in result.changes if c.is_security_relevant]
+        assert len(security_changes) == 1
+
+
+class TestVulnAnalysisResult:
+    def test_empty_findings(self):
+        result = VulnAnalysisResult(findings=[])
+        assert result.findings == []
+
+    def test_with_findings(self):
+        result = VulnAnalysisResult(
+            findings=[
+                VulnerabilityFinding(
+                    function_name="process",
+                    function_address="0x3000",
+                    vulnerability_type="Use-After-Free",
+                    cwe_id="CWE-416",
+                    root_cause="Object freed then accessed via dangling pointer",
+                    severity=SeverityLevel.CRITICAL,
+                    cvss_estimate=9.8,
+                    exploitability="Remote code execution",
+                    attack_vectors=["Network"],
+                    confidence=0.95,
+                ),
+            ]
+        )
+        assert len(result.findings) == 1
+        assert result.findings[0].severity == SeverityLevel.CRITICAL
+
+
+class TestPatchDescription:
+    def test_basic(self):
+        pd = PatchDescription(
+            what_changed="Added null check before dereference",
+            how_it_fixes="Prevents null pointer dereference crash",
+        )
+        assert "null check" in pd.what_changed
+
+    def test_json_roundtrip(self):
+        pd = PatchDescription(what_changed="a", how_it_fixes="b")
+        restored = PatchDescription.model_validate_json(pd.model_dump_json())
+        assert restored.what_changed == "a"
+
+
+class TestVulnerabilityReportEntry:
+    def test_entry_without_cve(self):
+        entry = VulnerabilityReportEntry(
+            function_name="fn",
+            function_address="0x0",
+            vulnerability_type="Integer Overflow",
+            cwe_id="CWE-190",
+            root_cause="Unchecked multiplication",
+            patch_description=PatchDescription(
+                what_changed="Added overflow check",
+                how_it_fixes="Returns error on overflow",
+            ),
+            severity=SeverityLevel.MEDIUM,
+            cvss_estimate=5.5,
+            exploitability="DoS via crafted input",
+            attack_vectors=["Local"],
+        )
+        assert entry.cve_id is None
+        assert entry.severity == SeverityLevel.MEDIUM
+
+
+class TestFieldValidation:
+    """Tests for field validators added to schemas."""
+
+    def test_invalid_cwe_format_finding(self):
+        """CWE ID must match CWE-NNN pattern."""
+        with pytest.raises(Exception, match="CWE"):
+            VulnerabilityFinding(
+                function_name="fn",
+                function_address="0x0",
+                vulnerability_type="Buffer Overflow",
+                cwe_id="120",  # missing CWE- prefix
+                root_cause="Missing bounds check on buffer input",
+                severity=SeverityLevel.HIGH,
+                cvss_estimate=8.0,
+                exploitability="Remote code execution possible",
+                attack_vectors=["Network"],
+                confidence=0.9,
+            )
+
+    def test_invalid_cwe_text(self):
+        with pytest.raises(Exception, match="CWE"):
+            VulnerabilityFinding(
+                function_name="fn",
+                function_address="0x0",
+                vulnerability_type="Buffer Overflow",
+                cwe_id="CWE-abc",  # non-numeric
+                root_cause="Missing bounds check on buffer input",
+                severity=SeverityLevel.HIGH,
+                cvss_estimate=8.0,
+                exploitability="Remote code execution possible",
+                attack_vectors=["Network"],
+                confidence=0.9,
+            )
+
+    def test_valid_cwe_formats(self):
+        """Various valid CWE formats should be accepted."""
+        for cwe in ("CWE-1", "CWE-120", "CWE-1234", "CWE-99999"):
+            f = VulnerabilityFinding(
+                function_name="fn",
+                function_address="0x0",
+                vulnerability_type="Buffer Overflow",
+                cwe_id=cwe,
+                root_cause="Missing bounds check on buffer input",
+                severity=SeverityLevel.LOW,
+                cvss_estimate=3.0,
+                exploitability="Denial of service via crash",
+                attack_vectors=["Local"],
+                confidence=0.5,
+            )
+            assert f.cwe_id == cwe
+
+    def test_invalid_cve_format(self):
+        with pytest.raises(Exception, match="CVE"):
+            VulnerabilityFinding(
+                function_name="fn",
+                function_address="0x0",
+                vulnerability_type="Buffer Overflow",
+                cwe_id="CWE-120",
+                cve_id="cve-2024-1234",  # lowercase
+                root_cause="Missing bounds check on buffer input",
+                severity=SeverityLevel.HIGH,
+                cvss_estimate=8.0,
+                exploitability="Remote code execution possible",
+                attack_vectors=["Network"],
+                confidence=0.9,
+            )
+
+    def test_empty_cve_becomes_none(self):
+        f = VulnerabilityFinding(
+            function_name="fn",
+            function_address="0x0",
+            vulnerability_type="Buffer Overflow",
+            cwe_id="CWE-120",
+            cve_id="",  # empty string → None
+            root_cause="Missing bounds check on buffer input",
+            severity=SeverityLevel.HIGH,
+            cvss_estimate=8.0,
+            exploitability="Remote code execution possible",
+            attack_vectors=["Network"],
+            confidence=0.9,
+        )
+        assert f.cve_id is None
+
+    def test_root_cause_too_short(self):
+        with pytest.raises(Exception):
+            VulnerabilityFinding(
+                function_name="fn",
+                function_address="0x0",
+                vulnerability_type="Buffer Overflow",
+                cwe_id="CWE-120",
+                root_cause="short",  # < 10 chars
+                severity=SeverityLevel.HIGH,
+                cvss_estimate=8.0,
+                exploitability="Remote code execution possible",
+                attack_vectors=["Network"],
+                confidence=0.9,
+            )
+
+    def test_empty_attack_vectors_rejected(self):
+        with pytest.raises(Exception):
+            VulnerabilityFinding(
+                function_name="fn",
+                function_address="0x0",
+                vulnerability_type="Buffer Overflow",
+                cwe_id="CWE-120",
+                root_cause="Missing bounds check on buffer input",
+                severity=SeverityLevel.HIGH,
+                cvss_estimate=8.0,
+                exploitability="Remote code execution possible",
+                attack_vectors=[],  # empty
+                confidence=0.9,
+            )
+
+    def test_similarity_bounds(self):
+        with pytest.raises(Exception):
+            CandidateFunction(
+                primary_name="f",
+                primary_address="0x0",
+                secondary_name="f",
+                secondary_address="0x0",
+                similarity=1.5,  # > 1.0
+                confidence=0.8,
+            )
+
+    def test_report_entry_cwe_validated(self):
+        """VulnerabilityReportEntry also validates CWE."""
+        with pytest.raises(Exception, match="CWE"):
+            VulnerabilityReportEntry(
+                function_name="fn",
+                function_address="0x0",
+                vulnerability_type="Buffer Overflow",
+                cwe_id="INVALID",
+                root_cause="Missing bounds check on buffer input",
+                patch_description=PatchDescription(
+                    what_changed="Added check",
+                    how_it_fixes="Prevents overflow",
+                ),
+                severity=SeverityLevel.HIGH,
+                cvss_estimate=8.0,
+                exploitability="Remote code execution possible",
+                attack_vectors=["Network"],
+            )

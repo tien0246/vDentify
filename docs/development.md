@@ -58,8 +58,8 @@ python -m pytest tests/test_models.py::test_candidate_function_valid -v
 ```
 tests/
 ├── __init__.py
-├── test_models.py    # 15 tests — Pydantic model validation
-└── test_config.py    # 9 tests — LLM configuration loading
+├── test_models.py    # 15 tests - Pydantic model validation
+└── test_config.py    # 9 tests - LLM configuration loading
 ```
 
 **`test_models.py`** validates:
@@ -78,7 +78,7 @@ tests/
 
 ### Writing New Tests
 
-Tests do not require CrewAI installed — all agent/crew imports are lazy-loaded. Test Pydantic models and config directly:
+Tests do not require CrewAI installed - all agent/crew imports are lazy-loaded. Test Pydantic models and config directly:
 
 ```python
 from schemas.models import VulnerabilityFinding, SeverityLevel
@@ -119,7 +119,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from crewai import Agent
 
-def create_diff_check_agent(...) -> "Agent":
+def create_codeql_query_agent(tools=None, **kwargs) -> "Agent":
     from crewai import Agent  # Deferred import
     return Agent(...)
 ```
@@ -132,7 +132,7 @@ The old codebase used BAML for structured LLM outputs. The new architecture uses
 task = Task(
     description="...",
     agent=agent,
-    output_pydantic=DiffCheckResult,  # CrewAI validates output
+    output_pydantic=CodeQLQueryResult,  # CrewAI validates output
 )
 ```
 
@@ -254,7 +254,7 @@ Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
 
 ### Branch Strategy
 
-- `main` — stable, production-ready
+- `main` - stable, production-ready
 - Feature branches for development
 - All commits pass linting and tests before merge
 

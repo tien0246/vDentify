@@ -39,7 +39,10 @@ class TrapWriter:
         def format_arg(arg):
             if arg is None:
                 return '""'
-            if isinstance(arg, str) and not arg.startswith("#"):
+            if isinstance(arg, str):
+                # Only treat #N (where N is a positive integer) as label refs
+                if arg.startswith("#") and arg[1:].isdigit():
+                    return arg
                 return f'"{arg}"'
             return str(arg)
 

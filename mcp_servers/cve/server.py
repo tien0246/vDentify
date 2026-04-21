@@ -1,13 +1,13 @@
-"""CVE Intelligence MCP Server — multi-source CVE enrichment.
+"""CVE Intelligence MCP Server - multi-source CVE enrichment.
 
 Queries multiple vulnerability intelligence sources inspired by SploitScan:
-- cvelistV5 (GitHub) — primary CVE data
-- NVD API — CVSS, CWE, references
-- EPSS — exploitation probability scoring
-- CISA KEV — known actively exploited vulnerabilities
-- GitHub PoC Index — public proof-of-concept availability
-- ExploitDB — published exploit code
-- Nuclei Templates — detection template availability
+- cvelistV5 (GitHub) - primary CVE data
+- NVD API - CVSS, CWE, references
+- EPSS - exploitation probability scoring
+- CISA KEV - known actively exploited vulnerabilities
+- GitHub PoC Index - public proof-of-concept availability
+- ExploitDB - published exploit code
+- Nuclei Templates - detection template availability
 
 Provides tools for the Vulnerability Analysis Agent to enrich
 findings with real-world exploit intelligence.
@@ -37,6 +37,9 @@ GITHUB_POC_URL = "https://poc-in-github.motikan2010.net/api/v1/"
 EXPLOITDB_URL = "https://gitlab.com/exploit-database/exploitdb/-/raw/main/files_exploits.csv?ref_type=heads"
 NUCLEI_URL = "https://raw.githubusercontent.com/projectdiscovery/nuclei-templates/main/cves.json"
 
+GITHUB_SEARCH_API = "https://api.github.com/search/repositories"
+GITHUB_README_MAX_CHARS = 2000
+
 TIMEOUT = 30.0
 
 # ── Shared HTTP client ───────────────────────────────────────────────
@@ -58,7 +61,7 @@ def _safe_get(url: str, params: dict | None = None) -> dict | None:
         resp.raise_for_status()
         return resp.json()
     except Exception as e:
-        logger.warning(f"Request failed for {url}: {e}")
+        logger.warning("Request failed for %s: %s", url, e)
         return None
 
 
@@ -69,7 +72,7 @@ def _safe_get_text(url: str) -> str | None:
         resp.raise_for_status()
         return resp.text
     except Exception as e:
-        logger.warning(f"Request failed for {url}: {e}")
+        logger.warning("Request failed for %s: %s", url, e)
         return None
 
 
@@ -106,7 +109,7 @@ def _extract_cve_github_details(data: dict) -> dict:
         next((d["value"] for d in descriptions), "No description"),
     )
 
-    # Extract CVSS — try v3.1 first, then v4.0, then v3.0
+    # Extract CVSS - try v3.1 first, then v4.0, then v3.0
     cvss_score = None
     cvss_severity = None
     cvss_vector = None
@@ -245,7 +248,37 @@ def _fetch_cisa_kev(cve_id: str) -> dict | None:
 # ── GitHub PoC fetcher ────────────────────────────────────────────────
 
 def _fetch_github_pocs(cve_id: str) -> list[dict]:
-    """Fetch public PoC repositories from GitHub PoC index."""
+    """Fetch public PoC repositories from GitHub PoC index and GitHub Search.
+
+    Combines results from the motikan2010 PoC index and GitHub Search API,
+    deduplicates by URL, and enriches each PoC with its README excerpt.
+    """
+    # Source 1: motikan2010 PoC index
+    index_pocs = _fetch_pocs_from_index(cve_id)
+
+    # Source 2: GitHub Search API
+    search_pocs = _search_github_repos(cve_id)
+
+    # Merge and deduplicate by URL
+    seen_urls: set[str] = set()
+    merged: list[dict] = []
+    for poc in index_pocs + search_pocs:
+        url = poc.get("url", "").rstrip("/").lower()
+        if url and url not in seen_urls:
+            seen_urls.add(url)
+            merged.append(poc)
+
+    # Enrich top PoCs with README content (limit to 3 to avoid rate limits)
+    for poc in merged[:3]:
+        readme = _fetch_poc_readme(poc["url"])
+        if readme:
+            poc["readme_excerpt"] = readme
+
+    return merged[:10]
+
+
+def _fetch_pocs_from_index(cve_id: str) -> list[dict]:
+    """Fetch PoC repos from the motikan2010 GitHub PoC index."""
     data = _safe_get(GITHUB_POC_URL, params={"cve_id": cve_id})
     if not data:
         return []
@@ -259,6 +292,76 @@ def _fetch_github_pocs(cve_id: str) -> list[dict]:
         }
         for poc in pocs[:10]
     ]
+
+
+def _search_github_repos(cve_id: str) -> list[dict]:
+    """Search GitHub repositories directly for CVE PoCs.
+
+    Uses the GitHub Search API as a supplement to the PoC index,
+    catching repos that may not yet be indexed.
+    """
+    headers = {"Accept": "application/vnd.github+json"}
+    token = os.getenv("GITHUB_TOKEN") or os.getenv("GH_TOKEN")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+
+    try:
+        resp = _get_client().get(
+            GITHUB_SEARCH_API,
+            params={"q": f"{cve_id} in:name,description,readme", "per_page": 5},
+            headers=headers,
+        )
+        if resp.status_code != 200:
+            logger.warning("GitHub Search API returned %s", resp.status_code)
+            return []
+        data = resp.json()
+    except Exception as e:
+        logger.warning("GitHub Search API request failed: %s", e)
+        return []
+
+    results = []
+    for repo in data.get("items", [])[:5]:
+        results.append({
+            "url": repo.get("html_url", ""),
+            "description": repo.get("description", "") or "",
+            "created_at": repo.get("created_at", ""),
+            "stars": repo.get("stargazers_count", 0),
+        })
+    return results
+
+
+def _fetch_poc_readme(repo_url: str) -> str | None:
+    """Fetch and truncate the README from a GitHub PoC repository.
+
+    Extracts owner/repo from the URL and fetches README.md via
+    raw.githubusercontent.com. Returns the first GITHUB_README_MAX_CHARS
+    characters, or None on failure.
+    """
+    if not repo_url:
+        return None
+    try:
+        # Extract owner/repo from https://github.com/owner/repo
+        parts = repo_url.rstrip("/").split("/")
+        if len(parts) < 2:
+            return None
+        owner, repo = parts[-2], parts[-1]
+    except Exception:
+        return None
+
+    # Try common README filenames
+    for filename in ("README.md", "readme.md", "README.rst", "README.txt", "README"):
+        url = f"https://raw.githubusercontent.com/{owner}/{repo}/main/{filename}"
+        text = _safe_get_text(url)
+        if text:
+            return text[:GITHUB_README_MAX_CHARS]
+
+        # Try master branch as fallback
+        url_master = f"https://raw.githubusercontent.com/{owner}/{repo}/master/{filename}"
+        text = _safe_get_text(url_master)
+        if text:
+            return text[:GITHUB_README_MAX_CHARS]
+
+    return None
 
 
 # ── ExploitDB fetcher ────────────────────────────────────────────────
@@ -285,7 +388,7 @@ def _fetch_exploitdb(cve_id: str) -> list[dict]:
                 })
         return results[:10]
     except Exception as e:
-        logger.warning(f"ExploitDB parse failed: {e}")
+        logger.warning("ExploitDB parse failed: %s", e)
         return []
 
 
@@ -372,6 +475,18 @@ def get_cve_detail(cve_id: str) -> str:
     detail["has_public_exploits"] = len(github_pocs) > 0 or len(exploitdb) > 0
     detail["total_exploit_count"] = len(github_pocs) + len(exploitdb)
 
+    # Build PoC intelligence summary from repo descriptions and READMEs
+    poc_intel_parts: list[str] = []
+    for poc in github_pocs:
+        desc = poc.get("description", "")
+        readme = poc.get("readme_excerpt", "")
+        if desc:
+            poc_intel_parts.append(f"[PoC repo: {poc.get('url', '')}]\n{desc}")
+        if readme:
+            poc_intel_parts.append(f"[README excerpt]\n{readme}")
+    if poc_intel_parts:
+        detail["poc_intelligence"] = "\n\n".join(poc_intel_parts)
+
     # Calculate priority
     detail["priority_rating"] = _calculate_priority(
         cvss_score=detail.get("cvss_score"),
@@ -423,7 +538,7 @@ def search_cve(keywords: str, results_per_page: int = 10) -> str:
 
         return json.dumps({"status": "success", "results": results})
     except Exception as e:
-        logger.error(f"search_cve failed: {e}")
+        logger.error("search_cve failed: %s", e)
         return json.dumps({"status": "failure", "error": str(e)})
 
 
@@ -534,6 +649,156 @@ def get_cve_priority(cve_id: str) -> str:
             "github_poc_count": len(github_pocs),
             "exploitdb_count": len(exploitdb),
         },
+    })
+
+
+# ══════════════════════════════════════════════════════════════════════
+# Web Search & Fetch (grounding context)
+# ══════════════════════════════════════════════════════════════════════
+
+
+DUCKDUCKGO_HTML_URL = "https://html.duckduckgo.com/html/"
+
+
+def _ddg_search(query: str, max_results: int = 5) -> list[dict]:
+    """Search DuckDuckGo HTML endpoint and parse results.
+
+    Returns list of {title, url, snippet} dicts.
+    """
+    results: list[dict] = []
+    try:
+        resp = _get_client().post(
+            DUCKDUCKGO_HTML_URL,
+            data={"q": query},
+            headers={
+                "User-Agent": "Mozilla/5.0 (compatible; PatchPOC/1.0)",
+                "Content-Type": "application/x-www-form-urlencoded",
+            },
+        )
+        resp.raise_for_status()
+        html = resp.text
+
+        # Parse results from the HTML response.
+        # DuckDuckGo HTML results are in <a class="result__a"> with
+        # snippets in <a class="result__snippet">.
+        import re
+
+        # Extract result blocks
+        blocks = re.findall(
+            r'<a\s+rel="nofollow"\s+class="result__a"[^>]*href="([^"]*)"[^>]*>(.*?)</a>',
+            html,
+            re.DOTALL,
+        )
+        snippets = re.findall(
+            r'<a\s+class="result__snippet"[^>]*>(.*?)</a>',
+            html,
+            re.DOTALL,
+        )
+
+        for idx, (url, title) in enumerate(blocks[:max_results]):
+            # Clean HTML tags from title and snippet
+            clean_title = re.sub(r"<[^>]+>", "", title).strip()
+            clean_snippet = ""
+            if idx < len(snippets):
+                clean_snippet = re.sub(r"<[^>]+>", "", snippets[idx]).strip()
+
+            # Decode DuckDuckGo redirect URLs
+            if "uddg=" in url:
+                match = re.search(r"uddg=([^&]+)", url)
+                if match:
+                    from urllib.parse import unquote
+                    url = unquote(match.group(1))
+
+            results.append({
+                "title": clean_title,
+                "url": url,
+                "snippet": clean_snippet,
+            })
+    except Exception as e:
+        logger.warning("DuckDuckGo search failed for '%s': %s", query, e)
+
+    return results
+
+
+def _fetch_page_text(url: str, max_chars: int = 4000) -> str:
+    """Fetch a web page and extract readable text content."""
+    try:
+        resp = _get_client().get(
+            url,
+            headers={"User-Agent": "Mozilla/5.0 (compatible; PatchPOC/1.0)"},
+            timeout=15.0,
+        )
+        resp.raise_for_status()
+        html = resp.text
+
+        import re
+        # Remove script and style blocks
+        text = re.sub(r"<script[^>]*>.*?</script>", "", html, flags=re.DOTALL)
+        text = re.sub(r"<style[^>]*>.*?</style>", "", text, flags=re.DOTALL)
+        # Remove HTML tags
+        text = re.sub(r"<[^>]+>", " ", text)
+        # Normalize whitespace
+        text = re.sub(r"\s+", " ", text).strip()
+
+        return text[:max_chars]
+    except Exception as e:
+        logger.warning("Page fetch failed for %s: %s", url, e)
+        return ""
+
+
+@mcp.tool()
+def web_search(query: str, max_results: int = 5) -> str:
+    """Search the web using DuckDuckGo for grounding context.
+
+    Use this to research function names, application features, or
+    vulnerability context that isn't available in the binary alone.
+
+    Args:
+        query: Search query string.
+        max_results: Maximum number of results to return (1-10, default 5).
+
+    Returns:
+        JSON string with search results (title, url, snippet).
+    """
+    max_results = max(1, min(max_results, 10))
+    logger.info("Tool call: web_search(query='%s', max_results=%d)", query, max_results)
+
+    results = _ddg_search(query, max_results=max_results)
+    logger.info("web_search: %d results for '%s'", len(results), query)
+
+    return json.dumps({
+        "status": "success",
+        "query": query,
+        "result_count": len(results),
+        "results": results,
+    })
+
+
+@mcp.tool()
+def web_fetch(url: str, max_chars: int = 4000) -> str:
+    """Fetch and extract text content from a web page.
+
+    Use this to read documentation, source code comments, or
+    vulnerability advisories for grounding context.
+
+    Args:
+        url: URL to fetch.
+        max_chars: Maximum characters to return (default 4000).
+
+    Returns:
+        JSON string with extracted page text.
+    """
+    max_chars = max(500, min(max_chars, 20000))
+    logger.info("Tool call: web_fetch(url='%s', max_chars=%d)", url, max_chars)
+
+    text = _fetch_page_text(url, max_chars=max_chars)
+    logger.info("web_fetch: %d chars from %s", len(text), url)
+
+    return json.dumps({
+        "status": "success",
+        "url": url,
+        "content_length": len(text),
+        "text": text,
     })
 
 

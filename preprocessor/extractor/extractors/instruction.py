@@ -43,7 +43,6 @@ class InstructionExtractor(BaseExtractor):
                     breaks_flow,
                     is_indirect,
                 )
-                self.context["instructions"][insn.ea] = insn
 
                 self._extract_operands(insn, insn_id)
 

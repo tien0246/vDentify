@@ -4,6 +4,7 @@ Orchestrates all specialized extractors via the ida-domain API to produce
 TRAP files consumable by CodeQL's database construction pipeline.
 """
 
+import gc
 import logging
 import pathlib
 import shutil
@@ -38,7 +39,6 @@ class BinaryExtractor:
         self.context = {
             "functions": {},
             "executable_segments": [],
-            "instructions": {},
         }
 
     def extract(self):
@@ -89,7 +89,17 @@ class BinaryExtractor:
                     ]
 
                     for ext in extractors:
-                        ext.extract()
+                        try:
+                            ext.extract()
+                        except Exception as e:
+                            name = ext.__class__.__name__
+                            logger.warning(
+                                f"{name} failed for {self.source_file}: {e}"
+                            )
+                            trap.trap_file.write(
+                                f"// {name} failed: {e}\n"
+                            )
+                        gc.collect()
 
             except Exception as e:
                 logger.error(

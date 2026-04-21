@@ -12,12 +12,13 @@ Automated analysis of binary patches to identify security vulnerabilities using 
 
 ### Features
 
-- **Multi-agent architecture** — 5 specialized CrewAI agents with sequential task flow
-- **Docker-based preprocessing** — IDA + BinExport + BinDiff + TRAP + CodeQL in a container
-- **MCP integration** — query-only servers for BinDiff and CodeQL results
-- **Multi-LLM support** — OpenAI, Google Gemini, Anthropic Claude, DeepSeek
-- **Structured outputs** — Pydantic models for validated vulnerability reports
-- **Per-agent model selection** — different agents can use different LLMs
+- **Multi-agent architecture** - 4 specialized CrewAI agents with sequential task flow
+- **Deterministic candidate selection** - BinDiff analysis runs without LLM in preprocessing
+- **Docker-based preprocessing** - IDA + BinExport + BinDiff + TRAP + CodeQL in a container
+- **MCP integration** - query-only servers for BinDiff and CodeQL results
+- **Multi-LLM support** - OpenAI, Google Gemini, Anthropic Claude, DeepSeek
+- **Structured outputs** - Pydantic models for validated vulnerability reports
+- **Per-agent model selection** - different agents can use different LLMs
 
 ## Architecture
 
@@ -26,7 +27,7 @@ INPUT: V_vuln + V_patched (ELF x86_64 binaries)
           │
           ▼
 ┌─────────────────────────────────────────────┐
-│       Docker Container — Preprocessing       │
+│       Docker Container - Preprocessing       │
 │                                              │
 │   IDA Headless Analysis (both binaries)      │
 │          │                                   │
@@ -44,10 +45,10 @@ INPUT: V_vuln + V_patched (ELF x86_64 binaries)
 └─────┬──────────┬──────────┬─────────────────┘
       ▼          ▼          ▼
 ┌─────────────────────────────────────────────┐
-│       CrewAI — Multi-Agent Crew              │
-│  ① Diff Check → ② CodeQL Query →            │
-│  ③ Code Analysis → ④ Vuln Analysis →         │
-│  ⑤ Report Writer                             │
+│       CrewAI - Multi-Agent Crew              │
+│  [BinDiff candidates (deterministic)] →     │
+│  ① CodeQL Query → ② Code Analysis →         │
+│  ③ Vuln Analysis → ④ Report Writer           │
 └─────────────────────────────────────────────┘
         ▼
   Vulnerability Report (Pydantic structured output)
@@ -69,8 +70,8 @@ patchpoc/
 │   └── cve/server.py          # CVE intelligence (:8893)
 ├── src/patchpoc/              # Main Python package (installed via uv/pip)
 │   ├── cli.py                 # CLI entry point
-│   ├── agents/                # 5 CrewAI agent definitions
-│   ├── agents/tasks/          # 5 task definitions
+│   ├── agents/                # 4 CrewAI agent definitions
+│   ├── agents/tasks/          # 4 task definitions
 │   ├── agents/crew.py         # Crew assembly
 │   ├── schemas/models.py      # Pydantic output models
 │   └── config/llm_config.py   # Multi-backend LLM config
@@ -153,13 +154,14 @@ make docker-logs
 
 ## Multi-Agent Pipeline
 
+BinDiff candidate selection runs deterministically in the CLI before the agent crew starts (no LLM involved). The result is injected as context into the first agent.
+
 | Agent | Role | Tools | Output |
 |-------|------|-------|--------|
-| ① Diff Check | Binary Diff Specialist | Diff MCP | `DiffCheckResult` |
-| ② CodeQL Query | CodeQL Query Specialist | BinQL MCP | `CodeQLQueryResult` |
-| ③ Code Analysis | Code Analysis Expert | None (reasoning) | `CodeAnalysisResult` |
-| ④ Vuln Analysis | Vulnerability Classifier | CVE Crawler MCP | `VulnAnalysisResult` |
-| ⑤ Report Writer | Security Report Writer | None (synthesis) | `VulnerabilityReport` |
+| ① CodeQL Query | CodeQL Query Specialist | BinQL MCP | `CodeQLQueryResult` |
+| ② Code Analysis | Code Analysis Expert | None (reasoning) | `CodeAnalysisResult` |
+| ③ Vuln Analysis | Vulnerability Classifier | CVE Crawler MCP | `VulnAnalysisResult` |
+| ④ Report Writer | Security Report Writer | None (synthesis) | `VulnerabilityReport` |
 
 ## LLM Configuration
 
@@ -173,7 +175,6 @@ export OPENAI_API_KEY=sk-...
 
 # Or in config.yml with per-agent overrides:
 agent_models:
-  diff_check: gpt-4o
   code_analysis: anthropic/claude-sonnet-4-20250514
   vuln_analysis: anthropic/claude-sonnet-4-20250514
 ```
@@ -204,14 +205,14 @@ make format
 
 ## Tech Stack
 
-- **CrewAI** — Multi-agent orchestration
-- **FastMCP** — Model Context Protocol servers
-- **Pydantic** — Structured output schemas
-- **IDA Pro** — Binary disassembly/decompilation
-- **BinDiff** — Binary diffing
-- **CodeQL** — Semantic code analysis
-- **Docker** — Preprocessing containerization
-- **Python 3.12+** — Core runtime
+- **CrewAI** - Multi-agent orchestration
+- **FastMCP** - Model Context Protocol servers
+- **Pydantic** - Structured output schemas
+- **IDA Pro** - Binary disassembly/decompilation
+- **BinDiff** - Binary diffing
+- **CodeQL** - Semantic code analysis
+- **Docker** - Preprocessing containerization
+- **Python 3.12+** - Core runtime
 
 ## License
 

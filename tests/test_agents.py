@@ -1,0 +1,144 @@
+"""Tests for agent creation functions — validates backstory injection, tool wiring, and config."""
+
+from __future__ import annotations
+
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+
+class _FakeAgent:
+    """Fake Agent that accepts any kwargs without Pydantic validation."""
+    def __init__(self, **kwargs):
+        for k, v in kwargs.items():
+            setattr(self, k, v)
+
+
+class TestCodeAnalysisAgent:
+    """Tests for create_code_analysis_agent() — validates KB injection."""
+
+    @patch("crewai.Agent", _FakeAgent)
+    @patch("patchpoc.agents.code_analysis.get_patch_pattern_reference", return_value="PATCH PATTERNS")
+    @patch("patchpoc.agents.code_analysis.get_indicator_summary", return_value="INDICATORS")
+    @patch("patchpoc.agents.code_analysis.get_llm", return_value="fake-llm")
+    def test_injects_knowledge_base(self, mock_llm, mock_indicators, mock_patches):
+        from patchpoc.agents.code_analysis import create_code_analysis_agent
+
+        agent = create_code_analysis_agent()
+        assert "KNOWLEDGE BASE" in agent.backstory
+        assert "INDICATORS" in agent.backstory
+        assert "PATCH PATTERNS" in agent.backstory
+
+    @patch("crewai.Agent", _FakeAgent)
+    @patch("patchpoc.agents.code_analysis.get_patch_pattern_reference", return_value="")
+    @patch("patchpoc.agents.code_analysis.get_indicator_summary", return_value="")
+    @patch("patchpoc.agents.code_analysis.get_llm", return_value="fake-llm")
+    def test_creates_agent_with_empty_kb(self, mock_llm, mock_i, mock_p):
+        from patchpoc.agents.code_analysis import create_code_analysis_agent, ROLE
+
+        agent = create_code_analysis_agent()
+        assert agent.role == ROLE
+
+    @patch("crewai.Agent", _FakeAgent)
+    @patch("patchpoc.agents.code_analysis.get_patch_pattern_reference", return_value="")
+    @patch("patchpoc.agents.code_analysis.get_indicator_summary", return_value="")
+    @patch("patchpoc.agents.code_analysis.get_llm", return_value="fake-llm")
+    def test_binql_tools_injected(self, mock_llm, mock_i, mock_p):
+        from patchpoc.agents.code_analysis import create_code_analysis_agent
+
+        tools = [MagicMock(), MagicMock(), MagicMock()]
+        agent = create_code_analysis_agent(binql_mcp_tools=tools)
+        assert len(agent.tools) == 3
+
+    @patch("crewai.Agent", _FakeAgent)
+    @patch("patchpoc.agents.code_analysis.get_patch_pattern_reference", return_value="")
+    @patch("patchpoc.agents.code_analysis.get_indicator_summary", return_value="")
+    @patch("patchpoc.agents.code_analysis.get_llm", return_value="fake-llm")
+    def test_backstory_contains_memory_lifetime(self, mock_llm, mock_i, mock_p):
+        from patchpoc.agents.code_analysis import create_code_analysis_agent
+
+        agent = create_code_analysis_agent()
+        assert "MEMORY LIFETIME" in agent.backstory
+
+
+class TestVulnAnalysisAgent:
+    """Tests for create_vuln_analysis_agent() — validates KB injection."""
+
+    @patch("crewai.Agent", _FakeAgent)
+    @patch("patchpoc.agents.vuln_analysis.get_classification_reference", return_value="CLASSIFICATIONS")
+    @patch("patchpoc.agents.vuln_analysis.get_llm", return_value="fake-llm")
+    def test_injects_classification_reference(self, mock_llm, mock_ref):
+        from patchpoc.agents.vuln_analysis import create_vuln_analysis_agent
+
+        agent = create_vuln_analysis_agent()
+        assert "KNOWLEDGE BASE" in agent.backstory
+        assert "CLASSIFICATIONS" in agent.backstory
+
+    @patch("crewai.Agent", _FakeAgent)
+    @patch("patchpoc.agents.vuln_analysis.get_classification_reference", return_value="")
+    @patch("patchpoc.agents.vuln_analysis.get_llm", return_value="fake-llm")
+    def test_cve_tools_injected(self, mock_llm, mock_ref):
+        from patchpoc.agents.vuln_analysis import create_vuln_analysis_agent
+
+        tools = [MagicMock(), MagicMock()]
+        agent = create_vuln_analysis_agent(cve_tools=tools)
+        assert len(agent.tools) == 2
+
+    @patch("crewai.Agent", _FakeAgent)
+    @patch("patchpoc.agents.vuln_analysis.get_classification_reference", return_value="")
+    @patch("patchpoc.agents.vuln_analysis.get_llm", return_value="fake-llm")
+    def test_backstory_contains_cve_enrichment(self, mock_llm, mock_ref):
+        from patchpoc.agents.vuln_analysis import create_vuln_analysis_agent
+
+        agent = create_vuln_analysis_agent()
+        assert "CVE ENRICHMENT" in agent.backstory
+
+    @patch("crewai.Agent", _FakeAgent)
+    @patch("patchpoc.agents.vuln_analysis.get_classification_reference", return_value="")
+    @patch("patchpoc.agents.vuln_analysis.get_llm", return_value="fake-llm")
+    def test_backstory_contains_cvss_methodology(self, mock_llm, mock_ref):
+        from patchpoc.agents.vuln_analysis import create_vuln_analysis_agent
+
+        agent = create_vuln_analysis_agent()
+        assert "CVSS 3.1" in agent.backstory
+
+
+class TestCodeqlQueryAgent:
+    """Tests for create_codeql_query_agent()."""
+
+    @patch("crewai.Agent", _FakeAgent)
+    @patch("patchpoc.agents.codeql_query.get_llm", return_value="fake-llm")
+    def test_creates_agent(self, mock_llm):
+        from patchpoc.agents.codeql_query import create_codeql_query_agent, ROLE
+
+        agent = create_codeql_query_agent()
+        assert agent.role == ROLE
+
+    @patch("crewai.Agent", _FakeAgent)
+    @patch("patchpoc.agents.codeql_query.get_llm", return_value="fake-llm")
+    def test_binql_tools_injected(self, mock_llm):
+        from patchpoc.agents.codeql_query import create_codeql_query_agent
+
+        tools = [MagicMock()]
+        agent = create_codeql_query_agent(binql_mcp_tools=tools)
+        assert len(agent.tools) == 1
+
+
+class TestReportWriterAgent:
+    """Tests for create_report_writer_agent()."""
+
+    @patch("crewai.Agent", _FakeAgent)
+    @patch("patchpoc.agents.report_writer.get_llm", return_value="fake-llm")
+    def test_creates_agent(self, mock_llm):
+        from patchpoc.agents.report_writer import create_report_writer_agent, ROLE
+
+        agent = create_report_writer_agent()
+        assert agent.role == ROLE
+
+    @patch("crewai.Agent", _FakeAgent)
+    @patch("patchpoc.agents.report_writer.get_llm", return_value="fake-llm")
+    def test_no_tools(self, mock_llm):
+        from patchpoc.agents.report_writer import create_report_writer_agent
+
+        agent = create_report_writer_agent()
+        assert agent.tools == []

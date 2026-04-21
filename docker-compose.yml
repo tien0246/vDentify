@@ -37,7 +37,7 @@ services:
     ports:
       - "8892:8892"
     volumes:
-      - ./output:/data/output:ro
+      - ./output:/data/output
     restart: unless-stopped
 
   # ── CVE Crawler MCP Server ──────────────────────────────────────────

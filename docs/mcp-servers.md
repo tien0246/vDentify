@@ -1,6 +1,6 @@
 # MCP Servers
 
-PatchPOC uses [FastMCP](https://github.com/jlowin/fastmcp) servers to expose query interfaces over the preprocessed data. These servers are **query-only** — they never trigger computation.
+PatchPOC uses [FastMCP](https://github.com/jlowin/fastmcp) servers to expose query interfaces over the preprocessed data. These servers are **query-only** - they never trigger computation.
 
 ## Server Overview
 
@@ -15,16 +15,44 @@ PatchPOC uses [FastMCP](https://github.com/jlowin/fastmcp) servers to expose que
 ### Docker (Recommended)
 
 ```bash
-# Start required servers
-docker compose up -d diff-server binql-server
+# Build all server images
+make docker-build-all
 
-# Start all servers (including CVE crawler)
-docker compose --profile cve up -d
+# Start all MCP servers
+make docker-up
+
+# Or start via docker-compose directly
+docker compose up -d diff-server binql-server cve-server
 
 # Check health
 curl http://localhost:8891/health
 curl http://localhost:8892/health
+curl http://localhost:8893/health
 ```
+
+### Auto-Start from CLI
+
+The CLI can auto-start MCP servers before analysis:
+
+```bash
+patchpoc --vuln ./bins/vuln --patched ./bins/patched --start-servers
+```
+
+This runs `docker compose up -d` and waits for health checks to pass.
+
+### Agent Integration
+
+The CLI uses `MCPServerAdapter` from CrewAI to connect agents to MCP servers.
+Each agent receives tools from the appropriate MCP server:
+
+| Stage | MCP Server | Tools |
+|-------|------------|-------|
+| BinDiff Selection (deterministic) | Diff (8891) | get_diff_summary, list_matched_functions, list_unmatched_functions |
+| CodeQL Query (deterministic) | BinQL (8892) | run_query, get_function_context, list_functions |
+| Vuln Analysis (CVE enrichment) | CVE (8893) | get_cve_detail, search_cve, get_epss_score, get_exploit_availability, get_cve_priority |
+
+Connection uses streamable-http transport (FastMCP 3.x default).
+Server URLs are configurable via `config.yml` or `config.example.yml`.
 
 ### Standalone
 
@@ -53,7 +81,7 @@ Returns overall diff metrics.
 
 ```
 Parameters:
-  diff_path: str — Path to .BinDiff file
+  diff_path: str - Path to .BinDiff file
 
 Returns: JSON with:
   - similarity: float (0.0-1.0)
@@ -84,10 +112,10 @@ Returns matched function pairs, sorted by (-confidence, +similarity) to prioriti
 
 ```
 Parameters:
-  diff_path: str — Path to .BinDiff file
-  primary_export_path: str — Path to primary .BinExport file
-  secondary_export_path: str — Path to secondary .BinExport file
-  count: int (default: 20) — Maximum results to return
+  diff_path: str - Path to .BinDiff file
+  primary_export_path: str - Path to primary .BinExport file
+  secondary_export_path: str - Path to secondary .BinExport file
+  count: int (default: 20) - Maximum results to return
 
 Filters:
   - confidence >= 0.6
@@ -108,10 +136,10 @@ Returns functions present in only one binary version.
 
 ```
 Parameters:
-  diff_path: str — Path to .BinDiff file
-  primary_export_path: str — Path to primary .BinExport file
-  secondary_export_path: str — Path to secondary .BinExport file
-  count: int (default: 20) — Maximum results per side
+  diff_path: str - Path to .BinDiff file
+  primary_export_path: str - Path to primary .BinExport file
+  secondary_export_path: str - Path to secondary .BinExport file
+  count: int (default: 20) - Maximum results per side
 
 Returns: JSON with:
   - primary_only: list of {name, address}
@@ -128,7 +156,7 @@ Queries pre-built CodeQL databases using the CodeQL CLI.
 
 | Environment Variable | Default | Description |
 |---------------------|---------|-------------|
-| `CODEQL_BINARY_PATH` | — | Path to CodeQL CLI binary |
+| `CODEQL_BINARY_PATH` | - | Path to CodeQL CLI binary |
 | `PORT` | `8892` | Server port |
 
 ### Tools
@@ -139,8 +167,8 @@ Executes an arbitrary CodeQL QL query against a database.
 
 ```
 Parameters:
-  database_path: str — Path to CodeQL database directory
-  ql_query: str — QL query string
+  database_path: str - Path to CodeQL database directory
+  ql_query: str - QL query string
 
 Returns: JSON query results (format depends on query)
 ```
@@ -164,8 +192,8 @@ Convenience tool that retrieves comprehensive context for a function.
 
 ```
 Parameters:
-  database_path: str — Path to CodeQL database directory
-  function_name_or_address: str — Function name or hex address
+  database_path: str - Path to CodeQL database directory
+  function_name_or_address: str - Function name or hex address
 
 Returns: JSON with:
   - function_name: str
@@ -182,7 +210,7 @@ Lists all functions in a CodeQL database.
 
 ```
 Parameters:
-  database_path: str — Path to CodeQL database directory
+  database_path: str - Path to CodeQL database directory
 
 Returns: JSON array of:
   - name: str
@@ -222,7 +250,7 @@ Retrieves comprehensive CVE intelligence from all sources.
 
 ```
 Parameters:
-  cve_id: str — CVE identifier (e.g., "CVE-2021-41773")
+  cve_id: str - CVE identifier (e.g., "CVE-2021-41773")
 
 Returns: JSON with:
   - description, published, CVSS score/severity/vector, CWEs
@@ -240,7 +268,7 @@ Searches NVD by keywords.
 
 ```
 Parameters:
-  keywords: str — Search keywords (e.g., "apache httpd path traversal")
+  keywords: str - Search keywords (e.g., "apache httpd path traversal")
   results_per_page: int (default: 10)
 
 Returns: JSON list of {cve_id, description, cvss_score, published}
@@ -252,7 +280,7 @@ Gets EPSS exploitation probability score for a CVE.
 
 ```
 Parameters:
-  cve_id: str — CVE identifier
+  cve_id: str - CVE identifier
 
 Returns: JSON with epss_score (0.0-1.0) and epss_percentile
 ```
@@ -263,7 +291,7 @@ Checks public exploit availability across GitHub PoCs, ExploitDB, and CISA KEV.
 
 ```
 Parameters:
-  cve_id: str — CVE identifier
+  cve_id: str - CVE identifier
 
 Returns: JSON with github_pocs, exploitdb_exploits, cisa_kev status,
   has_public_exploits, actively_exploited, total_exploit_count
@@ -275,7 +303,7 @@ Calculates patching priority rating using CVSS, EPSS, KEV, and exploit data.
 
 ```
 Parameters:
-  cve_id: str — CVE identifier
+  cve_id: str - CVE identifier
 
 Returns: JSON with priority_rating (A+ to D) and contributing factors
   Priority levels:

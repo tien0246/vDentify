@@ -1,4 +1,4 @@
-"""Report Writing Task — synthesize findings into a structured report."""
+"""Report Writing Task - synthesize findings into a structured report."""
 
 from __future__ import annotations
 
@@ -13,11 +13,20 @@ DESCRIPTION = """\
 Synthesize ALL upstream analysis artifacts into a comprehensive, publication-quality \
 vulnerability report conforming to the VulnerabilityReport Pydantic schema.
 
+PRIMARY OBJECTIVE:
+Generate a final report that is schema-correct, evidence-consistent, and actionable \
+for both engineering and security stakeholders.
+
 INPUT ARTIFACTS (from context):
 • DiffCheckResult: patch scope, candidate function list, summary
 • CodeAnalysisResult: detailed code changes with security relevance assessments
 • VulnAnalysisResult: classified findings with CWE, CVSS, exploitability, CVE correlation
 • CVE identifier (if provided): {cve_id}
+
+CONSTRAINTS:
+• Never invent findings, addresses, CWE IDs, CVSS scores, or attack vectors.
+• Preserve upstream factual values unless explicitly absent.
+• If uncertainty exists, phrase it explicitly in assessment/correlation text.
 
 REPORT STRUCTURE:
 
@@ -49,17 +58,28 @@ REPORT STRUCTURE:
    • function_address: exact hex address from the finding
    • vulnerability_type: from the finding
    • cwe_id: from the finding
-   • cve_id: from the finding — set to {cve_id} if the finding corresponds to the \
+   • cve_id: from the finding - set to {cve_id} if the finding corresponds to the \
      input CVE
-   • root_cause: from the finding — preserve the specific technical description
+   • root_cause: from the finding - preserve the specific technical description
    • patch_description: Create a PatchDescription with:
-     - what_changed: describe the code modification (from CodeAnalysisResult)
+     - what_changed: describe the code modification (from CodeAnalysisResult).
+       Match to the CodeChange with the same function_name. If multiple CodeChanges
+       affect the same function, prefer the one marked is_security_relevant=True.
      - how_it_fixes: explain the security mechanism (e.g., "The added bounds \
        check prevents writes beyond the allocated buffer size")
    • severity: from the finding
    • cvss_estimate: from the finding
    • exploitability: from the finding
    • attack_vectors: from the finding
+   • source_function: from the finding — the entry point where attacker data enters
+   • sink_function: from the finding — the dangerous operation triggered
+   • call_chain: from the finding — complete path from source to sink
+   • confidence: from the finding — a float between 0.0 and 1.0 indicating
+     analysis confidence in this vulnerability (e.g. 0.8 = high). Preserve
+     the value exactly as given.
+   • feature_context: from the finding — short description of the application
+     feature or subsystem this function belongs to (e.g. "Lua script parser",
+     "TLS handshake handler"). Preserve the text exactly as given.
 
 4. RISK ASSESSMENT (overall_risk_assessment):
    Provide a holistic risk evaluation:
@@ -97,17 +117,27 @@ DATA INTEGRITY RULES:
 • The total_findings count MUST equal the length of the findings list
 • Cross-reference the DiffCheckResult summary to ensure the binary_info and \
   executive_summary are consistent with the actual patch scope
-• The cve_correlation field should always be populated — either with CVE \
+• The cve_correlation field should always be populated - either with CVE \
   comparison data or a note about discovered/undiscovered CVEs
+
+DEFINITION OF DONE:
+• total_findings equals len(findings).
+• Executive summary and overall risk reflect actual finding severities.
+• Each finding has complete patch_description.what_changed and patch_description.how_it_fixes.
+• Output validates cleanly against VulnerabilityReport schema.
+• QUALITY GATE: Before outputting the report, verify each finding:
+  - If root_cause is empty, call_chain is missing, or confidence < 0.7: delegate \
+    to 'Senior Vulnerability Classification and Risk Scoring Specialist' for \
+    re-analysis with stronger evidence.
+  - If CVSS scores are inconsistent with vulnerability type: delegate back for \
+    re-scoring.
+  - Incorporate delegated results into the final report.
 """
 
 EXPECTED_OUTPUT = (
-    "A VulnerabilityReport with: the CVE ID, an executive summary referencing "
-    "the CVE, binary metadata, total finding count, a detailed "
-    "VulnerabilityReportEntry for each vulnerability (with function info, CWE, "
-    "CVE ID, root cause, patch description, CVSS, exploitability, and attack "
-    "vectors), an overall risk assessment, CVE correlation analysis, and "
-    "prioritized remediation recommendations."
+    "A schema-valid VulnerabilityReport with coherent executive summary, binary "
+    "context, complete finding entries, risk assessment, CVE correlation narrative, "
+    "and prioritized remediation recommendations, all consistent with upstream data."
 )
 
 
@@ -115,15 +145,27 @@ def create_report_writing_task(
     agent: Agent,
     vuln_analysis_task: Task,
     code_analysis_task: Task,
-    diff_check_task: Task,
+    diff_context_task: Task | None = None,
 ) -> Task:
-    """Create the Report Writing task."""
+    """Create the Report Writing task.
+
+    Args:
+        agent: The Report Writer agent.
+        vuln_analysis_task: Upstream vulnerability analysis task.
+        code_analysis_task: Upstream code analysis task.
+        diff_context_task: Optional task whose output contains the DiffCheckResult.
+    """
     from crewai import Task
+    from patchpoc.agents.tasks import JSON_OUTPUT_CONSTRAINT
+
+    context = [vuln_analysis_task, code_analysis_task]
+    if diff_context_task:
+        context.append(diff_context_task)
 
     return Task(
-        description=DESCRIPTION,
+        description=DESCRIPTION + JSON_OUTPUT_CONSTRAINT,
         expected_output=EXPECTED_OUTPUT,
         agent=agent,
-        context=[vuln_analysis_task, code_analysis_task, diff_check_task],
-        output_pydantic=VulnerabilityReport,
+        context=context,
+        output_json=VulnerabilityReport,
     )

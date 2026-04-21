@@ -68,9 +68,9 @@ ln -s /path/to/idapro-docker/assets preprocessor/assets
 ```
 
 The `preprocessor/assets/` directory must contain:
-- `ida-pro_93_x64linux.run` — IDA Pro 9.3 Linux installer
-- `keygen.py` — License key generator
-- `*.hexlic` — IDA license file
+- `ida-pro_93_x64linux.run` - IDA Pro 9.3 Linux installer
+- `keygen.py` - License key generator
+- `*.hexlic` - IDA license file
 
 > **Note:** The `preprocessor/assets` symlink is gitignored. Each developer must create it locally.
 
@@ -187,12 +187,12 @@ python mcp_servers/cve/server.py       # Port 8893
 |----------|---------|-------------|
 | `PATCHPOC_LLM_PROVIDER` | `openai` | LLM provider name |
 | `PATCHPOC_LLM_MODEL` | `gpt-4o` | Model identifier |
-| `PATCHPOC_LLM_API_KEY` | — | API key (overrides config file) |
-| `OPENAI_API_KEY` | — | OpenAI API key |
-| `GOOGLE_API_KEY` | — | Google Gemini API key |
-| `ANTHROPIC_API_KEY` | — | Anthropic Claude API key |
-| `DEEPSEEK_API_KEY` | — | DeepSeek API key |
-| `CODEQL_BINARY_PATH` | — | Path to CodeQL binary |
+| `PATCHPOC_LLM_API_KEY` | - | API key (overrides config file) |
+| `OPENAI_API_KEY` | - | OpenAI API key |
+| `GOOGLE_API_KEY` | - | Google Gemini API key |
+| `ANTHROPIC_API_KEY` | - | Anthropic Claude API key |
+| `DEEPSEEK_API_KEY` | - | DeepSeek API key |
+| `CODEQL_BINARY_PATH` | - | Path to CodeQL binary |
 | `PORT` | varies | MCP server port override |
 | `TVHEADLESS` | `1` | IDA headless mode (set in Docker) |
 

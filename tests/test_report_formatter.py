@@ -1,0 +1,317 @@
+"""Tests for the Rich report formatter."""
+
+from __future__ import annotations
+
+import json
+from io import StringIO
+from types import SimpleNamespace
+
+import pytest
+from rich.console import Console
+
+from patchpoc.report_formatter import _badge, format_report
+
+
+# ── Helpers ──────────────────────────────────────────────────────────
+
+def _make_finding(**overrides) -> dict:
+    """Create a minimal valid finding dict."""
+    base = {
+        "function_name": "processCommand",
+        "function_address": "0x402a1b0",
+        "vulnerability_type": "Stack-based Buffer Overflow",
+        "cwe_id": "CWE-121",
+        "cve_id": "CVE-2025-1234",
+        "root_cause": "memcpy without bounds check",
+        "severity": "critical",
+        "cvss_estimate": 9.8,
+        "exploitability": "Remote Code Execution",
+        "attack_vectors": ["Crafted input exceeding buffer size"],
+        "source_function": "readInput",
+        "sink_function": "memcpy",
+        "call_chain": ["readInput", "processCommand", "memcpy"],
+        "patch_description": {
+            "what_changed": "Added length check",
+            "how_it_fixes": "Prevents overflow",
+        },
+    }
+    base.update(overrides)
+    return base
+
+
+def _make_report_data(**overrides) -> dict:
+    base = {
+        "cve_id": "CVE-2025-1234",
+        "executive_summary": "Found critical buffer overflow.",
+        "binary_info": "ELF x86_64 executable",
+        "total_findings": 1,
+        "findings": [_make_finding()],
+        "overall_risk_assessment": "Critical risk due to RCE.",
+        "cve_correlation": "Matches CVE description.",
+        "recommendations": ["Apply patch immediately."],
+    }
+    base.update(overrides)
+    return base
+
+
+def _capture_report(result, **kwargs) -> str:
+    """Capture format_report output as a string."""
+    buf = StringIO()
+    console = Console(file=buf, force_terminal=True, width=120)
+    # Monkey-patch Console in report_formatter temporarily
+    import patchpoc.report_formatter as rf
+    orig = rf.Console
+    rf.Console = lambda: console
+    try:
+        format_report(result, **kwargs)
+    finally:
+        rf.Console = orig
+    return buf.getvalue()
+
+
+# ── Tests ────────────────────────────────────────────────────────────
+
+class TestSeverityBadge:
+    """Tests for _badge()."""
+
+    def test_critical(self):
+        badge = _badge("critical")
+        assert "CRITICAL" in badge.plain
+
+    def test_high(self):
+        badge = _badge("high")
+        assert "HIGH" in badge.plain
+
+    def test_medium(self):
+        badge = _badge("medium")
+        assert "MEDIUM" in badge.plain
+
+    def test_low(self):
+        badge = _badge("low")
+        assert "LOW" in badge.plain
+
+    def test_info(self):
+        badge = _badge("info")
+        assert "INFO" in badge.plain
+
+    def test_unknown_severity(self):
+        badge = _badge("unknown")
+        assert "UNKNOWN" in badge.plain
+
+
+class TestFormatReportWithPydantic:
+    """Tests for format_report with pydantic output."""
+
+    def test_renders_with_pydantic(self):
+        data = _make_report_data()
+
+        class FakeModel:
+            def model_dump(self):
+                return data
+
+        result = SimpleNamespace(pydantic=FakeModel(), json_dict=None, raw="")
+        output = _capture_report(result)
+        assert "PatchPOC Analysis Report" in output
+        assert "CVE-2025-1234" in output
+
+    def test_renders_executive_summary(self):
+        data = _make_report_data()
+
+        class FakeModel:
+            def model_dump(self):
+                return data
+
+        result = SimpleNamespace(pydantic=FakeModel(), json_dict=None, raw="")
+        output = _capture_report(result)
+        assert "Executive Summary" in output
+        assert "buffer overflow" in output
+
+    def test_renders_findings_table(self):
+        data = _make_report_data()
+
+        class FakeModel:
+            def model_dump(self):
+                return data
+
+        result = SimpleNamespace(pydantic=FakeModel(), json_dict=None, raw="")
+        output = _capture_report(result)
+        assert "processCommand" in output
+        assert "CWE-121" in output
+        assert "9.8" in output
+
+    def test_renders_call_chain(self):
+        data = _make_report_data()
+
+        class FakeModel:
+            def model_dump(self):
+                return data
+
+        result = SimpleNamespace(pydantic=FakeModel(), json_dict=None, raw="")
+        output = _capture_report(result)
+        assert "readInput" in output
+        assert "memcpy" in output
+
+    def test_renders_recommendations(self):
+        data = _make_report_data()
+
+        class FakeModel:
+            def model_dump(self):
+                return data
+
+        result = SimpleNamespace(pydantic=FakeModel(), json_dict=None, raw="")
+        output = _capture_report(result)
+        assert "Apply patch immediately" in output
+
+
+class TestFormatReportWithRawJSON:
+    """Tests for format_report with raw JSON string."""
+
+    def test_renders_from_raw_json(self):
+        data = _make_report_data()
+        result = SimpleNamespace(pydantic=None, json_dict=None, raw=json.dumps(data))
+        output = _capture_report(result)
+        assert "PatchPOC Analysis Report" in output
+        assert "processCommand" in output
+
+    def test_renders_from_json_dict(self):
+        data = _make_report_data()
+        result = SimpleNamespace(pydantic=None, json_dict=data, raw="")
+        output = _capture_report(result)
+        assert "processCommand" in output
+
+
+class TestFormatReportWithDict:
+    """Tests for format_report with plain dict input."""
+
+    def test_renders_from_dict(self):
+        data = _make_report_data()
+        output = _capture_report(data)
+        assert "processCommand" in output
+
+
+class TestFormatReportEdgeCases:
+    """Edge case tests for format_report."""
+
+    def test_no_findings(self):
+        data = _make_report_data(findings=[], total_findings=0)
+        output = _capture_report(data)
+        assert "No vulnerabilities found" in output
+
+    def test_severity_as_dict(self):
+        finding = _make_finding(severity={"value": "high"})
+        data = _make_report_data(findings=[finding])
+        output = _capture_report(data)
+        assert "HIGH" in output
+
+    def test_missing_optional_fields(self):
+        finding = _make_finding(
+            source_function=None,
+            sink_function=None,
+            call_chain=[],
+            cve_id="",
+            patch_description={},
+        )
+        data = _make_report_data(
+            findings=[finding],
+            cve_correlation="",
+            recommendations=[],
+        )
+        # Should not raise
+        output = _capture_report(data)
+        assert "processCommand" in output
+
+    def test_elapsed_time_shown(self):
+        data = _make_report_data()
+        output = _capture_report(data, elapsed=42.5)
+        assert "42.5s" in output
+
+    def test_no_elapsed_time(self):
+        data = _make_report_data()
+        output = _capture_report(data, elapsed=None)
+        # Should not crash
+        assert "PatchPOC Analysis Report" in output
+
+    def test_empty_result_fallback(self):
+        result = SimpleNamespace(pydantic=None, json_dict=None, raw="not json")
+        output = _capture_report(result)
+        assert "Analysis Result" in output
+
+    def test_multiple_findings(self):
+        findings = [
+            _make_finding(function_name="func_a", severity="critical", cvss_estimate=9.8),
+            _make_finding(function_name="func_b", severity="medium", cvss_estimate=5.5),
+            _make_finding(function_name="func_c", severity="low", cvss_estimate=2.0),
+        ]
+        data = _make_report_data(findings=findings, total_findings=3)
+        output = _capture_report(data)
+        assert "func_a" in output
+        assert "func_b" in output
+        assert "func_c" in output
+
+    def test_data_flow_without_call_chain(self):
+        """When call_chain is empty but source/sink exist, show Data Flow."""
+        finding = _make_finding(
+            call_chain=[],
+            source_function="recvInput",
+            sink_function="strcpy",
+        )
+        data = _make_report_data(findings=[finding])
+        output = _capture_report(data)
+        assert "recvInput" in output
+        assert "strcpy" in output
+
+    def test_confidence_displayed_as_percentage(self):
+        """Confidence float should render as a percentage with label."""
+        finding = _make_finding(confidence=0.85)
+        data = _make_report_data(findings=[finding])
+        output = _capture_report(data)
+        assert "85%" in output
+        assert "High" in output
+
+    def test_confidence_low_label(self):
+        """Low confidence should show informational label."""
+        finding = _make_finding(confidence=0.3)
+        data = _make_report_data(findings=[finding])
+        output = _capture_report(data)
+        assert "30%" in output
+        assert "Low" in output
+
+    def test_confidence_none_not_shown(self):
+        """When confidence is None, the detail panel should not show a confidence line."""
+        finding = _make_finding(confidence=None)
+        data = _make_report_data(findings=[finding])
+        output = _capture_report(data)
+        # Table header always shows "Confidence" — but detail panel should show "—"
+        # and NOT show a "85% (High)" style line
+        assert "85%" not in output
+
+    def test_confidence_string_not_shown(self):
+        """When confidence is a non-numeric string, it should be ignored."""
+        finding = _make_finding(confidence="high")
+        data = _make_report_data(findings=[finding])
+        output = _capture_report(data)
+        # Should not show a percentage line in detail panel
+        assert "85%" not in output
+
+    def test_feature_context_displayed(self):
+        """Feature context string should appear in the output."""
+        finding = _make_finding(feature_context="Lua script parser subsystem")
+        data = _make_report_data(findings=[finding])
+        output = _capture_report(data)
+        assert "Lua script parser subsystem" in output
+        assert "Feature" in output
+
+    def test_feature_context_empty_not_shown(self):
+        """Empty feature_context should not produce a Feature line."""
+        finding = _make_finding(feature_context="")
+        data = _make_report_data(findings=[finding])
+        output = _capture_report(data)
+        assert "Feature" not in output
+
+    def test_patch_description_as_string(self):
+        """Non-dict patch_description should not crash."""
+        finding = _make_finding(patch_description="just a string")
+        data = _make_report_data(findings=[finding])
+        # Should not raise
+        output = _capture_report(data)
+        assert "processCommand" in output

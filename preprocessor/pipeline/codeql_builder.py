@@ -106,6 +106,15 @@ def build_codeql_database(
                 "codeql", "database", "finalize", str(output_db_path),
             ])
 
+            # Step 6: Generate dbscheme.stats (required for query compilation)
+            stats_path = db_binary_path / "binary.dbscheme.stats"
+            logger.info("Generating dbscheme.stats...")
+            _run_codeql_cmd([
+                "codeql", "dataset", "measure",
+                f"--output={stats_path}",
+                str(db_binary_path),
+            ])
+
     except subprocess.CalledProcessError as e:
         raise RuntimeError(
             f"CodeQL database build failed: cmd={e.cmd}, "

@@ -6,7 +6,7 @@ This script runs inside IDA's Python environment (after auto-analysis)
 and populates a BinExport2 protobuf with all functions, instructions,
 basic blocks, flow graphs, and call graph data from the IDA database.
 
-It does NOT require the BinExport IDA plugin — it generates the protobuf
+It does NOT require the BinExport IDA plugin - it generates the protobuf
 directly using IDA's Python API.
 """
 
@@ -17,20 +17,34 @@ import sys
 import time
 from pathlib import Path
 
+# IDA auto-imports idc in script environment
+try:
+    import idc
+except ImportError:
+    pass
+
 # Parse output path from ARGV
 output_path = None
-if hasattr(sys.modules["__main__"], "ARGV") and len(sys.modules["__main__"].ARGV) > 1:
-    output_path = sys.modules["__main__"].ARGV[1]
-elif len(idc.ARGV) > 1:
-    output_path = idc.ARGV[1]
-else:
-    # Fallback: environment variable
+if hasattr(sys.modules.get("__main__", None), "ARGV"):
+    argv = sys.modules["__main__"].ARGV
+    if len(argv) > 1:
+        output_path = argv[1]
+if not output_path:
+    try:
+        if len(idc.ARGV) > 1:
+            output_path = idc.ARGV[1]
+    except (NameError, AttributeError):
+        pass
+if not output_path:
     output_path = os.environ.get("BINEXPORT_OUTPUT")
 
 if not output_path:
     print("[BinExport] ERROR: No output path specified")
     print("[BinExport] Usage: idat -A -S\"export_binexport.py /path/output.BinExport\" binary")
-    idc.qexit(1)
+    try:
+        idc.qexit(1)
+    except NameError:
+        sys.exit(1)
 
 print(f"[BinExport] Output: {output_path}")
 print(f"[BinExport] Waiting for auto-analysis...")
@@ -54,7 +68,7 @@ import ida_name
 import ida_xref
 import idautils
 
-# BinExport2 protobuf — generate manually since we can't import the
+# BinExport2 protobuf - generate manually since we can't import the
 # package inside IDA's Python environment reliably
 # Instead, use a minimal protobuf writer
 
@@ -360,7 +374,7 @@ def generate_binexport2():
     # Each entry: (bb_start_ea, bb_insn_indices, func_ea, bb_obj)
     raw_basic_blocks = []
 
-    # ── Collect flow graphs (deferred — built after BB sorting) ──────
+    # ── Collect flow graphs (deferred - built after BB sorting) ──────
     # Each entry: (func_ea, entry_ea, [(bb_start_ea, [succ_start_eas, edge_types])])
     raw_flow_graphs = []
 
@@ -642,4 +656,7 @@ with open(output_path, "wb") as f:
 elapsed = time.time() - start_time
 print(f"[BinExport] Written {len(data)} bytes to {output_path} in {elapsed:.2f}s")
 
-idc.qexit(0)
+try:
+    idc.qexit(0)
+except NameError:
+    sys.exit(0)

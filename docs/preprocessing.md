@@ -23,7 +23,7 @@ The preprocessor uses a **4-stage multi-stage build** to minimize the final imag
 | `codeql-installer` | `base` | CodeQL CLI v2.16.0 download |
 | `final` | `base` | Combines IDA + CodeQL + Python pipeline |
 
-> **Platform constraint:** `--platform=linux/amd64` — IDA Pro does not support ARM64 Linux.
+> **Platform constraint:** `--platform=linux/amd64` - IDA Pro does not support ARM64 Linux.
 
 ### Build
 
@@ -94,24 +94,24 @@ with ThreadPoolExecutor(max_workers=2) as executor:
 
 ##### Branch A: BinExport + BinDiff
 
-1. **BinExport** — Generate `.BinExport` files for both binaries
+1. **BinExport** - Generate `.BinExport` files for both binaries
    - Module: `preprocessor/pipeline/binexport.py`
    - Uses `python-binexport` library
    - Output: `output/vuln/vuln.BinExport`, `output/patched/patched.BinExport`
 
-2. **BinDiff** — Compare the two BinExport files
+2. **BinDiff** - Compare the two BinExport files
    - Module: `preprocessor/pipeline/bindiff.py`
    - Uses `python-bindiff` library
    - Output: `output/diff.BinDiff`
 
 ##### Branch B: TRAP + CodeQL
 
-1. **TRAP Extraction** — Generate TRAP files for CodeQL consumption
+1. **TRAP Extraction** - Generate TRAP files for CodeQL consumption
    - Module: `preprocessor/pipeline/trap_extractor.py`
    - Uses 10 specialized extractors (see [Extractors](#extractors))
    - Output: TRAP files in temporary directory
 
-2. **CodeQL Database** — Build queryable databases
+2. **CodeQL Database** - Build queryable databases
    - Module: `preprocessor/pipeline/codeql_builder.py`
    - Calls `codeql database create` with custom binary extractor
    - Output: `output/vuln/codeql-db/`, `output/patched/codeql-db/`

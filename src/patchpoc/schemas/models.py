@@ -5,10 +5,11 @@ CrewAI's `output_pydantic` parameter on Tasks forces the LLM to
 return validated, typed data conforming to these schemas.
 """
 
+import re
 from enum import Enum
 from typing import Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 # --- CVE Input Context ---
@@ -71,8 +72,16 @@ class CandidateFunction(BaseModel):
     primary_address: str = Field(description="Hex address in vulnerable binary")
     secondary_name: str = Field(description="Function name in patched binary")
     secondary_address: str = Field(description="Hex address in patched binary")
-    similarity: float = Field(description="BinDiff similarity score 0.0-1.0")
-    confidence: float = Field(description="BinDiff confidence score 0.0-1.0")
+    similarity: float = Field(ge=0.0, le=1.0, description="BinDiff similarity score 0.0-1.0")
+    confidence: float = Field(ge=0.0, le=1.0, description="BinDiff confidence score 0.0-1.0")
+
+
+class UnmatchedFunction(BaseModel):
+    """A function present in only one binary version (added or removed by patch)."""
+
+    name: str = Field(description="Function name")
+    address: str = Field(description="Hex address")
+    binary: str = Field(description="Which binary: 'vulnerable' or 'patched'")
 
 
 class DiffCheckResult(BaseModel):
@@ -81,6 +90,10 @@ class DiffCheckResult(BaseModel):
     total_functions: int = Field(description="Total matched functions in diff")
     candidate_functions: list[CandidateFunction] = Field(
         description="Prioritized candidate functions sorted by security relevance"
+    )
+    unmatched_functions: list[UnmatchedFunction] = Field(
+        default_factory=list,
+        description="Functions present in only one version (added/removed by patch)",
     )
     summary: str = Field(description="Brief summary of patch scope and characteristics")
 
@@ -107,6 +120,37 @@ class FunctionContext(BaseModel):
     )
     string_references: list[str] = Field(
         default_factory=list, description="String literals referenced in this function"
+    )
+    caller_chain: list[str] = Field(
+        default_factory=list,
+        description=(
+            "All traced caller chains from entry points to this function, "
+            "ranked by security relevance. Each entry is a formatted string "
+            "like 'recv → parse_cmd → target_func'. Chains containing known "
+            "source functions (e.g. recv, read, main) are ranked first."
+        ),
+    )
+    callee_chain: list[str] = Field(
+        default_factory=list,
+        description=(
+            "All traced callee chains from this function to downstream sinks, "
+            "ranked by security relevance. Each entry is a formatted string "
+            "like 'target_func → helper → free'. Chains containing "
+            "known sink functions (e.g. memcpy, free, system) are ranked first."
+        ),
+    )
+    code_diff: str = Field(
+        default="",
+        description="Unified diff between vulnerable and patched decompiled code",
+    )
+    feature_context: str = Field(
+        default="",
+        description=(
+            "Application feature context derived from web search grounding. "
+            "Maps the function to a high-level application capability, e.g. "
+            "'scripting engine — script parsing and compilation' or "
+            "'network server — client request handling'."
+        ),
     )
 
 
@@ -167,26 +211,65 @@ class VulnerabilityFinding(BaseModel):
     function_name: str
     function_address: str
     vulnerability_type: str = Field(
-        description="e.g., Buffer Overflow, Use-After-Free, Integer Overflow"
+        min_length=3,
+        description="e.g., Buffer Overflow, Use-After-Free, Integer Overflow",
     )
     cwe_id: str = Field(description="CWE identifier, e.g., CWE-120, CWE-416")
     cve_id: Optional[str] = Field(
         default=None, description="Associated CVE ID if known"
     )
     root_cause: str = Field(
-        description="Specific coding error enabling the vulnerability"
+        min_length=10,
+        description="Specific coding error enabling the vulnerability",
     )
     severity: SeverityLevel
     cvss_estimate: float = Field(
         ge=0.0, le=10.0, description="Estimated CVSS 3.1 base score"
     )
     exploitability: str = Field(
-        description="What attack primitives this enables: DoS, info leak, RCE, etc."
+        min_length=5,
+        description="What attack primitives this enables: DoS, info leak, RCE, etc.",
     )
-    attack_vectors: list[str] = Field(description="Potential attack vectors")
+    attack_vectors: list[str] = Field(
+        min_length=1, description="Potential attack vectors"
+    )
     confidence: float = Field(
         ge=0.0, le=1.0, description="Agent confidence in this classification"
     )
+    source_function: Optional[str] = Field(
+        default=None,
+        description="Entry point / input source where attacker data enters (e.g., recv, read, parse_request)",
+    )
+    sink_function: Optional[str] = Field(
+        default=None,
+        description="Dangerous operation where tainted data triggers the bug (e.g., memcpy, free, eval)",
+    )
+    call_chain: list[str] = Field(
+        default_factory=list,
+        description="Function call chain from source to sink, e.g., ['recv', 'parse_cmd', 'process_buf', 'memcpy']",
+    )
+    feature_context: str = Field(
+        default="",
+        description=(
+            "Application feature that this vulnerability affects, derived from "
+            "web search grounding. E.g. 'scripting engine — EVAL command "
+            "parsing allows remote code execution via crafted scripts'."
+        ),
+    )
+
+    @field_validator("cwe_id")
+    @classmethod
+    def validate_cwe_format(cls, v: str) -> str:
+        if not re.match(r"^CWE-\d{1,5}$", v):
+            raise ValueError(f"Invalid CWE format: {v!r} (expected CWE-NNN)")
+        return v
+
+    @field_validator("cve_id")
+    @classmethod
+    def validate_cve_format(cls, v: str | None) -> str | None:
+        if v is not None and v != "" and not re.match(r"^CVE-\d{4}-\d{4,}$", v):
+            raise ValueError(f"Invalid CVE format: {v!r} (expected CVE-YYYY-NNNNN)")
+        return v or None
 
 
 class VulnAnalysisResult(BaseModel):
@@ -212,19 +295,56 @@ class VulnerabilityReportEntry(BaseModel):
 
     function_name: str
     function_address: str
-    vulnerability_type: str
+    vulnerability_type: str = Field(min_length=3)
     cwe_id: str
     cve_id: Optional[str] = Field(default=None, description="Associated CVE ID")
-    root_cause: str
+    root_cause: str = Field(min_length=10)
     patch_description: PatchDescription
     severity: SeverityLevel
-    cvss_estimate: float
-    exploitability: str
-    attack_vectors: list[str]
+    cvss_estimate: float = Field(ge=0.0, le=10.0)
+    exploitability: str = Field(min_length=5)
+    attack_vectors: list[str] = Field(min_length=1)
+    source_function: Optional[str] = Field(
+        default=None, description="Input source / entry point where attacker data enters"
+    )
+    sink_function: Optional[str] = Field(
+        default=None, description="Dangerous sink operation triggered by tainted data"
+    )
+    call_chain: list[str] = Field(
+        default_factory=list,
+        description="Function call chain from source to sink",
+    )
+    confidence: Optional[float] = Field(
+        default=None,
+        ge=0.0,
+        le=1.0,
+        description="Agent confidence in this classification (0.0-1.0)",
+    )
+    feature_context: str = Field(
+        default="",
+        description=(
+            "Application feature this vulnerability affects, e.g. "
+            "'scripting engine — EVAL command parsing'."
+        ),
+    )
+
+    @field_validator("cwe_id")
+    @classmethod
+    def validate_cwe_format(cls, v: str) -> str:
+        if not re.match(r"^CWE-\d{1,5}$", v):
+            raise ValueError(f"Invalid CWE format: {v!r} (expected CWE-NNN)")
+        return v
+
+    @field_validator("cve_id")
+    @classmethod
+    def validate_cve_format(cls, v: str | None) -> str | None:
+        if v is not None and v != "" and not re.match(r"^CVE-\d{4}-\d{4,}$", v):
+            raise ValueError(f"Invalid CVE format: {v!r} (expected CVE-YYYY-NNNNN)")
+        return v or None
 
 
 class VulnerabilityReport(BaseModel):
-    """Final structured vulnerability report — output of the Report Writer Agent."""
+    """Final structured vulnerability report - output of the Report Writer Agent."""
 
     cve_id: Optional[str] = Field(
         default=None, description="Associated CVE ID for this analysis"
@@ -241,3 +361,9 @@ class VulnerabilityReport(BaseModel):
         description="How findings correlate with the input CVE advisory",
     )
     recommendations: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def sync_total_findings(self) -> "VulnerabilityReport":
+        """Ensure total_findings matches the actual findings list length."""
+        self.total_findings = len(self.findings)
+        return self

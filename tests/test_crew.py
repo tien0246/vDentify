@@ -1,0 +1,188 @@
+"""Tests for crew task completion callback and formatting."""
+
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
+
+
+class TestFormatPydanticSummary:
+    """Tests for _format_pydantic_summary()."""
+
+    def _format(self, model):
+        from patchpoc.agents.crew import _format_pydantic_summary
+        return _format_pydantic_summary(model)
+
+    def _make_model(self, name, data):
+        """Create a mock Pydantic model with given class name and data."""
+        cls = type(name, (), {"model_dump": lambda self: data})
+        instance = cls()
+        for k, v in data.items():
+            setattr(instance, k, v)
+        return instance
+
+    def test_diff_check_result(self):
+        model = self._make_model("DiffCheckResult", {
+            "total_functions": 42,
+            "candidate_functions": [
+                {"primary_name": "processCommand", "similarity": 0.85},
+                {"primary_name": "readQuery", "similarity": 0.90},
+            ],
+        })
+        out = self._format(model)
+        assert "42" in out
+        assert "processCommand" in out
+        assert "readQuery" in out
+
+    def test_diff_check_result_with_unmatched(self):
+        model = self._make_model("DiffCheckResult", {
+            "total_functions": 42,
+            "candidate_functions": [
+                {"primary_name": "processCommand", "similarity": 0.85},
+            ],
+            "unmatched_functions": [
+                {"name": "new_check", "binary": "patched"},
+                {"name": "old_fn", "binary": "vulnerable"},
+            ],
+        })
+        out = self._format(model)
+        assert "Unmatched" in out
+        assert "new_check" in out
+        assert "patched" in out
+
+    def test_codeql_query_result(self):
+        model = self._make_model("CodeQLQueryResult", {
+            "function_contexts": [
+                {"function_name": "main"},
+                {"function_name": "parse"},
+            ],
+        })
+        out = self._format(model)
+        assert "2" in out
+        assert "main" in out
+
+    def test_code_analysis_result(self):
+        model = self._make_model("CodeAnalysisResult", {
+            "analyses": [
+                {"function_name": "foo", "is_security_relevant": True},
+                {"function_name": "bar", "is_security_relevant": False},
+            ],
+        })
+        out = self._format(model)
+        assert "foo" in out
+        assert "security-relevant" in out
+
+    def test_vuln_analysis_result(self):
+        model = self._make_model("VulnAnalysisResult", {
+            "findings": [
+                {"function_name": "vuln_fn", "vulnerability_type": "UAF", "severity": "critical"},
+            ],
+        })
+        out = self._format(model)
+        assert "vuln_fn" in out
+        assert "UAF" in out
+        assert "CRITICAL" in out
+
+    def test_vuln_analysis_severity_enum_stripped(self):
+        model = self._make_model("VulnAnalysisResult", {
+            "findings": [
+                {"function_name": "fn", "vulnerability_type": "BOF",
+                 "severity": "SeverityLevel.critical"},
+            ],
+        })
+        out = self._format(model)
+        assert "SeverityLevel." not in out
+        assert "CRITICAL" in out
+
+    def test_vulnerability_report(self):
+        model = self._make_model("VulnerabilityReport", {
+            "total_findings": 3,
+            "executive_summary": "Found critical vulnerabilities in the binary.",
+        })
+        out = self._format(model)
+        assert "3" in out
+        assert "critical" in out.lower()
+
+    def test_generic_model(self):
+        model = self._make_model("SomeOtherModel", {
+            "field_a": "hello",
+            "field_b": [1, 2, 3],
+            "field_c": 42,
+        })
+        out = self._format(model)
+        assert "field_a" in out
+        assert "hello" in out
+        assert "3 items" in out
+
+    def test_large_candidates_list_is_fully_rendered(self):
+        candidates = [
+            {"primary_name": f"func_{i}", "similarity": 0.8}
+            for i in range(10)
+        ]
+        model = self._make_model("DiffCheckResult", {
+            "total_functions": 100,
+            "candidate_functions": candidates,
+        })
+        out = self._format(model)
+        assert "func_0" in out
+        assert "func_9" in out
+        assert "... and" not in out
+
+    def test_empty_findings(self):
+        model = self._make_model("VulnAnalysisResult", {"findings": []})
+        out = self._format(model)
+        assert "0" in out
+
+
+class TestTaskCompletionCallback:
+    """Tests for _task_completion_callback()."""
+
+    def test_callback_with_pydantic_output(self):
+        from patchpoc.agents.crew import _task_completion_callback
+
+        VulnReport = type("VulnerabilityReport", (), {
+            "model_dump": lambda self: {
+                "total_findings": 2,
+                "executive_summary": "Test summary",
+            }
+        })
+        model = VulnReport()
+        model.total_findings = 2
+        model.executive_summary = "Test summary"
+
+        output = SimpleNamespace(
+            name="Report Writing",
+            agent="Report Writer",
+            summary="Done",
+            pydantic=model,
+            raw="",
+        )
+
+        # Should not raise
+        _task_completion_callback(output)
+
+    def test_callback_with_raw_output(self):
+        from patchpoc.agents.crew import _task_completion_callback
+
+        output = SimpleNamespace(
+            name="Test Task",
+            agent="Test Agent",
+            summary="Completed",
+            pydantic=None,
+            raw="Some raw output text here",
+        )
+
+        _task_completion_callback(output)
+
+    def test_callback_with_no_output(self):
+        from patchpoc.agents.crew import _task_completion_callback
+
+        output = SimpleNamespace(
+            name=None,
+            agent="Agent",
+            summary=None,
+            pydantic=None,
+            raw="",
+        )
+
+        _task_completion_callback(output)

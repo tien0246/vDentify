@@ -14,34 +14,32 @@ class CallGraphExtractor(BaseExtractor):
 
     def extract(self):
         logger.info(f"Extracting call graph from {self.source_file}")
-        for insn_ea, insn in self.context["instructions"].items():
-            if not self.instructions.is_call_instruction(insn):
-                continue
-
-            caller_func = self.functions.get_at(insn.ea)
-            if not caller_func:
-                continue
-
+        for func_ea, func in self.context["functions"].items():
             caller_id = self.trap.define_label(
-                self.eid("func", caller_func.start_ea), "function"
-            )
-            insn_id = self.trap.define_label(
-                self.eid("insn", insn.ea), "instruction"
+                self.eid("func", func.start_ea), "function"
             )
 
-            for xref in self.xrefs.from_ea(
-                insn.ea, flags=XrefsFlags.CODE | XrefsFlags.NOFLOW
-            ):
-                callee_func = self.functions.get_at(xref.to_ea)
-                callee_id = 0
-                if callee_func:
-                    callee_id = self.trap.define_label(
-                        self.eid("func", callee_func.start_ea), "function"
+            for insn in self.functions.get_instructions(func):
+                if not self.instructions.is_call_instruction(insn):
+                    continue
+
+                insn_id = self.trap.define_label(
+                    self.eid("insn", insn.ea), "instruction"
+                )
+
+                for xref in self.xrefs.from_ea(
+                    insn.ea, flags=XrefsFlags.CODE | XrefsFlags.NOFLOW
+                ):
+                    callee_func = self.functions.get_at(xref.to_ea)
+                    callee_id = 0
+                    if callee_func:
+                        callee_id = self.trap.define_label(
+                            self.eid("func", callee_func.start_ea), "function"
+                        )
+
+                    call_id = self.trap.define_label(
+                        self.eid("call", insn.ea, xref.to_ea), "call"
                     )
-
-                call_id = self.trap.define_label(
-                    self.eid("call", insn.ea, xref.to_ea), "call"
-                )
-                self.trap.write_tuple(
-                    "calls", call_id, caller_id, callee_id, insn_id
-                )
+                    self.trap.write_tuple(
+                        "calls", call_id, caller_id, callee_id, insn_id
+                    )

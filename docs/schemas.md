@@ -6,7 +6,7 @@ All models are defined in `schemas/models.py`.
 
 ---
 
-## Diff Check Agent Output
+## Deterministic BinDiff Selection Output
 
 ### `CandidateFunction`
 
@@ -23,7 +23,7 @@ A function pair identified by BinDiff as potentially modified by a security patc
 
 ### `DiffCheckResult`
 
-Complete output from the Diff Check Agent.
+Output from deterministic BinDiff candidate selection (CLI preprocessing, not a CrewAI agent).
 
 | Field | Type | Description |
 |-------|------|-------------|
@@ -41,13 +41,14 @@ Semantic context for a single function, extracted from both vulnerable and patch
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `function_name` | `str` | — | Function name |
-| `address` | `str` | — | Hex address |
-| `vuln_decompiled_code` | `str` | — | Decompiled C from vulnerable version |
-| `patched_decompiled_code` | `str` | — | Decompiled C from patched version |
+| `function_name` | `str` | - | Function name |
+| `address` | `str` | - | Hex address |
+| `vuln_decompiled_code` | `str` | - | Decompiled C from vulnerable version |
+| `patched_decompiled_code` | `str` | - | Decompiled C from patched version |
 | `callers` | `list[str]` | `[]` | Functions that call this function |
 | `callees` | `list[str]` | `[]` | Functions called by this function |
 | `string_references` | `list[str]` | `[]` | String literals referenced |
+| `code_diff` | `str` | `""` | Unified diff between vuln and patched code |
 
 ### `CodeQLQueryResult`
 
@@ -67,10 +68,10 @@ Analysis of a specific code change between vulnerable and patched versions.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `function_name` | `str` | — | Function containing the change |
-| `change_description` | `str` | — | What specifically changed |
-| `is_security_relevant` | `bool` | — | Whether the change is security-related |
-| `reasoning` | `str` | — | Why this is or isn't security-relevant |
+| `function_name` | `str` | - | Function containing the change |
+| `change_description` | `str` | - | What specifically changed |
+| `is_security_relevant` | `bool` | - | Whether the change is security-related |
+| `reasoning` | `str` | - | Why this is or isn't security-relevant |
 | `needs_more_context` | `bool` | `False` | Whether additional callee context is needed |
 | `additional_functions_needed` | `list[str]` | `[]` | Functions to query for more context |
 
@@ -104,16 +105,20 @@ A classified vulnerability finding.
 
 | Field | Type | Constraints | Description |
 |-------|------|-------------|-------------|
-| `function_name` | `str` | — | Affected function name |
-| `function_address` | `str` | — | Hex address of the function |
-| `vulnerability_type` | `str` | — | e.g., Buffer Overflow, Use-After-Free |
-| `cwe_id` | `str` | — | CWE identifier (e.g., CWE-120, CWE-416) |
-| `root_cause` | `str` | — | Specific coding error enabling the vulnerability |
-| `severity` | `SeverityLevel` | — | Severity classification |
+| `function_name` | `str` | - | Affected function name |
+| `function_address` | `str` | - | Hex address of the function |
+| `vulnerability_type` | `str` | - | e.g., Buffer Overflow, Use-After-Free |
+| `cwe_id` | `str` | - | CWE identifier (e.g., CWE-120, CWE-416) |
+| `cve_id` | `str \| None` | `None` | Associated CVE ID if known |
+| `root_cause` | `str` | - | Specific coding error enabling the vulnerability |
+| `severity` | `SeverityLevel` | - | Severity classification |
 | `cvss_estimate` | `float` | `0.0 ≤ x ≤ 10.0` | Estimated CVSS 3.1 score |
-| `exploitability` | `str` | — | Attack primitives: DoS, info leak, RCE, etc. |
-| `attack_vectors` | `list[str]` | — | Potential attack vectors |
+| `exploitability` | `str` | - | Attack primitives: DoS, info leak, RCE, etc. |
+| `attack_vectors` | `list[str]` | - | Potential attack vectors |
 | `confidence` | `float` | `0.0 ≤ x ≤ 1.0` | Agent confidence in this classification |
+| `source_function` | `str \| None` | `None` | Entry point where attacker data enters |
+| `sink_function` | `str \| None` | `None` | Dangerous operation triggered by tainted data |
+| `call_chain` | `list[str]` | `[]` | Function call chain from source to sink |
 
 ### `VulnAnalysisResult`
 
@@ -146,12 +151,16 @@ A single vulnerability in the final report.
 | `function_address` | `str` | Hex address |
 | `vulnerability_type` | `str` | Vulnerability class |
 | `cwe_id` | `str` | CWE identifier |
+| `cve_id` | `str \| None` | Associated CVE ID |
 | `root_cause` | `str` | Root cause description |
 | `patch_description` | `PatchDescription` | What changed and how it fixes |
 | `severity` | `SeverityLevel` | Severity classification |
 | `cvss_estimate` | `float` | CVSS 3.1 estimate |
 | `exploitability` | `str` | Exploitability assessment |
 | `attack_vectors` | `list[str]` | Attack vectors |
+| `source_function` | `str \| None` | Entry point where attacker data enters |
+| `sink_function` | `str \| None` | Dangerous operation triggered by tainted data |
+| `call_chain` | `list[str]` | Function call chain from source to sink |
 
 ### `VulnerabilityReport`
 
@@ -159,11 +168,13 @@ The final structured output of the entire pipeline.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `executive_summary` | `str` | — | High-level summary of all findings |
-| `binary_info` | `str` | — | Target binary metadata |
-| `total_findings` | `int` | — | Number of vulnerabilities found |
-| `findings` | `list[VulnerabilityReportEntry]` | — | Detailed vulnerability entries |
-| `overall_risk_assessment` | `str` | — | Overall risk evaluation |
+| `cve_id` | `str \| None` | `None` | Associated CVE ID for this analysis |
+| `executive_summary` | `str` | - | High-level summary of all findings |
+| `binary_info` | `str` | - | Target binary metadata |
+| `total_findings` | `int` | - | Number of vulnerabilities found |
+| `findings` | `list[VulnerabilityReportEntry]` | - | Detailed vulnerability entries |
+| `overall_risk_assessment` | `str` | - | Overall risk evaluation |
+| `cve_correlation` | `str` | `""` | How findings correlate with the CVE advisory |
 | `recommendations` | `list[str]` | `[]` | Remediation recommendations |
 
 ---
@@ -209,7 +220,7 @@ report = VulnerabilityReport(
             attack_vectors=["HTTP GET with path traversal payload"],
         )
     ],
-    overall_risk_assessment="Critical — immediate patching required",
+    overall_risk_assessment="Critical - immediate patching required",
     recommendations=["Update to patched version", "Deploy WAF rules"],
 )
 

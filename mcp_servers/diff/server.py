@@ -1,4 +1,4 @@
-"""Diff MCP Server — query-only against pre-computed BinDiff results.
+"""Diff MCP Server - query-only against pre-computed BinDiff results.
 
 This server exposes tools to query BinDiff results that were generated
 during the Docker preprocessing phase. It does NOT trigger any computation.
@@ -7,7 +7,6 @@ during the Docker preprocessing phase. It does NOT trigger any computation.
 import json
 import logging
 import os
-import sys
 
 from fastmcp import FastMCP
 from starlette.requests import Request
@@ -30,6 +29,7 @@ def get_diff_summary(diff_path: str) -> str:
     """
     from bindiff.file import BindiffFile
 
+    logger.info("Tool call: get_diff_summary(diff_path=%s)", diff_path)
     try:
         diff = BindiffFile(diff_path)
         summary = {
@@ -39,9 +39,11 @@ def get_diff_summary(diff_path: str) -> str:
             "unmatched_primary": diff.unmatched_primary_count,
             "unmatched_secondary": diff.unmatched_secondary_count,
         }
+        logger.info("get_diff_summary: similarity=%.4f, confidence=%.4f, matched=%d",
+                     summary["similarity"], summary["confidence"], summary["matched_functions"])
         return json.dumps({"status": "success", "summary": summary})
     except Exception as e:
-        logger.error(f"get_diff_summary failed: {e}")
+        logger.error("get_diff_summary failed: %s", e)
         return json.dumps({"status": "failure", "error": str(e)})
 
 
@@ -51,17 +53,22 @@ def list_matched_functions(
     primary_export_path: str,
     secondary_export_path: str,
     count: int = 20,
+    min_confidence: float = 0.0,
+    max_similarity: float | None = None,
 ) -> str:
-    """List matched functions between two binaries, sorted by (-confidence, +similarity).
+    """List matched functions between two binaries, sorted by (+similarity, -confidence).
 
-    Only returns functions with confidence >= 0.6. Results are sorted to prioritize
-    high-confidence, low-similarity matches (most likely security-relevant changes).
+    Returns functions with confidence >= min_confidence and similarity <= max_similarity.
+    Results are sorted to prioritize low-similarity matches first (most changed),
+    then highest confidence as a tie-breaker.
 
     Args:
         diff_path: Path to the pre-computed .BinDiff file.
         primary_export_path: Path to the primary (vulnerable) .BinExport file.
         secondary_export_path: Path to the secondary (patched) .BinExport file.
         count: Maximum number of results to return.
+        min_confidence: Minimum confidence score to include.
+        max_similarity: Maximum similarity score to include (default: 0.999999).
 
     Returns:
         JSON string with matched function pairs and their metrics.
@@ -69,20 +76,36 @@ def list_matched_functions(
     from binexport import ProgramBinExport
     from bindiff.file import BindiffFile
 
+    if max_similarity is None:
+        max_similarity = 0.999999
+    if min_confidence is None:
+        min_confidence = 0.0
+    if count is None:
+        count = 20
+
+    logger.info(
+        "Tool call: list_matched_functions(diff_path=%s, count=%d, min_confidence=%.3f, max_similarity=%.6f)",
+        diff_path,
+        count,
+        min_confidence,
+        max_similarity,
+    )
     try:
         diff = BindiffFile(diff_path)
         primary_prog = ProgramBinExport(primary_export_path)
         secondary_prog = ProgramBinExport(secondary_export_path)
 
-        # Sort by (-confidence, +similarity) to prioritize high-confidence changes
+        # Sort by (+similarity, -confidence) so changed code is surfaced first.
         sorted_matches = sorted(
             diff.function_matches,
-            key=lambda m: (-m.confidence, m.similarity),
+            key=lambda m: (m.similarity, -m.confidence),
         )
 
         results = []
         for match in sorted_matches:
-            if match.confidence < 0.6:
+            if match.confidence < min_confidence:
+                continue
+            if match.similarity > max_similarity:
                 continue
             if len(results) >= count:
                 break
@@ -102,9 +125,10 @@ def list_matched_functions(
                 "confidence": match.confidence,
             })
 
+        logger.info("list_matched_functions: returning %d matches", len(results))
         return json.dumps({"status": "success", "matched_functions": results})
     except Exception as e:
-        logger.error(f"list_matched_functions failed: {e}")
+        logger.error("list_matched_functions failed: %s", e)
         return json.dumps({"status": "failure", "error": str(e)})
 
 
@@ -113,7 +137,7 @@ def list_unmatched_functions(
     diff_path: str,
     primary_export_path: str,
     secondary_export_path: str,
-    count: int = 20,
+    count: int | None = None,
 ) -> str:
     """List functions that exist in only one version of the binary.
 
@@ -129,6 +153,9 @@ def list_unmatched_functions(
     from binexport import ProgramBinExport
     from bindiff.file import BindiffFile
 
+    logger.info("Tool call: list_unmatched_functions(diff_path=%s, count=%s)", diff_path, count)
+    if count is None:
+        count = 20
     try:
         diff = BindiffFile(diff_path)
         primary_prog = ProgramBinExport(primary_export_path)
@@ -152,13 +179,15 @@ def list_unmatched_functions(
             func = secondary_prog[addr]
             secondary_unmatched.append({"name": func.name, "address": hex(addr)})
 
+        logger.info("list_unmatched_functions: primary=%d, secondary=%d",
+                     len(primary_unmatched), len(secondary_unmatched))
         return json.dumps({
             "status": "success",
             "primary_unmatched": primary_unmatched,
             "secondary_unmatched": secondary_unmatched,
         })
     except Exception as e:
-        logger.error(f"list_unmatched_functions failed: {e}")
+        logger.error("list_unmatched_functions failed: %s", e)
         return json.dumps({"status": "failure", "error": str(e)})
 
 
@@ -168,7 +197,13 @@ async def health_check(request: Request) -> PlainTextResponse:
 
 
 def main():
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S",
+    )
     port = int(os.getenv("PORT", "8891"))
+    logger.info("Starting Diff MCP Server on port %d", port)
     mcp.run(transport="http", host="0.0.0.0", port=port)
 
 

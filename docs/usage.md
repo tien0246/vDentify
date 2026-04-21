@@ -4,8 +4,8 @@
 
 The full analysis pipeline has two phases:
 
-1. **Preprocessing** — Docker container runs IDA + BinExport + BinDiff + CodeQL
-2. **Analysis** — CrewAI multi-agent crew analyzes the preprocessed data
+1. **Preprocessing** - Docker container runs IDA + BinExport + BinDiff + CodeQL
+2. **Analysis** - CrewAI multi-agent crew analyzes the preprocessed data
 
 ### Single Command (Full Pipeline)
 
@@ -72,7 +72,7 @@ patchpoc --vuln ./samples/vuln --patched ./samples/patched \
 ```
 usage: patchpoc [-h] --vuln PATH --patched PATH [--cve CVE_ID] [--output PATH]
                [--count N] [--skip-preprocessing] [--docker-image NAME]
-               [--output-json PATH] [--verbose]
+               [--start-servers] [--output-json PATH] [--verbose]
 ```
 
 ### Required Arguments
@@ -86,12 +86,13 @@ usage: patchpoc [-h] --vuln PATH --patched PATH [--cve CVE_ID] [--output PATH]
 
 | Argument | Default | Description |
 |----------|---------|-------------|
-| `--cve CVE_ID` | — | CVE identifier for enrichment (if omitted, analyzes all patches) |
+| `--cve CVE_ID` | - | CVE identifier for enrichment (if omitted, analyzes all patches) |
 | `--output PATH` | `./output` | Output directory for preprocessing results |
 | `--count N` | `10` | Number of top candidate functions to analyze |
 | `--skip-preprocessing` | `false` | Skip Docker preprocessing (use existing output) |
 | `--docker-image NAME` | `patchpoc-preprocessor` | Docker image name |
-| `--output-json PATH` | — | Write JSON report to file |
+| `--start-servers` | `false` | Auto-start MCP servers via docker-compose before analysis |
+| `--output-json PATH` | - | Write JSON report to file |
 | `--verbose` | `false` | Enable verbose agent output |
 
 ### Examples
@@ -193,11 +194,11 @@ The agent pipeline logs progress to the console with timestamps:
 [*]   BinExport + BinDiff complete (18.7s)
 [*]   TRAP + CodeQL DB complete (31.2s)
 [*] Phase 2: Multi-agent analysis...
-[*]   Diff Check: Found 8 candidate functions
-[*]   CodeQL Query: Retrieved context for 8 functions
-[*]   Code Analysis: 3 security-relevant changes identified
-[*]   Vulnerability Analysis: 2 vulnerabilities classified
-[*]   Report Writer: Final report generated
+[*]   BinDiff Selection: Found 8 candidate functions (deterministic)
+[*]   CodeQL Query: Retrieved context for 8 functions (deterministic)
+[*]   Code Analysis: 3 security-relevant changes identified (deterministic)
+[*]   Vulnerability Analysis: 2 vulnerabilities classified (deterministic)
+[*]   Report Writer: Final report generated (LLM)
 [*] Analysis complete.
 ```
 

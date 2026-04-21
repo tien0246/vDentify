@@ -1,6 +1,7 @@
 .PHONY: install dev-install clean test lint format type-check run help \
 	docker-build-preprocessor docker-build-diff docker-build-binql docker-build-cve \
-	docker-build-all docker-up docker-down docker-logs preprocess analyze sync-schemas
+	docker-build-all docker-up docker-down docker-logs preprocess analyze sync-schemas \
+	check lint-fix
 
 help:
 	@echo "Available commands:"
@@ -12,9 +13,12 @@ help:
 	@echo ""
 	@echo "  Development:"
 	@echo "    make test                - Run tests"
+	@echo "    make test-cov            - Run tests with coverage"
 	@echo "    make lint                - Run code linting"
+	@echo "    make lint-fix            - Auto-fix linting issues"
 	@echo "    make format              - Format code with black"
 	@echo "    make type-check          - Run type checking with mypy"
+	@echo "    make check               - Run lint + type-check + test"
 	@echo ""
 	@echo "  Docker:"
 	@echo "    make sync-schemas               - Sync schemas/ql into module dirs"
@@ -61,14 +65,20 @@ test-cov:
 lint:
 	uv run ruff check src/patchpoc/ mcp_servers/
 
+lint-fix:
+	uv run ruff check --fix src/patchpoc/ mcp_servers/
+
 format:
 	uv run black src/patchpoc/ mcp_servers/
 
 type-check:
 	uv run mypy src/patchpoc/
 
+check: lint type-check test
+	@echo "All checks passed ✓"
+
 # Sync shared schemas and QL library into module directories before Docker builds.
-# This avoids volume mounts — each image is self-contained.
+# This avoids volume mounts - each image is self-contained.
 sync-schemas:
 	@echo "Syncing schemas/ and ql/ into module directories..."
 	@mkdir -p mcp_servers/binql/schemas mcp_servers/binql/ql
@@ -76,7 +86,7 @@ sync-schemas:
 	@cp ql/Binary.qll mcp_servers/binql/ql/Binary.qll
 	@echo "Done."
 
-# Docker targets — each module has its own Dockerfile
+# Docker targets - each module has its own Dockerfile
 docker-build-preprocessor:
 	@echo "Removed existing preprocessor image (if any)"
 	docker rmi patchpoc-preprocessor 2>/dev/null || true
@@ -130,9 +140,9 @@ preprocess:
 
 analyze:
 	@test -n "$(OUTPUT)" || { echo "Usage: make analyze OUTPUT=<dir> [CVE=<cve-id>]"; exit 1; }
-	uv run patchpoc --vuln dummy --patched dummy --output $(OUTPUT) --skip-preprocessing $(if $(CVE),--cve $(CVE))
+	uv run patchpoc --vuln dummy --patched dummy --output $(OUTPUT) --skip-preprocessing --start-servers $(if $(CVE),--cve $(CVE))
 
 run:
 	@test -n "$(VULN)" || { echo "Usage: make run VULN=<path> PATCHED=<path> [CVE=<cve-id>]"; exit 1; }
 	@test -n "$(PATCHED)" || { echo "Usage: make run VULN=<path> PATCHED=<path> [CVE=<cve-id>]"; exit 1; }
-	uv run patchpoc --vuln $(VULN) --patched $(PATCHED) $(if $(CVE),--cve $(CVE))
+	uv run patchpoc --vuln $(VULN) --patched $(PATCHED) --start-servers $(if $(CVE),--cve $(CVE))

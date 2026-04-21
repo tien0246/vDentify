@@ -1,37 +1,30 @@
 # Agent Pipeline
 
-PatchPOC uses a 5-agent sequential pipeline built on [CrewAI](https://github.com/joaomdmoura/crewAI). Each agent has a specialized role, access to specific tools, and produces a typed Pydantic output that flows to downstream agents.
+PatchPOC uses a 4-agent sequential pipeline built on [CrewAI](https://github.com/joaomdmoura/crewAI). Each agent has a specialized role, access to specific tools, and produces a typed Pydantic output that flows to downstream agents.
+
+BinDiff candidate selection (previously handled by a Diff Check Agent) is now performed deterministically in the CLI before the crew runs. The result (`DiffCheckResult`) is injected as context into the first agent.
 
 ## Pipeline Overview
 
 ```
-Diff Check → CodeQL Query → Code Analysis → Vulnerability Analysis → Report Writer
+[BinDiff Candidate Selection (deterministic, CLI preprocessing)]
+       │
+       ▼
+CodeQL Query → Code Analysis → Vulnerability Analysis → Report Writer
 ```
 
 | # | Agent | Role | Tools | Output |
 |---|-------|------|-------|--------|
-| 1 | Diff Check | Binary Diff Specialist | Diff MCP | `DiffCheckResult` |
-| 2 | CodeQL Query | CodeQL Query Specialist | BinQL MCP | `CodeQLQueryResult` |
-| 3 | Code Analysis | Code Analysis Expert | None (reasoning) | `CodeAnalysisResult` |
-| 4 | Vulnerability Analysis | Vulnerability Classifier | CVE Crawler | `VulnAnalysisResult` |
-| 5 | Report Writer | Security Report Writer | None (synthesis) | `VulnerabilityReport` |
+| 1 | CodeQL Query | CodeQL Query Specialist | BinQL MCP | `CodeQLQueryResult` |
+| 2 | Code Analysis | Code Analysis Expert | None (reasoning) | `CodeAnalysisResult` |
+| 3 | Vulnerability Analysis | Vulnerability Classifier | CVE Crawler | `VulnAnalysisResult` |
+| 4 | Report Writer | Security Report Writer | None (synthesis) | `VulnerabilityReport` |
 
 ---
 
-## Agent 1: Diff Check Agent
+## BinDiff Candidate Selection (Preprocessing)
 
-**Role:** Binary Diff Specialist
-
-**Goal:** Identify and prioritize functions modified by security patches by analyzing BinDiff results with high confidence and low similarity.
-
-**Backstory:** Expert binary analyst specializing in patch diffing. Understands BinDiff metrics deeply and can distinguish security-relevant changes from routine optimizations.
-
-**Tools:**
-- `get_diff_summary(diff_path)` — Overall similarity/confidence metrics
-- `list_matched_functions(diff_path, ...)` — Matched function pairs sorted by (-confidence, +similarity)
-- `list_unmatched_functions(diff_path, ...)` — Functions unique to one binary version
-
-**Task:** Analyze BinDiff results to find functions where confidence ≥ 0.6 and similarity < 0.95. These represent high-confidence matches with meaningful code changes — the most likely security patches.
+BinDiff candidate selection runs deterministically in the CLI before the agent crew starts. It analyzes BinDiff results to find functions where confidence ≥ 0.6 and similarity < 0.95 — high-confidence matches with meaningful code changes that are the most likely security patches. No LLM is involved.
 
 **Output Schema:**
 ```python
@@ -41,9 +34,11 @@ class DiffCheckResult(BaseModel):
     summary: str                   # Brief summary of patch scope
 ```
 
+The `DiffCheckResult` is injected as context into Agent 1 (CodeQL Query).
+
 ---
 
-## Agent 2: CodeQL Query Agent
+## Agent 1: CodeQL Query Agent
 
 **Role:** CodeQL Query Specialist
 
@@ -52,13 +47,13 @@ class DiffCheckResult(BaseModel):
 **Backstory:** CodeQL expert who can write precise queries to extract decompiled code, call graphs, string references, and control flow information from binary databases.
 
 **Tools:**
-- `run_query(database_path, ql_query)` — Execute arbitrary CodeQL query
-- `get_function_context(database_path, function_name_or_address)` — Decompiled code + callers + callees + strings
-- `list_functions(database_path)` — List all functions with metadata
+- `run_query(database_path, ql_query)` - Execute arbitrary CodeQL query
+- `get_function_context(database_path, function_name_or_address)` - Decompiled code + callers + callees + strings
+- `list_functions(database_path)` - List all functions with metadata
 
-**Task:** For each candidate function from the Diff Check Agent, query BOTH the vulnerable and patched CodeQL databases to extract decompiled pseudo-code, caller/callee relationships, and string references.
+**Task:** For each candidate function from the BinDiff candidate selection, query BOTH the vulnerable and patched CodeQL databases to extract decompiled pseudo-code, caller/callee relationships, and string references.
 
-**Context Dependencies:** Receives `DiffCheckResult` from Agent 1.
+**Context Dependencies:** Receives `DiffCheckResult` from deterministic preprocessing (injected as context).
 
 **Output Schema:**
 ```python
@@ -80,7 +75,7 @@ class FunctionContext(BaseModel):
 
 ---
 
-## Agent 3: Code Analysis Agent
+## Agent 2: Code Analysis Agent
 
 **Role:** Code Analysis Expert
 
@@ -88,7 +83,7 @@ class FunctionContext(BaseModel):
 
 **Backstory:** Senior reverse engineer who excels at reading decompiled C code and understanding the semantic implications of code changes at the binary level.
 
-**Tools:** None — this agent uses pure reasoning.
+**Tools:** None - this agent uses pure reasoning.
 
 **Task:** Compare decompiled pseudo-code side by side, identifying:
 - Added boundary checks
@@ -99,7 +94,7 @@ class FunctionContext(BaseModel):
 
 If additional context is needed (e.g., callee implementations), the agent specifies which functions to query.
 
-**Context Dependencies:** Receives `CodeQLQueryResult` from Agent 2.
+**Context Dependencies:** Receives `CodeQLQueryResult` from Agent 1.
 
 **Output Schema:**
 ```python
@@ -120,7 +115,7 @@ class CodeChange(BaseModel):
 
 ---
 
-## Agent 4: Vulnerability Analysis Agent
+## Agent 3: Vulnerability Analysis Agent
 
 **Role:** Vulnerability Classification Specialist
 
@@ -129,8 +124,8 @@ class CodeChange(BaseModel):
 **Backstory:** Vulnerability researcher with deep knowledge of CWE classifications, common vulnerability patterns, and exploit primitives.
 
 **Tools:**
-- `search_cve(keywords)` — Search CVE databases by keyword
-- `get_cve_detail(cve_id)` — Get full CVE detail from NVD
+- `search_cve(keywords)` - Search CVE databases by keyword
+- `get_cve_detail(cve_id)` - Get full CVE detail from NVD
 
 **Task:** For each security-relevant finding:
 1. Classify vulnerability type with CWE ID
@@ -139,7 +134,7 @@ class CodeChange(BaseModel):
 4. Evaluate exploitability (DoS, info leak, RCE)
 5. Describe attack vectors
 
-**Context Dependencies:** Receives `CodeAnalysisResult` from Agent 3.
+**Context Dependencies:** Receives `CodeAnalysisResult` from Agent 2.
 
 **Output Schema:**
 ```python
@@ -164,7 +159,7 @@ class VulnerabilityFinding(BaseModel):
 
 ---
 
-## Agent 5: Report Writer Agent
+## Agent 4: Report Writer Agent
 
 **Role:** Security Report Writer
 
@@ -172,7 +167,7 @@ class VulnerabilityFinding(BaseModel):
 
 **Backstory:** Technical writer specializing in security advisories and vulnerability reports.
 
-**Tools:** None — this agent performs pure synthesis.
+**Tools:** None - this agent performs pure synthesis.
 
 **Task:** Combine all artifacts into a final report with:
 - Executive summary
@@ -180,7 +175,7 @@ class VulnerabilityFinding(BaseModel):
 - Overall risk assessment
 - Recommendations
 
-**Context Dependencies:** Receives outputs from Agents 1, 3, and 4.
+**Context Dependencies:** Receives outputs from Agents 2 and 3, plus the `DiffCheckResult` from preprocessing.
 
 **Output Schema:**
 ```python
@@ -198,33 +193,60 @@ class VulnerabilityReport(BaseModel):
 ## Context Flow Diagram
 
 ```
-Agent 1 (Diff Check)
+BinDiff Candidate Selection (deterministic, CLI)
     │
-    ├──→ Agent 2 (CodeQL Query)  ← receives DiffCheckResult
+    ├──→ Agent 1 (CodeQL Query)  ← receives DiffCheckResult
     │        │
-    │        └──→ Agent 3 (Code Analysis)  ← receives CodeQLQueryResult
+    │        └──→ Agent 2 (Code Analysis)  ← receives CodeQLQueryResult
     │                 │
-    │                 └──→ Agent 4 (Vuln Analysis)  ← receives CodeAnalysisResult
+    │                 └──→ Agent 3 (Vuln Analysis)  ← receives CodeAnalysisResult
     │                          │
     ├──────────────────────────┘
     │                          │
-    └──→ Agent 5 (Report Writer) ← receives VulnAnalysisResult + 
+    └──→ Agent 4 (Report Writer) ← receives VulnAnalysisResult + 
                                            CodeAnalysisResult +
                                            DiffCheckResult
 ```
 
 ## CrewAI Configuration
 
-The crew runs in **sequential** mode (`Process.sequential`), meaning each agent completes before the next starts. All agents have `allow_delegation=False` — they cannot transfer work to other agents.
+The crew runs in **sequential** mode (`Process.sequential`), meaning each agent completes before the next starts. All agents have `allow_delegation=False` - they cannot transfer work to other agents.
 
 ```python
 crew = Crew(
-    agents=[diff_check, codeql_query, code_analysis, vuln_analysis, report_writer],
-    tasks=[diff_task, codeql_task, analysis_task, vuln_task, report_task],
+    agents=[codeql_query, code_analysis, vuln_analysis, report_writer],
+    tasks=[codeql_task, analysis_task, vuln_task, report_task],
     process=Process.sequential,
-    verbose=True,
+    verbose=False,  # Prompts are suppressed to prevent leaking agent instructions
 )
 ```
+
+## Iterative Refinement
+
+After the main pipeline completes, PatchPOC checks if any Code Analysis findings
+flagged `needs_more_context=True`. If so, a lightweight **refinement crew** (3 agents)
+runs to fetch and analyze those specific functions:
+
+```
+CodeQL Query → Code Analysis → Vuln Analysis  (targeting specific functions)
+```
+
+This loop runs up to `max_refinement_iterations` times (default: 2). New findings
+are deduplicated and merged into the final report.
+
+Configure via `config.yml`:
+```yaml
+max_refinement_iterations: 2  # 0 to disable
+```
+
+## Knowledge Base Integration
+
+Agents 2 and 3 are automatically injected with vulnerability pattern knowledge from
+`knowledge/vuln-patterns/`. The Code Analysis agent receives indicator summaries and
+patch pattern references. The Vuln Analysis agent receives CWE classification tables,
+exploit primitives, and cross-function analysis hints.
+
+See `knowledge/vuln-patterns/README.md` for the full taxonomy (13 categories).
 
 ## Per-Agent LLM Configuration
 
@@ -233,7 +255,6 @@ Different agents can use different LLM backends:
 ```yaml
 # config.yml
 agent_models:
-  diff_check: gpt-4o              # Fast, tool-using
   codeql_query: gpt-4o            # Fast, tool-using
   code_analysis: anthropic/claude-sonnet-4-20250514  # Deep reasoning
   vuln_analysis: anthropic/claude-sonnet-4-20250514  # Deep reasoning

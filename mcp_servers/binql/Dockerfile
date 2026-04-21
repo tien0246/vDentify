@@ -1,9 +1,14 @@
-FROM python:3.12-slim
+FROM python:3.12-slim-bookworm
 
 WORKDIR /app
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    wget unzip \
+RUN apt-get -o Acquire::Retries=5 \
+    -o Acquire::http::Timeout=30 \
+    -o Acquire::https::Timeout=30 \
+    -o Acquire::ForceIPv4=true \
+    update \
+    && apt-get install -y --no-install-recommends \
+    wget unzip ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
 # Install CodeQL CLI

@@ -9,21 +9,21 @@ PatchPOC analyzes two ELF x86_64 binaries (vulnerable and patched versions) to l
 ## Table of Contents
 
 ### Getting Started
-- **[Setup & Installation](setup.md)** — Prerequisites, dependencies, Docker build, LLM configuration
+- **[Setup & Installation](setup.md)** - Prerequisites, dependencies, Docker build, LLM configuration
 
 ### Core Documentation
-- **[Architecture Overview](architecture.md)** — System design, data flow, project structure
-- **[Usage Guide](usage.md)** — CLI reference, Makefile targets, Docker Compose services
-- **[Configuration](configuration.md)** — LLM backends, per-agent models, environment variables
+- **[Architecture Overview](architecture.md)** - System design, data flow, project structure
+- **[Usage Guide](usage.md)** - CLI reference, Makefile targets, Docker Compose services
+- **[Configuration](configuration.md)** - LLM backends, per-agent models, environment variables
 
 ### Technical Reference
-- **[Agent Pipeline](agents.md)** — 5 agents, their roles, tools, and context dependencies
-- **[Docker Preprocessing](preprocessing.md)** — IDA, BinExport, BinDiff, CodeQL pipeline
-- **[MCP Servers](mcp-servers.md)** — Diff, BinQL, CVE Crawler tool APIs
-- **[Pydantic Schemas](schemas.md)** — All output model definitions and validation rules
+- **[Agent Pipeline](agents.md)** - 5 agents, their roles, tools, and context dependencies
+- **[Docker Preprocessing](preprocessing.md)** - IDA, BinExport, BinDiff, CodeQL pipeline
+- **[MCP Servers](mcp-servers.md)** - Diff, BinQL, CVE Crawler tool APIs
+- **[Pydantic Schemas](schemas.md)** - All output model definitions and validation rules
 
 ### Contributing
-- **[Development Guide](development.md)** — Testing, linting, adding agents/tools, debugging
+- **[Development Guide](development.md)** - Testing, linting, adding agents/tools, debugging
 
 ---
 
@@ -44,12 +44,12 @@ Binaries → Docker (IDA + BinDiff + CodeQL)
                     → Vulnerability Report (Pydantic JSON)
 ```
 
-### Agent Pipeline
+### Analysis Pipeline
 
-| # | Agent | Input | Output |
+| # | Stage | Input | Output |
 |---|-------|-------|--------|
-| 1 | Diff Check | BinDiff results | Candidate functions |
-| 2 | CodeQL Query | Candidate functions | Decompiled code + context |
-| 3 | Code Analysis | Code context | Security-relevant changes |
-| 4 | Vuln Analysis | Code changes | CWE classification + CVSS |
-| 5 | Report Writer | All findings | Structured vulnerability report |
+| 1 | BinDiff Selection (deterministic) | BinDiff results | Candidate functions |
+| 2 | CodeQL Query (deterministic) | Candidate functions | Decompiled code + context |
+| 3 | Code Analysis (deterministic) | Code context | Security-relevant changes |
+| 4 | Vuln Analysis (deterministic) | Code changes | CWE classification + CVSS |
+| 5 | Report Writer (LLM) | All findings | Structured vulnerability report |
