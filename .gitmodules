@@ -1,0 +1,9 @@
+[submodule "patchpoc-query"]
+	path = patchpoc-query
+	url = https://github.com/anhhung04/patchpoc-query
+[submodule "patchpoc-binary-diff"]
+	path = patchpoc-binary-diff
+	url = https://github.com/anhhung04/patchpoc-binary-diff
+[submodule "binary2codeql"]
+	path = binary2codeql
+	url = https://github.com/tien0246/binary2codeql

@@ -8,3 +8,17 @@ wheels/
 
 # Virtual environments
 .venv
+venv/
+env/
+ENV/
+
+# uv
+uv.lock
+.python-version
+
+# Configuration files (may contain secrets)
+.env
+config.yml
+config.yaml
+.patchpoc/config.yml
+.patchpoc/config.yaml

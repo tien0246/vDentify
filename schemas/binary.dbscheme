@@ -1,0 +1,125 @@
+/*- Files and folders -*/
+
+files(
+  unique int id: @file,
+  string name: string ref
+);
+
+sourceLocationPrefix(string prefix : string ref); // don't remove this line, important for import trap
+
+database_metadata(
+  unique int id: @database_metadata,
+  int file: @file ref,
+  string architecture: string ref,
+  int bitness: int ref,
+  string format: string ref,
+  string md5: string ref,
+  string sha256: string ref,
+  string crc32: string ref,
+  int file_size: int ref,
+  string address_base: string ref
+);
+
+/*- Binary analysis tables -*/
+
+functions(
+    unique int id: @function,
+    int file: @file ref,
+    string name: string ref,
+    string address_start: string ref,
+    string address_end: string ref,
+    int func_size: int ref
+);
+
+segments(
+    unique int id: @segment,
+    int file: @file ref,
+    string name: string ref,
+    string address_start: string ref,
+    string address_end: string ref,
+    int permissions: int ref
+);
+
+instructions(
+    unique int id: @instruction,
+    int file: @file ref,
+    int function: @function ref,
+    string address: string ref,
+    string mnemonic: string ref,
+    int breaks_flow: int ref,
+    int is_indirect: int ref
+);
+
+basic_blocks(
+    unique int id: @basic_block,
+    int file: @file ref,
+    int function: @function ref,
+    string address_start: string ref,
+    string address_end: string ref
+);
+
+successors(
+    unique int id: @successor,
+    int predecessor: @basic_block ref,
+    int successor: @basic_block ref
+);
+
+calls(
+    unique int id: @call,
+    int caller: @function ref,
+    int callee: @function ref,
+    int instruction: @instruction ref
+);
+
+operands(
+    unique int id: @operand,
+    int instruction: @instruction ref,
+    int op_index: int ref,
+    string op_value: string ref,
+    string address_op: string ref,
+    string op_displacement: string ref,
+    string op_formatted: string ref,
+    string access_type: string ref,
+    string data_type: string ref,
+    int is_floating_point: int ref,
+    int target_function: @function ref
+);
+
+strings(
+    unique int id: @string,
+    int file: @file ref,
+    string value: string ref,
+    string address: string ref,
+    int length: int ref
+);
+
+names(
+    unique int id: @name,
+    int file: @file ref,
+    string value: string ref,
+    string address: string ref
+);
+
+microcode_instructions(
+    unique int id: @microcode_instruction,
+    int file: @file ref,
+    int function: @function ref,
+    string m_address: string ref,
+    string address: string ref,
+    string mnemonic: string ref,
+    string comment: string ref
+);
+
+microcode_operands(
+    unique int id: @microcode_operand,
+    int instruction: @microcode_instruction ref,
+    int op_index: int ref,
+    string operand: string ref
+);
+
+decompiled_code(
+    unique int id: @decompiled_code,
+    int file: @file ref,
+    int function: @function ref,
+    string code: string ref
+);

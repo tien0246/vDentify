@@ -1,0 +1,53 @@
+# PatchPOC Configuration File
+# Place this file at: ~/.patchpoc/config.yml or ./config.yml
+
+# LLM Provider Configuration
+# Options: openai, google, anthropic, deepseek
+llm_provider: openai
+
+# Global LLM Model (used for all agents unless overridden)
+# OpenAI:     gpt-4o, o1-preview
+# Google:     gemini/gemini-2.5-pro-preview-03-25
+# Anthropic:  anthropic/claude-sonnet-4-20250514
+# DeepSeek:   deepseek/deepseek-chat
+llm_model: gpt-4o
+
+# Common LLM Settings
+temperature: 0.1
+# max_tokens: null
+
+# Per-Agent Model Overrides (optional)
+# Different agents CAN use different models
+# agent_models:
+#   diff_check: gpt-4o
+#   codeql_query: gpt-4o
+#   code_analysis: anthropic/claude-sonnet-4-20250514
+#   vuln_analysis: anthropic/claude-sonnet-4-20250514
+#   report_writer: gpt-4o
+
+# API Keys (or set via environment variables)
+# openai_api_key: your_openai_api_key_here
+# google_api_key: your_google_api_key_here
+# anthropic_api_key: your_anthropic_api_key_here
+# deepseek_api_key: your_deepseek_api_key_here
+
+# MCP Server Configuration
+mcp_diff_server_url: http://localhost:8891
+mcp_binql_server_url: http://localhost:8892
+mcp_cve_server_url: http://localhost:8893
+
+# CodeQL Configuration
+# codeql_binary_path: /path/to/codeql/binary
+
+# Docker Preprocessing
+docker_image: patchpoc-preprocessor
+
+# Agent Configuration
+agent_max_iterations: 15
+agent_verbose: true
+
+# Analysis Settings
+candidate_function_count: 10
+
+# Logging
+log_level: INFO

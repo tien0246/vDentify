@@ -1,0 +1,11 @@
+import logging
+from .base import BaseExtractor
+
+class NameExtractor(BaseExtractor):
+    """Extracts name (symbol) information."""
+    def extract(self):
+        logging.info(f"Extracting names from {self.source_file}")
+        for ea, name in self.names.get_all():
+            name_id_str = self.eid('name', ea)
+            name_id = self.trap.define_label(name_id_str, "name")
+            self.trap.write_tuple("names", name_id, self.context['file_id'], name, hex(ea))
