@@ -514,34 +514,45 @@ class AnalysisLoop:
 
         Maps common aliases (e.g. CWE-122 -> CWE-787, CWE-415 -> CWE-416)
         using the CWE taxonomy hierarchy to reduce symptom-vs-root-cause
-        classification errors.
+        classification errors. Normalizes both the ``cwe_id`` field and
+        any CWE references in ``vulnerability_type``.
         """
         report = self._extract_report(result)
         if report is None or not report.findings:
             return result
 
+        import re
+
         changed = False
         for finding in report.findings:
-            if not finding.vulnerability_type:
-                continue
-            # Extract CWE-NNN from the vulnerability_type string
-            import re
-            cwe_match = re.search(r"CWE-(\d+)", finding.vulnerability_type)
-            if cwe_match:
-                original = f"CWE-{cwe_match.group(1)}"
-                normalized = normalize_cwe(original)
-                if normalized != original:
-                    finding.vulnerability_type = finding.vulnerability_type.replace(
-                        original, normalized,
-                    )
+            # Normalize the cwe_id field (primary classification field)
+            if finding.cwe_id:
+                original_id = finding.cwe_id
+                normalized_id = normalize_cwe(original_id)
+                if normalized_id != original_id:
+                    finding.cwe_id = normalized_id
                     logger.info(
-                        "CWE normalized: %s -> %s for %s",
-                        original, normalized, finding.function_name,
+                        "CWE normalized: %s -> %s (cwe_id) for %s",
+                        original_id, normalized_id, finding.function_name,
                     )
                     changed = True
 
+            # Also normalize CWE references in vulnerability_type text
+            if finding.vulnerability_type:
+                cwe_match = re.search(r"CWE-(\d+)", finding.vulnerability_type)
+                if cwe_match:
+                    original = f"CWE-{cwe_match.group(1)}"
+                    normalized = normalize_cwe(original)
+                    if normalized != original:
+                        finding.vulnerability_type = (
+                            finding.vulnerability_type.replace(original, normalized)
+                        )
+                        changed = True
+
         if changed:
-            logger.info("Applied CWE normalization to %d findings", len(report.findings))
+            logger.info(
+                "Applied CWE normalization to %d findings", len(report.findings),
+            )
 
         return result
 

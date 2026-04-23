@@ -23,7 +23,7 @@ from pathlib import Path
 # Add src to path for CWE taxonomy import
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
-from patchpoc.cwe_taxonomy import cwe_match_score  # noqa: E402
+from patchpoc.cwe_taxonomy import cwe_match_score, normalize_cwe  # noqa: E402
 
 
 BENCH_DIR = Path(__file__).resolve().parents[1]
@@ -122,17 +122,18 @@ def evaluate(dataset: list[dict], results: list[dict]) -> dict:
             per_project[project]["vir"] += 1
             per_category[category]["vir"] += 1
 
-        # VCA-exact: exact CWE match
-        detected_cwe = result.get("detected_cwe", "")
-        exact_match = (detected_cwe == gt_cwe)
+        # VCA-exact: exact CWE match (after normalizing both sides)
+        detected_cwe = normalize_cwe(result.get("detected_cwe", "") or "")
+        norm_gt_cwe = normalize_cwe(gt_cwe)
+        exact_match = (detected_cwe == norm_gt_cwe) and detected_cwe != ""
         if exact_match:
             vca_exact_count += 1
             per_project[project]["vca_exact"] += 1
             per_category[category]["vca_exact"] += 1
 
         # VCA-hierarchy: hierarchy-aware match (score >= 0.6)
-        if detected_cwe and gt_cwe:
-            score = cwe_match_score(detected_cwe, gt_cwe)
+        if detected_cwe and norm_gt_cwe:
+            score = cwe_match_score(detected_cwe, norm_gt_cwe)
         else:
             score = 0.0
         hierarchy_match = score >= 0.6

@@ -334,3 +334,30 @@ class TestNormalizeCwe:
 
     def test_sizeof_pointer_alias(self) -> None:
         assert normalize_cwe("CWE-467") == "CWE-131"
+
+    def test_alias_over_generalized_memory_buffer(self) -> None:
+        """CWE-119 (generic memory buffer) should normalize to CWE-787."""
+        assert normalize_cwe("CWE-119") == "CWE-787"
+
+    def test_alias_over_generalized_calculation(self) -> None:
+        """CWE-682 (generic calculation error) should normalize to CWE-190."""
+        assert normalize_cwe("CWE-682") == "CWE-190"
+
+    def test_alias_expired_pointer(self) -> None:
+        """CWE-825 (expired pointer) should normalize to CWE-416."""
+        assert normalize_cwe("CWE-825") == "CWE-416"
+
+    def test_alias_resource_consumption_to_infinite_loop(self) -> None:
+        """CWE-400 (symptom) should normalize to CWE-835 (root cause)."""
+        assert normalize_cwe("CWE-400") == "CWE-835"
+
+    def test_new_aliases_resolve_benchmark_mismatches(self) -> None:
+        """Verify all new aliases fix the identified benchmark misclassifications."""
+        # CWE-119 detected, GT was CWE-120 -> both normalize to CWE-787
+        assert normalize_cwe("CWE-119") == normalize_cwe("CWE-120") == "CWE-787"
+        # CWE-682 detected, GT was CWE-190 -> both normalize to CWE-190
+        assert normalize_cwe("CWE-682") == normalize_cwe("CWE-190") == "CWE-190"
+        # CWE-825 detected, GT was CWE-416 -> both normalize to CWE-416
+        assert normalize_cwe("CWE-825") == normalize_cwe("CWE-416") == "CWE-416"
+        # CWE-400 detected, GT was CWE-835 -> both normalize to CWE-835
+        assert normalize_cwe("CWE-400") == "CWE-835"

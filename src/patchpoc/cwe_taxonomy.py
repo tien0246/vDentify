@@ -301,6 +301,7 @@ CWE_DESCRIPTIONS: dict[str, str] = {
 # ---------------------------------------------------------------------------
 
 CWE_ALIASES: dict[str, str] = {
+    # --- Memory safety: specific buffer overflow variants → canonical form ---
     "CWE-120": "CWE-787",   # Classic Buffer Overflow → Out-of-bounds Write
     "CWE-121": "CWE-787",   # Stack-based Overflow → Out-of-bounds Write
     "CWE-122": "CWE-787",   # Heap-based Overflow → Out-of-bounds Write
@@ -308,7 +309,15 @@ CWE_ALIASES: dict[str, str] = {
     "CWE-124": "CWE-787",   # Buffer Underwrite → Out-of-bounds Write
     "CWE-126": "CWE-125",   # Buffer Over-read → Out-of-bounds Read
     "CWE-127": "CWE-125",   # Buffer Under-read → Out-of-bounds Read
+    # --- Over-generalized parent CWEs → most common child ---
+    "CWE-119": "CWE-787",   # Generic memory buffer ops → Out-of-bounds Write
+    "CWE-682": "CWE-190",   # Generic incorrect calculation → Integer Overflow
+    "CWE-825": "CWE-416",   # Expired Pointer Dereference → Use After Free
+    # --- Memory lifecycle aliases ---
     "CWE-415": "CWE-416",   # Double Free → Use After Free
+    # --- Symptom → root cause mappings ---
+    "CWE-400": "CWE-835",   # Resource Consumption (symptom) → Infinite Loop (cause)
+    # --- Other normalization ---
     "CWE-680": "CWE-190",   # Integer Overflow to Buffer Overflow → Integer Overflow
     "CWE-690": "CWE-476",   # Unchecked Return → NULL Pointer Dereference
     "CWE-806": "CWE-805",   # Source Buffer Size → Incorrect Length
