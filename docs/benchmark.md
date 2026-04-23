@@ -85,8 +85,8 @@ VCA-hierarchy counts any match with score >= 0.6 as correct. This addresses the 
 | Metric | Value |
 |--------|-------|
 | VIR | 98.1% (51/52) |
-| VCA-exact (normalized) | 88.5% (46/52) |
-| VCA-hierarchy | 88.5% (46/52) |
+| VCA-exact (normalized) | 94.2% (49/52) |
+| VCA-hierarchy | 94.2% (49/52) |
 | Mean CVSS delta | 1.37 |
 | Mean confidence | 0.88 |
 | Mean analysis time | 232.9s |

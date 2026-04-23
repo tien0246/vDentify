@@ -43,4 +43,4 @@ mcp_servers/binql/ql/
 codeql-db/
 patched/
 vuln/
-*.BinDiff
+*.BinDiff.coverage

@@ -255,8 +255,8 @@ Evaluated on 52 real CVEs across 8 open-source C projects, with CVE selection gu
 |--------|-------|
 | **Dataset** | 52 CVEs, 8 projects (curl, openssl, libtiff, libxml2, openjpeg, ffmpeg, php-src, binutils) |
 | **VIR** (detection) | 98.1% (51/52) |
-| **VCA-exact** (CWE match, normalized) | 88.5% (46/52) |
-| **VCA-hierarchy** (CWE hierarchy-aware) | 88.5% (46/52) |
+| **VCA-exact** (CWE match, normalized) | 94.2% (49/52) |
+| **VCA-hierarchy** (CWE hierarchy-aware) | 94.2% (49/52) |
 | **Mean CVSS delta** | 1.37 |
 | **Mean confidence** | 0.88 |
 | **Mean analysis time** | 232.9s per binary pair |

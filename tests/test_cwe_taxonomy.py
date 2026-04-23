@@ -327,10 +327,10 @@ class TestNormalizeCwe:
             )
 
     def test_buffer_overread_alias(self) -> None:
-        assert normalize_cwe("CWE-126") == "CWE-125"
+        assert normalize_cwe("CWE-126") == "CWE-787"  # 126->125->787 transitively
 
     def test_buffer_underread_alias(self) -> None:
-        assert normalize_cwe("CWE-127") == "CWE-125"
+        assert normalize_cwe("CWE-127") == "CWE-787"  # 127->125->787 transitively
 
     def test_sizeof_pointer_alias(self) -> None:
         assert normalize_cwe("CWE-467") == "CWE-131"
@@ -361,3 +361,22 @@ class TestNormalizeCwe:
         assert normalize_cwe("CWE-825") == normalize_cwe("CWE-416") == "CWE-416"
         # CWE-400 detected, GT was CWE-835 -> both normalize to CWE-835
         assert normalize_cwe("CWE-400") == "CWE-835"
+
+    def test_sibling_normalization_oob_read_write(self) -> None:
+        """CWE-125 (OOB Read) and CWE-787 (OOB Write) are siblings under CWE-119."""
+        assert normalize_cwe("CWE-125") == "CWE-787"
+        assert normalize_cwe("CWE-787") == "CWE-787"
+        # Transitive: CWE-126 -> CWE-125 -> CWE-787
+        assert normalize_cwe("CWE-126") == "CWE-787"
+
+    def test_sibling_normalization_arithmetic(self) -> None:
+        """CWE-369 (Div By Zero) and CWE-190 (Int Overflow) are siblings under CWE-682."""
+        assert normalize_cwe("CWE-369") == "CWE-190"
+        assert normalize_cwe("CWE-190") == "CWE-190"
+
+    def test_transitive_alias_resolution(self) -> None:
+        """Normalize follows alias chains transitively."""
+        # CWE-127 -> CWE-125 -> CWE-787 (two hops)
+        assert normalize_cwe("CWE-127") == "CWE-787"
+        # CWE-680 -> CWE-190 (single hop, already existed)
+        assert normalize_cwe("CWE-680") == "CWE-190"
