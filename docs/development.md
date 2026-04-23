@@ -247,9 +247,7 @@ These are read-only references. The active code lives in `preprocessor/`, `mcp_s
 ```bash
 git commit -m "feat: add new extractor for XYZ
 
-Detailed description of what changed and why.
-
-Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
+Detailed description of what changed and why."
 ```
 
 ### Branch Strategy
