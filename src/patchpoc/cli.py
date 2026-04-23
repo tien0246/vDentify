@@ -55,8 +55,6 @@ from patchpoc.tools.codeql_builder import (  # noqa: E402
     pick_best_chain,
     build_deterministic_deep_analysis,
     build_deterministic_vuln_analysis,
-    KNOWN_SOURCES,
-    KNOWN_SINKS,
 )
 
 # Backward-compatible underscore-prefixed aliases

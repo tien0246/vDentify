@@ -997,19 +997,19 @@ class TestKnownSourcesSinks:
     """Tests for KNOWN_SOURCES and KNOWN_SINKS (generic C/POSIX only)."""
 
     def test_generic_sources_present(self):
-        from patchpoc.cli import KNOWN_SOURCES
+        from patchpoc.tools.codeql_builder import KNOWN_SOURCES
 
         generic_sources = {"recv", "read", "fread", "fgets", "_start", "main"}
         assert generic_sources.issubset(KNOWN_SOURCES)
 
     def test_memory_sinks_present(self):
-        from patchpoc.cli import KNOWN_SINKS
+        from patchpoc.tools.codeql_builder import KNOWN_SINKS
 
         mem_sinks = {"memcpy", "free", "malloc", "strcpy"}
         assert mem_sinks.issubset(KNOWN_SINKS)
 
     def test_exec_sinks_present(self):
-        from patchpoc.cli import KNOWN_SINKS
+        from patchpoc.tools.codeql_builder import KNOWN_SINKS
 
         exec_sinks = {"exec", "execve", "system", "popen"}
         assert exec_sinks.issubset(KNOWN_SINKS)
