@@ -14,7 +14,7 @@ import textwrap
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
 if TYPE_CHECKING:
-    from crewai import BaseAgent, Crew
+    from crewai import BaseAgent, Crew, Task
 
 from patchpoc.agents.console import console
 from patchpoc.agents.llm_hooks import _emit_tool_summary, stop_live_panel
@@ -38,15 +38,19 @@ class _SupportsFunctionCalling(Protocol):
 logger = logging.getLogger(__name__)
 
 _CODEQL_AGENT_TOOLS = {
-    "compare_function_context",
+    "get_code_slice",
 }
 _DEEP_ANALYSIS_TOOLS = {
-    "get_function_context",
-    "get_call_edges",
+    "get_code_slice",
+    "get_function_types",
+    "trace_value_flow",
+    "verify_call_chain",
 }
 _VULNERABILITY_TOOLS = {
-    "get_function_context",
-    "get_call_edges",
+    "get_code_slice",
+    "get_function_types",
+    "trace_value_flow",
+    "verify_call_chain",
 }
 
 _CODEQL_MAX_ITERATIONS = 3
@@ -802,6 +806,172 @@ def create_crew(
         len(tasks_list),
     )
     return crew
+
+
+def create_candidate_analysis_crew(
+    evidence: Any,
+    work_orders: tuple[Any, ...],
+    binql_mcp_tools: list,
+) -> tuple["Crew", "Task"]:
+    """Create a one-task crew scoped to one compact candidate evidence pack."""
+    from crewai import Crew, Process, Task
+    from crewai.tasks.task_output import TaskOutput
+
+    from patchpoc.agents.candidate_analyst import create_candidate_analyst
+    from patchpoc.schemas.models import CandidateAssessment
+
+    tools = _select_tools(binql_mcp_tools, _DEEP_ANALYSIS_TOOLS)
+    analyst = create_candidate_analyst(
+        tools,
+        max_iter=min(get_config_value("agent_max_iterations", 15), 10),
+        verbose=get_config_value("agent_verbose", True),
+    )
+    evidence_task = Task(
+        description="Deterministic compact evidence for one candidate.",
+        expected_output="FunctionEvidencePair",
+        agent=analyst,
+    )
+    evidence_task.output = TaskOutput(
+        description=evidence_task.description,
+        raw=evidence.model_dump_json(),
+        pydantic=evidence,
+        agent="Deterministic Evidence Builder",
+    )
+    work_order_json = json.dumps(
+        [order.model_dump(mode="json") for order in work_orders],
+        sort_keys=True,
+    )
+    analysis_task = Task(
+        description=f"""Analyze exactly candidate {evidence.candidate_id}.
+
+Use the supplied compact FunctionEvidencePair. Changed hunks are evidence; unchanged
+or omitted code is not. Full code must be requested with get_code_slice. Use typed
+and value-flow tools only for a concrete unresolved question. Use verify_call_chain
+for every direct chain claim. Do not use CVE information in this code-only stage.
+
+Targeted work orders from the deterministic gate:
+{work_order_json}
+
+Return CandidateAssessment with the exact candidate_id. Include one DeepAnalysisEntry
+for this candidate. Emit a VulnerabilityFinding only when changed code supports a
+specific root cause. Every finding must include CVSS31Metrics; the numeric score is
+computed by code. Set verified only when static root cause and every claimed direct
+edge/value-flow step have tool evidence. Static evidence may support an
+exploitation_primitive and trigger_analysis when the derivation is explicit.
+If evidence is still missing, add a precise EvidenceRequest instead of guessing.
+""",
+        expected_output="CandidateAssessment with analysis, findings, and evidence requests.",
+        agent=analyst,
+        context=[evidence_task],
+        output_pydantic=CandidateAssessment,
+    )
+    crew = Crew(
+        agents=[analyst],
+        tasks=[analysis_task],
+        process=Process.sequential,
+        verbose=False,
+        task_callback=_task_completion_callback,
+    )
+    return crew, analysis_task
+
+
+def create_evidence_report_crew(
+    diff_result: Any,
+    assessments: list[Any],
+    binql_mcp_tools: list,
+) -> "Crew":
+    """Correlate compact candidate assessments, then write the final report."""
+    from crewai import Crew, Process, Task
+    from crewai.tasks.task_output import TaskOutput
+
+    from patchpoc.schemas.models import (
+        CandidateAssessmentBundle,
+        DeepAnalysisResult,
+        VulnAnalysisResult,
+    )
+
+    correlation_agent = create_vuln_analysis_agent(
+        binql_tools=_select_tools(binql_mcp_tools, _VULNERABILITY_TOOLS),
+        max_iter=min(get_config_value("agent_max_iterations", 15), 6),
+        verbose=get_config_value("agent_verbose", True),
+    )
+    report_agent = create_report_writer_agent(
+        max_iter=get_config_value("agent_max_iterations", 15),
+        verbose=get_config_value("agent_verbose", True),
+    )
+    bundle = CandidateAssessmentBundle(assessments=assessments)
+    bundle_task = Task(
+        description="Code-only candidate assessments produced independently.",
+        expected_output="CandidateAssessmentBundle",
+        agent=correlation_agent,
+    )
+    bundle_task.output = TaskOutput(
+        description=bundle_task.description,
+        raw=bundle.model_dump_json(),
+        pydantic=bundle,
+        agent="Candidate Pipeline",
+    )
+    correlation_task = Task(
+        description="""Correlate the supplied code-only candidate assessments.
+
+CVE context is optional and is introduced only in this stage:
+{cve_context}
+
+Merge findings only when their existing evidence references establish a shared
+object, state, or verified transition. Do not manufacture a cross-function story
+from adjacency or similar names. Preserve CVSS31Metrics so code can calculate the
+score. Associate {cve_id} only when code evidence agrees with the advisory. An
+empty finding list is valid.
+""",
+        expected_output="A correlated VulnAnalysisResult grounded in candidate evidence.",
+        agent=correlation_agent,
+        context=[bundle_task],
+        output_pydantic=VulnAnalysisResult,
+    )
+    deep_result = DeepAnalysisResult(
+        analyses=[
+            analysis
+            for assessment in assessments
+            for analysis in assessment.analyses
+        ],
+        total_functions_explored=len(assessments),
+    )
+    deep_task = Task(
+        description="Code-only deep analyses for report context.",
+        expected_output="DeepAnalysisResult",
+        agent=report_agent,
+    )
+    deep_task.output = TaskOutput(
+        description=deep_task.description,
+        raw=deep_result.model_dump_json(),
+        pydantic=deep_result,
+        agent="Candidate Pipeline",
+    )
+    diff_task = Task(
+        description="Deterministic BinDiff candidate selection.",
+        expected_output="DiffCheckResult",
+        agent=report_agent,
+    )
+    diff_task.output = TaskOutput(
+        description=diff_task.description,
+        raw=diff_result.model_dump_json(),
+        pydantic=diff_result,
+        agent="Diff MCP",
+    )
+    report_task = create_report_writing_task(
+        report_agent,
+        correlation_task,
+        deep_task,
+        diff_task,
+        include_iteration_feedback=False,
+    )
+    return Crew(
+        agents=[correlation_agent, report_agent],
+        tasks=[correlation_task, report_task],
+        process=Process.sequential,
+        verbose=False,
+        task_callback=_task_completion_callback,
+    )
 
 
 # ── Refinement crew ─────────────────────────────────────────────────

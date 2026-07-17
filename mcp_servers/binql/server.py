@@ -4,6 +4,8 @@ This server exposes tools to query CodeQL databases that were built
 during the Docker preprocessing phase. It does NOT trigger database creation.
 """
 
+import difflib
+import hashlib
 import json
 import logging
 import os
@@ -13,7 +15,7 @@ import subprocess
 import tempfile
 import threading
 from pathlib import Path
-from typing import Literal
+from typing import Literal, cast
 
 from fastmcp import FastMCP
 from starlette.requests import Request
@@ -22,6 +24,11 @@ from starlette.responses import PlainTextResponse
 logger = logging.getLogger(__name__)
 
 mcp = FastMCP("BinQL MCP Server")
+
+MAX_BATCH_CANDIDATES = 100
+MAX_CONTEXT_ITEMS = 64
+MAX_CODE_SLICE_LINES = 200
+MAX_PAGE_SIZE = 200
 
 
 def _resolve_ql_lib_dir() -> Path:
@@ -258,12 +265,13 @@ def compare_function_context(
             _configured_database_path(),
             {"before": before_function, "after": after_function},
         )
+        requested_roles: tuple[tuple[InputRole, str], ...] = (
+            ("before", before_function),
+            ("after", after_function),
+        )
         missing_roles = [
             role
-            for role, selector in (
-                ("before", before_function),
-                ("after", after_function),
-            )
+            for role, selector in requested_roles
             if selector and not contexts[role]
         ]
         if missing_roles:
@@ -286,6 +294,222 @@ def compare_function_context(
         return json.dumps({"status": "failure", "error": str(e)})
 
 
+def _evidence_reference(role: InputRole, context: dict) -> dict:
+    code = context["decompiled_code"]
+    address = context["address"]
+    digest = hashlib.sha256(code.encode("utf-8")).hexdigest()
+    identity = hashlib.sha256(
+        f"{role}\0{address}\0decompiled_code".encode("utf-8")
+    ).hexdigest()[:24]
+    return {
+        "evidence_id": identity,
+        "role": role,
+        "function_name": context["name"],
+        "function_address": address,
+        "kind": "decompiled_code",
+        "line_count": len(code.splitlines()),
+        "content_digest": digest,
+    }
+
+
+def _diff_hunks(
+    before_code: str,
+    after_code: str,
+    *,
+    context_lines: int,
+    hunk_offset: int,
+    hunk_limit: int,
+    hunk_line_limit: int,
+) -> tuple[list[dict], bool]:
+    diff = list(difflib.unified_diff(
+        before_code.splitlines(),
+        after_code.splitlines(),
+        fromfile="before",
+        tofile="after",
+        n=context_lines,
+        lineterm="",
+    ))
+    header = re.compile(
+        r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@"
+    )
+    raw_hunks: list[dict] = []
+    current: dict | None = None
+    for line in diff[2:]:
+        match = header.match(line)
+        if match:
+            if current is not None:
+                raw_hunks.append(current)
+            before_start = int(match.group(1))
+            before_count = int(match.group(2) or "1")
+            after_start = int(match.group(3))
+            after_count = int(match.group(4) or "1")
+            current = {
+                "before_start": before_start,
+                "before_end": before_start + before_count,
+                "after_start": after_start,
+                "after_end": after_start + after_count,
+                "lines": [],
+                "truncated": False,
+            }
+            continue
+        if current is not None:
+            current["lines"].append(line)
+    if current is not None:
+        raw_hunks.append(current)
+
+    selected = raw_hunks[hunk_offset:hunk_offset + hunk_limit]
+    for hunk in selected:
+        lines = hunk["lines"]
+        if len(lines) > hunk_line_limit:
+            hunk["lines"] = lines[:hunk_line_limit]
+            hunk["truncated"] = True
+    return selected, hunk_offset + len(selected) < len(raw_hunks)
+
+
+def _compact_side(role: InputRole, context: dict | None) -> dict | None:
+    if context is None:
+        return None
+    callers = sorted({entry["name"] for entry in context["callers"]})
+    callees = sorted({entry["name"] for entry in context["callees"]})
+    strings = sorted({entry["value"] for entry in context["strings"]})
+    statuses = sorted(
+        context["analysis_status"],
+        key=lambda item: (
+            item["stage"], item["status"], item["error_kind"], item["message"]
+        ),
+    )
+    return {
+        "role": role,
+        "function_name": context["name"],
+        "function_address": context["address"],
+        "callers": callers[:MAX_CONTEXT_ITEMS],
+        "callees": callees[:MAX_CONTEXT_ITEMS],
+        "string_references": strings[:MAX_CONTEXT_ITEMS],
+        "caller_count": len(callers),
+        "callee_count": len(callees),
+        "string_reference_count": len(strings),
+        "context_truncated": max(len(callers), len(callees), len(strings)) > MAX_CONTEXT_ITEMS,
+        "analysis_status": statuses,
+        "code_reference": _evidence_reference(role, context),
+    }
+
+
+@mcp.tool()
+def compare_function_evidence_batch(
+    candidates: list[dict[str, str | float]],
+    hunk_offset: int | None = None,
+    hunk_limit: int | None = None,
+    context_lines: int | None = None,
+    hunk_line_limit: int | None = None,
+) -> str:
+    """Build compact paired evidence for a candidate batch.
+
+    This deterministic collection tool retains full pseudocode in CodeQL and
+    returns only changed hunks, graph/string deltas, analysis status, and stable
+    references. It is intended for the orchestrator, not for LLM exploration.
+    """
+    if not candidates:
+        return json.dumps({"status": "failure", "error": "candidates is empty"})
+    if len(candidates) > MAX_BATCH_CANDIDATES:
+        return json.dumps({
+            "status": "failure",
+            "error": f"candidates exceeds maximum {MAX_BATCH_CANDIDATES}",
+        })
+    hunk_offset = 0 if hunk_offset is None else hunk_offset
+    hunk_limit = 20 if hunk_limit is None else hunk_limit
+    context_lines = 3 if context_lines is None else context_lines
+    hunk_line_limit = 120 if hunk_line_limit is None else hunk_line_limit
+    if min(hunk_offset, hunk_limit, context_lines, hunk_line_limit) < 0:
+        return json.dumps({"status": "failure", "error": "limits must be non-negative"})
+    if hunk_limit == 0 or hunk_line_limit == 0:
+        return json.dumps({"status": "failure", "error": "limits must be positive"})
+
+    database_path = _configured_database_path()
+    selectors: dict[InputRole, list[str]] = {"before": [], "after": []}
+    for candidate in candidates:
+        before_selector = str(candidate.get("before_function", ""))
+        after_selector = str(candidate.get("after_function", ""))
+        if before_selector:
+            selectors["before"].append(before_selector)
+        if after_selector:
+            selectors["after"].append(after_selector)
+    contexts = _query_function_context_batch(database_path, selectors)
+
+    evidence: list[dict] = []
+    for candidate in candidates:
+        candidate_id = str(candidate["candidate_id"])
+        before_selector = str(candidate.get("before_function", ""))
+        after_selector = str(candidate.get("after_function", ""))
+        if not before_selector and not after_selector:
+            return json.dumps({
+                "status": "failure",
+                "error": f"candidate {candidate_id!r} has no function selector",
+            })
+        before_matches = _resolve_contexts(contexts["before"], before_selector)
+        after_matches = _resolve_contexts(contexts["after"], after_selector)
+        if len(before_matches) > 1 or len(after_matches) > 1:
+            return json.dumps({
+                "status": "failure",
+                "error": f"candidate {candidate_id!r} resolved ambiguously",
+            })
+        before_context = before_matches[0] if before_matches else None
+        after_context = after_matches[0] if after_matches else None
+        if before_selector and before_context is None:
+            return json.dumps({"status": "failure", "error": f"before selector not found: {before_selector}"})
+        if after_selector and after_context is None:
+            return json.dumps({"status": "failure", "error": f"after selector not found: {after_selector}"})
+
+        before_side = _compact_side("before", before_context)
+        after_side = _compact_side("after", after_context)
+        before_code = before_context["decompiled_code"] if before_context else ""
+        after_code = after_context["decompiled_code"] if after_context else ""
+        hunks, has_more = _diff_hunks(
+            before_code,
+            after_code,
+            context_lines=context_lines,
+            hunk_offset=hunk_offset,
+            hunk_limit=hunk_limit,
+            hunk_line_limit=hunk_line_limit,
+        )
+        before_callers = set(before_side["callers"] if before_side else [])
+        after_callers = set(after_side["callers"] if after_side else [])
+        before_callees = set(before_side["callees"] if before_side else [])
+        after_callees = set(after_side["callees"] if after_side else [])
+        before_strings = set(before_side["string_references"] if before_side else [])
+        after_strings = set(after_side["string_references"] if after_side else [])
+        changed: list[str] = []
+        if before_context is None or after_context is None:
+            changed.append("function")
+        if before_code != after_code:
+            changed.append("pseudocode")
+        if before_callers != after_callers or before_callees != after_callees:
+            changed.append("call_graph")
+        if before_strings != after_strings:
+            changed.append("strings")
+        before_status = before_side["analysis_status"] if before_side else []
+        after_status = after_side["analysis_status"] if after_side else []
+        if before_status != after_status:
+            changed.append("analysis_status")
+
+        evidence.append({
+            "candidate_id": candidate_id,
+            "similarity": float(candidate.get("similarity", 0.0)),
+            "confidence": float(candidate.get("confidence", 0.0)),
+            "before": before_side,
+            "after": after_side,
+            "diff_hunks": hunks,
+            "changed_evidence": changed,
+            "added_callers": sorted(after_callers - before_callers),
+            "removed_callers": sorted(before_callers - after_callers),
+            "added_callees": sorted(after_callees - before_callees),
+            "removed_callees": sorted(before_callees - after_callees),
+            "added_strings": sorted(after_strings - before_strings),
+            "removed_strings": sorted(before_strings - after_strings),
+            "has_more_diff_hunks": has_more,
+        })
+    return json.dumps({"status": "success", "candidates": evidence})
+
+
 def _function_filter(function_name_or_address: str) -> str:
     """Build a QL predicate from a validated address or escaped name."""
     if function_name_or_address.startswith("0x"):
@@ -304,13 +528,32 @@ def _build_function_context_query(selectors: dict[InputRole, str]) -> str:
         for role, selector in selectors.items()
         if selector
     ]
-    input_filter = " or ".join(filters)
+    return _build_function_context_query_from_filter(" or ".join(filters))
+
+
+def _build_function_context_batch_query(
+    selectors: dict[InputRole, list[str]],
+) -> str:
+    filters = [
+        "(input.getRole() = " + json.dumps(role) + " and "
+        + _function_filter(selector) + ")"
+        for role, role_selectors in selectors.items()
+        for selector in sorted(set(role_selectors))
+        if selector
+    ]
+    if not filters:
+        raise ValueError("at least one function selector is required")
+    return _build_function_context_query_from_filter(" or ".join(filters))
+
+
+def _build_function_context_query_from_filter(input_filter: str) -> str:
     return f"""
         import Binary
-        from Binary::BinaryInput input, Binary::Function f, string kind, string value,
-          string relatedAddress, string analysisStatus, string errorKind,
-          string errorMessage
-        where input.getFile() = f.getFile() and ({input_filter}) and (
+        from Binary::BinaryInput input, Binary::Function f, string inputRole,
+          string functionAddress, string kind, string value, string relatedAddress,
+          string analysisStatus, string errorKind, string errorMessage
+        where input.getFile() = f.getFile() and inputRole = input.getRole() and
+          functionAddress = f.getAddressStart() and ({input_filter}) and (
           kind = "function" and value = "" and relatedAddress = "" and
             analysisStatus = "" and errorKind = "" and errorMessage = ""
           or exists(Binary::DecompiledCode d |
@@ -339,8 +582,9 @@ def _build_function_context_query(selectors: dict[InputRole, str]) -> str:
             analysisStatus = s.getStatus() and errorKind = s.getErrorKind() and
             errorMessage = s.getMessage())
         )
-        select input.getRole(), kind, f.getName(), f.getAddressStart(), value,
+        select inputRole, kind, f.getName(), functionAddress, value,
           relatedAddress, analysisStatus, errorKind, errorMessage
+        order by inputRole, functionAddress, kind, relatedAddress, value
     """
 
 
@@ -356,12 +600,35 @@ def _query_function_contexts(
     database_path: str,
     selectors: dict[InputRole, str],
 ) -> dict[InputRole, list[dict]]:
+    return _execute_function_context_query(
+        database_path,
+        _build_function_context_query(selectors),
+        tuple(selectors),
+    )
+
+
+def _query_function_context_batch(
+    database_path: str,
+    selectors: dict[InputRole, list[str]],
+) -> dict[InputRole, list[dict]]:
+    return _execute_function_context_query(
+        database_path,
+        _build_function_context_batch_query(selectors),
+        tuple(selectors),
+    )
+
+
+def _execute_function_context_query(
+    database_path: str,
+    query: str,
+    roles: tuple[InputRole, ...],
+) -> dict[InputRole, list[dict]]:
     query_path = None
     try:
         with tempfile.NamedTemporaryFile(
             mode="w", suffix=".ql", dir=_QL_LIB_DIR, delete=False
         ) as tmp:
-            tmp.write(_build_function_context_query(selectors))
+            tmp.write(query)
             query_path = tmp.name
 
         result = _execute_query_json(database_path, query_path)
@@ -418,11 +685,291 @@ def _query_function_contexts(
                 for (context_role, _, _), context in contexts.items()
                 if context_role == role
             ]
-            for role in selectors
+            for role in roles
         }
     finally:
         if query_path and os.path.exists(query_path):
             os.unlink(query_path)
+
+
+def _resolve_contexts(contexts: list[dict], selector: str) -> list[dict]:
+    if not selector:
+        return []
+    if selector.startswith("0x"):
+        expected = int(selector, 16)
+        return [
+            context
+            for context in contexts
+            if int(context["address"], 16) == expected
+        ]
+    return [context for context in contexts if context["name"] == selector]
+
+
+def _run_json_query(query: str) -> list[list]:
+    query_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", suffix=".ql", dir=_QL_LIB_DIR, delete=False
+        ) as tmp:
+            tmp.write(query)
+            query_path = tmp.name
+        result = _execute_query_json(_configured_database_path(), query_path)
+        if result.get("status") != "success":
+            raise RuntimeError(result.get("error", "CodeQL query failed"))
+        return cast(list[list], result["tuples"])
+    finally:
+        if query_path and os.path.exists(query_path):
+            os.unlink(query_path)
+
+
+@mcp.tool()
+def get_code_slice(
+    role: InputRole,
+    function_name_or_address: str,
+    start_line: int,
+    line_count: int,
+) -> str:
+    """Return a numbered pseudocode slice instead of a whole function."""
+    if start_line < 1 or line_count < 1:
+        return json.dumps({
+            "status": "failure",
+            "error": "start_line and line_count must be positive",
+        })
+    if line_count > MAX_CODE_SLICE_LINES:
+        return json.dumps({
+            "status": "failure",
+            "error": f"line_count exceeds maximum {MAX_CODE_SLICE_LINES}",
+        })
+    query = f"""
+        import Binary
+        from Binary::BinaryInput input, Binary::Function f, Binary::DecompiledCode d
+        where input.getFile() = f.getFile() and
+          input.getRole() = {json.dumps(role)} and
+          {_function_filter(function_name_or_address)} and d.getFunction() = f
+        select f.getName(), f.getAddressStart(), d.getCode()
+    """
+    try:
+        rows = _run_json_query(query)
+        if len(rows) != 1:
+            return json.dumps({
+                "status": "failure",
+                "error": f"selector resolved to {len(rows)} functions",
+            })
+        name, address, code = rows[0]
+        lines = code.splitlines()
+        start_index = min(start_line - 1, len(lines))
+        selected = lines[start_index:start_index + line_count]
+        numbered = [
+            {"line": start_index + index + 1, "text": text}
+            for index, text in enumerate(selected)
+        ]
+        return json.dumps({
+            "status": "success",
+            "role": role,
+            "function_name": name,
+            "function_address": address,
+            "start_line": start_index + 1,
+            "end_line": start_index + len(selected),
+            "total_lines": len(lines),
+            "has_more": start_index + len(selected) < len(lines),
+            "lines": numbered,
+        })
+    except Exception as error:
+        logger.error("get_code_slice failed: %s", error)
+        return json.dumps({"status": "failure", "error": str(error)})
+
+
+@mcp.tool()
+def get_function_types(
+    role: InputRole,
+    function_name_or_address: str,
+    offset: int | None = None,
+    limit: int | None = None,
+) -> str:
+    """Return typed return, argument, and local-variable metadata."""
+    offset = 0 if offset is None else offset
+    limit = 100 if limit is None else limit
+    if offset < 0 or limit < 1 or limit > MAX_PAGE_SIZE:
+        return json.dumps({"status": "failure", "error": "invalid pagination"})
+    query = f"""
+        import Binary
+        from Binary::BinaryInput input, Binary::Function f, string kind,
+          int index, string name, string spelling, int width,
+          string variableKind, string locationKind
+        where input.getFile() = f.getFile() and
+          input.getRole() = {json.dumps(role)} and
+          {_function_filter(function_name_or_address)} and (
+            exists(Binary::FunctionType ft |
+              ft = Binary::TypeModel::getFunctionType(f) and
+              kind = "return" and index = -1 and name = "" and
+              spelling = ft.getReturnType().getSpelling() and width = 0 and
+              variableKind = "" and locationKind = "")
+            or
+            exists(Binary::LocalVariable variable |
+              variable.getFunction() = f and kind = "variable" and
+              index = variable.getIndex() and name = variable.getName() and
+              spelling = variable.getType().getSpelling() and
+              width = variable.getWidth() and
+              variableKind = variable.getKind() and
+              locationKind = variable.getLocationKind())
+          )
+        select f.getName(), f.getAddressStart(), kind, index, name, spelling,
+          width, variableKind, locationKind
+        order by kind, index
+    """
+    try:
+        rows = _run_json_query(query)
+        page = rows[offset:offset + limit]
+        entries = [
+            {
+                "kind": row[2],
+                "index": row[3],
+                "name": row[4],
+                "type": row[5],
+                "width": row[6],
+                "variable_kind": row[7],
+                "location_kind": row[8],
+            }
+            for row in page
+        ]
+        return json.dumps({
+            "status": "success",
+            "role": role,
+            "function_name": rows[0][0] if rows else "",
+            "function_address": rows[0][1] if rows else "",
+            "offset": offset,
+            "total": len(rows),
+            "has_more": offset + len(page) < len(rows),
+            "entries": entries,
+        })
+    except Exception as error:
+        logger.error("get_function_types failed: %s", error)
+        return json.dumps({"status": "failure", "error": str(error)})
+
+
+@mcp.tool()
+def trace_value_flow(
+    role: InputRole,
+    function_name_or_address: str,
+    offset: int | None = None,
+    limit: int | None = None,
+) -> str:
+    """Return primitive typed pseudocode value-flow edges for one function.
+
+    The response contains only evidence-backed steps. Consumers may compose
+    paths from these edges but must not treat call adjacency as value flow.
+    """
+    offset = 0 if offset is None else offset
+    limit = 100 if limit is None else limit
+    if offset < 0 or limit < 1 or limit > MAX_PAGE_SIZE:
+        return json.dumps({"status": "failure", "error": "invalid pagination"})
+    query = f"""
+        import Binary
+        from Binary::BinaryInput input, Binary::Function f,
+          Binary::PseudocodeExpression source, Binary::PseudocodeExpression sink,
+          int sourceIndex, int sinkIndex
+        where input.getFile() = f.getFile() and
+          input.getRole() = {json.dumps(role)} and
+          {_function_filter(function_name_or_address)} and
+          source.getFunction() = f and sink.getFunction() = f and
+          sourceIndex = source.getIndex() and sinkIndex = sink.getIndex() and
+          Binary::DecompileFlow::valueFlowStep(source, sink)
+        select f.getName(), f.getAddressStart(),
+          sourceIndex, source.getText(), source.getAddress(),
+          source.getType().getSpelling(), sinkIndex, sink.getText(),
+          sink.getAddress(), sink.getType().getSpelling()
+        order by sourceIndex, sinkIndex
+    """
+    try:
+        rows = _run_json_query(query)
+        page = rows[offset:offset + limit]
+        edges = [
+            {
+                "source": {
+                    "node_index": row[2], "text": row[3],
+                    "address": row[4], "type": row[5],
+                },
+                "sink": {
+                    "node_index": row[6], "text": row[7],
+                    "address": row[8], "type": row[9],
+                },
+            }
+            for row in page
+        ]
+        return json.dumps({
+            "status": "success",
+            "role": role,
+            "function_name": rows[0][0] if rows else "",
+            "function_address": rows[0][1] if rows else "",
+            "offset": offset,
+            "total": len(rows),
+            "has_more": offset + len(page) < len(rows),
+            "edges": edges,
+        })
+    except Exception as error:
+        logger.error("trace_value_flow failed: %s", error)
+        return json.dumps({"status": "failure", "error": str(error)})
+
+
+@mcp.tool()
+def verify_call_chain(role: InputRole, function_names: list[str]) -> str:
+    """Verify every adjacent direct edge in an ordered function chain."""
+    if len(function_names) < 2:
+        return json.dumps({
+            "status": "failure",
+            "error": "function_names must contain at least two names",
+        })
+    branches = []
+    for index, (caller, callee) in enumerate(zip(function_names, function_names[1:])):
+        branches.append(
+            f"(edgeIndex = {index} and caller.getName() = {json.dumps(caller)} and "
+            f"callee.getName() = {json.dumps(callee)})"
+        )
+    query = f"""
+        import Binary
+        from Binary::BinaryInput input, Binary::Call call,
+          Binary::Function caller, Binary::Function callee, int edgeIndex
+        where input.getFile() = caller.getFile() and
+          input.getRole() = {json.dumps(role)} and
+          call.getCaller() = caller and call.getCallee() = callee and call.isDirect() and
+          ({' or '.join(branches)})
+        select edgeIndex, caller.getName(), caller.getAddressStart(),
+          callee.getName(), callee.getAddressStart()
+        order by edgeIndex
+    """
+    try:
+        rows = _run_json_query(query)
+        rows_by_index: dict[int, list[list]] = {}
+        for row in rows:
+            rows_by_index.setdefault(int(row[0]), []).append(row)
+        ambiguous = [index for index, matches in rows_by_index.items() if len(matches) > 1]
+        if ambiguous:
+            return json.dumps({
+                "status": "failure",
+                "error": "function names resolved to ambiguous direct edges",
+                "ambiguous_edge_indexes": ambiguous,
+            })
+        found = {index: matches[0] for index, matches in rows_by_index.items()}
+        edges = []
+        for index, (caller, callee) in enumerate(zip(function_names, function_names[1:])):
+            match_row = found.get(index)
+            edges.append({
+                "index": index,
+                "caller": caller,
+                "callee": callee,
+                "verified": match_row is not None,
+                "caller_address": match_row[2] if match_row else "",
+                "callee_address": match_row[4] if match_row else "",
+            })
+        return json.dumps({
+            "status": "success",
+            "role": role,
+            "complete": all(edge["verified"] for edge in edges),
+            "edges": edges,
+        })
+    except Exception as error:
+        logger.error("verify_call_chain failed: %s", error)
+        return json.dumps({"status": "failure", "error": str(error)})
 
 
 @mcp.tool()
@@ -490,6 +1037,7 @@ def get_call_edges(role: InputRole, function_names: list[str]) -> str:
         from Binary::BinaryInput input, Binary::Call call,
           Binary::Function caller, Binary::Function callee
         where call.getCaller() = caller and call.getCallee() = callee and
+          call.isDirect() and
           input.getFile() = caller.getFile() and input.getRole() = {json.dumps(role)} and
           selected(caller.getName()) and selected(callee.getName())
         select caller.getName(), caller.getAddressStart(),
@@ -522,6 +1070,7 @@ def get_call_edges(role: InputRole, function_names: list[str]) -> str:
         ]
         return json.dumps({
             "status": "success",
+            "role": role,
             "requested_functions": unique_names,
             "edge_count": len(edges),
             "edges": edges,

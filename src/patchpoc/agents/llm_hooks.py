@@ -148,7 +148,8 @@ _prev_agent: str | None = None
 # Global counter of tool calls made by agents during a crew run.
 # Reset before each crew.kickoff() via reset_tool_call_counter().
 _agent_tool_call_count: int = 0
-_verified_direct_edges: set[tuple[str, str]] = set()
+_verified_direct_edges: set[tuple[str, str, str, str, str]] = set()
+_value_flow_functions: set[tuple[str, str, str]] = set()
 _tool_diagnostics: list[tuple[str, str, str]] = []
 
 # Pipeline step tracking
@@ -173,6 +174,7 @@ def reset_tool_call_counter() -> None:
     global _agent_tool_call_count
     _agent_tool_call_count = 0
     _verified_direct_edges.clear()
+    _value_flow_functions.clear()
     _tool_diagnostics.clear()
 
 
@@ -181,9 +183,14 @@ def get_tool_call_count() -> int:
     return _agent_tool_call_count
 
 
-def get_verified_direct_edges() -> frozenset[tuple[str, str]]:
-    """Return direct call edges observed from successful get_call_edges calls."""
+def get_verified_direct_edges() -> frozenset[tuple[str, str, str, str, str]]:
+    """Return direct call edges observed from bounded verification tools."""
     return frozenset(_verified_direct_edges)
+
+
+def get_value_flow_functions() -> frozenset[tuple[str, str, str]]:
+    """Return role/function pairs with successful value-flow evidence."""
+    return frozenset(_value_flow_functions)
 
 
 def get_tool_diagnostics() -> tuple[tuple[str, str, str], ...]:
@@ -194,9 +201,13 @@ def get_tool_diagnostics() -> tuple[tuple[str, str, str], ...]:
 def _record_invalid_input_role(tool_name: str, tool_args: dict | str) -> None:
     """Record model-supplied roles outside the BinQL tool contract."""
     if tool_name not in {
+        "get_code_slice",
+        "get_function_types",
         "get_function_context",
         "list_functions",
         "get_call_edges",
+        "trace_value_flow",
+        "verify_call_chain",
         "trace_callers",
         "trace_callees",
     }:
@@ -229,7 +240,10 @@ def _record_invalid_input_role(tool_name: str, tool_args: dict | str) -> None:
 
 def _record_verified_direct_edges(tool_name: str, output: Any) -> None:
     """Record direct edges from the bounded CodeQL edge-verification tool."""
-    if not tool_name.endswith("get_call_edges"):
+    if not (
+        tool_name.endswith("get_call_edges")
+        or tool_name.endswith("verify_call_chain")
+    ):
         return
 
     match output:
@@ -245,10 +259,54 @@ def _record_verified_direct_edges(tool_name: str, output: Any) -> None:
 
     if payload.get("status") != "success":
         return
+    role = payload.get("role")
+    if role not in {"before", "after"}:
+        return
     for edge in payload.get("edges", []):
-        match edge:
-            case {"caller": str() as caller, "callee": str() as callee}:
-                _verified_direct_edges.add((caller, callee))
+        match tool_name, edge:
+            case _, {
+                "caller": str() as caller,
+                "caller_address": str() as caller_address,
+                "callee": str() as callee,
+                "callee_address": str() as callee_address,
+                "verified": True,
+            }:
+                _verified_direct_edges.add(
+                    (role, caller, caller_address, callee, callee_address)
+                )
+            case name, {
+                "caller": str() as caller,
+                "caller_address": str() as caller_address,
+                "callee": str() as callee,
+                "callee_address": str() as callee_address,
+            } if name.endswith("get_call_edges"):
+                _verified_direct_edges.add(
+                    (role, caller, caller_address, callee, callee_address)
+                )
+
+
+def _record_value_flow_evidence(tool_name: str, output: Any) -> None:
+    if not tool_name.endswith("trace_value_flow"):
+        return
+    match output:
+        case str() as encoded_output:
+            try:
+                payload = json.loads(encoded_output)
+            except json.JSONDecodeError:
+                return
+        case dict() as payload:
+            pass
+        case _:
+            return
+    match payload:
+        case {
+            "status": "success",
+            "role": str() as role,
+            "function_name": str() as function_name,
+            "function_address": str() as function_address,
+            "edges": [_, *_],
+        }:
+            _value_flow_functions.add((role, function_name, function_address))
 
 
 def get_current_step() -> int:
@@ -524,6 +582,7 @@ class _EventLogger:
             global _step_tool_calls, _step_tool_time
             tool_name = event.tool_name or "?"
             _record_verified_direct_edges(tool_name, event.output)
+            _record_value_flow_evidence(tool_name, event.output)
             elapsed = (event.finished_at - event.started_at).total_seconds()
             _step_tool_calls += 1
             _step_tool_time += elapsed

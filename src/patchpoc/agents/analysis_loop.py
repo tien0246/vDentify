@@ -42,9 +42,7 @@ logger = logging.getLogger(__name__)
 class QualityScore:
     """Quantitative assessment of a VulnerabilityReport's completeness.
 
-    Scoring reflects capabilities available in the static pipeline. Runtime
-    exploit impact and taint claims are tracked for diagnostics but cannot be
-    required by the acceptance gate until a verifier exists.
+    Scoring reflects capabilities available in the static pipeline.
     """
 
     findings_count: int = 0
@@ -75,7 +73,7 @@ def score_report(
     report: VulnerabilityReport,
     has_cve: bool = False,
     expected_cve_id: str = "",
-    verified_direct_edges: frozenset[tuple[str, str]] | None = None,
+    verified_direct_edges: frozenset[tuple[str, str, str, str, str]] | None = None,
 ) -> QualityScore:
     """Score a VulnerabilityReport on completeness and evidence quality.
 
@@ -127,22 +125,15 @@ def score_report(
     ) / len(findings)
     qs.has_exploit_prim = sum(
         1 for f in findings
-        if (
-            f.impact_verified
-            and len(f.exploitation_primitive) > 10
-            and len(f.impact_verification_evidence) >= 40
-        )
+        if f.verified and len(f.exploitation_primitive) > 10
     ) / len(findings)
 
-    # Runtime impact and taint flow are deliberately excluded: the provenance
-    # gate removes those claims because this pipeline currently verifies static
-    # code and direct graph edges only.
     w_verify = 0.40     # code + direct-edge corroboration
     w_chains = 0.20     # supported call-chain structure
     w_root = 0.20       # detailed root cause explanation
     w_conf = 0.10       # agent self-assessed confidence
-    w_count = 0.08      # having findings at all
-    w_cve = 0.02        # CVE match — trivial for 1-day (already known)
+    w_count = 0.10      # having findings at all
+    w_cve = 0.00        # CVE correlation never changes static evidence quality
 
     count_score = min(qs.findings_count / 3.0, 1.0)
     cve_score = 1.0 if qs.has_cve_match else (0.0 if has_cve else 1.0)
@@ -160,7 +151,7 @@ def score_report(
 
 def _has_corroborated_verification(
     finding: Any,
-    verified_direct_edges: frozenset[tuple[str, str]] | None = None,
+    verified_direct_edges: frozenset[tuple[str, str, str, str, str]] | None = None,
 ) -> bool:
     if not finding.verified or len(finding.verification_evidence) < 40:
         return False
@@ -183,17 +174,40 @@ def _has_corroborated_verification(
         for edge in finding.edge_evidence
         if edge.kind == "direct"
     }
-    return bool(direct_pairs) and direct_pairs.issubset(verified_direct_edges)
+    observed_pairs = {
+        (caller, callee)
+        for role, caller, _, callee, _ in verified_direct_edges
+        if role == "before"
+    }
+    if not direct_pairs or not direct_pairs.issubset(observed_pairs):
+        return False
+    try:
+        finding_address = int(finding.function_address, 16)
+    except ValueError:
+        return False
+    return any(
+        (
+            caller == finding.function_name
+            and int(caller_address, 16) == finding_address
+        )
+        or (
+            callee == finding.function_name
+            and int(callee_address, 16) == finding_address
+        )
+        for role, caller, caller_address, callee, callee_address
+        in verified_direct_edges
+        if role == "before"
+    )
 
 
 def _enforce_tool_provenance(
     report: VulnerabilityReport,
-    verified_direct_edges: frozenset[tuple[str, str]],
+    verified_direct_edges: frozenset[tuple[str, str, str, str, str]],
+    value_flow_functions: frozenset[tuple[str, str, str]] = frozenset(),
 ) -> tuple[int, int]:
-    """Downgrade claims beyond evidence collected by this pipeline run."""
+    """Downgrade static claims beyond evidence collected by this pipeline run."""
     path_downgraded = 0
-    impact_downgraded = 0
-    unsupported_data_flows = 0
+    data_flow_downgraded = 0
     for finding in report.findings:
         if finding.verified and not _has_corroborated_verification(
             finding, verified_direct_edges
@@ -202,62 +216,17 @@ def _enforce_tool_provenance(
             finding.verification_evidence = ""
             path_downgraded += 1
 
-        # The current toolset verifies static code and direct call edges only.
-        # It has no runtime exploit verifier, so it cannot demonstrate an
-        # arbitrary-read/write or code-execution primitive.
-        if finding.impact_verified or finding.exploitation_primitive:
-            finding.impact_verified = False
-            finding.impact_verification_evidence = ""
-            finding.exploitation_primitive = ""
-            impact_downgraded += 1
-
-        if not finding.impact_verified:
-            finding.exploitability = (
-                "No exploitation primitive was demonstrated. Static analysis "
-                "establishes only the code-level root cause and supported call path."
-            )
-            finding.attack_vectors = [
-                "External trigger conditions and practical impact require runtime validation"
-            ]
-            finding.trigger_analysis = ""
-            finding.feature_context = ""
-
-        # Direct call edges establish graph structure, not attacker-controlled
-        # data flow. The current pipeline has no taint verifier.
         if finding.source_function or finding.sink_function:
-            unsupported_data_flows += 1
-            finding.source_function = None
-            finding.sink_function = None
-
-    if report.findings and not any(f.impact_verified for f in report.findings):
-        verified_count = sum(1 for finding in report.findings if finding.verified)
-        report.executive_summary = (
-            f"Static analysis identified {len(report.findings)} finding(s); "
-            f"{verified_count} have a CodeQL-supported root cause and call path. "
-            "No practical security impact was demonstrated."
-        )
-        report.overall_risk_assessment = (
-            "The code-level weakness should be patched, but practical impact and "
-            "the reported severity remain provisional until runtime validation."
-        )
-        if report.cve_id:
-            has_matching_finding = any(
-                finding.cve_id == report.cve_id for finding in report.findings
-            )
-            if has_matching_finding:
-                report.cve_correlation = (
-                    "A code-supported finding matches the supplied CVE context; "
-                    "exploitability claims were not independently reproduced."
-                )
-            else:
-                report.cve_correlation = (
-                    "No code-supported finding was established as matching the supplied CVE."
-                )
-        report.recommendations = [
-            "Apply the vendor-provided patch or upgrade containing the fix.",
-            "Restrict access to the affected feature until patched.",
-            "Use runtime reproduction to establish trigger reliability and impact.",
-        ]
+            flow_names = {
+                name for role, name, _ in value_flow_functions if role == "before"
+            }
+            required_flow_names = {finding.function_name}
+            if finding.source_function:
+                required_flow_names.add(finding.source_function)
+            if not required_flow_names.issubset(flow_names):
+                data_flow_downgraded += 1
+                finding.source_function = None
+                finding.sink_function = None
 
     diagnostics = list(report.analysis_diagnostics)
     diagnostic_codes = {diagnostic.code for diagnostic in diagnostics}
@@ -276,44 +245,18 @@ def _enforce_tool_provenance(
                 "supporting every reported static transition."
             ),
         ))
-    if impact_downgraded:
-        add_diagnostic(AnalysisDiagnostic(
-            category=DiagnosticCategory.AGENT_ERROR,
-            code="unsupported_impact_claim",
-            message=(
-                "The agent claimed an exploitation primitive without runtime "
-                "evidence demonstrating that primitive."
-            ),
-        ))
-    if unsupported_data_flows:
+    if data_flow_downgraded:
         add_diagnostic(AnalysisDiagnostic(
             category=DiagnosticCategory.AGENT_ERROR,
             code="unsupported_data_flow_claim",
             message=(
                 "The agent labeled call-graph nodes as source or sink without "
-                "taint or data-flow evidence."
+                "static value-flow evidence."
             ),
         ))
-    if report.findings:
-        add_diagnostic(AnalysisDiagnostic(
-                category=DiagnosticCategory.PIPELINE_LIMITATION,
-                code="runtime_impact_verifier_unavailable",
-                message=(
-                    "This pipeline run had no runtime verifier capable of "
-                    "demonstrating a practical exploitation primitive."
-                ),
-            ))
-        add_diagnostic(AnalysisDiagnostic(
-                category=DiagnosticCategory.PIPELINE_LIMITATION,
-                code="binary_taint_verifier_unavailable",
-                message=(
-                    "This pipeline run had no binary taint verifier capable of "
-                    "establishing attacker-controlled source-to-sink flow."
-                ),
-            ))
     report.analysis_diagnostics = diagnostics
 
-    return path_downgraded, impact_downgraded
+    return path_downgraded, data_flow_downgraded
 
 
 def _has_supported_call_chain(finding: Any) -> bool:
@@ -343,14 +286,20 @@ def finalize_result(
     report: VulnerabilityReport,
     *,
     expected_cve_id: str = "",
-    verified_direct_edges: frozenset[tuple[str, str]] = frozenset(),
+    verified_direct_edges: frozenset[tuple[str, str, str, str, str]] = frozenset(),
+    value_flow_functions: frozenset[tuple[str, str, str]] = frozenset(),
     tool_diagnostics: tuple[tuple[str, str, str], ...] = (),
     acceptance_threshold: float = 0.7,
 ) -> tuple[int, int]:
     """Apply the final evidence gate and synchronize all result representations."""
+    from patchpoc.cvss import calculate_cvss31, severity_for_score
+
     _synchronize_report_cve(report, expected_cve_id)
-    path_downgraded, impact_downgraded = _enforce_tool_provenance(
-        report, verified_direct_edges
+    for finding in report.findings:
+        finding.cvss_estimate = calculate_cvss31(finding.cvss_metrics)
+        finding.severity = severity_for_score(finding.cvss_estimate)
+    path_downgraded, data_flow_downgraded = _enforce_tool_provenance(
+        report, verified_direct_edges, value_flow_functions
     )
     diagnostic_codes = {diagnostic.code for diagnostic in report.analysis_diagnostics}
     for category, code, message in tool_diagnostics:
@@ -378,7 +327,7 @@ def finalize_result(
     result.pydantic = report
     result.json_dict = report.model_dump(mode="json")
     result.raw = report.model_dump_json()
-    return path_downgraded, impact_downgraded
+    return path_downgraded, data_flow_downgraded
 
 
 # ── Iteration memory ────────────────────────────────────────────────
@@ -683,7 +632,7 @@ class AnalysisLoop:
                 continue
 
             expected_cve_id = self.inputs.get("cve_id", "")
-            path_downgraded, impact_downgraded = finalize_result(
+            path_downgraded, data_flow_downgraded = finalize_result(
                 result,
                 report,
                 expected_cve_id=expected_cve_id,
@@ -698,12 +647,12 @@ class AnalysisLoop:
                     iteration,
                     path_downgraded,
                 )
-            if impact_downgraded:
+            if data_flow_downgraded:
                 logger.warning(
-                    "Loop iteration %d: removed %d impact claim(s) because "
-                    "the pipeline collected no runtime exploit evidence",
+                    "Loop iteration %d: removed %d source/sink claim(s) without "
+                    "static value-flow evidence",
                     iteration,
-                    impact_downgraded,
+                    data_flow_downgraded,
                 )
             qs = score_report(
                 report,

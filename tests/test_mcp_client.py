@@ -208,6 +208,12 @@ class TestStandaloneBinQLResolution:
         assert 'kind = "string"' in query
         assert "o.getOperandAddress() = s.getStringAddress()" in query
         assert 'kind = "analysis_status"' in query
+        assert "inputRole = input.getRole()" in query
+        assert "functionAddress = f.getAddressStart()" in query
+        assert (
+            "order by inputRole, functionAddress, kind, relatedAddress, value"
+            in query
+        )
 
     def test_function_context_decoder_preserves_analysis_failure(self, monkeypatch):
         from mcp_servers.binql import server

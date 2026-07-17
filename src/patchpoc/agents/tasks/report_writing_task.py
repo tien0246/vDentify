@@ -28,7 +28,8 @@ CVE INTELLIGENCE (pre-fetched — do NOT call get_cve_detail yourself):
 {cve_context}
 
 CONSTRAINTS:
-• Never invent findings, addresses, CWE IDs, CVSS scores, or attack vectors.
+• Never invent findings, addresses, CWE IDs, CVSS metrics, scores, or attack vectors.
+• Preserve cvss_metrics exactly; application code computes cvss_estimate and severity.
 • Preserve upstream factual values unless explicitly absent.
 • If uncertainty exists, phrase it explicitly in assessment/correlation text.
 • Do not upgrade a crash/UAF PoC into demonstrated RCE. Without a concrete
@@ -95,9 +96,6 @@ REPORT STRUCTURE:
    • exploitation_primitive: from the finding — concrete description of the
      attack capability (what attacker controls, what gets corrupted, outcome).
      Preserve the text exactly as given.
-   • impact_verified and impact_verification_evidence: preserve exactly. When
-     impact_verified=false, describe code execution or memory-control outcomes
-     only as unverified advisory potential, never as demonstrated capability.
     • trigger_analysis: from the finding — how to trigger this vulnerability
       from external input (entry point, prerequisites, input sequence).
       Preserve the text exactly as given.
@@ -129,7 +127,7 @@ REPORT STRUCTURE:
 
 DATA INTEGRITY RULES:
 • NEVER fabricate data that wasn't provided by upstream agents
-• Function names, addresses, CWE IDs, and CVSS scores MUST exactly match \
+• Function names, addresses, CWE IDs, CVSS metrics, and scores MUST exactly match \
   the upstream findings
 • Set cve_id on the VulnerabilityReport to "{cve_id}" if provided, else null
 • If the Vuln Analysis Agent found 0 vulnerabilities, the report should reflect \
@@ -160,6 +158,8 @@ def create_report_writing_task(
     vuln_analysis_task: Task,
     deep_analysis_task: Task,
     diff_context_task: Task | None = None,
+    *,
+    include_iteration_feedback: bool = True,
 ) -> Task:
     """Create the Report Writing task.
 
@@ -179,10 +179,13 @@ def create_report_writing_task(
     if diff_context_task:
         context.append(diff_context_task)
 
+    iteration_contract = (
+        ITERATION_FEEDBACK_CONTRACT if include_iteration_feedback else ""
+    )
     return Task(
-        description=DESCRIPTION + ITERATION_FEEDBACK_CONTRACT + JSON_OUTPUT_CONSTRAINT,
+        description=DESCRIPTION + iteration_contract + JSON_OUTPUT_CONSTRAINT,
         expected_output=EXPECTED_OUTPUT,
         agent=agent,
         context=context,
-        output_json=VulnerabilityReport,
+        output_pydantic=VulnerabilityReport,
     )

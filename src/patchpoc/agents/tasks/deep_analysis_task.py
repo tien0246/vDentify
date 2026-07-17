@@ -188,7 +188,7 @@ Step 6 — DATA FLOW PATH CONSTRUCTION:
   • call_chain: complete ordered path from source to sink
   • edge_evidence: exactly one record per adjacent call_chain pair. Use kind=direct
     only when get_call_edges confirms it. Use callback or interpreter_dispatch
-    with concrete code/runtime evidence for indirect transitions. Use inferred
+    with concrete static code evidence for indirect transitions. Use inferred
     when no stronger evidence exists.
   • taint_description: HOW the data flows at each hop, e.g.:
     "recv() reads user_buf → parse_cmd(user_buf) extracts cmd.length \

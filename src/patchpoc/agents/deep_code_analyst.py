@@ -54,7 +54,7 @@ PART A: FOCUSED EVIDENCE RESEARCH
    focused set and the same input role. A missing direct edge can be
    legitimate for callbacks, function
    pointers, interpreter dispatch, or protocol transitions; identify those from
-   concrete code or runtime/PoC evidence rather than inventing a static edge.
+   concrete static code evidence rather than inventing an edge.
 
    A causal lifetime sequence is not automatically a call chain. For example,
    an allocator called by function A and a parser also called by A are sibling

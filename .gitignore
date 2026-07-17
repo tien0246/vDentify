@@ -38,3 +38,6 @@ codeql-db/
 patched/
 vuln/
 *.BinDiff.coverage
+tests/fixtures/bounds_check/before
+
+.DS_Store

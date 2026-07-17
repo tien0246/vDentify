@@ -8,6 +8,7 @@ beyond logging.
 from __future__ import annotations
 
 import json
+import hashlib
 import logging
 import re
 from typing import TYPE_CHECKING
@@ -17,6 +18,7 @@ if TYPE_CHECKING:
         CodeQLQueryResult,
         CandidateFunction,
         DeepAnalysisResult,
+        EvidenceBundle,
         FunctionContext,
         UnmatchedFunction,
         VulnAnalysisResult,
@@ -25,6 +27,64 @@ if TYPE_CHECKING:
 logger = logging.getLogger("patchpoc")
 
 _WHITESPACE_RE = re.compile(r"[ \t]+")
+
+
+def _candidate_id(before_address: str, after_address: str) -> str:
+    identity = f"{before_address}\0{after_address}".encode("utf-8")
+    return hashlib.sha256(identity).hexdigest()[:24]
+
+
+def build_deterministic_evidence_bundle(
+    binql_tools: list,
+    candidate_functions: list["CandidateFunction"],
+    unmatched_functions: list["UnmatchedFunction"] | None = None,
+) -> "EvidenceBundle":
+    """Collect compact evidence for every candidate with one MCP batch call."""
+    from patchpoc.schemas.models import EvidenceBundle
+
+    batch_tool = next(
+        (tool for tool in binql_tools if tool.name == "compare_function_evidence_batch"),
+        None,
+    )
+    if batch_tool is None:
+        raise RuntimeError("compare_function_evidence_batch tool is required")
+
+    requests: list[dict[str, str | float]] = []
+    for candidate in candidate_functions:
+        requests.append({
+            "candidate_id": _candidate_id(
+                candidate.primary_address,
+                candidate.secondary_address,
+            ),
+            "before_function": candidate.primary_address,
+            "after_function": candidate.secondary_address,
+            "similarity": candidate.similarity,
+            "confidence": candidate.confidence,
+        })
+    for unmatched in unmatched_functions or []:
+        before_address = unmatched.address if unmatched.binary == "vulnerable" else ""
+        after_address = unmatched.address if unmatched.binary == "patched" else ""
+        requests.append({
+            "candidate_id": _candidate_id(before_address, after_address),
+            "before_function": before_address,
+            "after_function": after_address,
+            "similarity": 0.0,
+            "confidence": 1.0,
+        })
+    if not requests:
+        return EvidenceBundle(candidates=[])
+
+    payload = parse_json_payload(call_tool(
+        batch_tool,
+        candidates=requests,
+        hunk_offset=0,
+        hunk_limit=20,
+        context_lines=3,
+        hunk_line_limit=120,
+    ))
+    if payload.get("status") != "success":
+        raise RuntimeError(payload.get("error", "Compact evidence collection failed"))
+    return EvidenceBundle.model_validate({"candidates": payload["candidates"]})
 
 
 def normalize_decompiled(code: str) -> str:
@@ -801,6 +861,7 @@ def build_deterministic_vuln_analysis(
     Returns None if no changes exist at all.
     """
     from patchpoc.schemas.models import (
+        CVSS31Metrics,
         SeverityLevel,
         VulnAnalysisResult,
         VulnerabilityFinding,
@@ -848,16 +909,26 @@ def build_deterministic_vuln_analysis(
             root_cause=root_cause,
             severity=SeverityLevel.INFO,
             cvss_estimate=0.0,
+            cvss_metrics=CVSS31Metrics(
+                attack_vector="local",
+                attack_complexity="high",
+                privileges_required="high",
+                user_interaction="required",
+                scope="unchanged",
+                confidentiality="none",
+                integrity="none",
+                availability="none",
+            ),
             exploitability=(
                 "Impact is unverified by deterministic diff classification; "
-                "targeted reachability and runtime validation are required"
+                "targeted static reachability and value-flow validation are required"
             ),
             attack_vectors=attack_vectors,
             confidence=confidence,
             source_function=source_func,
             sink_function=sink_func,
             call_chain=call_chain,
-            feature_context=getattr(fc, "feature_context", "") if fc else "",
+            feature_context=fc.feature_context if fc is not None else "",
         )
         findings.append(finding)
         logger.info(

@@ -771,7 +771,11 @@ class TestExtractFindings:
     def test_from_pydantic(self):
         from patchpoc.cli import _extract_findings
         from types import SimpleNamespace
-        from patchpoc.schemas.models import VulnerabilityFinding, SeverityLevel
+        from patchpoc.schemas.models import (
+            CVSS31Metrics,
+            SeverityLevel,
+            VulnerabilityFinding,
+        )
 
         finding = VulnerabilityFinding(
             function_name="test_func",
@@ -781,6 +785,16 @@ class TestExtractFindings:
             root_cause="test root cause here",
             severity=SeverityLevel.HIGH,
             cvss_estimate=7.5,
+            cvss_metrics=CVSS31Metrics(
+                attack_vector="network",
+                attack_complexity="low",
+                privileges_required="none",
+                user_interaction="none",
+                scope="unchanged",
+                confidentiality="low",
+                integrity="low",
+                availability="high",
+            ),
             exploitability="test exploitability details",
             attack_vectors=["test"],
             confidence=0.8,
@@ -1022,6 +1036,89 @@ def binql_server():
     from mcp_servers.binql import server
 
     return server
+
+
+class TestCompactEvidenceBatch:
+    def test_uses_one_query_and_returns_only_bounded_hunks(
+        self, binql_server, monkeypatch
+    ):
+        calls = 0
+
+        def query_batch(database_path, selectors):
+            nonlocal calls
+            calls += 1
+            assert database_path == "/data/db"
+            assert selectors == {
+                "before": ["0x1000", "0x2000"],
+                "after": ["0x1100", "0x2100"],
+            }
+            return {
+                "before": [
+                    self._context("parse", "0x1000", "a\nb\nc\nd"),
+                    self._context("copy", "0x2000", "x\ny"),
+                ],
+                "after": [
+                    self._context("parse", "0x1100", "a\ncheck\nc\nd"),
+                    self._context("copy", "0x2100", "x\ny"),
+                ],
+            }
+
+        monkeypatch.setattr(binql_server, "_configured_database_path", lambda: "/data/db")
+        monkeypatch.setattr(binql_server, "_query_function_context_batch", query_batch)
+        result = json.loads(binql_server.compare_function_evidence_batch(
+            [
+                {
+                    "candidate_id": "one",
+                    "before_function": "0x1000",
+                    "after_function": "0x1100",
+                    "similarity": 0.5,
+                    "confidence": 0.9,
+                },
+                {
+                    "candidate_id": "two",
+                    "before_function": "0x2000",
+                    "after_function": "0x2100",
+                    "similarity": 0.8,
+                    "confidence": 0.9,
+                },
+            ],
+            hunk_line_limit=3,
+        ))
+
+        assert calls == 1
+        assert result["status"] == "success"
+        assert result["candidates"][0]["diff_hunks"][0]["truncated"] is True
+        assert "decompiled_code" not in result["candidates"][0]["before"]
+        assert result["candidates"][1]["changed_evidence"] == []
+
+    @staticmethod
+    def _context(name, address, code):
+        return {
+            "name": name,
+            "address": address,
+            "decompiled_code": code,
+            "callers": [],
+            "callees": [],
+            "strings": [],
+            "analysis_status": [],
+        }
+
+    def test_paginated_tools_normalize_null_adapter_defaults(
+        self, binql_server, monkeypatch
+    ):
+        monkeypatch.setattr(binql_server, "_run_json_query", lambda query: [])
+
+        types = json.loads(binql_server.get_function_types(
+            "before", "copy_field", None, None
+        ))
+        flow = json.loads(binql_server.trace_value_flow(
+            "before", "copy_field", None, None
+        ))
+
+        assert types["status"] == "success"
+        assert types["offset"] == 0
+        assert flow["status"] == "success"
+        assert flow["offset"] == 0
 
 
 class TestFunctionFilter:
@@ -1852,9 +1949,16 @@ class TestPreflightCheck:
 
         mcp = SimpleNamespace(
             binql_tools=[
-                SimpleNamespace(name="compare_function_context"),
-                SimpleNamespace(name="get_function_context"),
-                SimpleNamespace(name="run_query"),
+                SimpleNamespace(name="compare_function_evidence_batch"),
+                SimpleNamespace(name="get_code_slice"),
+                SimpleNamespace(name="get_function_types"),
+                SimpleNamespace(name="trace_value_flow"),
+                SimpleNamespace(name="verify_call_chain"),
+            ],
+            diff_tools=[
+                SimpleNamespace(name="get_diff_summary"),
+                SimpleNamespace(name="list_matched_functions"),
+                SimpleNamespace(name="list_unmatched_functions"),
             ],
         )
         import logging
@@ -1866,7 +1970,7 @@ class TestPreflightCheck:
         from patchpoc.cli import _preflight_check
         from types import SimpleNamespace
 
-        mcp = SimpleNamespace(binql_tools=[])
+        mcp = SimpleNamespace(binql_tools=[], diff_tools=[])
         with pytest.raises(RuntimeError, match="BinQL MCP missing required tools"):
             _preflight_check(mcp)
 
@@ -1946,12 +2050,11 @@ class TestDeterministicCandidateOrdering:
         monkeypatch.setitem(sys.modules, "bindiff.file", bindiff_file_module)
         monkeypatch.setitem(sys.modules, "binexport", binexport_module)
 
-    def test_mcp_and_local_paths_share_filter_rank_dedupe_and_limit(
+    def test_mcp_path_filters_ranks_deduplicates_and_limits(
         self, monkeypatch, tmp_path
     ):
         from mcp_servers.diff.server import list_matched_functions
         from patchpoc.tools.diff_builder import (
-            build_deterministic_candidate_seed,
             build_deterministic_candidate_seed_from_mcp,
         )
 
@@ -1979,13 +2082,6 @@ class TestDeterministicCandidateOrdering:
         programs[str(patched_path)] = programs["patched"]
         monkeypatch.setenv("PATCHPOC_OUTPUT_ROOT", str(tmp_path))
 
-        local = build_deterministic_candidate_seed(
-            diff_path="diff",  # type: ignore[arg-type]
-            vuln_export="vuln",  # type: ignore[arg-type]
-            patched_export="patched",  # type: ignore[arg-type]
-            count=3,
-            min_confidence=0.5,
-        )
         mcp_payload = list_matched_functions(
             str(diff_path), str(vuln_path), str(patched_path), count=None,
             min_confidence=0.5, max_similarity=1.0,
@@ -2000,10 +2096,9 @@ class TestDeterministicCandidateOrdering:
                 min_confidence=0.5,
             )
 
-        assert [item["primary_address"] for item in local] == [
+        assert [item["primary_address"] for item in via_mcp] == [
             "0x40", "0x10", "0x20",
         ]
-        assert via_mcp == local
         assert json.loads(mcp_payload)["matched_functions"][0]["primary_address"] == "0x40"
         assert call_tool.call_args.kwargs["count"] is None
         assert call_tool.call_args.kwargs["max_similarity"] == 1.0

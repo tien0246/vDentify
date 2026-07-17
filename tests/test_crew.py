@@ -24,9 +24,15 @@ def test_stage_tool_sets_prevent_unbounded_query_expansion():
         _VULNERABILITY_TOOLS,
     )
 
-    assert _CODEQL_AGENT_TOOLS == {"compare_function_context"}
-    assert _DEEP_ANALYSIS_TOOLS == {"get_function_context", "get_call_edges"}
-    assert _VULNERABILITY_TOOLS == {"get_function_context", "get_call_edges"}
+    focused_tools = {
+        "get_code_slice",
+        "get_function_types",
+        "trace_value_flow",
+        "verify_call_chain",
+    }
+    assert _CODEQL_AGENT_TOOLS == {"get_code_slice"}
+    assert _DEEP_ANALYSIS_TOOLS == focused_tools
+    assert _VULNERABILITY_TOOLS == focused_tools
 
     unbounded_tools = {"trace_callers", "trace_callees", "run_query", "validate_query"}
     assert not unbounded_tools & _CODEQL_AGENT_TOOLS

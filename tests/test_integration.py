@@ -11,6 +11,7 @@ from __future__ import annotations
 from patchpoc.schemas.models import (
     CandidateFunction,
     CallEdgeEvidence,
+    CVSS31Metrics,
     DataFlowPath,
     DeepAnalysisEntry,
     DeepAnalysisResult,
@@ -21,6 +22,17 @@ from patchpoc.schemas.models import (
     VulnerabilityFinding,
     VulnerabilityReport,
     VulnerabilityReportEntry,
+)
+
+TEST_CVSS = CVSS31Metrics(
+    attack_vector="network",
+    attack_complexity="low",
+    privileges_required="none",
+    user_interaction="none",
+    scope="unchanged",
+    confidentiality="low",
+    integrity="none",
+    availability="high",
 )
 
 
@@ -99,6 +111,7 @@ class TestModelChain:
                     root_cause="Parser allows unbounded recursion depth when processing nested expressions",
                     severity=SeverityLevel.HIGH,
                     cvss_estimate=7.5,
+                    cvss_metrics=TEST_CVSS,
                     exploitability="Remote DoS via crafted Lua script with deep nesting",
                     attack_vectors=["Lua EVAL command", "Script file upload"],
                     confidence=0.85,
@@ -122,11 +135,6 @@ class TestModelChain:
                     verified=True,
                     verification_evidence="Vuln version has no depth check; patched adds `if (depth > 200) luaD_throw()`",
                     exploitation_primitive="Stack exhaustion via ~200 levels of nested parentheses",
-                    impact_verified=True,
-                    impact_verification_evidence=(
-                        "Runtime harness reproduced deterministic stack exhaustion "
-                        "with a nested-parentheses input"
-                    ),
                     trigger_analysis="Send EVAL command with Lua script: '(((((...)))))'",
                 ),
             ]
@@ -152,6 +160,7 @@ class TestModelChain:
                     ),
                     severity=finding.severity,
                     cvss_estimate=finding.cvss_estimate,
+                    cvss_metrics=finding.cvss_metrics,
                     exploitability=finding.exploitability,
                     attack_vectors=finding.attack_vectors,
                     source_function=finding.source_function,
@@ -162,8 +171,6 @@ class TestModelChain:
                     verified=finding.verified,
                     verification_evidence=finding.verification_evidence,
                     exploitation_primitive=finding.exploitation_primitive,
-                    impact_verified=finding.impact_verified,
-                    impact_verification_evidence=finding.impact_verification_evidence,
                     trigger_analysis=finding.trigger_analysis,
                 ),
             ],

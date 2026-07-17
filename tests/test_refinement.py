@@ -7,6 +7,17 @@ import pytest
 
 from patchpoc.cli import _extract_context_gaps, _extract_findings, _merge_findings
 
+CVSS_METRICS = {
+    "attack_vector": "network",
+    "attack_complexity": "low",
+    "privileges_required": "none",
+    "user_interaction": "none",
+    "scope": "unchanged",
+    "confidentiality": "high",
+    "integrity": "high",
+    "availability": "high",
+}
+
 
 class TestExtractContextGaps:
     """Tests for _extract_context_gaps()."""
@@ -160,6 +171,16 @@ class TestMergeFindings:
             },
             "severity": "high",
             "cvss_estimate": 8.0,
+            "cvss_metrics": {
+                "attack_vector": "network",
+                "attack_complexity": "low",
+                "privileges_required": "none",
+                "user_interaction": "none",
+                "scope": "unchanged",
+                "confidentiality": "high",
+                "integrity": "high",
+                "availability": "high",
+            },
             "exploitability": "A crafted input can reach the unsafe copy",
             "attack_vectors": ["Submit an oversized input"],
             "confidence": 0.4,
@@ -245,7 +266,9 @@ class TestMergeFindings:
         _merge_findings(
             result,
             [fabricated],
-            verified_direct_edges=frozenset({("entry", "foo")}),
+            verified_direct_edges=frozenset({
+                ("before", "entry", "0x400000", "foo", "0x401000")
+            }),
         )
 
         assert result.pydantic.findings[0].call_chain == ["entry", "foo"]
@@ -265,6 +288,7 @@ class TestMergeFindings:
                 "patch_description": {"what_changed": "fix", "how_it_fixes": "safe"},
                 "severity": "high",
                 "cvss_estimate": 7.5,
+                "cvss_metrics": CVSS_METRICS,
                 "exploitability": "Remote code execution possible",
                 "attack_vectors": ["Send crafted input"],
             },
@@ -305,6 +329,7 @@ class TestMergeFindings:
                 "patch_description": None,
                 "severity": "high",
                 "cvss_estimate": 7.5,
+                "cvss_metrics": CVSS_METRICS,
                 "exploitability": "RCE",
                 "attack_vectors": ["test"],
             },
@@ -358,6 +383,7 @@ class TestMergeFindings:
                 "patch_description": {"what_changed": "guard", "how_it_fixes": "null check"},
                 "severity": "medium",
                 "cvss_estimate": 5.0,
+                "cvss_metrics": CVSS_METRICS,
                 "exploitability": "Denial of service via crash",
                 "attack_vectors": ["Send malformed request"],
             },
@@ -370,6 +396,7 @@ class TestMergeFindings:
                 "patch_description": {"what_changed": "dup", "how_it_fixes": "dup"},
                 "severity": "high",
                 "cvss_estimate": 7.5,
+                "cvss_metrics": CVSS_METRICS,
                 "exploitability": "Remote code execution possible",
                 "attack_vectors": ["Send crafted input"],
             },

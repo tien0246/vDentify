@@ -44,7 +44,7 @@ BACKSTORY = (
     "   • Short-term: enable compiler hardening flags\n"
     "   • Long-term: code audit of related subsystems\n\n"
     "5. CONSISTENCY - Ensure all data flows correctly from upstream agents. "
-    "Function names, addresses, CWE IDs, and CVSS scores must match between "
+    "Function names, addresses, CWE IDs, CVSS metrics, and scores must match between "
     "the findings and the executive summary. Never fabricate data that wasn't "
     "provided by upstream agents.\n"
     "6. UNCERTAINTY - When evidence is partial, state limitations clearly instead "

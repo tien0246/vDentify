@@ -5,6 +5,8 @@ CrewAI's `output_pydantic` parameter on Tasks forces the LLM to
 return validated, typed data conforming to these schemas.
 """
 
+from __future__ import annotations
+
 import re
 from enum import Enum
 from typing import Literal, Optional
@@ -112,6 +114,128 @@ class FunctionAnalysisStatus(BaseModel):
     message: str = ""
 
 
+class EvidenceReference(BaseModel):
+    """Stable reference to evidence retained outside the LLM context."""
+
+    evidence_id: str
+    role: Literal["before", "after"]
+    function_name: str
+    function_address: str
+    kind: Literal["decompiled_code", "type_context", "value_flow", "call_edge"]
+    line_count: int = Field(default=0, ge=0)
+    content_digest: str = ""
+
+
+class CodeDiffHunk(BaseModel):
+    """Bounded changed region from paired pseudocode."""
+
+    before_start: int = Field(ge=0)
+    before_end: int = Field(ge=0)
+    after_start: int = Field(ge=0)
+    after_end: int = Field(ge=0)
+    lines: list[str]
+    truncated: bool = False
+
+
+class FunctionSideEvidence(BaseModel):
+    """Compact metadata for one side of a function comparison."""
+
+    role: Literal["before", "after"]
+    function_name: str = ""
+    function_address: str = ""
+    callers: list[str] = Field(default_factory=list)
+    callees: list[str] = Field(default_factory=list)
+    string_references: list[str] = Field(default_factory=list)
+    caller_count: int = Field(default=0, ge=0)
+    callee_count: int = Field(default=0, ge=0)
+    string_reference_count: int = Field(default=0, ge=0)
+    context_truncated: bool = False
+    analysis_status: list[FunctionAnalysisStatus] = Field(default_factory=list)
+    code_reference: EvidenceReference | None = None
+
+
+class FunctionEvidencePair(BaseModel):
+    """Compact deterministic evidence supplied to one candidate analysis."""
+
+    candidate_id: str
+    similarity: float = Field(ge=0.0, le=1.0)
+    confidence: float = Field(ge=0.0, le=1.0)
+    before: FunctionSideEvidence | None = None
+    after: FunctionSideEvidence | None = None
+    diff_hunks: list[CodeDiffHunk] = Field(default_factory=list)
+    changed_evidence: list[
+        Literal["function", "pseudocode", "call_graph", "strings", "analysis_status"]
+    ] = Field(default_factory=list)
+    added_callers: list[str] = Field(default_factory=list)
+    removed_callers: list[str] = Field(default_factory=list)
+    added_callees: list[str] = Field(default_factory=list)
+    removed_callees: list[str] = Field(default_factory=list)
+    added_strings: list[str] = Field(default_factory=list)
+    removed_strings: list[str] = Field(default_factory=list)
+    has_more_diff_hunks: bool = False
+    targeted_evidence: list[TargetedEvidence] = Field(default_factory=list)
+
+
+class EvidenceBundle(BaseModel):
+    """Deterministic compact evidence for a candidate frontier."""
+
+    candidates: list[FunctionEvidencePair]
+
+
+class EvidenceRequest(BaseModel):
+    """One targeted request emitted by an analyst for missing evidence."""
+
+    kind: Literal["code_slice", "type_context", "value_flow", "call_chain"]
+    role: Literal["before", "after"]
+    function_name_or_address: str
+    reason: str = Field(min_length=10)
+    related_functions: list[str] = Field(default_factory=list)
+
+
+class TargetedEvidence(BaseModel):
+    """Bounded tool result produced for one deterministic work order."""
+
+    request: EvidenceRequest
+    payload: dict
+
+
+class CandidateState(str, Enum):
+    PENDING = "pending"
+    CONTEXT_READY = "context_ready"
+    INVESTIGATING = "investigating"
+    VERIFIED = "verified"
+    REJECTED = "rejected"
+    INSUFFICIENT = "insufficient"
+    AGENT_ERROR = "agent_error"
+
+
+class CandidateRunMetrics(BaseModel):
+    """Accumulated resource usage for one checkpointable candidate."""
+
+    rounds: int = Field(default=0, ge=0)
+    elapsed_seconds: float = Field(default=0.0, ge=0.0)
+    tool_calls: int = Field(default=0, ge=0)
+    prompt_tokens: int = Field(default=0, ge=0)
+    completion_tokens: int = Field(default=0, ge=0)
+    total_tokens: int = Field(default=0, ge=0)
+
+
+class CandidateWorkState(BaseModel):
+    """Checkpointable state for one deterministic candidate."""
+
+    candidate_id: str
+    state: CandidateState = CandidateState.PENDING
+    evidence_requests: list[EvidenceRequest] = Field(default_factory=list)
+    completed_work_orders: list[str] = Field(default_factory=list)
+    failure_reason: str = ""
+    metrics: CandidateRunMetrics = Field(default_factory=CandidateRunMetrics)
+    verified_direct_edges: list[tuple[str, str, str, str, str]] = Field(
+        default_factory=list
+    )
+    value_flow_functions: list[tuple[str, str, str]] = Field(default_factory=list)
+    failure_category: Literal["", "agent_error", "pipeline_limitation"] = ""
+
+
 class FunctionContext(BaseModel):
     """Semantic context extracted for a candidate function from CodeQL databases."""
 
@@ -206,7 +330,7 @@ class CallEdgeEvidence(BaseModel):
     evidence: str = Field(
         min_length=10,
         description=(
-            "CodeQL edge result for direct calls, or concrete code/runtime evidence "
+            "CodeQL edge result for direct calls, or concrete static code evidence "
             "for indirect transitions"
         ),
     )
@@ -338,6 +462,19 @@ class SeverityLevel(str, Enum):
         return self.value
 
 
+class CVSS31Metrics(BaseModel):
+    """Agent-selected CVSS metrics; the numeric score is computed in code."""
+
+    attack_vector: Literal["network", "adjacent", "local", "physical"]
+    attack_complexity: Literal["low", "high"]
+    privileges_required: Literal["none", "low", "high"]
+    user_interaction: Literal["none", "required"]
+    scope: Literal["unchanged", "changed"]
+    confidentiality: Literal["none", "low", "high"]
+    integrity: Literal["none", "low", "high"]
+    availability: Literal["none", "low", "high"]
+
+
 class VulnerabilityFinding(BaseModel):
     """A classified vulnerability finding with full assessment."""
 
@@ -358,6 +495,9 @@ class VulnerabilityFinding(BaseModel):
     severity: SeverityLevel
     cvss_estimate: float = Field(
         ge=0.0, le=10.0, description="Estimated CVSS 3.1 base score"
+    )
+    cvss_metrics: CVSS31Metrics = Field(
+        description="CVSS 3.1 metrics used for deterministic score calculation",
     )
     exploitability: str = Field(
         min_length=5,
@@ -413,26 +553,13 @@ class VulnerabilityFinding(BaseModel):
     exploitation_primitive: str = Field(
         default="",
         description=(
-            "The specific exploitation primitive this vulnerability provides: "
+            "The specific exploitation primitive supported or hypothesized by "
+            "static evidence: "
             "e.g. 'attacker controls 3rd arg (length) to memcpy, enabling "
             "stack buffer overflow of up to N bytes past canary', "
             "'freed chunk at offset+0x18 is reused by attacker-controlled "
             "allocation, giving type-confused vtable pointer'. "
             "Empty if exploitation path not yet determined."
-        ),
-    )
-    impact_verified: bool = Field(
-        default=False,
-        description=(
-            "Whether the exploitation primitive was demonstrated by runtime "
-            "evidence, independently of static root-cause verification"
-        ),
-    )
-    impact_verification_evidence: str = Field(
-        default="",
-        description=(
-            "Runtime evidence demonstrating the claimed primitive or impact; "
-            "empty when impact_verified is false"
         ),
     )
     trigger_analysis: str = Field(
@@ -460,21 +587,6 @@ class VulnerabilityFinding(BaseModel):
 
     @model_validator(mode="after")
     def validate_exploitation_evidence(self):
-        if self.exploitation_primitive and not self.impact_verified:
-            raise ValueError(
-                "exploitation_primitive requires impact_verified=true"
-            )
-        if self.impact_verified:
-            if not self.verified:
-                raise ValueError("impact_verified=true requires verified=true")
-            if len(self.exploitation_primitive) < 10:
-                raise ValueError(
-                    "impact_verified=true requires an exploitation_primitive"
-                )
-            if len(self.impact_verification_evidence) < 40:
-                raise ValueError(
-                    "impact_verified=true requires runtime impact evidence"
-                )
         if self.verified:
             if len(self.verification_evidence) < 40:
                 raise ValueError(
@@ -508,6 +620,21 @@ class VulnAnalysisResult(BaseModel):
     findings: list[VulnerabilityFinding]
 
 
+class CandidateAssessment(BaseModel):
+    """Checkpointable output of one isolated candidate analysis."""
+
+    candidate_id: str
+    analyses: list[DeepAnalysisEntry]
+    findings: list[VulnerabilityFinding]
+    evidence_requests: list[EvidenceRequest] = Field(default_factory=list)
+
+
+class CandidateAssessmentBundle(BaseModel):
+    """Compact cross-candidate input for correlation and reporting."""
+
+    assessments: list[CandidateAssessment]
+
+
 # --- Report Writer Agent Output ---
 
 
@@ -532,6 +659,7 @@ class VulnerabilityReportEntry(BaseModel):
     patch_description: PatchDescription
     severity: SeverityLevel
     cvss_estimate: float = Field(ge=0.0, le=10.0)
+    cvss_metrics: CVSS31Metrics
     exploitability: str = Field(min_length=5)
     attack_vectors: list[str] = Field(min_length=1)
     source_function: Optional[str] = Field(
@@ -581,16 +709,6 @@ class VulnerabilityReportEntry(BaseModel):
             "what gets corrupted, and how."
         ),
     )
-    impact_verified: bool = Field(
-        default=False,
-        description=(
-            "Whether runtime evidence demonstrates the exploitation primitive"
-        ),
-    )
-    impact_verification_evidence: str = Field(
-        default="",
-        description="Runtime evidence for the demonstrated impact",
-    )
     trigger_analysis: str = Field(
         default="",
         description="How to trigger this vulnerability from external input.",
@@ -612,21 +730,6 @@ class VulnerabilityReportEntry(BaseModel):
 
     @model_validator(mode="after")
     def validate_exploitation_evidence(self):
-        if self.exploitation_primitive and not self.impact_verified:
-            raise ValueError(
-                "exploitation_primitive requires impact_verified=true"
-            )
-        if self.impact_verified:
-            if not self.verified:
-                raise ValueError("impact_verified=true requires verified=true")
-            if len(self.exploitation_primitive) < 10:
-                raise ValueError(
-                    "impact_verified=true requires an exploitation_primitive"
-                )
-            if len(self.impact_verification_evidence) < 40:
-                raise ValueError(
-                    "impact_verified=true requires runtime impact evidence"
-                )
         if self.verified:
             if len(self.verification_evidence) < 40:
                 raise ValueError(

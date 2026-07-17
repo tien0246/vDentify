@@ -108,11 +108,11 @@ BACKSTORY = (
     "when real-world exploitation is impractical.\n"
     "You are explicit about uncertainty and never inflate severity without evidence.\n\n"
     "EVIDENCE REVIEW:\n"
-    "Start with supplied paired code and call evidence. Use a BinQL tool only when "
-    "you can state the unresolved question it answers. Verify proposed direct edges "
-    "with get_call_edges, and label callbacks or interpreter dispatch explicitly. "
-    "For get_function_context and get_call_edges, database is exactly "
-    "'vulnerable' or 'patched'; never pass a filesystem path. "
+    "Start with supplied compact evidence. Use a BinQL tool only when you can state "
+    "the unresolved question it answers. Retrieve omitted code with get_code_slice, "
+    "types with get_function_types, value propagation with trace_value_flow, and "
+    "ordered direct transitions with verify_call_chain. The role is exactly 'before' "
+    "or 'after'; never pass a filesystem path. "
     "Do not turn an evidence gap into an invented exploit step."
 )
 

@@ -154,7 +154,7 @@ Step 2 - Root Cause Identification:
 Step 3 - Source-Sink-Chain Analysis:
   Using the caller_chain and callee_chain from the CodeQL context, establish:
   
-  SOURCE: Identify an entry point only when extracted code or runtime evidence \
+  SOURCE: Identify an entry point only when extracted static code evidence \
   shows attacker-controlled data entering the reported path. Set source_function \
   to the exact observed function name; otherwise leave it empty.
   
@@ -274,13 +274,9 @@ Step 8 - VERIFICATION (CRITICAL — this is what separates real findings from gu
     • What exactly does the attacker control? (buffer content? length? index? pointer?)
     • What can they corrupt? (stack return address? heap metadata? vtable pointer?)
     • What is the exploitation outcome? (crash/DoS? info leak? code execution?)
-    • Static decompiled code and call edges do not demonstrate heap control,
-      arbitrary read/write, control-flow hijack, or code execution.
-    • Set impact_verified=true and exploitation_primitive only when runtime
-      evidence directly demonstrates the primitive. Put that concrete evidence
-      in impact_verification_evidence. Otherwise set impact_verified=false and
-      leave both exploitation fields empty.
-    • A valid demonstrated primitive would look like:
+    • Derive exploitation_primitive only when static type, value-flow, bounds,
+      lifetime, and ordered-chain evidence support each part of the claim.
+    • A well-supported static primitive would look like:
       "Attacker controls the 'len' parameter via HTTP Content-Length header. \
        This enables writing up to 0xFFFF bytes past a 256-byte stack buffer, \
        overwriting the saved return address at rbp+8. With a controlled payload, \
@@ -289,14 +285,13 @@ Step 8 - VERIFICATION (CRITICAL — this is what separates real findings from gu
   8e. Set verification status:
     • Populate edge_evidence with exactly one record for every adjacent pair in
       call_chain. kind=direct requires a get_call_edges result. callback and
-      interpreter_dispatch require concrete code/runtime evidence. inferred is
+      interpreter_dispatch require concrete static code evidence. inferred is
       allowed for analysis but cannot support verified=true.
     • If Steps 8a-8c succeed and every chain edge is supported without
       kind=inferred: set verified=true and fill verification_evidence
     • If any step fails: keep verified=false, explain what couldn't be confirmed \
       in verification_evidence, and LOWER confidence accordingly
-    • verified=true confirms the code-level weakness, not its practical impact.
-      Never set impact_verified from CodeQL evidence alone.
+    • verified=true confirms the static code-level weakness and supported primitive.
 
 DEFINITION OF DONE:
 • Every security-relevant DeepAnalysisEntry is either mapped to a finding or explicitly rejected.
@@ -305,7 +300,7 @@ DEFINITION OF DONE:
   remain empty unless taint/data-flow evidence establishes attacker input and the
   dangerous operation; call adjacency alone is insufficient.
 • verified=true is used only when code evidence and every call-chain edge support it.
-• exploitation_primitive is populated only for independently runtime-verified impact.
+• exploitation_primitive is populated only when static evidence supports its derivation.
 • Output is schema-valid and internally consistent (severity, CVSS, exploitability).
 
 SELF-CHECK BEFORE FINISHING:
@@ -315,7 +310,7 @@ Before producing your final output, verify:
 □ Did I use the supplied CodeQL evidence before requesting any additional tool data?
 □ Does each finding have a specific root_cause referencing actual code?
 □ Does every verified finding have one non-inferred edge_evidence record per chain hop?
-□ Is exploitation_primitive empty unless runtime evidence supports impact_verified=true?
+□ Does every exploitation_primitive claim cite supporting static evidence?
 □ Did I avoid creating a finding when code evidence was insufficient?
 If any answer is NO, go back and investigate more before finishing.
 
@@ -344,7 +339,7 @@ EXPECTED_OUTPUT = (
   "severity/CVSS estimate, exploitability evidence, attack vectors, confidence, "
   "best-available source-to-sink chain fields, verification status (verified=true "
   "when confirmed by CodeQL evidence), verification_evidence with quoted code, "
-  "and separate impact_verified status for any demonstrated attack capability."
+  "and a statically supported exploitation primitive when one can be derived."
 )
 
 

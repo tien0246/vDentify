@@ -1,0 +1,37 @@
+"""Evidence-first analyst for one isolated binary-diff candidate."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from crewai import Agent
+
+from patchpoc.config.llm_config import get_llm
+
+
+def create_candidate_analyst(tools: list, max_iter: int, verbose: bool) -> "Agent":
+    """Create an analyst whose context is limited to one candidate."""
+    from crewai import Agent
+
+    return Agent(
+        role="Binary Patch Evidence Analyst",
+        goal=(
+            "Determine whether one compact binary patch candidate contains a "
+            "code-supported vulnerability, requesting only evidence needed to "
+            "resolve a named gap."
+        ),
+        backstory=(
+            "You analyze one candidate at a time. Diff hunks and graph deltas are "
+            "primary evidence. Full pseudocode remains outside the prompt. Use "
+            "get_code_slice for omitted code, get_function_types for controllability, "
+            "trace_value_flow for value propagation, and verify_call_chain for an "
+            "ordered direct chain. Never infer value flow from call adjacency. "
+            "All conclusions must be derived from static binary evidence."
+        ),
+        llm=get_llm("candidate_analyst"),
+        tools=list(tools),
+        max_iter=max_iter,
+        verbose=verbose,
+        allow_delegation=False,
+    )

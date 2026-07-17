@@ -4,6 +4,7 @@ import pytest
 
 from patchpoc.schemas.models import (
     CVEContext,
+    CVSS31Metrics,
     CandidateFunction,
     CodeQLQueryResult,
     DeepAnalysisEntry,
@@ -18,6 +19,17 @@ from patchpoc.schemas.models import (
     VulnerabilityFinding,
     VulnerabilityReport,
     VulnerabilityReportEntry,
+)
+
+TEST_CVSS = CVSS31Metrics(
+    attack_vector="network",
+    attack_complexity="low",
+    privileges_required="none",
+    user_interaction="none",
+    scope="unchanged",
+    confidentiality="high",
+    integrity="high",
+    availability="high",
 )
 
 
@@ -204,6 +216,7 @@ class TestVulnerabilityFinding:
             root_cause="Missing length validation on user input",
             severity=SeverityLevel.HIGH,
             cvss_estimate=8.1,
+            cvss_metrics=TEST_CVSS,
             exploitability="Remote code execution via crafted network packet",
             attack_vectors=["Network", "Adjacent Network"],
             confidence=0.92,
@@ -222,28 +235,30 @@ class TestVulnerabilityFinding:
             root_cause="Missing length validation on user-supplied input",
             severity=SeverityLevel.HIGH,
             cvss_estimate=8.1,
+            cvss_metrics=TEST_CVSS,
             exploitability="Remote code execution via crafted packet",
             attack_vectors=["Network"],
             confidence=0.9,
         )
         assert finding.cve_id is None
 
-    def test_unverified_finding_cannot_claim_exploitation_primitive(self):
-        with pytest.raises(Exception, match="exploitation_primitive requires"):
-            VulnerabilityFinding(
-                function_name="parse_packet",
-                function_address="0x401500",
-                vulnerability_type="Use-After-Free",
-                cwe_id="CWE-416",
-                root_cause="Object lifetime is not preserved during parsing",
-                severity=SeverityLevel.HIGH,
-                cvss_estimate=8.1,
-                exploitability="Potential code execution remains unverified",
-                attack_vectors=["Network"],
-                confidence=0.7,
-                verified=False,
-                exploitation_primitive="Arbitrary write",
-            )
+    def test_static_primitive_does_not_require_verified_call_chain(self):
+        finding = VulnerabilityFinding(
+            function_name="parse_packet",
+            function_address="0x401500",
+            vulnerability_type="Use-After-Free",
+            cwe_id="CWE-416",
+            root_cause="Object lifetime is not preserved during parsing",
+            severity=SeverityLevel.HIGH,
+            cvss_estimate=8.1,
+            cvss_metrics=TEST_CVSS,
+            exploitability="Potential code execution remains unverified",
+            attack_vectors=["Network"],
+            confidence=0.7,
+            verified=False,
+            exploitation_primitive="Arbitrary write",
+        )
+        assert finding.exploitation_primitive == "Arbitrary write"
 
     def test_cvss_bounds(self):
         with pytest.raises(Exception):
@@ -255,6 +270,7 @@ class TestVulnerabilityFinding:
                 root_cause="r",
                 severity=SeverityLevel.LOW,
                 cvss_estimate=11.0,  # out of range
+                cvss_metrics=TEST_CVSS,
                 exploitability="e",
                 attack_vectors=[],
                 confidence=0.5,
@@ -270,6 +286,7 @@ class TestVulnerabilityFinding:
                 root_cause="r",
                 severity=SeverityLevel.LOW,
                 cvss_estimate=5.0,
+                cvss_metrics=TEST_CVSS,
                 exploitability="e",
                 attack_vectors=[],
                 confidence=1.5,  # out of range
@@ -297,6 +314,7 @@ class TestVulnerabilityReport:
                     ),
                     severity=SeverityLevel.HIGH,
                     cvss_estimate=8.1,
+                    cvss_metrics=TEST_CVSS,
                     exploitability="Remote code execution via crafted packet",
                     attack_vectors=["Network"],
                 )
@@ -389,6 +407,7 @@ class TestVulnAnalysisResult:
                     root_cause="Object freed then accessed via dangling pointer",
                     severity=SeverityLevel.CRITICAL,
                     cvss_estimate=9.8,
+                    cvss_metrics=TEST_CVSS,
                     exploitability="Remote code execution",
                     attack_vectors=["Network"],
                     confidence=0.95,
@@ -528,6 +547,7 @@ class TestVulnerabilityReportEntry:
             ),
             severity=SeverityLevel.MEDIUM,
             cvss_estimate=5.5,
+            cvss_metrics=TEST_CVSS,
             exploitability="DoS via crafted input",
             attack_vectors=["Local"],
         )
@@ -549,6 +569,7 @@ class TestFieldValidation:
                 root_cause="Missing bounds check on buffer input",
                 severity=SeverityLevel.HIGH,
                 cvss_estimate=8.0,
+                cvss_metrics=TEST_CVSS,
                 exploitability="Remote code execution possible",
                 attack_vectors=["Network"],
                 confidence=0.9,
@@ -564,6 +585,7 @@ class TestFieldValidation:
                 root_cause="Missing bounds check on buffer input",
                 severity=SeverityLevel.HIGH,
                 cvss_estimate=8.0,
+                cvss_metrics=TEST_CVSS,
                 exploitability="Remote code execution possible",
                 attack_vectors=["Network"],
                 confidence=0.9,
@@ -580,6 +602,7 @@ class TestFieldValidation:
                 root_cause="Missing bounds check on buffer input",
                 severity=SeverityLevel.LOW,
                 cvss_estimate=3.0,
+                cvss_metrics=TEST_CVSS,
                 exploitability="Denial of service via crash",
                 attack_vectors=["Local"],
                 confidence=0.5,
@@ -597,6 +620,7 @@ class TestFieldValidation:
                 root_cause="Missing bounds check on buffer input",
                 severity=SeverityLevel.HIGH,
                 cvss_estimate=8.0,
+                cvss_metrics=TEST_CVSS,
                 exploitability="Remote code execution possible",
                 attack_vectors=["Network"],
                 confidence=0.9,
@@ -612,6 +636,7 @@ class TestFieldValidation:
             root_cause="Missing bounds check on buffer input",
             severity=SeverityLevel.HIGH,
             cvss_estimate=8.0,
+            cvss_metrics=TEST_CVSS,
             exploitability="Remote code execution possible",
             attack_vectors=["Network"],
             confidence=0.9,
@@ -628,6 +653,7 @@ class TestFieldValidation:
                 root_cause="short",  # < 10 chars
                 severity=SeverityLevel.HIGH,
                 cvss_estimate=8.0,
+                cvss_metrics=TEST_CVSS,
                 exploitability="Remote code execution possible",
                 attack_vectors=["Network"],
                 confidence=0.9,
@@ -643,6 +669,7 @@ class TestFieldValidation:
                 root_cause="Missing bounds check on buffer input",
                 severity=SeverityLevel.HIGH,
                 cvss_estimate=8.0,
+                cvss_metrics=TEST_CVSS,
                 exploitability="Remote code execution possible",
                 attack_vectors=[],  # empty
                 confidence=0.9,
@@ -674,6 +701,7 @@ class TestFieldValidation:
                 ),
                 severity=SeverityLevel.HIGH,
                 cvss_estimate=8.0,
+                cvss_metrics=TEST_CVSS,
                 exploitability="Remote code execution possible",
                 attack_vectors=["Network"],
             )

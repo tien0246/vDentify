@@ -16,10 +16,22 @@ from patchpoc.agents.analysis_loop import (
 )
 from patchpoc.schemas.models import (
     CallEdgeEvidence,
+    CVSS31Metrics,
     PatchDescription,
     SeverityLevel,
     VulnerabilityReport,
     VulnerabilityReportEntry,
+)
+
+TEST_CVSS = CVSS31Metrics(
+    attack_vector="network",
+    attack_complexity="low",
+    privileges_required="none",
+    user_interaction="none",
+    scope="unchanged",
+    confidentiality="high",
+    integrity="high",
+    availability="high",
 )
 
 
@@ -63,6 +75,7 @@ def _make_entry(
         ),
         severity=SeverityLevel.HIGH,
         cvss_estimate=7.5,
+        cvss_metrics=TEST_CVSS,
         exploitability="Remote code execution via crafted input",
         attack_vectors=["network"],
         source_function=source,
@@ -73,13 +86,27 @@ def _make_entry(
         verified=verified,
         verification_evidence=verification_evidence,
         exploitation_primitive=exploitation_primitive,
-        impact_verified=bool(exploitation_primitive),
-        impact_verification_evidence=(
-            "Runtime harness demonstrated the claimed primitive under controlled input"
-            if exploitation_primitive
-            else ""
-        ),
     )
+
+
+def _observed_edges(entry: VulnerabilityReportEntry):
+    return frozenset(
+        (
+            "before",
+            edge.caller,
+            entry.function_address if edge.caller == entry.function_name else "0x1000",
+            edge.callee,
+            entry.function_address if edge.callee == entry.function_name else "0x2000",
+        )
+        for edge in entry.edge_evidence
+    )
+
+
+def _observed_flow(entry: VulnerabilityReportEntry):
+    return frozenset({
+        ("before", entry.function_name, entry.function_address),
+        ("before", entry.source_function, "0x1000"),
+    })
 
 
 def _make_report(
@@ -127,18 +154,16 @@ class TestQualityScoring:
         entry = _make_entry(
             verified=True,
             verification_evidence="CodeQL confirmed the changed construct and every direct edge",
-            exploitation_primitive="Unverified runtime impact claim",
+            exploitation_primitive="Statically inferred controlled write primitive",
         )
         report = _make_report(findings=[entry])
-        verified_edges = frozenset(
-            (edge.caller, edge.callee) for edge in entry.edge_evidence
-        )
+        verified_edges = _observed_edges(entry)
 
-        _enforce_tool_provenance(report, verified_edges)
+        _enforce_tool_provenance(report, verified_edges, _observed_flow(entry))
         score = score_report(report, verified_direct_edges=verified_edges)
 
         assert score.score >= 0.7
-        assert score.has_exploit_prim == 0.0
+        assert score.has_exploit_prim == 1.0
 
     def test_low_confidence_scores_lower(self):
         report = _make_report(findings=[
@@ -171,7 +196,7 @@ class TestQualityScoring:
         assert qs.has_call_chains == 1.0
         assert qs.has_source_sink == 1.0
 
-    def test_verified_claim_requires_observed_direct_edges_at_runtime(self):
+    def test_verified_claim_requires_observed_direct_edges(self):
         entry = _make_entry(
             verified=True,
             verification_evidence="Concrete direct edge evidence " * 2,
@@ -194,32 +219,20 @@ class TestQualityScoring:
         )
         report = _make_report(findings=[entry])
 
-        path_downgraded, impact_downgraded = _enforce_tool_provenance(
+        path_downgraded, data_flow_downgraded = _enforce_tool_provenance(
             report, frozenset()
         )
 
         assert path_downgraded == 1
-        assert impact_downgraded == 1
+        assert data_flow_downgraded == 1
         assert not entry.verified
-        assert not entry.impact_verified
         assert entry.verification_evidence == ""
-        assert entry.exploitation_primitive == ""
+        assert entry.exploitation_primitive == "Controlled memory corruption primitive"
         assert entry.source_function is None
         assert entry.sink_function is None
-        assert "No exploitation primitive" in entry.exploitability
-        assert "No practical security impact" in report.executive_summary
         diagnostics = {item.code: item.category for item in report.analysis_diagnostics}
         assert diagnostics["unsupported_static_verification"] == "agent_error"
-        assert diagnostics["unsupported_impact_claim"] == "agent_error"
         assert diagnostics["unsupported_data_flow_claim"] == "agent_error"
-        assert (
-            diagnostics["runtime_impact_verifier_unavailable"]
-            == "pipeline_limitation"
-        )
-        assert (
-            diagnostics["binary_taint_verifier_unavailable"]
-            == "pipeline_limitation"
-        )
 
     def test_observed_direct_edges_preserve_verified_claim(self):
         entry = _make_entry(
@@ -227,15 +240,13 @@ class TestQualityScoring:
             verification_evidence="Concrete direct edge evidence " * 2,
         )
         report = _make_report(findings=[entry])
-        observed = frozenset(
-            (edge.caller, edge.callee) for edge in entry.edge_evidence
-        )
+        observed = _observed_edges(entry)
 
-        path_downgraded, impact_downgraded = _enforce_tool_provenance(
-            report, observed
+        path_downgraded, data_flow_downgraded = _enforce_tool_provenance(
+            report, observed, _observed_flow(entry)
         )
         assert path_downgraded == 0
-        assert impact_downgraded == 0
+        assert data_flow_downgraded == 0
         assert entry.verified
 
 
@@ -250,11 +261,50 @@ class TestToolEvidenceRegistry:
         reset_tool_call_counter()
         _record_verified_direct_edges(
             "get_call_edges",
-            '{"status":"success","edges":['
-            '{"caller":"parse","callee":"consume"}]}'
+            '{"status":"success","role":"before","edges":['
+            '{"caller":"parse","caller_address":"0x1000",'
+            '"callee":"consume","callee_address":"0x1100"}]}'
         )
 
-        assert get_verified_direct_edges() == frozenset({("parse", "consume")})
+        assert get_verified_direct_edges() == frozenset({
+            ("before", "parse", "0x1000", "consume", "0x1100")
+        })
+
+    def test_records_only_verified_edges_from_ordered_chain(self):
+        from patchpoc.agents.llm_hooks import (
+            _record_verified_direct_edges,
+            get_verified_direct_edges,
+            reset_tool_call_counter,
+        )
+
+        reset_tool_call_counter()
+        _record_verified_direct_edges(
+            "verify_call_chain",
+            {
+                "status": "success",
+                "role": "before",
+                "edges": [
+                    {
+                        "caller": "entry",
+                        "caller_address": "0x1000",
+                        "callee": "parse",
+                        "callee_address": "0x1100",
+                        "verified": True,
+                    },
+                    {
+                        "caller": "parse",
+                        "caller_address": "0x1100",
+                        "callee": "copy",
+                        "callee_address": "0x1200",
+                        "verified": False,
+                    },
+                ],
+            },
+        )
+
+        assert get_verified_direct_edges() == frozenset({
+            ("before", "entry", "0x1000", "parse", "0x1100")
+        })
 
     def test_ignores_edges_from_other_tools(self):
         from patchpoc.agents.llm_hooks import (
@@ -301,11 +351,11 @@ class TestToolEvidenceRegistry:
         assert with_cve.has_cve_match
         assert not without_cve.has_cve_match
 
-    def test_missing_cve_penalizes_when_expected(self):
+    def test_missing_cve_does_not_change_static_analysis_score(self):
         report = _make_report()  # no cve_id on findings
         with_cve = score_report(report, has_cve=True)
         without_cve = score_report(report, has_cve=False)
-        assert with_cve.score < without_cve.score
+        assert with_cve.score == without_cve.score
 
     def test_wrong_cve_does_not_count_as_match(self):
         entry = _make_entry()
@@ -560,9 +610,9 @@ class TestAnalysisLoop:
         with patch(
             "patchpoc.agents.llm_hooks.get_verified_direct_edges",
             return_value=frozenset({
-                ("recv", "parse"),
-                ("parse", "test_func"),
-                ("test_func", "memcpy"),
+                ("before", "recv", "0x1000", "parse", "0x2000"),
+                ("before", "parse", "0x2000", "test_func", "0x1234"),
+                ("before", "test_func", "0x1234", "memcpy", "0x3000"),
             }),
         ):
             result = loop.run()
@@ -580,7 +630,7 @@ class TestAnalysisLoop:
             _make_entry(
                 verified=True,
                 verification_evidence="Concrete code and edge evidence " * 2,
-                exploitation_primitive="Claimed runtime code execution primitive",
+                exploitation_primitive="Statically derived controlled write primitive",
             ),
         ])
         mock_result = MagicMock(
@@ -599,10 +649,10 @@ class TestAnalysisLoop:
 
         assert result is mock_result
         finding = result.pydantic.findings[0]
-        assert finding.impact_verified is False
-        assert finding.exploitation_primitive == ""
-        assert result.json_dict["findings"][0]["impact_verified"] is False
-        assert "unsupported_impact_claim" in {
+        assert finding.exploitation_primitive == (
+            "Statically derived controlled write primitive"
+        )
+        assert "unsupported_static_verification" in {
             item["code"] for item in result.json_dict["analysis_diagnostics"]
         }
 
@@ -730,8 +780,7 @@ class TestAnalysisLoop:
 
         finding = result.pydantic.findings[0]
         assert finding.verified is False
-        assert finding.impact_verified is False
-        assert finding.exploitation_primitive == ""
+        assert finding.exploitation_primitive == "Claimed arbitrary write from refinement"
         assert result.pydantic.analysis_quality is not None
         assert result.pydantic.analysis_quality.acceptance_threshold == 0.7
         assert result.pydantic.analysis_quality.meets_threshold is False

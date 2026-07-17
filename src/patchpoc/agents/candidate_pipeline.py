@@ -1,0 +1,439 @@
+"""Per-candidate evidence analysis and targeted refinement orchestration."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+from patchpoc.cvss import calculate_cvss31, severity_for_score
+from patchpoc.schemas.models import (
+    CandidateAssessment,
+    CandidateRunMetrics,
+    CandidateState,
+    CandidateWorkState,
+    EvidenceRequest,
+    FunctionEvidencePair,
+    TargetedEvidence,
+)
+
+CandidateAnalyzer = Callable[
+    [FunctionEvidencePair, tuple[EvidenceRequest, ...]],
+    tuple[CandidateAssessment, CandidateRunMetrics],
+]
+WorkOrderExecutor = Callable[
+    [tuple[EvidenceRequest, ...]],
+    list[TargetedEvidence],
+]
+
+
+class CandidatePipeline:
+    """Advance a deterministic candidate frontier with isolated LLM contexts."""
+
+    def __init__(
+        self,
+        candidates: list[FunctionEvidencePair],
+        checkpoint_path: Path,
+        max_evidence_rounds: int = 2,
+        work_order_executor: WorkOrderExecutor | None = None,
+    ):
+        if max_evidence_rounds < 1:
+            raise ValueError("max_evidence_rounds must be positive")
+        self.candidates = candidates
+        self.checkpoint_path = checkpoint_path
+        self.max_evidence_rounds = max_evidence_rounds
+        self.work_order_executor = work_order_executor
+        self.evidence_digest = hashlib.sha256(
+            json.dumps(
+                [candidate.model_dump(mode="json") for candidate in candidates],
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
+        self.states = {
+            candidate.candidate_id: CandidateWorkState(
+                candidate_id=candidate.candidate_id,
+                state=CandidateState.CONTEXT_READY,
+            )
+            for candidate in candidates
+        }
+        self.assessments: dict[str, CandidateAssessment] = {}
+        self._restore_checkpoint()
+
+    def run(self, analyzer: CandidateAnalyzer) -> list[CandidateAssessment]:
+        """Analyze each candidate and persist progress after every transition."""
+        for candidate in self.candidates:
+            state = self.states[candidate.candidate_id]
+            if state.state in {
+                CandidateState.VERIFIED,
+                CandidateState.REJECTED,
+                CandidateState.INSUFFICIENT,
+                CandidateState.AGENT_ERROR,
+            }:
+                continue
+            requests = tuple(state.evidence_requests)
+            for _round in range(self.max_evidence_rounds):
+                if requests:
+                    if self.work_order_executor is None:
+                        state.state = CandidateState.INSUFFICIENT
+                        state.failure_category = "pipeline_limitation"
+                        state.failure_reason = "No targeted work-order executor is configured"
+                        break
+                    work_started = time.monotonic()
+                    try:
+                        targeted_evidence = self.work_order_executor(requests)
+                    except Exception as error:
+                        state.state = CandidateState.INSUFFICIENT
+                        state.failure_category = "pipeline_limitation"
+                        state.failure_reason = (
+                            f"{type(error).__name__}: {error}"
+                        )[:1000]
+                        break
+                    finally:
+                        state.metrics.elapsed_seconds += (
+                            time.monotonic() - work_started
+                        )
+                    state.metrics.tool_calls += len(targeted_evidence)
+                    candidate.targeted_evidence.extend(targeted_evidence)
+                    self._record_targeted_provenance(state, targeted_evidence)
+                    state.completed_work_orders.extend(
+                        f"{request.kind}:{request.role}:"
+                        f"{request.function_name_or_address}"
+                        for request in requests
+                    )
+                    state.evidence_requests = []
+                    requests = ()
+                    self._checkpoint()
+                state.state = CandidateState.INVESTIGATING
+                self._checkpoint()
+                from patchpoc.agents.llm_hooks import get_tool_call_count
+
+                started = time.monotonic()
+                tool_calls_before = get_tool_call_count()
+                try:
+                    assessment, token_metrics = analyzer(candidate, requests)
+                except Exception as error:
+                    state.state = CandidateState.AGENT_ERROR
+                    state.failure_category = "agent_error"
+                    state.failure_reason = (
+                        f"{type(error).__name__}: {error}"
+                    )[:1000]
+                    break
+                finally:
+                    state.metrics.rounds += 1
+                    state.metrics.elapsed_seconds += time.monotonic() - started
+                    state.metrics.tool_calls += max(
+                        0, get_tool_call_count() - tool_calls_before
+                    )
+                state.metrics.prompt_tokens += token_metrics.prompt_tokens
+                state.metrics.completion_tokens += token_metrics.completion_tokens
+                state.metrics.total_tokens += token_metrics.total_tokens
+                from patchpoc.agents.llm_hooks import (
+                    get_value_flow_functions,
+                    get_verified_direct_edges,
+                )
+
+                state.verified_direct_edges = sorted(
+                    set(state.verified_direct_edges) | get_verified_direct_edges()
+                )
+                state.value_flow_functions = sorted(
+                    set(state.value_flow_functions) | get_value_flow_functions()
+                )
+                if assessment.candidate_id != candidate.candidate_id:
+                    state.state = CandidateState.AGENT_ERROR
+                    state.failure_category = "agent_error"
+                    state.failure_reason = (
+                        "Candidate assessment ID does not match the scheduled candidate"
+                    )
+                    break
+                self._apply_cvss(assessment)
+                self.assessments[candidate.candidate_id] = assessment
+
+                if not assessment.findings:
+                    state.state = CandidateState.REJECTED
+                    state.evidence_requests = []
+                    break
+                provenance_requests = self._derive_provenance_work_orders(
+                    assessment,
+                    state,
+                )
+                if (
+                    all(finding.verified for finding in assessment.findings)
+                    and not assessment.evidence_requests
+                    and not provenance_requests
+                ):
+                    state.state = CandidateState.VERIFIED
+                    state.evidence_requests = []
+                    break
+
+                pending = self._dedupe_requests(
+                    list(assessment.evidence_requests) + provenance_requests
+                )
+                if not pending:
+                    pending = self._derive_work_orders(candidate, assessment)
+                state.evidence_requests = pending
+                if not pending:
+                    state.state = CandidateState.INSUFFICIENT
+                    state.failure_category = "pipeline_limitation"
+                    state.failure_reason = "No targeted evidence request can close the gap"
+                    break
+                requests = tuple(pending)
+            else:
+                state.state = CandidateState.INSUFFICIENT
+                state.failure_category = "pipeline_limitation"
+                state.failure_reason = "Evidence rounds exhausted without verification"
+            self._checkpoint()
+        return [
+            self.assessments[candidate.candidate_id]
+            for candidate in self.candidates
+            if candidate.candidate_id in self.assessments
+        ]
+
+    def diagnostics(self) -> tuple[tuple[str, str, str], ...]:
+        """Return deterministic diagnostics for candidate execution failures."""
+        agent_errors = tuple(
+            (
+                "agent_error",
+                "candidate_output_error",
+                f"Candidate {state.candidate_id}: {state.failure_reason}",
+            )
+            for state in self.states.values()
+            if state.failure_category == "agent_error"
+        )
+        limitations = tuple(
+            (
+                "pipeline_limitation",
+                "candidate_evidence_insufficient",
+                f"Candidate {state.candidate_id}: {state.failure_reason}",
+            )
+            for state in self.states.values()
+            if state.failure_category == "pipeline_limitation"
+        )
+        return agent_errors + limitations
+
+    @staticmethod
+    def _record_targeted_provenance(
+        state: CandidateWorkState,
+        evidence_items: list[TargetedEvidence],
+    ) -> None:
+        for evidence in evidence_items:
+            payload = evidence.payload
+            if evidence.request.kind == "call_chain":
+                for edge in payload.get("edges", []):
+                    if not edge.get("verified"):
+                        continue
+                    state.verified_direct_edges.append((
+                        evidence.request.role,
+                        edge["caller"],
+                        edge["caller_address"],
+                        edge["callee"],
+                        edge["callee_address"],
+                    ))
+            if evidence.request.kind == "value_flow" and payload.get("edges"):
+                state.value_flow_functions.append((
+                    evidence.request.role,
+                    payload["function_name"],
+                    payload["function_address"],
+                ))
+
+    def verified_direct_edges(self) -> frozenset[tuple[str, str, str, str, str]]:
+        """Return persisted direct-edge provenance across all candidates."""
+        return frozenset(
+            edge
+            for state in self.states.values()
+            for edge in state.verified_direct_edges
+        )
+
+    def value_flow_functions(self) -> frozenset[tuple[str, str, str]]:
+        """Return persisted value-flow provenance across all candidates."""
+        return frozenset(
+            evidence
+            for state in self.states.values()
+            for evidence in state.value_flow_functions
+        )
+
+    def metrics_summary(self) -> dict[str, object]:
+        """Return stable per-candidate and aggregate execution measurements."""
+        per_candidate = {
+            candidate_id: {
+                "state": state.state.value,
+                **state.metrics.model_dump(mode="json"),
+            }
+            for candidate_id, state in sorted(self.states.items())
+        }
+        aggregate = {
+            "candidates": len(per_candidate),
+            "rounds": sum(state.metrics.rounds for state in self.states.values()),
+            "elapsed_seconds": sum(
+                state.metrics.elapsed_seconds for state in self.states.values()
+            ),
+            "tool_calls": sum(
+                state.metrics.tool_calls for state in self.states.values()
+            ),
+            "prompt_tokens": sum(
+                state.metrics.prompt_tokens for state in self.states.values()
+            ),
+            "completion_tokens": sum(
+                state.metrics.completion_tokens for state in self.states.values()
+            ),
+            "total_tokens": sum(
+                state.metrics.total_tokens for state in self.states.values()
+            ),
+        }
+        return {"aggregate": aggregate, "candidates": per_candidate}
+
+    def _restore_checkpoint(self) -> None:
+        """Restore matching candidate state without importing stale candidates."""
+        if not self.checkpoint_path.is_file():
+            return
+        payload = json.loads(self.checkpoint_path.read_text(encoding="utf-8"))
+        if payload.get("version") != 1:
+            raise RuntimeError("Candidate checkpoint version is incompatible")
+        if payload.get("evidence_digest") != self.evidence_digest:
+            raise RuntimeError("Candidate checkpoint does not match current evidence")
+        saved_states = payload.get("states", {})
+        saved_assessments = payload.get("assessments", {})
+        for candidate_id in self.states:
+            saved_state = saved_states.get(candidate_id)
+            if saved_state is not None:
+                self.states[candidate_id] = CandidateWorkState.model_validate(
+                    saved_state
+                )
+            saved_assessment = saved_assessments.get(candidate_id)
+            if saved_assessment is not None:
+                self.assessments[candidate_id] = CandidateAssessment.model_validate(
+                    saved_assessment
+                )
+
+    @staticmethod
+    def _apply_cvss(assessment: CandidateAssessment) -> None:
+        for finding in assessment.findings:
+            finding.cvss_estimate = calculate_cvss31(finding.cvss_metrics)
+            finding.severity = severity_for_score(finding.cvss_estimate)
+
+    @staticmethod
+    def _derive_provenance_work_orders(
+        assessment: CandidateAssessment,
+        state: CandidateWorkState,
+    ) -> list[EvidenceRequest]:
+        """Request static evidence required by claims not yet in provenance."""
+        observed_edges = {
+            (caller, callee)
+            for role, caller, _, callee, _ in state.verified_direct_edges
+            if role == "before"
+        }
+        observed_flow_names = {
+            name
+            for role, name, _ in state.value_flow_functions
+            if role == "before"
+        }
+        requests: list[EvidenceRequest] = []
+        for finding in assessment.findings:
+            claimed_edges = set(zip(finding.call_chain, finding.call_chain[1:]))
+            if finding.verified and claimed_edges - observed_edges:
+                requests.append(EvidenceRequest(
+                    kind="call_chain",
+                    role="before",
+                    function_name_or_address=finding.function_address,
+                    related_functions=finding.call_chain,
+                    reason=(
+                        "The verified finding contains direct transitions absent "
+                        "from the recorded static provenance."
+                    ),
+                ))
+            if finding.source_function or finding.sink_function:
+                required_flow_names = {finding.function_name}
+                if finding.source_function:
+                    required_flow_names.add(finding.source_function)
+                for function_name in sorted(
+                    required_flow_names - observed_flow_names
+                ):
+                    requests.append(EvidenceRequest(
+                        kind="value_flow",
+                        role="before",
+                        function_name_or_address=function_name,
+                        reason=(
+                            "The source/sink claim requires value-flow evidence for "
+                            f"{function_name}."
+                        ),
+                    ))
+        return CandidatePipeline._dedupe_requests(requests)
+
+    @staticmethod
+    def _derive_work_orders(
+        candidate: FunctionEvidencePair,
+        assessment: CandidateAssessment,
+    ) -> list[EvidenceRequest]:
+        before_selector = (
+            candidate.before.function_address if candidate.before is not None else ""
+        )
+        requests: list[EvidenceRequest] = []
+        if before_selector and (
+            candidate.has_more_diff_hunks
+            or any(hunk.truncated for hunk in candidate.diff_hunks)
+        ):
+            requests.append(EvidenceRequest(
+                kind="code_slice",
+                role="before",
+                function_name_or_address=before_selector,
+                reason="The compact diff omits code needed to verify the proposed root cause.",
+            ))
+        if before_selector:
+            requests.append(EvidenceRequest(
+                kind="type_context",
+                role="before",
+                function_name_or_address=before_selector,
+                reason="Parameter and local-variable types are required to assess controllability.",
+            ))
+        for finding in assessment.findings:
+            if finding.source_function and finding.sink_function:
+                requests.append(EvidenceRequest(
+                    kind="value_flow",
+                    role="before",
+                    function_name_or_address=before_selector,
+                    reason="The claimed source-to-sink path requires typed value-flow evidence.",
+                ))
+            if len(finding.call_chain) >= 2:
+                requests.append(EvidenceRequest(
+                    kind="call_chain",
+                    role="before",
+                    function_name_or_address=before_selector,
+                    related_functions=finding.call_chain,
+                    reason="Every adjacent direct transition in the proposed chain must be verified.",
+                ))
+        return CandidatePipeline._dedupe_requests(requests)
+
+    @staticmethod
+    def _dedupe_requests(requests: list[EvidenceRequest]) -> list[EvidenceRequest]:
+        unique: dict[tuple[str, str, str, tuple[str, ...]], EvidenceRequest] = {}
+        for request in requests:
+            key = (
+                request.kind,
+                request.role,
+                request.function_name_or_address,
+                tuple(request.related_functions),
+            )
+            unique[key] = request
+        return list(unique.values())
+
+    def _checkpoint(self) -> None:
+        self.checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "version": 1,
+            "evidence_digest": self.evidence_digest,
+            "states": {
+                candidate_id: state.model_dump(mode="json")
+                for candidate_id, state in self.states.items()
+            },
+            "assessments": {
+                candidate_id: assessment.model_dump(mode="json")
+                for candidate_id, assessment in self.assessments.items()
+            },
+        }
+        temporary = self.checkpoint_path.with_suffix(
+            self.checkpoint_path.suffix + ".tmp"
+        )
+        temporary.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        temporary.replace(self.checkpoint_path)

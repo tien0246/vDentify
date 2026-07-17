@@ -2,7 +2,6 @@
 
 import argparse
 import subprocess
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -29,9 +28,11 @@ def _mock_get_config_value(key: str, default=None):
 
 def _binql_tools():
     return [
-        SimpleNamespace(name="compare_function_context"),
-        SimpleNamespace(name="get_function_context"),
-        SimpleNamespace(name="run_query"),
+        SimpleNamespace(name="compare_function_evidence_batch"),
+        SimpleNamespace(name="get_code_slice"),
+        SimpleNamespace(name="get_function_types"),
+        SimpleNamespace(name="trace_value_flow"),
+        SimpleNamespace(name="verify_call_chain"),
     ]
 
 
@@ -371,132 +372,6 @@ class TestStartMCPServers:
         assert "--wait" in mock_run.call_args.args[0]
 
 
-class TestRunAnalysisInputs:
-    """Test that run_analysis wires inputs correctly."""
-
-    @patch("patchpoc.cli.build_deterministic_diff_result_from_mcp")
-    @patch("patchpoc.tools.mcp.create_mcp_connection")
-    @patch("patchpoc.agents.crew.create_crew")
-    @patch("patchpoc.config.llm_config.load_llm_config")
-    @patch("patchpoc.config.llm_config.get_config_value", side_effect=_mock_get_config_value)
-    def test_inputs_dict_structure(
-        self, mock_cfg, mock_load, mock_crew, mock_mcp, mock_diff_build, tmp_path
-    ):
-        """Verify the inputs dict passed to crew.kickoff has all required keys."""
-        from patchpoc.cli import run_analysis
-        from patchpoc.schemas.models import DiffCheckResult
-
-        # Create mock output structure
-        vuln_dir = tmp_path / "inputs" / "before"
-        patched_dir = tmp_path / "inputs" / "after"
-        vuln_dir.mkdir(parents=True)
-        patched_dir.mkdir()
-        (tmp_path / "diff.BinDiff").touch()
-        (tmp_path / "codeql-db").mkdir()
-        (vuln_dir / "target-vuln.BinExport").touch()
-        (patched_dir / "target-patched.BinExport").touch()
-
-        # Mock MCP connection (diff_tools must be non-empty for fail-fast check)
-        mock_conn = MagicMock()
-        mock_conn.diff_tools = [MagicMock()]
-        mock_conn.binql_tools = _binql_tools()
-        mock_conn.__enter__ = MagicMock(return_value=mock_conn)
-        mock_conn.__exit__ = MagicMock(return_value=False)
-        mock_mcp.return_value = mock_conn
-
-        # Mock deterministic diff result
-        mock_diff_build.return_value = DiffCheckResult(
-            total_functions=100,
-            candidate_functions=[],
-            summary="test",
-        )
-
-        # Mock crew — return a result whose .pydantic passes isinstance check
-        from patchpoc.schemas.models import VulnerabilityReport
-
-        mock_crew_instance = MagicMock()
-        mock_result = MagicMock()
-        mock_result.pydantic = VulnerabilityReport(
-            executive_summary="No findings",
-            binary_info="Test binary",
-            total_findings=0,
-            findings=[],
-            overall_risk_assessment="No assessed risk",
-        )
-        mock_crew_instance.kickoff.return_value = mock_result
-        mock_crew.return_value = mock_crew_instance
-
-        run_analysis(tmp_path, count=5, cve_id="CVE-2024-1234")
-
-        # Verify kickoff was called with correct inputs
-        kickoff_call = mock_crew_instance.kickoff.call_args
-        inputs = kickoff_call[1]["inputs"]
-
-        assert "diff_path" in inputs
-        assert "vuln_db" not in inputs
-        assert "patched_db" not in inputs
-        assert "vuln_export" in inputs
-        assert "patched_export" in inputs
-        assert "count" in inputs
-        assert "cve_id" in inputs
-        assert inputs["count"] == 5
-        assert inputs["cve_id"] == "CVE-2024-1234"
-        # BinExport files should be discovered
-        assert inputs["vuln_export"].endswith(".BinExport")
-        assert inputs["patched_export"].endswith(".BinExport")
-
-    @patch("patchpoc.cli.build_deterministic_diff_result_from_mcp")
-    @patch("patchpoc.tools.mcp.create_mcp_connection")
-    @patch("patchpoc.agents.crew.create_crew")
-    @patch("patchpoc.config.llm_config.load_llm_config")
-    @patch("patchpoc.config.llm_config.get_config_value", side_effect=_mock_get_config_value)
-    def test_no_binexport_files_uses_fallback(
-        self, mock_cfg, mock_load, mock_crew, mock_mcp, mock_diff_build, tmp_path
-    ):
-        """When no .BinExport files exist, fallback to directory path."""
-        from patchpoc.cli import run_analysis
-        from patchpoc.schemas.models import DiffCheckResult
-
-        vuln_dir = tmp_path / "vuln"
-        patched_dir = tmp_path / "patched"
-        vuln_dir.mkdir()
-        patched_dir.mkdir()
-
-        mock_conn = MagicMock()
-        mock_conn.diff_tools = [MagicMock()]
-        mock_conn.binql_tools = _binql_tools()
-        mock_conn.__enter__ = MagicMock(return_value=mock_conn)
-        mock_conn.__exit__ = MagicMock(return_value=False)
-        mock_mcp.return_value = mock_conn
-
-        mock_diff_build.return_value = DiffCheckResult(
-            total_functions=100,
-            candidate_functions=[],
-            summary="test",
-        )
-
-        from patchpoc.schemas.models import VulnerabilityReport
-
-        mock_crew_instance = MagicMock()
-        mock_result = MagicMock()
-        mock_result.pydantic = VulnerabilityReport(
-            executive_summary="No findings",
-            binary_info="Test binary",
-            total_findings=0,
-            findings=[],
-            overall_risk_assessment="No assessed risk",
-        )
-        mock_crew_instance.kickoff.return_value = mock_result
-        mock_crew.return_value = mock_crew_instance
-
-        run_analysis(tmp_path)
-
-        inputs = mock_crew_instance.kickoff.call_args[1]["inputs"]
-        # Falls back to directory path, translated to MCP-visible /data/output mount
-        assert inputs["vuln_export"] == "/data/output/inputs/before"
-        assert inputs["patched_export"] == "/data/output/inputs/after"
-
-
 class TestRunAnalysisFailFast:
     """Test fail-fast behavior when MCP servers are unavailable."""
 
@@ -522,7 +397,7 @@ class TestRunAnalysisFailFast:
         mock_conn.__exit__ = MagicMock(return_value=False)
         mock_mcp.return_value = mock_conn
 
-        with pytest.raises(RuntimeError, match="requires either the Diff MCP server"):
+        with pytest.raises(RuntimeError, match="Diff MCP is required"):
             run_analysis(tmp_path)
 
     @patch("patchpoc.cli.build_deterministic_diff_result_from_mcp")
@@ -572,45 +447,6 @@ class TestRunAnalysisFailFast:
         mock_crew_instance.kickoff.assert_not_called()
 
 
-class TestRunAnalysisValidation:
-    """Test crew result validation."""
-
-    @patch("patchpoc.cli.build_deterministic_diff_result_from_mcp")
-    @patch("patchpoc.tools.mcp.create_mcp_connection")
-    @patch("patchpoc.agents.crew.create_crew")
-    @patch("patchpoc.config.llm_config.load_llm_config")
-    @patch("patchpoc.config.llm_config.get_config_value", side_effect=_mock_get_config_value)
-    def test_raises_on_none_result(
-        self, mock_cfg, mock_load, mock_crew, mock_mcp, mock_diff_build, tmp_path
-    ):
-        """run_analysis should raise when crew returns None."""
-        from patchpoc.cli import run_analysis
-        from patchpoc.schemas.models import DiffCheckResult
-
-        (tmp_path / "vuln").mkdir()
-        (tmp_path / "patched").mkdir()
-
-        mock_conn = MagicMock()
-        mock_conn.diff_tools = [MagicMock()]
-        mock_conn.binql_tools = _binql_tools()
-        mock_conn.__enter__ = MagicMock(return_value=mock_conn)
-        mock_conn.__exit__ = MagicMock(return_value=False)
-        mock_mcp.return_value = mock_conn
-
-        mock_diff_build.return_value = DiffCheckResult(
-            total_functions=100,
-            candidate_functions=[],
-            summary="test",
-        )
-
-        mock_crew_instance = MagicMock()
-        mock_crew_instance.kickoff.return_value = None
-        mock_crew.return_value = mock_crew_instance
-
-        with pytest.raises(RuntimeError, match="no usable result"):
-            run_analysis(tmp_path)
-
-
 class TestDeterministicSeedParsing:
     """Test deterministic seed parsing helpers and fallback behavior."""
 
@@ -633,16 +469,3 @@ class TestDeterministicSeedParsing:
 
         assert payload["status"] == "success"
         assert payload["matched_functions"][0]["primary_name"] == "foo"
-
-    def test_local_seed_fallback_requires_optional_dependencies(self, tmp_path):
-        from patchpoc.cli import _build_deterministic_candidate_seed
-
-        with patch.dict(sys.modules, {"binexport": None, "bindiff": None, "bindiff.file": None}):
-            with pytest.raises(RuntimeError, match="python-binexport and python-bindiff"):
-                _build_deterministic_candidate_seed(
-                    diff_path=tmp_path / "diff.BinDiff",
-                    vuln_export=tmp_path / "vuln.BinExport",
-                    patched_export=tmp_path / "patched.BinExport",
-                    count=10,
-                    min_confidence=0.2,
-                )
