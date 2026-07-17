@@ -3,6 +3,44 @@
 from types import SimpleNamespace
 
 
+def test_select_tools_uses_stage_allowlist():
+    from patchpoc.agents.crew import _select_tools
+
+    tools = [
+        SimpleNamespace(name="get_call_edges"),
+        SimpleNamespace(name="compare_function_context"),
+        SimpleNamespace(name="unrelated_tool"),
+    ]
+
+    selected = _select_tools(tools, {"get_call_edges"})
+
+    assert [tool.name for tool in selected] == ["get_call_edges"]
+
+
+def test_stage_tool_sets_prevent_unbounded_query_expansion():
+    from patchpoc.agents.crew import (
+        _CODEQL_AGENT_TOOLS,
+        _DEEP_ANALYSIS_TOOLS,
+        _VULNERABILITY_TOOLS,
+    )
+
+    assert _CODEQL_AGENT_TOOLS == {"compare_function_context"}
+    assert _DEEP_ANALYSIS_TOOLS == {"get_function_context", "get_call_edges"}
+    assert _VULNERABILITY_TOOLS == {"get_function_context", "get_call_edges"}
+
+    unbounded_tools = {"trace_callers", "trace_callees", "run_query", "validate_query"}
+    assert not unbounded_tools & _CODEQL_AGENT_TOOLS
+    assert not unbounded_tools & _DEEP_ANALYSIS_TOOLS
+    assert not unbounded_tools & _VULNERABILITY_TOOLS
+
+    from patchpoc.agents.crew import (
+        _CODEQL_MAX_ITERATIONS,
+        _DEEP_ANALYSIS_MAX_ITERATIONS,
+        _VULNERABILITY_MAX_ITERATIONS,
+    )
+    assert (_CODEQL_MAX_ITERATIONS, _DEEP_ANALYSIS_MAX_ITERATIONS,
+            _VULNERABILITY_MAX_ITERATIONS) == (3, 10, 6)
+
 
 class TestFormatPydanticSummary:
     """Tests for _format_pydantic_summary()."""

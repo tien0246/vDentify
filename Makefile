@@ -1,6 +1,6 @@
 .PHONY: install dev-install clean test lint format type-check run help \
 	docker-build-preprocessor docker-build-diff docker-build-binql \
-	docker-build-all docker-up docker-down docker-logs preprocess analyze sync-schemas \
+	docker-build-all docker-up docker-down docker-logs preprocess analyze \
 	check lint-fix
 
 help:
@@ -21,7 +21,6 @@ help:
 	@echo "    make check               - Run lint + type-check + test"
 	@echo ""
 	@echo "  Docker:"
-	@echo "    make sync-schemas               - Sync schemas/ql into module dirs"
 	@echo "    make docker-build-preprocessor  - Build preprocessing image"
 	@echo "    make docker-build-diff          - Build Diff MCP server image"
 	@echo "    make docker-build-binql         - Build BinQL MCP server image"
@@ -76,15 +75,6 @@ type-check:
 check: lint type-check test
 	@echo "All checks passed ✓"
 
-# Sync shared schemas and QL library into module directories before Docker builds.
-# This avoids volume mounts - each image is self-contained.
-sync-schemas:
-	@echo "Syncing schemas/ and ql/ into module directories..."
-	@mkdir -p mcp_servers/binql/schemas mcp_servers/binql/ql
-	@cp schemas/binary.dbscheme mcp_servers/binql/schemas/binary.dbscheme
-	@cp ql/Binary.qll mcp_servers/binql/ql/Binary.qll
-	@echo "Done."
-
 # Docker targets - each module has its own Dockerfile
 docker-build-preprocessor:
 	@echo "Removed existing preprocessor image (if any)"
@@ -98,16 +88,17 @@ docker-build-diff:
 	@echo "Building Diff MCP server image..."
 	docker build -t patchpoc-diff-server mcp_servers/diff/
 
-docker-build-binql: sync-schemas
+docker-build-binql:
 	@echo "Removed existing BinQL MCP server image (if any)"
 	docker rmi patchpoc-binql-server 2>/dev/null || true
 	@echo "Building BinQL MCP server image..."
-	docker build -t patchpoc-binql-server mcp_servers/binql/
+	docker build --platform linux/amd64 -t patchpoc-binql-server -f mcp_servers/binql/Dockerfile .
 
-docker-build-all: sync-schemas docker-build-preprocessor docker-build-diff docker-build-binql
+docker-build-all: docker-build-preprocessor docker-build-diff docker-build-binql
 
-docker-up: sync-schemas
-	docker compose up -d diff-server binql-server
+docker-up:
+	@mkdir -p "$(OUTPUT)"
+	PATCHPOC_OUTPUT_DIR="$$(cd "$(OUTPUT)" && pwd -P)" docker compose up -d --wait diff-server binql-server
 	@echo "MCP servers started:"
 	@echo "  Diff Server:  http://localhost:8891"
 	@echo "  BinQL Server: http://localhost:8892"
@@ -119,22 +110,32 @@ docker-logs:
 	docker compose logs -f
 
 OUTPUT ?= ./output
+COUNT ?= 10
 # Analysis targets
 preprocess:
 	@test -n "$(VULN)" || { echo "Usage: make preprocess VULN=<path> PATCHED=<path>"; exit 1; }
 	@test -n "$(PATCHED)" || { echo "Usage: make preprocess VULN=<path> PATCHED=<path>"; exit 1; }
-	docker run --rm \
-		-v $$(dirname $$(realpath $(VULN))):/data/input \
-		-v $$(realpath $(OUTPUT)):/data/output \
+	@set -e; \
+		vuln="$$(realpath "$(VULN)")"; \
+		patched="$$(realpath "$(PATCHED)")"; \
+		mkdir -p "$(OUTPUT)"; \
+		output="$$(realpath "$(OUTPUT)")"; \
+		vuln_dir="$$(dirname "$$vuln")"; \
+		patched_dir="$$(dirname "$$patched")"; \
+		docker run --rm --platform linux/amd64 \
+		-v "$$vuln_dir:/data/input_vuln:ro" \
+		-v "$$patched_dir:/data/input_patched:ro" \
+		-v "$$output:/data/output" \
 		patchpoc-preprocessor \
-		--vuln /data/input/$$(basename $(VULN)) \
-		--patched /data/input/$$(basename $(PATCHED))
+		--vuln "/data/input_vuln/$$(basename "$$vuln")" \
+		--patched "/data/input_patched/$$(basename "$$patched")" \
+		--output /data/output
 
 analyze:
 	@test -n "$(OUTPUT)" || { echo "Usage: make analyze OUTPUT=<dir> [CVE=<cve-id>]"; exit 1; }
-	uv run patchpoc --vuln dummy --patched dummy --output $(OUTPUT) --skip-preprocessing --start-servers $(if $(CVE),--cve $(CVE))
+	uv run patchpoc --vuln dummy --patched dummy --output "$(OUTPUT)" --count "$(COUNT)" --skip-preprocessing --start-servers $(if $(CVE),--cve "$(CVE)")
 
 run:
 	@test -n "$(VULN)" || { echo "Usage: make run VULN=<path> PATCHED=<path> [CVE=<cve-id>]"; exit 1; }
 	@test -n "$(PATCHED)" || { echo "Usage: make run VULN=<path> PATCHED=<path> [CVE=<cve-id>]"; exit 1; }
-	uv run patchpoc --vuln $(VULN) --patched $(PATCHED) --start-servers $(if $(CVE),--cve $(CVE))
+	uv run patchpoc --vuln "$(VULN)" --patched "$(PATCHED)" --output "$(OUTPUT)" --count "$(COUNT)" --start-servers $(if $(CVE),--cve "$(CVE)")

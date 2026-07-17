@@ -33,12 +33,6 @@ patchpoc --vuln ./samples/vuln_binary --patched ./samples/patched_binary
 make preprocess VULN=./samples/vuln_binary PATCHED=./samples/patched_binary
 ```
 
-Or:
-
-```bash
-patchpoc --vuln ./samples/vuln_binary --patched ./samples/patched_binary --cve CVE-2024-1234 --skip-analysis
-```
-
 This produces the output directory:
 
 ```
@@ -144,7 +138,6 @@ make type-check       # Run mypy type checker
 make docker-build-preprocessor  # Build preprocessing image
 make docker-build-diff          # Build Diff MCP server image
 make docker-build-binql         # Build BinQL MCP server image
-make docker-build-cve           # Build CVE MCP server image
 make docker-up                  # Start MCP servers
 make docker-down                # Stop all containers
 make docker-logs                # View container logs
@@ -164,7 +157,7 @@ make run VULN=<path> PATCHED=<path> CVE=<cve-id> [OUTPUT=<dir>] [COUNT=<n>]
 
 ```bash
 # Start MCP servers (background)
-docker compose up -d diff-server binql-server cve-server
+docker compose up -d diff-server binql-server
 
 # Or start all services
 docker compose up -d

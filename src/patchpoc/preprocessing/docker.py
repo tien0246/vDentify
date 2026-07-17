@@ -5,19 +5,38 @@ and starts MCP servers via docker-compose.
 """
 
 import logging
+import os
+import shutil
 import subprocess
-import time
+import uuid
 from pathlib import Path
 
 from patchpoc.preprocessing.artifacts import PreprocessingArtifacts
 from patchpoc.preprocessing.cache import is_cached, write_cache_manifest
 
 logger = logging.getLogger("patchpoc")
+PREPROCESSOR_PLATFORM = "linux/amd64"
+
+
+def _output_excerpt(output: str, limit: int = 4000) -> str:
+    """Preserve command context and the trailing exception within a bounded log."""
+    if len(output) <= limit:
+        return output
+    head_size = limit // 4
+    return f"{output[:head_size]}\n... output truncated ...\n{output[-(limit - head_size):]}"
+
+
+def _remove_stale_artifacts(output_dir: Path) -> None:
+    """Remove artifacts owned by a previous preprocessing pair."""
+    for directory in ("inputs", "codeql-db", ".work", "vuln", "patched"):
+        shutil.rmtree(output_dir / directory, ignore_errors=True)
+    for artifact in (output_dir / "diff.BinDiff", output_dir / ".cache_manifest.json"):
+        artifact.unlink(missing_ok=True)
 
 
 def run_preprocessing(
-    vuln_path: Path,
-    patched_path: Path,
+    before_path: Path,
+    after_path: Path,
     output_dir: Path,
     docker_image: str = "patchpoc-preprocessor",
     skip_docker: bool = False,
@@ -26,8 +45,8 @@ def run_preprocessing(
     """Run Docker preprocessing container.
 
     Args:
-        vuln_path: Path to the vulnerable binary.
-        patched_path: Path to the patched binary.
+        before_path: Path to the binary before the change.
+        after_path: Path to the binary after the change.
         output_dir: Output directory for preprocessing results.
         docker_image: Docker image name for the preprocessor.
         skip_docker: Skip Docker preprocessing (use pre-computed outputs).
@@ -37,69 +56,108 @@ def run_preprocessing(
         logger.info("Skipping Docker preprocessing (--skip-preprocessing)")
         return
 
-    vuln_path = vuln_path.resolve()
-    patched_path = patched_path.resolve()
+    before_path = before_path.resolve()
+    after_path = after_path.resolve()
     output_dir = output_dir.resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
+    cache_config = {
+        "docker_image": docker_image,
+        "docker_platform": PREPROCESSOR_PLATFORM,
+    }
 
     # Check cache unless forced
-    if not force and is_cached(output_dir, vuln_path, patched_path):
+    if not force and is_cached(
+        output_dir,
+        before_path,
+        after_path,
+        config=cache_config,
+    ):
         artifacts = PreprocessingArtifacts(output_dir)
-        if artifacts.is_complete():
-            logger.info("Preprocessing skipped — cached results are up to date")
-            return
+        try:
+            if artifacts.is_complete():
+                logger.info("Preprocessing skipped — cached results are up to date")
+                return
+        except RuntimeError as error:
+            logger.warning("Cached preprocessing artifacts are ambiguous: %s", error)
+
+    _remove_stale_artifacts(output_dir)
 
     # Determine input directory (both binaries should be in the same dir or we mount both)
-    input_dir = vuln_path.parent
+    input_dir = before_path.parent
 
+    container_name = f"patchpoc-preprocess-{uuid.uuid4().hex}"
     cmd = [
-        "docker", "run", "--rm",
-        "-v", f"{input_dir}:/data/input",
-        "-v", f"{output_dir}:/data/output",
-        docker_image,
-        "--vuln", f"/data/input/{vuln_path.name}",
-        "--patched", f"/data/input/{patched_path.name}",
-        "--output", "/data/output",
+        "docker",
+        "run",
+        "--rm",
+        "--platform",
+        PREPROCESSOR_PLATFORM,
+        "--name",
+        container_name,
     ]
-
-    # If binaries are in different directories, mount both
-    if patched_path.parent != input_dir:
-        cmd = [
-            "docker", "run", "--rm",
-            "-v", f"{vuln_path.parent}:/data/input_vuln",
-            "-v", f"{patched_path.parent}:/data/input_patched",
+    if after_path.parent == input_dir:
+        cmd.extend([
+            "-v", f"{input_dir}:/data/input:ro",
             "-v", f"{output_dir}:/data/output",
             docker_image,
-            "--vuln", f"/data/input_vuln/{vuln_path.name}",
-            "--patched", f"/data/input_patched/{patched_path.name}",
+            "--before", f"/data/input/{before_path.name}",
+            "--after", f"/data/input/{after_path.name}",
             "--output", "/data/output",
-        ]
+        ])
+    else:
+        cmd.extend([
+            "-v", f"{before_path.parent}:/data/input_before:ro",
+            "-v", f"{after_path.parent}:/data/input_after:ro",
+            "-v", f"{output_dir}:/data/output",
+            docker_image,
+            "--before", f"/data/input_before/{before_path.name}",
+            "--after", f"/data/input_after/{after_path.name}",
+            "--output", "/data/output",
+        ])
 
     logger.info("Running preprocessing: %s", " ".join(cmd))
-    result = subprocess.run(cmd, capture_output=True, text=True)
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True)
+    except KeyboardInterrupt:
+        subprocess.run(
+            ["docker", "rm", "-f", container_name],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        raise
     if result.returncode != 0:
         logger.error(
             "Preprocessing failed (exit %d):\nstdout: %s\nstderr: %s",
             result.returncode,
-            (result.stdout or "")[:2000],
-            (result.stderr or "")[:2000],
+            _output_excerpt(result.stdout or ""),
+            _output_excerpt(result.stderr or ""),
         )
+        failure_output = result.stderr or result.stdout or "no output"
         raise RuntimeError(
             f"Preprocessing failed (exit {result.returncode}): "
-            f"{(result.stderr or result.stdout or 'no output')[:500]}"
+            f"{_output_excerpt(failure_output, 1000)}"
         )
 
     # Write cache manifest after successful run
-    write_cache_manifest(output_dir, vuln_path, patched_path)
+    write_cache_manifest(
+        output_dir,
+        before_path,
+        after_path,
+        config=cache_config,
+    )
     logger.info("Preprocessing complete")
 
 
-def start_mcp_servers(docker_compose_file: Path | None = None) -> bool:
+def start_mcp_servers(
+    docker_compose_file: Path | None = None,
+    output_dir: Path | None = None,
+) -> bool:
     """Start MCP servers via docker-compose.
 
     Args:
         docker_compose_file: Path to docker-compose.yml.
-
+        output_dir: Host output directory mounted into the MCP containers.
     Returns:
         True if servers started successfully.
     """
@@ -109,26 +167,29 @@ def start_mcp_servers(docker_compose_file: Path | None = None) -> bool:
         return False
 
     logger.info("Starting MCP servers via docker-compose...")
+    compose_env = os.environ.copy()
+    compose_env["PATCHPOC_OUTPUT_DIR"] = str(
+        (output_dir or Path("output")).expanduser().resolve()
+    )
     try:
         subprocess.run(
-            ["docker", "compose", "-f", str(compose_file), "up", "-d",
-             "diff-server", "binql-server"],
-            check=True, capture_output=True, text=True,
+            [
+                "docker",
+                "compose",
+                "-f",
+                str(compose_file),
+                "up",
+                "-d",
+                "--wait",
+                "diff-server",
+                "binql-server",
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+            env=compose_env,
         )
-        # Wait for servers to become healthy
-        import httpx
-        for _ in range(15):
-            time.sleep(2)
-            try:
-                if all(
-                    httpx.get(f"http://localhost:{port}/health", timeout=2).status_code == 200
-                    for port in (8891, 8892)
-                ):
-                    logger.info("All MCP servers are healthy")
-                    return True
-            except (httpx.HTTPError, httpx.TimeoutException, OSError):
-                continue
-        logger.warning("MCP servers started but health checks timed out")
+        logger.info("All MCP servers are healthy")
         return True
     except subprocess.CalledProcessError as e:
         logger.error("Failed to start MCP servers: %s", e.stderr)

@@ -51,7 +51,7 @@ INPUT: V_vuln + V_patched (ELF x86_64 binaries)
 │  AnalysisLoop - Autonomous Iteration         │
 │                                              │
 │  for each iteration:                         │
-│    1. Create crew (sequential or conditional) │
+│    1. Create the sequential analysis crew     │
 │    2. Inject pre-built context + learnings   │
 │    3. Run kickoff → score quality            │
 │    4. Accumulate findings across iterations  │
@@ -62,7 +62,7 @@ INPUT: V_vuln + V_patched (ELF x86_64 binaries)
 │    • Max iterations reached                  │
 └──────────────────┬──────────────────────────┘
                    ▼
-         TRAPReport (structured output)
+         VulnerabilityReport (structured output)
 ```
 
 ### Agent Architecture
@@ -80,22 +80,6 @@ The 4-agent sequential crew:
 
 BinDiff candidate selection runs deterministically in the CLI before the crew starts. Results are injected as context into the first agent.
 
-#### Conditional Pipeline (`pipeline/crew.py`) - with CVE branching
-
-The 5-agent conditional pipeline inserts a CVE correlation agent when a CVE ID is provided:
-
-**Discovery mode** (no CVE):
-```
-DiffTriage → FunctionAnalyst → VulnClassifier → ExploitSynthesis
-```
-
-**Correlation mode** (CVE provided):
-```
-DiffTriage → FunctionAnalyst → VulnClassifier → CVECorrelation → ExploitSynthesis
-```
-
-The CVE correlation agent links discovered findings to known advisory data, enriching the report with CVSS, CWE, EPSS, CISA KEV status, and public exploit references.
-
 ### Module Structure
 
 ```
@@ -106,15 +90,10 @@ src/patchpoc/
 │   ├── analysis_loop.py       # Autonomous iteration loop (AnalysisLoop)
 │   ├── llm_hooks.py           # LLM call logging & tool-call counters
 │   └── tasks/                 # Task definitions for sequential agents
-├── pipeline/                  # Conditional pipeline
-│   ├── crew.py                # 5-agent crew with CVE-mode branching
-│   ├── loop.py                # Pipeline iteration driver
-│   └── context.py             # Pipeline context management
 ├── tools/                     # Shared tool modules
 │   ├── cve.py                 # CVE intelligence (NVD, EPSS, KEV, GitHub PoCs)
 │   ├── web_search.py          # DuckDuckGo search + page fetch
 │   ├── mcp.py                 # MCP client (Diff :8891, BinQL :8892)
-│   ├── workspace.py           # Sandboxed file I/O for agent memory
 │   ├── codeql_builder.py      # Deterministic CodeQL context extraction
 │   └── diff_builder.py        # Deterministic BinDiff candidate seeding
 ├── preprocessing/             # Docker preprocessing orchestration
@@ -124,7 +103,7 @@ src/patchpoc/
 ├── ui/                        # Console display
 │   └── display.py             # Rich formatting for task progress & results
 ├── schemas/
-│   └── models.py              # Pydantic output models (TRAPReport, etc.)
+│   └── models.py              # Pydantic analysis and report models
 └── config/
     └── llm_config.py          # Multi-backend LLM configuration
 ```
@@ -134,7 +113,6 @@ src/patchpoc/
 ```bash
 git clone https://github.com/anhhung04/patchpoc.git
 cd patchpoc
-git submodule update --init --recursive
 
 # Install with uv (recommended)
 uv pip install -e .
@@ -143,8 +121,8 @@ uv pip install -e .
 pip install -e .
 
 # Configure
-cp config.example.yml ~/.patchpoc/config.yml
-# Edit config with your API keys and preferences
+cp .env.example .env
+# Set the required provider, model, base URL, and API key
 ```
 
 ## Quick Start
@@ -173,18 +151,13 @@ make analyze OUTPUT=./output CVE=CVE-2024-1234
 
 ### LLM Configuration
 
-Set your preferred provider via environment or config:
+Copy `.env.example` to `.env` and set all required LLM values:
 
-```bash
-# Environment variables
-export PATCHPOC_LLM_PROVIDER=openai
-export PATCHPOC_LLM_MODEL=gpt-4o
-export OPENAI_API_KEY=sk-...
-
-# Or in config.yml with per-agent overrides:
-agent_models:
-  code_analysis: anthropic/claude-sonnet-4-20250514
-  vuln_analysis: anthropic/claude-sonnet-4-20250514
+```dotenv
+PATCHPOC_LLM_PROVIDER=opencode
+PATCHPOC_LLM_MODEL=opencode/deepseek-v4-pro
+PATCHPOC_LLM_BASE_URL=https://opencode.ai/zen/go/v1
+PATCHPOC_LLM_API_KEY=replace-with-your-key
 ```
 
 Supported providers: OpenAI, Anthropic Claude, Google Gemini, DeepSeek.
@@ -208,17 +181,12 @@ MCP servers:
 
 ## Models & Output
 
-### TRAP Report
+### Vulnerability Report
 
-The final output is a **TRAPReport** (Triage, Research, Analysis, PoC):
-
-| Section | Content |
-|---------|---------|
-| **Metadata** | Binary hashes, tool versions, duration, iteration count, quality score |
-| **DiffCheckResult** | Triage: ranked candidate functions from BinDiff |
-| **VulnerabilityReport** | Research + Analysis: classified findings with CWE, CVSS, root cause, exploitability |
-| **CVEMatch** | CVE correlation (when CVE ID provided) |
-| **ExploitArtifacts** | PoC exploits with trigger steps, crash signatures, proof-of-concept code |
+The final output is a `VulnerabilityReport` containing the executive summary,
+binary context, classified findings, optional CVE correlation, diagnostics, and recommendations.
+CVE intelligence is fetched before the crew runs and is incorporated into the same report
+rather than routed through a separate orchestration branch.
 
 Each vulnerability finding includes: function name, CWE ID, severity, CVSS estimate, root cause, patch description, source→sink paths, call chains, exploitation primitives, and trigger analysis.
 

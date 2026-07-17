@@ -8,12 +8,19 @@ from patchpoc.cwe_taxonomy import (
     CWE_ALIASES,
     CWE_DESCRIPTIONS,
     CWE_HIERARCHY,
+    canonical_cwe_id,
     cwe_match_score,
     get_children,
     get_parents,
     is_related,
     normalize_cwe,
 )
+
+
+def test_canonical_cwe_identity_does_not_merge_distinct_weaknesses() -> None:
+    assert canonical_cwe_id("cwe-00125") == "CWE-125"
+    assert canonical_cwe_id("CWE-125") != canonical_cwe_id("CWE-787")
+    assert canonical_cwe_id("CWE-369") != canonical_cwe_id("CWE-190")
 
 
 # ── Hierarchy data integrity ─────────────────────────────────────────────
@@ -327,10 +334,10 @@ class TestNormalizeCwe:
             )
 
     def test_buffer_overread_alias(self) -> None:
-        assert normalize_cwe("CWE-126") == "CWE-787"  # 126->125->787 transitively
+        assert normalize_cwe("CWE-126") == "CWE-125"
 
     def test_buffer_underread_alias(self) -> None:
-        assert normalize_cwe("CWE-127") == "CWE-787"  # 127->125->787 transitively
+        assert normalize_cwe("CWE-127") == "CWE-125"
 
     def test_sizeof_pointer_alias(self) -> None:
         assert normalize_cwe("CWE-467") == "CWE-131"
@@ -364,19 +371,19 @@ class TestNormalizeCwe:
 
     def test_sibling_normalization_oob_read_write(self) -> None:
         """CWE-125 (OOB Read) and CWE-787 (OOB Write) are siblings under CWE-119."""
-        assert normalize_cwe("CWE-125") == "CWE-787"
+        assert normalize_cwe("CWE-125") == "CWE-125"
         assert normalize_cwe("CWE-787") == "CWE-787"
         # Transitive: CWE-126 -> CWE-125 -> CWE-787
-        assert normalize_cwe("CWE-126") == "CWE-787"
+        assert normalize_cwe("CWE-126") == "CWE-125"
 
     def test_sibling_normalization_arithmetic(self) -> None:
         """CWE-369 (Div By Zero) and CWE-190 (Int Overflow) are siblings under CWE-682."""
-        assert normalize_cwe("CWE-369") == "CWE-190"
+        assert normalize_cwe("CWE-369") == "CWE-369"
         assert normalize_cwe("CWE-190") == "CWE-190"
 
     def test_transitive_alias_resolution(self) -> None:
         """Normalize follows alias chains transitively."""
         # CWE-127 -> CWE-125 -> CWE-787 (two hops)
-        assert normalize_cwe("CWE-127") == "CWE-787"
+        assert normalize_cwe("CWE-127") == "CWE-125"
         # CWE-680 -> CWE-190 (single hop, already existed)
         assert normalize_cwe("CWE-680") == "CWE-190"

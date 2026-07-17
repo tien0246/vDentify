@@ -1,6 +1,6 @@
 """Tests for patchpoc.tools.cve — CVE intelligence functions (pure logic + mocked HTTP).
 
-These tests previously tested the MCP CVE server (mcp_servers/cve/server.py).
+The CVE integration is a local tool; no separate CVE MCP service is required.
 After migration, CVE functions are plain Python in patchpoc.tools.cve and
 web functions are in patchpoc.tools.web_search.
 """
@@ -310,10 +310,11 @@ class TestFetchFromNvd:
 class TestFetchGithubPocs:
     """Tests for _fetch_github_pocs() (merged pipeline)."""
 
+    @patch("patchpoc.tools.cve._fetch_poc_artifacts", return_value=[])
     @patch("patchpoc.tools.cve._fetch_poc_readme", return_value=None)
     @patch("patchpoc.tools.cve._search_github_repos", return_value=[])
     @patch("patchpoc.tools.cve._fetch_pocs_from_index")
-    def test_returns_pocs_from_index(self, mock_index, mock_search, mock_readme):
+    def test_returns_pocs_from_index(self, mock_index, mock_search, mock_readme, mock_artifacts):
         mock_index.return_value = [
             {
                 "url": "https://github.com/attacker/poc1",
@@ -326,16 +327,18 @@ class TestFetchGithubPocs:
         assert len(pocs) == 1
         assert pocs[0]["stars"] == 42
 
+    @patch("patchpoc.tools.cve._fetch_poc_artifacts", return_value=[])
     @patch("patchpoc.tools.cve._fetch_poc_readme", return_value=None)
     @patch("patchpoc.tools.cve._search_github_repos", return_value=[])
     @patch("patchpoc.tools.cve._fetch_pocs_from_index", return_value=[])
-    def test_returns_empty_on_no_results(self, mock_index, mock_search, mock_readme):
+    def test_returns_empty_on_no_results(self, mock_index, mock_search, mock_readme, mock_artifacts):
         assert _fetch_github_pocs("CVE-0000-0000") == []
 
+    @patch("patchpoc.tools.cve._fetch_poc_artifacts", return_value=[])
     @patch("patchpoc.tools.cve._fetch_poc_readme", return_value="# PoC\nThis exploits a UAF in parse_input")
     @patch("patchpoc.tools.cve._search_github_repos", return_value=[])
     @patch("patchpoc.tools.cve._fetch_pocs_from_index")
-    def test_enriches_with_readme(self, mock_index, mock_search, mock_readme):
+    def test_enriches_with_readme(self, mock_index, mock_search, mock_readme, mock_artifacts):
         mock_index.return_value = [
             {
                 "url": "https://github.com/attacker/poc1",
@@ -349,10 +352,11 @@ class TestFetchGithubPocs:
         assert "readme_excerpt" in pocs[0]
         assert "parse_input" in pocs[0]["readme_excerpt"]
 
+    @patch("patchpoc.tools.cve._fetch_poc_artifacts", return_value=[])
     @patch("patchpoc.tools.cve._fetch_poc_readme", return_value=None)
     @patch("patchpoc.tools.cve._search_github_repos")
     @patch("patchpoc.tools.cve._fetch_pocs_from_index")
-    def test_deduplicates_by_url(self, mock_index, mock_search, mock_readme):
+    def test_deduplicates_by_url(self, mock_index, mock_search, mock_readme, mock_artifacts):
         mock_index.return_value = [
             {"url": "https://github.com/user/repo", "description": "from index",
              "created_at": "", "stars": 10},
@@ -364,10 +368,11 @@ class TestFetchGithubPocs:
         pocs = _fetch_github_pocs("CVE-2024-1234")
         assert len(pocs) == 1
 
+    @patch("patchpoc.tools.cve._fetch_poc_artifacts", return_value=[])
     @patch("patchpoc.tools.cve._fetch_poc_readme", return_value=None)
     @patch("patchpoc.tools.cve._search_github_repos")
     @patch("patchpoc.tools.cve._fetch_pocs_from_index")
-    def test_merges_both_sources(self, mock_index, mock_search, mock_readme):
+    def test_merges_both_sources(self, mock_index, mock_search, mock_readme, mock_artifacts):
         mock_index.return_value = [
             {"url": "https://github.com/user/poc1", "description": "index poc",
              "created_at": "", "stars": 5},
@@ -381,6 +386,27 @@ class TestFetchGithubPocs:
         urls = {p["url"] for p in pocs}
         assert "https://github.com/user/poc1" in urls
         assert "https://github.com/user/poc2" in urls
+
+    @patch(
+        "patchpoc.tools.cve._fetch_poc_artifacts",
+        return_value=[{"path": "exploit.lua", "content": "collectgarbage('collect')"}],
+    )
+    @patch("patchpoc.tools.cve._fetch_poc_readme", return_value=None)
+    @patch("patchpoc.tools.cve._search_github_repos", return_value=[])
+    @patch("patchpoc.tools.cve._fetch_pocs_from_index")
+    def test_enriches_with_source_artifacts(
+        self, mock_index, mock_search, mock_readme, mock_artifacts,
+    ):
+        mock_index.return_value = [{
+            "url": "https://github.com/user/poc",
+            "description": "PoC",
+            "created_at": "",
+            "stars": 1,
+        }]
+
+        pocs = _fetch_github_pocs("CVE-2024-1234")
+
+        assert pocs[0]["artifact_excerpts"][0]["path"] == "exploit.lua"
 
 
 class TestFetchPocsFromIndex:

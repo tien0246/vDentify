@@ -8,46 +8,50 @@ beyond logging.
 from __future__ import annotations
 
 import logging
-import re
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from patchpoc.schemas.models import DiffCheckResult
 
 logger = logging.getLogger("patchpoc")
 
-COMPILER_ARTIFACT_PATTERNS = (
-    r"^\..*$",
-    r"^_start$",
-    r"^_init$",
-    r"^_fini$",
-    r"^__libc_csu_.*$",
-    r"^__do_global_dtors_aux$",
-    r"^register_tm_clones$",
-    r"^deregister_tm_clones$",
-    r"^frame_dummy$",
-    r"^\.plt.*$",
-    r"^__x86\.get_pc_thunk.*$",
-    r"^__gmon_start__$",
+
+CANDIDATE_ORDERING_CONTRACT = (
+    "eligible candidates have confidence >= min_confidence and similarity < 1.0; "
+    "rank by similarity ascending, confidence descending, primary address ascending, "
+    "then secondary address ascending; deduplicate by the address pair before limiting"
 )
 
 
-def is_compiler_artifact(function_name: str) -> bool:
-    """Return True when a function name appears to be compiler/runtime scaffolding."""
-    name = (function_name or "").strip().lower()
-    if not name:
-        return True
-    return any(re.match(pattern, name) for pattern in COMPILER_ARTIFACT_PATTERNS)
+def _address_value(value: object) -> int:
+    try:
+        return int(str(value), 0)
+    except (TypeError, ValueError):
+        return 2**64 - 1
+
+
+def candidate_order_key(candidate: dict) -> tuple[float, float, int, int]:
+    """Return the canonical deterministic candidate ordering key."""
+    return (
+        float(candidate.get("similarity", 1.0)),
+        -float(candidate.get("confidence", 0.0)),
+        _address_value(candidate.get("primary_address")),
+        _address_value(candidate.get("secondary_address")),
+    )
 
 
 def build_deterministic_candidate_seed(
     diff_path: Path,
     vuln_export: Path,
     patched_export: Path,
-    count: int,
+    count: int | None,
     min_confidence: float,
 ) -> list[dict]:
-    """Build a high-recall candidate list directly from BinDiff before LLM triage."""
+    """Build candidates according to :data:`CANDIDATE_ORDERING_CONTRACT`."""
     try:
-        from binexport import ProgramBinExport
-        from bindiff.file import BindiffFile
+        from binexport import ProgramBinExport  # type: ignore[import-not-found]
+        from bindiff.file import BindiffFile  # type: ignore[import-not-found]
     except ModuleNotFoundError as exc:
         raise RuntimeError(
             "Local deterministic seed fallback requires optional packages "
@@ -60,74 +64,34 @@ def build_deterministic_candidate_seed(
 
     sorted_matches = sorted(
         diff.function_matches,
-        key=lambda m: (-m.confidence, m.similarity),
+        key=lambda m: (m.similarity, -m.confidence, m.address1, m.address2),
     )
 
-    min_required = max(10, count // 2)
-
-    def _extract(include_artifacts: bool) -> list[dict]:
-        extracted: list[dict] = []
-        seen: set[tuple[int, int]] = set()
-
-        for match in sorted_matches:
-            if match.confidence < min_confidence:
-                continue
-            if match.similarity >= 1.0:
-                continue
-
-            key = (match.address1, match.address2)
-            if key in seen:
-                continue
-
-            try:
-                primary_func = vuln_prog[match.address1]
-                secondary_func = patched_prog[match.address2]
-            except KeyError:
-                continue
-
-            primary_name = primary_func.name
-            secondary_name = secondary_func.name
-
-            if not include_artifacts and (
-                is_compiler_artifact(primary_name)
-                or is_compiler_artifact(secondary_name)
-            ):
-                continue
-
-            extracted.append({
-                "primary_name": primary_name,
-                "primary_address": hex(match.address1),
-                "secondary_name": secondary_name,
-                "secondary_address": hex(match.address2),
-                "similarity": match.similarity,
-                "confidence": match.confidence,
-            })
-            seen.add(key)
-
-            if len(extracted) >= count:
-                break
-
-        return extracted
-
-    seeded = _extract(include_artifacts=False)
-
-    # If strict artifact filtering is too aggressive, backfill to preserve recall.
-    if len(seeded) < min_required:
-        with_artifacts = _extract(include_artifacts=True)
-        existing_pairs = {
-            (c.get("primary_address"), c.get("secondary_address"))
-            for c in seeded
-        }
-        for cand in with_artifacts:
-            pair = (cand.get("primary_address"), cand.get("secondary_address"))
-            if pair in existing_pairs:
-                continue
-            seeded.append(cand)
-            existing_pairs.add(pair)
-            if len(seeded) >= min_required:
-                break
-
-    return seeded[:count]
+    seeded: list[dict] = []
+    seen: set[tuple[int, int]] = set()
+    for match in sorted_matches:
+        if match.confidence < min_confidence or match.similarity >= 1.0:
+            continue
+        key = (match.address1, match.address2)
+        if key in seen:
+            continue
+        try:
+            primary_func = vuln_prog[match.address1]
+            secondary_func = patched_prog[match.address2]
+        except KeyError:
+            continue
+        seeded.append({
+            "primary_name": primary_func.name,
+            "primary_address": hex(match.address1),
+            "secondary_name": secondary_func.name,
+            "secondary_address": hex(match.address2),
+            "similarity": match.similarity,
+            "confidence": match.confidence,
+        })
+        seen.add(key)
+        if count is not None and len(seeded) >= count:
+            break
+    return seeded
 
 
 def build_deterministic_candidate_seed_from_mcp(
@@ -135,69 +99,52 @@ def build_deterministic_candidate_seed_from_mcp(
     diff_path: str,
     vuln_export: str,
     patched_export: str,
-    count: int,
+    count: int | None,
     min_confidence: float,
 ) -> list[dict]:
-    """Build deterministic candidates by calling the Diff MCP tool directly."""
+    """Build MCP candidates according to :data:`CANDIDATE_ORDERING_CONTRACT`."""
     from patchpoc.tools.codeql_builder import call_tool, parse_json_payload
 
-    list_tool = next((t for t in diff_tools if getattr(t, "name", "") == "list_matched_functions"), None)
+    tools_by_name = {tool.name: tool for tool in diff_tools}
+    list_tool = tools_by_name.get("list_matched_functions")
     if list_tool is None:
         raise RuntimeError("list_matched_functions tool is not available")
-
-    fetch_count = min(max(count * 20, count), 5000)
 
     raw = call_tool(
         list_tool,
         diff_path=diff_path,
         primary_export_path=vuln_export,
         secondary_export_path=patched_export,
-        count=fetch_count,
+        # Normalize and limit locally so old and new MCP servers cannot change
+        # selection by truncating under a different ordering contract.
+        count=None,
         min_confidence=min_confidence,
+        max_similarity=1.0,
     )
 
     payload = parse_json_payload(raw)
     if payload.get("status") != "success":
         raise RuntimeError(payload.get("error", "unknown diff MCP error"))
 
-    matched = payload.get("matched_functions", [])
-    matched = sorted(
-        matched,
-        key=lambda c: (float(c.get("similarity", 1.0)), -float(c.get("confidence", 0.0))),
-    )
+    matched = sorted(payload.get("matched_functions", []), key=candidate_order_key)
     cleaned: list[dict] = []
+    seen: set[tuple[int, int]] = set()
     for cand in matched:
-        primary_name = cand.get("primary_name", "")
-        secondary_name = cand.get("secondary_name", "")
-        if is_compiler_artifact(primary_name) or is_compiler_artifact(secondary_name):
+        if (
+            float(cand.get("confidence", 0.0)) < min_confidence
+            or float(cand.get("similarity", 1.0)) >= 1.0
+        ):
             continue
-        if float(cand.get("similarity", 1.0)) >= 1.0:
+        key = (
+            _address_value(cand.get("primary_address")),
+            _address_value(cand.get("secondary_address")),
+        )
+        if key in seen:
             continue
+        seen.add(key)
         cleaned.append(cand)
 
-    min_required = max(10, count // 2)
-    if len(cleaned) < min_required:
-        # Keep coverage broad when filtering is too strict.
-        seen_pairs = {
-            (c.get("primary_address"), c.get("secondary_address"))
-            for c in cleaned
-        }
-        for cand in matched:
-            primary_name = cand.get("primary_name", "")
-            secondary_name = cand.get("secondary_name", "")
-            if is_compiler_artifact(primary_name) or is_compiler_artifact(secondary_name):
-                continue
-            if float(cand.get("similarity", 1.0)) >= 1.0:
-                continue
-            pair = (cand.get("primary_address"), cand.get("secondary_address"))
-            if pair in seen_pairs:
-                continue
-            cleaned.append(cand)
-            seen_pairs.add(pair)
-            if len(cleaned) >= count:
-                break
-
-    return cleaned[:count]
+    return cleaned if count is None else cleaned[:count]
 
 
 def build_deterministic_diff_result_from_mcp(
@@ -205,7 +152,7 @@ def build_deterministic_diff_result_from_mcp(
     diff_path: str,
     vuln_export: str,
     patched_export: str,
-    count: int,
+    count: int | None,
     min_confidence: float,
 ) -> "DiffCheckResult | None":
     """Build a complete DiffCheckResult deterministically from MCP tools.
@@ -233,9 +180,6 @@ def build_deterministic_diff_result_from_mcp(
         min_confidence=min_confidence,
     )
 
-    if not candidates_raw:
-        return None
-
     # Get diff summary for total_functions
     summary_tool = next(
         (t for t in diff_tools if getattr(t, "name", "") == "get_diff_summary"), None
@@ -262,25 +206,24 @@ def build_deterministic_diff_result_from_mcp(
                 diff_path=diff_path,
                 primary_export_path=vuln_export,
                 secondary_export_path=patched_export,
+                count=count,
             )
             payload = parse_json_payload(raw)
             if payload.get("status") == "success":
                 for f in payload.get("primary_unmatched", []):
                     name = f.get("name", "")
-                    if not is_compiler_artifact(name):
-                        unmatched_funcs.append(UnmatchedFunction(
-                            name=name,
-                            address=f.get("address", "0x0"),
-                            binary="vulnerable",
-                        ))
+                    unmatched_funcs.append(UnmatchedFunction(
+                        name=name,
+                        address=f.get("address", "0x0"),
+                        binary="vulnerable",
+                    ))
                 for f in payload.get("secondary_unmatched", []):
                     name = f.get("name", "")
-                    if not is_compiler_artifact(name):
-                        unmatched_funcs.append(UnmatchedFunction(
-                            name=name,
-                            address=f.get("address", "0x0"),
-                            binary="patched",
-                        ))
+                    unmatched_funcs.append(UnmatchedFunction(
+                        name=name,
+                        address=f.get("address", "0x0"),
+                        binary="patched",
+                    ))
         except Exception as e:
             logger.debug("list_unmatched_functions failed: %s", e)
 
@@ -296,6 +239,8 @@ def build_deterministic_diff_result_from_mcp(
         )
         for c in candidates_raw
     ]
+    if not candidate_functions and not unmatched_funcs:
+        return None
 
     # Build summary
     names = [c.primary_name for c in candidate_functions[:5]]
@@ -317,7 +262,7 @@ def build_deterministic_diff_result_local(
     diff_path: Path,
     vuln_export: Path,
     patched_export: Path,
-    count: int,
+    count: int | None,
     min_confidence: float,
 ) -> "DiffCheckResult | None":
     """Build a DiffCheckResult by reading BinDiff files directly (no MCP).
@@ -328,6 +273,7 @@ def build_deterministic_diff_result_local(
     from patchpoc.schemas.models import (
         CandidateFunction,
         DiffCheckResult,
+        UnmatchedFunction,
     )
 
     candidates_raw = build_deterministic_candidate_seed(
@@ -337,9 +283,6 @@ def build_deterministic_diff_result_local(
         count=count,
         min_confidence=min_confidence,
     )
-
-    if not candidates_raw:
-        return None
 
     candidate_functions = [
         CandidateFunction(
@@ -353,6 +296,45 @@ def build_deterministic_diff_result_local(
         for c in candidates_raw
     ]
 
+    try:
+        from binexport import ProgramBinExport  # type: ignore[import-not-found]
+        from bindiff.file import BindiffFile  # type: ignore[import-not-found]
+    except ModuleNotFoundError as exc:
+        raise RuntimeError(
+            "Local unmatched-function discovery requires python-binexport "
+            "and python-bindiff"
+        ) from exc
+
+    diff = BindiffFile(str(diff_path))
+    vulnerable_program = ProgramBinExport(str(vuln_export))
+    patched_program = ProgramBinExport(str(patched_export))
+    vulnerable_addresses = sorted(
+        set(vulnerable_program.keys()) - set(diff.primary_functions_match.keys())
+    )
+    patched_addresses = sorted(
+        set(patched_program.keys()) - set(diff.secondary_functions_match.keys())
+    )
+    if count is not None:
+        vulnerable_addresses = vulnerable_addresses[:count]
+        patched_addresses = patched_addresses[:count]
+    unmatched_functions = [
+        UnmatchedFunction(
+            name=vulnerable_program[address].name,
+            address=hex(address),
+            binary="vulnerable",
+        )
+        for address in vulnerable_addresses
+    ] + [
+        UnmatchedFunction(
+            name=patched_program[address].name,
+            address=hex(address),
+            binary="patched",
+        )
+        for address in patched_addresses
+    ]
+    if not candidate_functions and not unmatched_functions:
+        return None
+
     names = [c.primary_name for c in candidate_functions[:5]]
     summary_text = (
         f"Deterministic BinDiff triage (local): {len(candidate_functions)} "
@@ -362,6 +344,6 @@ def build_deterministic_diff_result_local(
     return DiffCheckResult(
         total_functions=0,
         candidate_functions=candidate_functions,
-        unmatched_functions=[],
+        unmatched_functions=unmatched_functions,
         summary=summary_text,
     )

@@ -1,0 +1,49 @@
+"""Tests for shared CodeQL database construction."""
+
+from pathlib import Path
+from unittest.mock import patch
+
+from preprocessor.pipeline.codeql_builder import CodeQLInput, build_codeql_database
+
+
+def _input(tmp_path: Path, role: str) -> CodeQLInput:
+    root = tmp_path / role
+    trap_dir = root / "trap"
+    source_dir = root / "source"
+    trap_dir.mkdir(parents=True)
+    source_dir.mkdir()
+    binary = root / "binary"
+    binary.write_bytes(role.encode())
+    (trap_dir / f"{role}.trap").write_text("files(1, \"binary\")\n")
+    (source_dir / "binary").write_bytes(role.encode())
+    return CodeQLInput(role, binary, trap_dir, source_dir)
+
+
+@patch("preprocessor.pipeline.codeql_builder._run_codeql_cmd")
+def test_imports_all_roles_once_into_shared_dataset(
+    run_codeql, monkeypatch, tmp_path
+):
+    inputs = (_input(tmp_path, "before"), _input(tmp_path, "after"))
+    output = tmp_path / "codeql-db"
+    search_path = tmp_path / "codeql-pack"
+    (search_path / "binary").mkdir(parents=True)
+    (search_path / "binary" / "binary.dbscheme").write_text("schema")
+    monkeypatch.setenv("CODEQL_SEARCH_PATH", str(search_path))
+
+    build_codeql_database(inputs, output)
+
+    finalize_commands = [
+        call.args[0]
+        for call in run_codeql.call_args_list
+        if call.args[0][:3] == ["codeql", "database", "finalize"]
+    ]
+    assert len(finalize_commands) == 1
+    command = finalize_commands[0]
+    assert "--no-linkage-aware-import" not in command
+    assert "--ram=8000" in command
+    assert "--max-disk-cache=100000" in command
+    assert command[-1] == str(output)
+    assert (output / "trap" / "binary" / "before").resolve() == inputs[0].trap_dir
+    assert (output / "trap" / "binary" / "after").resolve() == inputs[1].trap_dir
+    assert (output / "trap" / "binary" / "before").is_symlink()
+    assert (output / "trap" / "binary" / "after").is_symlink()

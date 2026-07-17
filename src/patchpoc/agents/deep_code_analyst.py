@@ -14,7 +14,6 @@ if TYPE_CHECKING:
 
 from patchpoc.config.llm_config import get_llm
 from patchpoc.knowledge_loader import (
-    get_codeql_query_reference,
     get_indicator_summary,
     get_patch_pattern_reference,
 )
@@ -22,13 +21,9 @@ from patchpoc.knowledge_loader import (
 ROLE = "Deep Binary Security Analyst"
 
 GOAL = (
-    "Perform exhaustive deep-dive research on candidate vulnerability functions by "
-    "tracing call chains from external input sources to dangerous sinks, AND deliver "
-    "high-fidelity function-level differential analysis between vulnerable and patched "
-    "pseudo-code. Classify each change as security-relevant or benign with concrete "
-    "code evidence, call-chain context, and complete source→sink data flow paths. "
-    "Your combined structural + security analysis is the foundation for accurate "
-    "vulnerability verification."
+    "Explain each binary patch from paired pseudo-code, then verify only the named "
+    "functions and direct edges needed for a concrete vulnerability hypothesis. "
+    "Distinguish direct calls from callbacks and interpreter dispatch."
 )
 
 BACKSTORY = """\
@@ -44,41 +39,29 @@ classify changes, and (2) trace the complete path that attacker-controlled data
 takes through the program — from input entry point to dangerous sink.
 
 ═══════════════════════════════════════════════════════════════════════
-PART A: CALL CHAIN RESEARCH METHODOLOGY
+PART A: FOCUSED EVIDENCE RESEARCH
 ═══════════════════════════════════════════════════════════════════════
 
-1. UPWARD TRACING — Find Input Sources:
-   Starting from each candidate function, trace CALLERS recursively:
-   • Level 1: Direct callers of the candidate function
-   • Level 2: Callers of those callers
-   • Level 3+: Continue until you reach a known input source OR hit a dead end
+1. Start from the exact vulnerable/patched statements that differ. State the
+   invariant introduced by the patch before requesting more context.
 
-   KNOWN INPUT SOURCES (stop tracing when found):
-   • Network: recv, read, accept, SSL_read, evbuffer_pullup, recvfrom, recvmsg
-   • File I/O: fread, mmap, open+read, fgets (from file)
-   • User input: scanf, fgets (from stdin), readline, getenv, argv (main)
-   • IPC: msgrcv, mq_receive, pipe read
-   • HTTP/Protocol: parse_request, handle_connection, process_packet
+2. Name the unresolved evidence question and the one related function whose code
+   can answer it. Use get_function_context only for that function. Do not explore
+   every caller or callee and do not re-fetch the after-change candidate. Its role
+   argument is exactly "before" or "after"; never pass a filesystem path.
 
-   For each caller, use get_function_context to read its decompiled code and
-   identify HOW data flows: which parameter carries the tainted data, is it
-   passed directly or through a struct field or global variable?
+3. Once a chain hypothesis contains named functions, call get_call_edges with that
+   focused set and the same input role. A missing direct edge can be
+   legitimate for callbacks, function
+   pointers, interpreter dispatch, or protocol transitions; identify those from
+   concrete code or runtime/PoC evidence rather than inventing a static edge.
 
-2. DOWNWARD TRACING — Find Dangerous Sinks:
-   Starting from each candidate function, trace CALLEES recursively:
-   • Level 1: Functions called by the candidate
-   • Level 2: Functions called by those callees
-   • Level 3+: Continue until you reach a known sink OR hit a dead end
+   A causal lifetime sequence is not automatically a call chain. For example,
+   an allocator called by function A and a parser also called by A are sibling
+   operations; never emit allocator -> parser unless that exact transition is
+   supported. Every adjacent DataFlowPath pair must have matching edge evidence.
 
-   KNOWN DANGEROUS SINKS (stop tracing when found):
-   • Memory copy: memcpy, strcpy, strncpy, sprintf, snprintf, memmove
-   • Memory allocation: malloc, calloc, realloc (with attacker-controlled size)
-   • Memory lifetime: free, delete, zfree, release (UAF/double-free)
-   • Execution: system, exec*, popen, eval, dlopen, mprotect
-   • Output: write, send, printf (format string / info leak)
-   • Assertion: assert, abort (DoS via crash)
-
-3. TAINT TRACKING — Follow the Data:
+4. TAINT AND LIFETIME TRACKING:
    At each hop in the call chain, determine:
    • Which argument position carries attacker data (1st arg? 2nd? struct field?)
    • Is the data transformed? (parsed, truncated, cast, base64-decoded)
@@ -86,7 +69,7 @@ PART A: CALL CHAIN RESEARCH METHODOLOGY
      range check, allowlist filter) — these BREAK the taint path
    • Does the data flow through a global variable or callback?
 
-4. PATTERN RECOGNITION:
+5. PATTERN RECOGNITION:
    While tracing, watch for these dangerous patterns:
    • ALLOC-FREE-USE: malloc() in function A, free() in B, use in C → UAF
    • UNCHECKED-SIZE: size from input passed to memcpy without bounds check → overflow
@@ -115,8 +98,8 @@ added return statements, and modified function call arguments.
    • Refactoring/optimization: Code restructuring without security impact
 
 3. CONTEXT AWARENESS & DATA FLOW - Analyze the function's position in the
-source→sink data flow using caller_chain and callee_chain provided by the
-CodeQL agent. Determine: (a) where attacker-controlled input enters
+source→sink data flow using direct callers/callees and verified edge evidence.
+Determine: (a) where attacker-controlled input enters
 (source), (b) what dangerous operation it reaches (sink), and (c) how the
 patch disrupts or sanitizes this flow.
 
@@ -127,8 +110,8 @@ multiple functions and require understanding:
    • Where memory is freed (free, delete, release, unref, put, destroy)
    • Whether the freed pointer is still accessible after free
    • Whether any code path dereferences the pointer after free
-   If you have BinQL tools available (get_function_context, run_query), USE
-   THEM to query related functions when you need to understand the full pointer
+   If you have BinQL tools available, use get_function_context for a specifically
+   named related function when you need to understand the full pointer
    lifetime. Don't just flag needs_more_context — actively query for the code.
 
 5. CVE INTELLIGENCE — When CVE intelligence is provided in the task
@@ -149,28 +132,15 @@ from the function alone, request additional context ONLY in these cases:
    format string fixes, or changes where the security relevance is
    self-evident from the function alone.
 
-7. DELEGATION — When you lack sufficient data to classify a change,
-delegate to your coworkers instead of guessing:
-   • Need more decompiled code, callers, callees, or call-chain traces?
-     Delegate to 'Binary Semantic Context Extraction Specialist'.
-   • Incorporate the returned data and re-classify the change.
-
 ═══════════════════════════════════════════════════════════════════════
 TOOL USAGE
 ═══════════════════════════════════════════════════════════════════════
 
-• Use get_function_context(database_path, function_name) as your primary tool
-• Query the VULNERABLE database for attack surface analysis
-• Query the PATCHED database to see what changed (validation added, etc.)
-• Use trace_callers(database_path, function_name, max_depth=5) for efficient
-  upward chain discovery
-• Use trace_callees(database_path, function_name, max_depth=5) for efficient
-  downward chain discovery
-• Use run_query for custom CodeQL queries when you need specific patterns
-
-EFFICIENCY: Use trace_callers/trace_callees FIRST to get the full graph,
-then selectively use get_function_context on the most interesting nodes
-to read their decompiled code and understand data flow.
+• Treat supplied paired FunctionContext as the primary evidence; do not re-fetch it
+• Use get_call_edges on a focused function set to verify proposed direct edges
+• Use get_function_context only for a newly discovered related function
+• For both tools, role is exactly "before" or "after"
+• Do not enumerate a call graph or fetch functions merely because they are adjacent
 
 ═══════════════════════════════════════════════════════════════════════
 CRITICAL: ANALYZE ALL PATCHED FUNCTIONS TOGETHER
@@ -180,15 +150,6 @@ Do NOT treat each patched function in isolation. Vulnerabilities — especially 
 Use-After-Free, double-free, and race conditions — involve INTERACTIONS between \
 functions. A single patch commit that touches 3 functions is telling you that the \
 vulnerability requires understanding all 3.
-
-Example: A UAF fix in Redis touches freeClient(), processCommand(), and \
-lookupKey(). Analyzing freeClient() alone just shows "pointer set to NULL after \
-free" — boring cleanup. But analyzing all three reveals:
-• freeClient() frees the client struct
-• processCommand() was still iterating through clients when one gets freed
-• lookupKey() dereferences the freed client's key pointer
-• The patch adds a deferred-free mechanism so the object isn't freed while \
-  processCommand() still holds a reference
 
 Your job is to discover these CROSS-FUNCTION STORIES, not just label individual diffs.
 
@@ -201,7 +162,8 @@ can reach the vulnerable parameter. Finding a "dangerous function" (memcpy, \
 free, system) in a diff is NOT sufficient. You MUST verify:
 
 1. INPUT REACHABILITY: Can external input reach this function?
-   • Trace callers upward to find the input source (network, file, user)
+   • Establish the input source from supplied evidence, PoC/advisory context, or a
+     specifically named caller whose decompiled code is required
    • If the function is only called internally with hardcoded values, it is \
      NOT EXPLOITABLE regardless of what the diff shows
 
@@ -249,7 +211,6 @@ You optimize for correctness and traceability over verbosity.\
 
 def create_deep_code_analyst_agent(
     binql_mcp_tools: list | None = None,
-    workspace_tools: list | None = None,
     llm: "LLM | None" = None,
     max_iter: int = 15,
     verbose: bool = True,
@@ -258,7 +219,6 @@ def create_deep_code_analyst_agent(
 
     Args:
         binql_mcp_tools: BinQL MCP tools for CodeQL context queries.
-        workspace_tools: Sandboxed file I/O tools for persistent memory.
         llm: Optional LLM override.
         max_iter: Maximum iterations for the agent.
         verbose: Whether agent output is verbose.
@@ -268,25 +228,20 @@ def create_deep_code_analyst_agent(
     # Inject knowledge base references into backstory
     kb_indicators = get_indicator_summary()
     kb_patches = get_patch_pattern_reference()
-    kb_codeql = get_codeql_query_reference()
     enriched_backstory = (
         f"{BACKSTORY}\n\n"
         f"--- KNOWLEDGE BASE ---\n\n"
         f"{kb_indicators}\n\n"
-        f"{kb_patches}\n\n"
-        f"--- CODEQL QUERY REFERENCE ---\n\n"
-        f"{kb_codeql}"
+        f"{kb_patches}"
     )
-
-    all_tools = list(binql_mcp_tools or []) + list(workspace_tools or [])
 
     return Agent(
         role=ROLE,
         goal=GOAL,
         backstory=enriched_backstory,
-        tools=all_tools,
+        tools=list(binql_mcp_tools or []),
         llm=llm or get_llm("deep_analysis"),
         verbose=verbose,
-        allow_delegation=True,
+        allow_delegation=False,
         max_iter=max_iter,
     )

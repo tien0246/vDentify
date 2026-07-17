@@ -22,10 +22,11 @@ Call ``register_llm_logging_hooks()`` before ``crew.kickoff()``.
 
 from __future__ import annotations
 
+import json
 import logging
 import textwrap
 import time
-from typing import Any
+from typing import Any, TypedDict
 
 from rich.text import Text
 
@@ -40,6 +41,11 @@ from patchpoc.agents.console import (
 )
 
 logger = logging.getLogger("patchpoc.llm")
+
+
+class _StreamState(TypedDict):
+    chars: int
+    thinking: str
 
 
 def _extract_preview(text: str, max_len: int = 100) -> str:
@@ -142,6 +148,8 @@ _prev_agent: str | None = None
 # Global counter of tool calls made by agents during a crew run.
 # Reset before each crew.kickoff() via reset_tool_call_counter().
 _agent_tool_call_count: int = 0
+_verified_direct_edges: set[tuple[str, str]] = set()
+_tool_diagnostics: list[tuple[str, str, str]] = []
 
 # Pipeline step tracking
 _current_step: int = 0
@@ -156,17 +164,91 @@ _live: Any = None  # rich.live.Live | None
 
 # Module-level singleton — keeps bus subscriptions alive for the process lifetime
 _event_logger: _EventLogger | None = None
+_framework_patched = False
+_logging_filter_installed = False
 
 
 def reset_tool_call_counter() -> None:
     """Reset the tool-call counter to 0 (call before crew.kickoff)."""
     global _agent_tool_call_count
     _agent_tool_call_count = 0
+    _verified_direct_edges.clear()
+    _tool_diagnostics.clear()
 
 
 def get_tool_call_count() -> int:
     """Return the number of tool calls agents made since the last reset."""
     return _agent_tool_call_count
+
+
+def get_verified_direct_edges() -> frozenset[tuple[str, str]]:
+    """Return direct call edges observed from successful get_call_edges calls."""
+    return frozenset(_verified_direct_edges)
+
+
+def get_tool_diagnostics() -> tuple[tuple[str, str, str], ...]:
+    """Return deterministic diagnostics collected from invalid tool arguments."""
+    return tuple(_tool_diagnostics)
+
+
+def _record_invalid_input_role(tool_name: str, tool_args: dict | str) -> None:
+    """Record model-supplied roles outside the BinQL tool contract."""
+    if tool_name not in {
+        "get_function_context",
+        "list_functions",
+        "get_call_edges",
+        "trace_callers",
+        "trace_callees",
+    }:
+        return
+    match tool_args:
+        case str() as encoded_args:
+            try:
+                decoded_args = json.loads(encoded_args)
+            except json.JSONDecodeError:
+                return
+            if type(decoded_args) is not dict:
+                return
+            args = decoded_args
+        case dict() as args:
+            pass
+    role = args.get("role")
+    if role in {"before", "after"}:
+        return
+    diagnostic = (
+        "agent_error",
+        "invalid_input_role",
+        (
+            f"The agent called {tool_name} with role={role!r}; "
+            "the allowed values are 'before' and 'after'."
+        ),
+    )
+    if diagnostic not in _tool_diagnostics:
+        _tool_diagnostics.append(diagnostic)
+
+
+def _record_verified_direct_edges(tool_name: str, output: Any) -> None:
+    """Record direct edges from the bounded CodeQL edge-verification tool."""
+    if not tool_name.endswith("get_call_edges"):
+        return
+
+    match output:
+        case str() as encoded_output:
+            try:
+                payload = json.loads(encoded_output)
+            except json.JSONDecodeError:
+                return
+        case dict() as payload:
+            pass
+        case _:
+            return
+
+    if payload.get("status") != "success":
+        return
+    for edge in payload.get("edges", []):
+        match edge:
+            case {"caller": str() as caller, "callee": str() as callee}:
+                _verified_direct_edges.add((caller, callee))
 
 
 def get_current_step() -> int:
@@ -263,7 +345,7 @@ class _EventLogger:
         )
 
         # ── Shared mutable state for streaming ──────────────────────────
-        _stream_state = {"chars": 0, "thinking": ""}
+        _stream_state: _StreamState = {"chars": 0, "thinking": ""}
 
         # ── Agent transitions ───────────────────────────────────────────
 
@@ -403,6 +485,7 @@ class _EventLogger:
             _agent_tool_call_count += 1
 
             tool_name = event.tool_name or "?"
+            _record_invalid_input_role(tool_name, event.tool_args)
             origin = tool_origin(tool_name)
             args_str = _format_tool_args(event.tool_args)
 
@@ -412,6 +495,7 @@ class _EventLogger:
                 status="running",
                 origin=origin,
                 tool_args_str=args_str,
+                event_id=event.event_id,
             ))
 
             # Fallback: print to console when Live panel is not active
@@ -439,14 +523,15 @@ class _EventLogger:
         def _on_tool_finished(event: ToolUsageFinishedEvent) -> None:
             global _step_tool_calls, _step_tool_time
             tool_name = event.tool_name or "?"
+            _record_verified_direct_edges(tool_name, event.output)
             elapsed = (event.finished_at - event.started_at).total_seconds()
             _step_tool_calls += 1
             _step_tool_time += elapsed
 
             status = "cached" if event.from_cache else "done"
             result_str = _format_tool_result(event.output)
-            _activity_log.update_running(
-                tool_name,
+            _activity_log.update_event(
+                event.started_event_id,
                 status=status,
                 elapsed=elapsed,
                 tool_result_str=result_str,
@@ -484,8 +569,8 @@ class _EventLogger:
             tool_name = event.tool_name or "?"
             error_msg = textwrap.shorten(str(event.error), 200)
 
-            _activity_log.update_running(
-                tool_name,
+            _activity_log.update_event(
+                event.started_event_id,
                 status="error",
                 detail=error_msg,
             )
@@ -542,7 +627,7 @@ def _log_call_completed(call_key: str | None, response: Any = None,
             start = _call_starts.pop(call_key)
         else:
             for k in list(_call_starts):
-                start = _call_starts.pop(k, None)
+                start = _call_starts.pop(k)
                 break
             else:
                 start = None
@@ -649,7 +734,7 @@ def _log_call_failed(call_key: str | None, error: Any = None) -> None:
             start = _call_starts.pop(call_key)
         else:
             for k in list(_call_starts):
-                start = _call_starts.pop(k, None)
+                start = _call_starts.pop(k)
                 break
             else:
                 start = None
@@ -722,8 +807,8 @@ def _patch_crewai_llm_emit() -> None:
             messages=messages, usage=usage,
         )
 
-    LLM.call = _patched_llm_call
-    LLM._handle_emit_call_events = _patched_handle_emit
+    LLM.call = _patched_llm_call  # type: ignore[method-assign]
+    LLM._handle_emit_call_events = _patched_handle_emit  # type: ignore[method-assign]
 
     # ── Path 2: Native providers (BaseLLM._emit_call_* helpers) ────────
 
@@ -761,9 +846,9 @@ def _patch_crewai_llm_emit() -> None:
             self, error=error, from_task=from_task, from_agent=from_agent,
         )
 
-    BaseLLM._emit_call_started_event = _patched_emit_started
-    BaseLLM._emit_call_completed_event = _patched_emit_completed
-    BaseLLM._emit_call_failed_event = _patched_emit_failed
+    BaseLLM._emit_call_started_event = _patched_emit_started  # type: ignore[method-assign]
+    BaseLLM._emit_call_completed_event = _patched_emit_completed  # type: ignore[method-assign]
+    BaseLLM._emit_call_failed_event = _patched_emit_failed  # type: ignore[method-assign]
 
     logger.debug("Patched LLM + BaseLLM for activity log (litellm + native providers)")
 
@@ -860,11 +945,13 @@ def register_llm_logging_hooks() -> None:
     Uses CrewAI's native event bus exclusively — no global LLM hooks that could
     interfere with the executor's tool call pipeline.
 
-    Safe to call multiple times — a fresh _EventLogger instance is created each
-    time (e.g., between analysis runs).
+    Safe to call multiple times. Per-run display state is reset every time,
+    while framework patches, logging filters, and event subscriptions are
+    installed only once per process.
     """
     global _prev_agent, _event_logger, _current_step, _step_start_time
     global _step_tool_calls, _step_tool_time
+    global _framework_patched, _logging_filter_installed
 
     stop_live_panel()
     _prev_agent = None
@@ -874,8 +961,10 @@ def register_llm_logging_hooks() -> None:
     _step_tool_time = 0.0
     _activity_log.reset()
 
-    _patch_crewai_json_parser()
-    _patch_crewai_llm_emit()
+    if not _framework_patched:
+        _patch_crewai_json_parser()
+        _patch_crewai_llm_emit()
+        _framework_patched = True
 
     # Silence noisy third-party libraries — only errors matter
     for name in (
@@ -894,11 +983,14 @@ def register_llm_logging_hooks() -> None:
         def filter(self, record: logging.LogRecord) -> bool:
             return "Successfully validated tool" not in record.getMessage()
 
-    logging.getLogger().addFilter(_CrewAIToolValidationFilter())
+    if not _logging_filter_installed:
+        logging.getLogger().addFilter(_CrewAIToolValidationFilter())
+        _logging_filter_installed = True
 
-    try:
-        _event_logger = _EventLogger()
-        logger.info("Event bus logging registered (agent + LLM + tool events)")
-    except Exception as exc:  # pragma: no cover
-        logger.warning("Event bus logging failed: %s", exc)
-        logger.info("Logging hooks not registered — output will be minimal")
+    if _event_logger is None:
+        try:
+            _event_logger = _EventLogger()
+            logger.info("Event bus logging registered (agent + LLM + tool events)")
+        except Exception as exc:  # pragma: no cover
+            logger.warning("Event bus logging failed: %s", exc)
+            logger.info("Logging hooks not registered — output will be minimal")

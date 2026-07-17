@@ -31,19 +31,15 @@ INPUT: V_vuln + V_patched (ELF x86_64 binaries)
 ┌─────────────────────────────────────────────────────┐
 │            MCP Servers (Tool Layer)                   │
 │                                                      │
-│  ┌─────────────────┐ ┌──────────────┐ ┌───────────┐ │
-│  │ Diff Server      │ │ BinQL Server │ │CVE Crawler│ │
-│  │ :8891            │ │ :8892        │ │ :8893     │ │
-│  │                  │ │              │ │           │ │
-│  │ • diff_summary   │ │ • run_query  │ │• web_searc│ │
-│  │ • matched_funcs  │ │ • fn_context │ │• web_fetch│ │
-│  │ • unmatched_funcs│ │ • list_funcs │ │• cve_detai│ │
-│  │                  │ │ • trace_call │ │• epss_scor│ │
-│  │                  │ │   ers/ees    │ │           │ │
-│  └─────────────────┘ └──────────────┘ └───────────┘ │
-└───────────┬──────────────┬──────────────┬────────────┘
-            │              │              │
-            ▼              ▼              ▼
+│  ┌─────────────────────┐    ┌─────────────────────┐ │
+│  │ Diff Server :8891   │    │ BinQL Server :8892 │ │
+│  │ • diff summary      │    │ • paired context    │ │
+│  │ • matched functions │    │ • focused call edges│ │
+│  │ • unmatched funcs   │    │ • bounded tracing   │ │
+│  └─────────────────────┘    └─────────────────────┘ │
+└───────────┬─────────────────────────┬───────────────┘
+            │                         │
+            ▼                         ▼
 ┌─────────────────────────────────────────────────────┐
 │           Analysis Pipeline                          │
 │                                                      │
@@ -62,18 +58,17 @@ INPUT: V_vuln + V_patched (ELF x86_64 binaries)
 │         │                                            │
 │  ③ Code Analysis Agent ─────────────────────────→    │
 │     LLM: Analyzes decompiled code diffs              │
-│     Uses: BinQL MCP + CVE tools (web_search,         │
-│           web_fetch) + workspace tools                │
+│     Uses: stage-specific BinQL MCP tools             │
 │     Output: CodeAnalysisResult                       │
 │         │                                            │
 │  ④ Vulnerability Analysis Agent ────────────────→    │
 │     LLM: Classifies findings, assigns CWE/CVSS      │
-│     Uses: CVE Crawler MCP tools + workspace tools    │
+│     Uses: stage-specific BinQL MCP tools             │
 │     Output: VulnAnalysisResult                       │
 │         │                                            │
 │  ⑤ Report Writer Agent ────────────────────────→     │
 │     LLM: Synthesizes final report                    │
-│     Uses: workspace tools (reads prior agent notes)  │
+│     Uses: typed outputs from prior stages            │
 │     Output: VulnerabilityReport                      │
 │                                                      │
 │  ITERATIVE REFINEMENT (auto, up to N rounds):        │
@@ -96,19 +91,12 @@ INPUT: V_vuln + V_patched (ELF x86_64 binaries)
               (Pydantic structured output)
 ```
 
-## Agent Workspace (Persistent Memory)
+## Agent Context
 
-All agents have sandboxed file I/O within the output directory:
-
-| Tool | Purpose |
-|------|---------|
-| `workspace_write` | Write/append analysis notes, web search results, intermediate context |
-| `workspace_read` | Read files written by other agents or previous iterations |
-| `workspace_list` | List workspace contents to discover available context |
-
-Workspace tools enable cross-agent knowledge sharing. For example, the Code Analysis agent
-can write CVE research to `cve_context.md`, which the Vuln Analysis agent then reads.
-All paths are sandboxed - traversal attempts are rejected.
+Agents exchange only validated Pydantic task outputs. CVE intelligence and
+deterministic binary context are fetched before the relevant crew stage and
+injected through typed inputs. Agents do not read or write persistent context
+files, which prevents stale output from an earlier run contaminating analysis.
 
 ## 1-Day Analysis Focus
 
@@ -128,7 +116,7 @@ and source code context rather than exploit databases or PoC repositories.
 | **Data Gathering** | Deterministic context extraction | CLI preprocessing |
 | **Agent Layer** | GenAI reasoning, classification, reporting | CrewAI agents + LLM |
 | **Schema Layer** | Typed data contracts between agents | Pydantic models |
-| **Config Layer** | Multi-backend LLM selection | YAML + env vars |
+| **Config Layer** | Multi-backend LLM selection | Project `.env` file |
 
 ### Key Invariants
 
@@ -187,7 +175,6 @@ patchpoc/
 │   ├── scripts/
 │   │   └── preprocess.py            # Main preprocessing orchestrator
 │   ├── pipeline/
-│   │   ├── ida_analysis.py          # IDA headless via ida-domain
 │   │   ├── binexport.py             # BinExport generation
 │   │   ├── bindiff.py               # BinDiff execution
 │   │   ├── trap_extractor.py        # TRAP file extraction
@@ -202,20 +189,20 @@ patchpoc/
 ├── schemas/                         # Shared schemas (single source of truth)
 │   └── binary.dbscheme              # CodeQL database schema
 ├── ql/                              # Shared QL library
-│   └── Binary.qll                   # CodeQL class library
+│   ├── qlpack.yml                   # CodeQL library-pack manifest
+│   ├── Binary.qll                   # Public CodeQL class library
+│   ├── controlflow/                  # Control-flow model
+│   ├── dataflow/                     # Local decompiler data flow
+│   └── internal/                     # Schema-backed implementation classes
 ├── mcp_servers/                     # Query-only MCP servers
 │   ├── diff/                        # BinDiff query server
 │   │   ├── Dockerfile
 │   │   └── server.py                # (:8891)
 │   ├── binql/                       # CodeQL database query server
 │   │   ├── Dockerfile
-│   │   └── server.py                # (:8892) + recursive tracing
-│   └── cve/                         # CVE intelligence server
-│       ├── Dockerfile
-│       └── server.py                # (:8893) web_search, web_fetch, cve_detail
+│   │   └── server.py                # (:8892) context and call-edge queries
 ├── src/patchpoc/
 │   ├── cli.py                       # Main orchestrator + deterministic builders
-│   ├── workspace_tools.py           # Sandboxed file I/O for agent workspace
 │   ├── report_formatter.py          # Rich-based report display
 │   ├── knowledge_loader.py          # Vulnerability pattern knowledge base
 │   ├── schemas/
@@ -224,18 +211,19 @@ patchpoc/
 │   │   └── llm_config.py            # Multi-backend LLM configuration
 │   ├── agents/                      # CrewAI multi-agent pipeline
 │   │   ├── codeql_query.py          # CodeQL Query Agent
-│   │   ├── code_analysis.py         # Code Analysis Agent
+│   │   ├── deep_code_analyst.py     # Code Analysis Agent
 │   │   ├── vuln_analysis.py         # Vulnerability Analysis Agent
 │   │   ├── report_writer.py         # Report Writer Agent
 │   │   ├── crew.py                  # Crew assembly + bypass logic
 │   │   └── tasks/                   # Task definitions
 │   │       ├── codeql_query_task.py
-│   │       ├── code_analysis_task.py
+│   │       ├── deep_analysis_task.py
 │   │       ├── vuln_analysis_task.py
 │   │       └── report_writing_task.py
-│   └── knowledge/                   # Vulnerability pattern files
-│       └── vuln-patterns/           # CWE pattern knowledge base
-├── tests/                           # Test suite (400+ tests)
+│   ├── preprocessing/               # Docker/artifact orchestration
+│   └── tools/                       # MCP, CVE, web, deterministic builders
+├── knowledge/                       # Vulnerability pattern knowledge base
+├── tests/                           # Pytest suite
 │   ├── test_deterministic_builders.py # Extraction, analysis, chain tests
 │   ├── test_models.py               # Pydantic model tests
 │   ├── test_config.py               # LLM config tests
@@ -245,6 +233,6 @@ patchpoc/
 ├── pyproject.toml                   # Project metadata + dependencies
 ├── docker-compose.yml               # Service orchestration
 ├── Makefile                         # Build automation
-├── config.example.yml               # Configuration template
+├── .env.example                     # Configuration template
 └── README.md
 ```

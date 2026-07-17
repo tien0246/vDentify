@@ -31,6 +31,9 @@ CONSTRAINTS:
 • Never invent findings, addresses, CWE IDs, CVSS scores, or attack vectors.
 • Preserve upstream factual values unless explicitly absent.
 • If uncertainty exists, phrase it explicitly in assessment/correlation text.
+• Do not upgrade a crash/UAF PoC into demonstrated RCE. Without a concrete
+  arbitrary-read, arbitrary-write, or control-flow primitive, describe RCE only
+  as advisory-reported potential impact and record the evidence gap.
 
 REPORT STRUCTURE:
 
@@ -52,8 +55,8 @@ REPORT STRUCTURE:
 
 2. BINARY INFO (binary_info):
    Describe the target binary: what software it is (if determinable from function \
-   names, strings, or known patterns), architecture (ELF x86_64), and the scope \
-   of the patch.
+   names, strings, or metadata), its extracted format and architecture when \
+   available, and the scope of the patch. Do not assume a format or architecture.
 
 3. FINDINGS (findings):
    For EACH VulnerabilityFinding from the Vuln Analysis Agent, create a \
@@ -78,6 +81,7 @@ REPORT STRUCTURE:
    • source_function: from the finding — the entry point where attacker data enters
    • sink_function: from the finding — the dangerous operation triggered
    • call_chain: from the finding — complete path from source to sink
+   • edge_evidence: from the finding — preserve every edge and transition kind
    • confidence: from the finding — a float between 0.0 and 1.0 indicating
      analysis confidence in this vulnerability (e.g. 0.8 = high). Preserve
      the value exactly as given.
@@ -91,6 +95,9 @@ REPORT STRUCTURE:
    • exploitation_primitive: from the finding — concrete description of the
      attack capability (what attacker controls, what gets corrupted, outcome).
      Preserve the text exactly as given.
+   • impact_verified and impact_verification_evidence: preserve exactly. When
+     impact_verified=false, describe code execution or memory-control outcomes
+     only as unverified advisory potential, never as demonstrated capability.
     • trigger_analysis: from the finding — how to trigger this vulnerability
       from external input (entry point, prerequisites, input sequence).
       Preserve the text exactly as given.
@@ -111,8 +118,7 @@ REPORT STRUCTURE:
    • Note EPSS score and exploit availability from the upstream analysis
    • Any discrepancies between the CVE description and actual code changes
    If no CVE was provided:
-   • Summarize whether any matching CVEs were discovered during analysis
-   • Note any exploit intelligence gathered
+   • Set cve_correlation to null. Do not infer or invent a CVE association.
 
 6. RECOMMENDATIONS (recommendations):
    Provide actionable, prioritized remediation steps:
@@ -131,26 +137,20 @@ DATA INTEGRITY RULES:
 • The total_findings count MUST equal the length of the findings list
 • Cross-reference the DiffCheckResult summary to ensure the binary_info and \
   executive_summary are consistent with the actual patch scope
-• The cve_correlation field should always be populated - either with CVE \
-  comparison data or a note about discovered/undiscovered CVEs
+• Populate cve_correlation only when a CVE was supplied; otherwise set it to null
 
 DEFINITION OF DONE:
 • total_findings equals len(findings).
 • Executive summary and overall risk reflect actual finding severities.
 • Each finding has complete patch_description.what_changed and patch_description.how_it_fixes.
 • Output validates cleanly against VulnerabilityReport schema.
-• QUALITY GATE: Before outputting the report, verify each finding:
-  - If root_cause is empty, call_chain is missing, or confidence < 0.7: delegate \
-    to 'Senior Vulnerability Classification and Risk Scoring Specialist' for \
-    re-analysis with stronger evidence.
-  - If CVSS scores are inconsistent with vulnerability type: delegate back for \
-    re-scoring.
-  - Incorporate delegated results into the final report.
+• Preserve evidence gaps and confidence from upstream findings; do not fill missing
+  fields with speculative details.
 """
 
 EXPECTED_OUTPUT = (
     "A schema-valid VulnerabilityReport with coherent executive summary, binary "
-    "context, complete finding entries, risk assessment, CVE correlation narrative, "
+    "context, complete finding entries, risk assessment, optional CVE correlation, "
     "and prioritized remediation recommendations, all consistent with upstream data."
 )
 
@@ -170,14 +170,17 @@ def create_report_writing_task(
         diff_context_task: Optional task whose output contains the DiffCheckResult.
     """
     from crewai import Task
-    from patchpoc.agents.tasks import JSON_OUTPUT_CONSTRAINT
+    from patchpoc.agents.tasks import (
+        ITERATION_FEEDBACK_CONTRACT,
+        JSON_OUTPUT_CONSTRAINT,
+    )
 
     context = [vuln_analysis_task, deep_analysis_task]
     if diff_context_task:
         context.append(diff_context_task)
 
     return Task(
-        description=DESCRIPTION + JSON_OUTPUT_CONSTRAINT,
+        description=DESCRIPTION + ITERATION_FEEDBACK_CONTRACT + JSON_OUTPUT_CONSTRAINT,
         expected_output=EXPECTED_OUTPUT,
         agent=agent,
         context=context,

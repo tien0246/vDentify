@@ -1,7 +1,10 @@
 """Tests for the MCP client module."""
 
+import os
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
 
 from patchpoc.tools.mcp import (
     DEFAULT_BINQL_URL,
@@ -100,6 +103,23 @@ class TestMCPConnection:
         assert conn.diff_tools == []
         assert conn.binql_tools == []
 
+    @patch("crewai_tools.MCPServerAdapter")
+    def test_tool_discovery_failure_does_not_retain_adapter(self, adapter_class):
+        failed_adapter = MagicMock()
+        type(failed_adapter).tools = property(
+            lambda _self: (_ for _ in ()).throw(RuntimeError("discovery failed"))
+        )
+        adapter_class.return_value = failed_adapter
+
+        conn = MCPConnection()
+        conn.connect()
+
+        assert conn.diff_tools == []
+        assert conn.binql_tools == []
+        assert conn._diff_adapter is None
+        assert conn._binql_adapter is None
+        assert failed_adapter.stop.call_count == 2
+
 
 class TestCreateMCPConnection:
     @patch("patchpoc.config.llm_config.get_config_value")
@@ -134,5 +154,174 @@ class TestCLIStartServers:
         mock_run.assert_not_called()
 
 
-# Import Path for test
-from pathlib import Path
+class TestStandaloneBinQLResolution:
+    def test_resolves_configured_ql_directory(self, monkeypatch, tmp_path):
+        from mcp_servers.binql import server
+
+        ql_dir = tmp_path / "shared ql"
+        ql_dir.mkdir()
+        (ql_dir / "Binary.qll").touch()
+        monkeypatch.setenv("PATCHPOC_QL_DIR", str(ql_dir))
+
+        assert server._resolve_ql_lib_dir() == ql_dir.resolve()
+
+    def test_resolves_ql_directory_next_to_packaged_server(self, monkeypatch, tmp_path):
+        from mcp_servers.binql import server
+
+        app_dir = tmp_path / "app"
+        ql_dir = app_dir / "ql"
+        ql_dir.mkdir(parents=True)
+        (ql_dir / "Binary.qll").touch()
+        packaged_server = app_dir / "server.py"
+        packaged_server.touch()
+        monkeypatch.delenv("PATCHPOC_QL_DIR", raising=False)
+        monkeypatch.setattr(server, "__file__", str(packaged_server))
+        monkeypatch.chdir(tmp_path)
+
+        assert server._resolve_ql_lib_dir() == ql_dir.resolve()
+
+    def test_rejects_invalid_configured_ql_directory(self, monkeypatch, tmp_path):
+        from mcp_servers.binql import server
+
+        monkeypatch.setenv("PATCHPOC_QL_DIR", str(tmp_path))
+
+        with pytest.raises(RuntimeError, match="does not contain Binary.qll"):
+            server._resolve_ql_lib_dir()
+
+    def test_resolves_codeql_from_install_directory(self, monkeypatch, tmp_path):
+        from mcp_servers.binql import server
+
+        install_dir = tmp_path / "codeql install"
+        install_dir.mkdir()
+        executable = install_dir / "codeql"
+        executable.touch(mode=0o755)
+        executable.chmod(executable.stat().st_mode | os.X_OK)
+        monkeypatch.setenv("CODEQL_BINARY_PATH", str(install_dir))
+
+        assert server._resolve_codeql_executable() == str(executable.resolve())
+
+    def test_function_context_query_extracts_string_references(self):
+        from mcp_servers.binql import server
+
+        query = server._build_function_context_query({"before": "parse_input"})
+
+        assert 'kind = "string"' in query
+        assert "o.getOperandAddress() = s.getStringAddress()" in query
+        assert 'kind = "analysis_status"' in query
+
+    def test_function_context_decoder_preserves_analysis_failure(self, monkeypatch):
+        from mcp_servers.binql import server
+
+        monkeypatch.setattr(
+            server,
+            "_execute_query_json",
+            lambda _database, _query: {
+                "status": "success",
+                "tuples": [
+                    [
+                        "before",
+                        "analysis_status",
+                        "parse_input",
+                        "0x0000000000001000",
+                        "decompile",
+                        "",
+                        "failure",
+                        "DecompilerError",
+                        "decompiler unavailable",
+                    ]
+                ],
+            },
+        )
+
+        contexts = server._query_function_context("/unused", "before", "parse_input")
+
+        assert contexts[0]["analysis_status"] == [
+            {
+                "stage": "decompile",
+                "status": "failure",
+                "error_kind": "DecompilerError",
+                "message": "decompiler unavailable",
+            }
+        ]
+
+
+class TestDiffServerArtifactBoundary:
+    def test_accepts_role_qualified_binexport_artifacts(self, monkeypatch, tmp_path):
+        from mcp_servers.diff import server
+
+        monkeypatch.setenv("PATCHPOC_OUTPUT_ROOT", str(tmp_path))
+        (tmp_path / "diff.BinDiff").touch()
+        for role in ("before", "after"):
+            role_dir = tmp_path / "inputs" / role
+            role_dir.mkdir(parents=True)
+            (role_dir / f"{role}.BinExport").touch()
+
+        assert server._artifact_readiness_error(tmp_path) is None
+
+    def test_does_not_use_legacy_vulnerability_directories(
+        self, monkeypatch, tmp_path
+    ):
+        from mcp_servers.diff import server
+
+        monkeypatch.setenv("PATCHPOC_OUTPUT_ROOT", str(tmp_path))
+        (tmp_path / "diff.BinDiff").touch()
+        for side in ("vuln", "patched"):
+            side_dir = tmp_path / side
+            side_dir.mkdir()
+            (side_dir / f"{side}.BinExport").touch()
+
+        assert server._artifact_readiness_error(tmp_path) == (
+            f"no BinExport artifact found under {tmp_path / 'inputs' / 'before'}"
+        )
+
+    def test_accepts_existing_artifact_under_output_root(self, monkeypatch, tmp_path):
+        from mcp_servers.diff import server
+
+        artifact = tmp_path / "diff.BinDiff"
+        artifact.touch()
+        monkeypatch.setenv("PATCHPOC_OUTPUT_ROOT", str(tmp_path))
+
+        assert server._validated_artifact_path(
+            str(artifact), expected_suffix=".BinDiff"
+        ) == str(artifact.resolve())
+
+    def test_rejects_artifact_outside_output_root(self, monkeypatch, tmp_path):
+        import pytest
+
+        from mcp_servers.diff import server
+
+        output_root = tmp_path / "output"
+        output_root.mkdir()
+        outside = tmp_path / "outside.BinDiff"
+        outside.touch()
+        monkeypatch.setenv("PATCHPOC_OUTPUT_ROOT", str(output_root))
+
+        with pytest.raises(ValueError, match="escapes output root"):
+            server._validated_artifact_path(
+                str(outside), expected_suffix=".BinDiff"
+            )
+
+    def test_readiness_reports_missing_runtime_contract(self, monkeypatch, tmp_path):
+        from mcp_servers.diff import server
+
+        monkeypatch.setenv("PATCHPOC_OUTPUT_ROOT", str(tmp_path))
+
+        assert server._readiness_error() is not None
+
+
+class TestBinQLDatabaseBoundary:
+    def test_rejects_database_outside_output_root(self, monkeypatch, tmp_path):
+        import pytest
+
+        from mcp_servers.binql import server
+
+        output_root = tmp_path / "output"
+        output_root.mkdir()
+        database = tmp_path / "database"
+        schema_dir = database / "db-binary"
+        schema_dir.mkdir(parents=True)
+        (schema_dir / "binary.dbscheme").write_text("schema", encoding="utf-8")
+        monkeypatch.setenv("PATCHPOC_OUTPUT_ROOT", str(output_root))
+
+        with pytest.raises(ValueError, match="escapes output root"):
+            server._validate_database_path(str(database))

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """PatchPOC Benchmark Evaluation Script.
 
-Reads dataset.json (ground truth) and summary.json (analysis results),
+Reads dataset.json (ground truth) and the current run's raw reports,
 computes metrics using CWE hierarchy-aware matching, and outputs a
 formatted evaluation report.
 
@@ -20,15 +20,39 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
+from pydantic import BaseModel, ConfigDict
+
 # Add src to path for CWE taxonomy import
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
-from patchpoc.cwe_taxonomy import cwe_match_score, normalize_cwe  # noqa: E402
+from patchpoc.cwe_taxonomy import (  # noqa: E402
+    canonical_cwe_id,
+    cwe_match_score,
+)
 
 
 BENCH_DIR = Path(__file__).resolve().parents[1]
 DATASET_PATH = BENCH_DIR / "dataset.json"
 SUMMARY_PATH = BENCH_DIR / "reports" / "summary.json"
+CURRENT_REPORTS_PATH = BENCH_DIR / "reports" / "current"
+
+
+class ReportFinding(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    cwe_id: str = ""
+    vulnerability_type: str = ""
+    cvss_estimate: float | None = None
+    severity: str | None = None
+    confidence: float | None = None
+
+
+class AnalysisReport(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    cve_id: str | None = None
+    findings: list[ReportFinding]
+    analysis_quality: dict | None = None
 
 # CWE category definitions for breakdown reporting
 CWE_CATEGORIES = {
@@ -70,11 +94,39 @@ def load_dataset() -> list[dict]:
     return data["dataset"]
 
 
-def load_results() -> list[dict]:
-    """Load analysis results from summary.json."""
-    with open(SUMMARY_PATH) as f:
-        data = json.load(f)
-    return data["results"]
+def load_results(dataset: list[dict]) -> list[dict]:
+    """Normalize raw vulnerability reports produced by the current run."""
+    ground_truth = {entry["cve"]: entry for entry in dataset}
+    results: dict[str, dict] = {}
+    for report_path in sorted(CURRENT_REPORTS_PATH.glob("*.json")):
+        report = AnalysisReport.model_validate_json(
+            report_path.read_text(encoding="utf-8")
+        )
+        cve = report.cve_id
+        if not cve or cve not in ground_truth:
+            continue
+        if cve in results:
+            raise ValueError(f"Duplicate raw benchmark reports for {cve}")
+
+        primary = max(
+            report.findings,
+            key=lambda finding: finding.confidence or 0.0,
+            default=ReportFinding(),
+        )
+        results[cve] = {
+            "project": ground_truth[cve]["project"],
+            "cve": cve,
+            "vir": bool(report.findings),
+            "findings": len(report.findings),
+            "detected_cwe": primary.cwe_id,
+            "detected_type": primary.vulnerability_type,
+            "cvss_est": primary.cvss_estimate,
+            "severity": primary.severity,
+            "confidence": primary.confidence,
+            "analysis_quality": report.analysis_quality,
+            "source_report": report_path.name,
+        }
+    return list(results.values())
 
 
 def evaluate(dataset: list[dict], results: list[dict]) -> dict:
@@ -122,18 +174,18 @@ def evaluate(dataset: list[dict], results: list[dict]) -> dict:
             per_project[project]["vir"] += 1
             per_category[category]["vir"] += 1
 
-        # VCA-exact: exact CWE match (after normalizing both sides)
-        detected_cwe = normalize_cwe(result.get("detected_cwe", "") or "")
-        norm_gt_cwe = normalize_cwe(gt_cwe)
-        exact_match = (detected_cwe == norm_gt_cwe) and detected_cwe != ""
+        # VCA-exact compares identity only. Semantic aliases are hierarchy-only.
+        exact_detected_cwe = canonical_cwe_id(result.get("detected_cwe", "") or "")
+        exact_gt_cwe = canonical_cwe_id(gt_cwe)
+        exact_match = exact_detected_cwe == exact_gt_cwe and exact_detected_cwe != ""
         if exact_match:
             vca_exact_count += 1
             per_project[project]["vca_exact"] += 1
             per_category[category]["vca_exact"] += 1
 
         # VCA-hierarchy: hierarchy-aware match (score >= 0.6)
-        if detected_cwe and norm_gt_cwe:
-            score = cwe_match_score(detected_cwe, norm_gt_cwe)
+        if exact_detected_cwe and exact_gt_cwe:
+            score = cwe_match_score(exact_detected_cwe, exact_gt_cwe)
         else:
             score = 0.0
         hierarchy_match = score >= 0.6
@@ -309,11 +361,12 @@ def print_report(evaluation: dict) -> None:
     print("=" * 72)
 
 
-def update_summary_metrics(evaluation: dict) -> None:
-    """Update summary.json with computed evaluation metrics."""
+def update_summary(evaluation: dict, results: list[dict]) -> None:
+    """Replace normalized results and metrics with data from raw reports."""
     with open(SUMMARY_PATH) as f:
         summary_data = json.load(f)
 
+    summary_data["results"] = results
     summary_data["evaluation"] = {
         "metrics": evaluation["metrics"],
         "per_project": evaluation["per_project"],
@@ -336,15 +389,18 @@ def main():
         sys.exit(1)
 
     dataset = load_dataset()
-    results = load_results()
+    results = load_results(dataset)
+    if not results:
+        print("ERROR: No raw benchmark reports found", file=sys.stderr)
+        sys.exit(1)
 
     print(f"  Loaded {len(dataset)} ground-truth entries from dataset.json")
-    print(f"  Loaded {len(results)} results from summary.json")
+    print(f"  Normalized {len(results)} raw reports from benchmark/reports")
     print()
 
     evaluation = evaluate(dataset, results)
     print_report(evaluation)
-    update_summary_metrics(evaluation)
+    update_summary(evaluation, results)
 
 
 if __name__ == "__main__":

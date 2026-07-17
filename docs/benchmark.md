@@ -80,42 +80,9 @@ VCA-hierarchy counts any match with score >= 0.6 as correct. This addresses the 
 
 ## Results
 
-### Aggregate Metrics
-
-| Metric | Value |
-|--------|-------|
-| VIR | 98.1% (51/52) |
-| VCA-exact (normalized) | 94.2% (49/52) |
-| VCA-hierarchy | 94.2% (49/52) |
-| Mean CVSS delta | 1.37 |
-| Mean confidence | 0.88 |
-| Mean analysis time | 232.9s |
-
-CWE hierarchy matching improves VCA by **+28.8 percentage points** over exact matching.
-
-### Per-Project Breakdown
-
-| Project | N | VIR% | VCA-exact% | VCA-hier% | CVSS delta | Conf |
-|---------|---|------|-----------|-----------|------------|------|
-| binutils | 6 | 100.0 | 66.7 | 100.0 | 1.02 | 0.87 |
-| curl | 6 | 100.0 | 100.0 | 100.0 | 1.87 | 0.87 |
-| ffmpeg | 8 | 100.0 | 50.0 | 100.0 | 1.51 | 0.84 |
-| libtiff | 7 | 100.0 | 57.1 | 85.7 | 1.16 | 0.89 |
-| libxml2 | 7 | 85.7 | 71.4 | 71.4 | 1.30 | 0.88 |
-| openjpeg | 5 | 100.0 | 60.0 | 100.0 | 1.14 | 0.91 |
-| openssl | 8 | 100.0 | 50.0 | 87.5 | 1.54 | 0.91 |
-| php-src | 5 | 100.0 | 60.0 | 100.0 | 1.36 | 0.89 |
-
-### Per-CWE-Category Breakdown
-
-| Category | N | VIR% | VCA-exact% | VCA-hier% |
-|----------|---|------|-----------|-----------|
-| Memory safety | 18 | 100.0 | 38.9 | 100.0 |
-| Use-after-free | 8 | 100.0 | 87.5 | 100.0 |
-| NULL pointer | 8 | 100.0 | 87.5 | 87.5 |
-| Integer issues | 6 | 100.0 | 66.7 | 83.3 |
-| Logic/DoS | 5 | 100.0 | 40.0 | 80.0 |
-| Other | 7 | 85.7 | 85.7 | 85.7 |
+Metrics are generated from the raw JSON reports in `benchmark/reports/current/`.
+`evaluate.py` replaces the normalized `results` and `evaluation` sections of
+`summary.json`; committed prose does not duplicate those generated values.
 
 ## Running the Benchmark
 
@@ -126,9 +93,9 @@ CWE hierarchy matching improves VCA by **+28.8 percentage points** over exact ma
    bash benchmark/scripts/build_benchmarks.sh
    ```
 
-2. Ensure MCP servers are running:
+2. Preprocess the selected binary pairs:
    ```bash
-   make docker-up
+   bash benchmark/scripts/run_preprocessing.sh
    ```
 
 ### Run Analysis
@@ -156,9 +123,12 @@ PYTHONPATH=src python3 benchmark/scripts/evaluate.py
 benchmark/
 ├── dataset.json              # Ground truth (52 CVEs)
 ├── reports/
-│   └── summary.json          # Analysis results + evaluation metrics
+│   ├── current/
+│   │   └── <project>-<cve>.json  # Raw reports from one isolated run
+│   └── summary.json          # Normalized results + generated metrics
 └── scripts/
     ├── build_benchmarks.sh   # Build vulnerable + patched binaries
+    ├── run_preprocessing.sh  # Build analysis artifacts for each pair
     ├── run_analysis.sh       # Run PatchPOC on all binary pairs
     └── evaluate.py           # Compute metrics with CWE hierarchy matching
 ```

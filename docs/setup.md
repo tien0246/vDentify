@@ -35,27 +35,19 @@ make dev-install
 
 ### 3. Configure LLM Backend
 
-Copy the example configuration and edit:
+Copy the example environment file and edit it:
 
 ```bash
-cp config.example.yml config.yml
+cp .env.example .env
 ```
 
-Edit `config.yml` with your API key and preferred model:
+Set the required model connection in `.env`:
 
-```yaml
-llm_provider: openai    # openai | google | anthropic | deepseek
-llm_model: gpt-4o
-api_key: sk-...          # Or set via environment variable
-temperature: 0.1
-```
-
-Alternatively, use environment variables:
-
-```bash
-export PATCHPOC_LLM_PROVIDER=openai
-export PATCHPOC_LLM_MODEL=gpt-4o
-export OPENAI_API_KEY=sk-...
+```dotenv
+PATCHPOC_LLM_PROVIDER=opencode
+PATCHPOC_LLM_MODEL=opencode/deepseek-v4-pro
+PATCHPOC_LLM_BASE_URL=https://opencode.ai/zen/go/v1
+PATCHPOC_LLM_API_KEY=replace-with-your-key
 ```
 
 ### 4. Set Up IDA Pro Assets
@@ -70,9 +62,9 @@ ln -s /path/to/idapro-docker/assets preprocessor/assets
 The `preprocessor/assets/` directory must contain:
 - `ida-pro_93_x64linux.run` - IDA Pro 9.3 Linux installer
 - `keygen.py` - License key generator
-- `*.hexlic` - IDA license file
 
-> **Note:** The `preprocessor/assets` symlink is gitignored. Each developer must create it locally.
+> **Note:** The `preprocessor/assets` symlink is gitignored. The image runs
+> `keygen.py` during build and does not mount or copy a host license file.
 
 ### 5. Build Docker Images
 
@@ -83,7 +75,6 @@ make docker-build-preprocessor
 # Build MCP server images (per-server)
 make docker-build-diff
 make docker-build-binql
-make docker-build-cve
 
 # Or build all
 docker compose build
@@ -95,9 +86,8 @@ docker compose build
 # Run tests
 make test
 
-# Check Python syntax
-python -m py_compile main.py
-python -m py_compile schemas/models.py
+# Check formatting, types, and tests
+make check
 ```
 
 ---
@@ -129,14 +119,13 @@ mypy
 
 ### Docker Images
 
-Four Docker images are used:
+Three Docker images are used:
 
 | Image | Dockerfile | Purpose | Size |
 |-------|-----------|---------|------|
 | `patchpoc-preprocessor` | `preprocessor/Dockerfile` | IDA + BinDiff + CodeQL preprocessing | ~4 GB |
 | `patchpoc-diff-server` | `mcp_servers/diff/Dockerfile` | BinDiff query MCP server | ~200 MB |
 | `patchpoc-binql-server` | `mcp_servers/binql/Dockerfile` | CodeQL query MCP server | ~1 GB |
-| `patchpoc-cve-server` | `mcp_servers/cve/Dockerfile` | CVE lookup MCP server | ~150 MB |
 
 #### Preprocessor Image (Multi-Stage Build)
 
@@ -144,7 +133,7 @@ Four Docker images are used:
 Stage 1: base           → Python 3.13-slim + system deps
 Stage 2: hcli-installer → Hex-Rays CLI tool
 Stage 3: ida-installer  → IDA Pro 9.3 via hcli
-Stage 4: codeql-inst    → CodeQL CLI v2.16.0
+Stage 4: codeql-inst    → CodeQL CLI v2.25.0
 Stage 5: final          → Combines all tools + pipeline code
 ```
 
@@ -158,7 +147,7 @@ If you need to run CodeQL queries outside Docker:
 
 ```bash
 # Install CodeQL CLI
-wget https://github.com/github/codeql-cli-binaries/releases/download/v2.16.0/codeql-linux64.zip
+wget https://github.com/github/codeql-cli-binaries/releases/download/v2.25.0/codeql-linux64.zip
 unzip codeql-linux64.zip
 export PATH="$PWD/codeql:$PATH"
 ```
@@ -176,25 +165,24 @@ docker compose up diff-server binql-server
 ```bash
 python mcp_servers/diff/server.py      # Port 8891
 python mcp_servers/binql/server.py     # Port 8892
-python mcp_servers/cve/server.py       # Port 8893
 ```
 
 ---
 
-## Environment Variables
+## `.env` Settings
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `PATCHPOC_LLM_PROVIDER` | `openai` | LLM provider name |
-| `PATCHPOC_LLM_MODEL` | `gpt-4o` | Model identifier |
-| `PATCHPOC_LLM_API_KEY` | - | API key (overrides config file) |
-| `OPENAI_API_KEY` | - | OpenAI API key |
-| `GOOGLE_API_KEY` | - | Google Gemini API key |
-| `ANTHROPIC_API_KEY` | - | Anthropic Claude API key |
-| `DEEPSEEK_API_KEY` | - | DeepSeek API key |
-| `CODEQL_BINARY_PATH` | - | Path to CodeQL binary |
-| `PORT` | varies | MCP server port override |
-| `TVHEADLESS` | `1` | IDA headless mode (set in Docker) |
+| `PATCHPOC_LLM_PROVIDER` | required | LLM provider name |
+| `PATCHPOC_LLM_MODEL` | required | Model identifier |
+| `PATCHPOC_LLM_BASE_URL` | required | OpenAI-compatible API endpoint |
+| `PATCHPOC_LLM_API_KEY` | required | API credential |
+| `PATCHPOC_GITHUB_TOKEN` | empty | Optional GitHub API credential |
+| `PATCHPOC_MCP_DIFF_SERVER_URL` | `http://localhost:8891` | Diff MCP endpoint |
+| `PATCHPOC_MCP_BINQL_SERVER_URL` | `http://localhost:8892` | BinQL MCP endpoint |
+
+`CODEQL_BINARY_PATH`, `PORT`, `HOST`, and `TVHEADLESS` are internal container
+settings managed by the Docker images and Compose file.
 
 ## Troubleshooting
 

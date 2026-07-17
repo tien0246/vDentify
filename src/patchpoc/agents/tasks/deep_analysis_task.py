@@ -30,24 +30,28 @@ INPUT:
 • FunctionContext entries from the CodeQL Query Agent, each containing paired \
   decompiled code, callers, callees, and string references.
 • CVE ID (if provided): {cve_id}
-• Vulnerable database path: {vuln_db}
-• Patched database path: {patched_db}
+• BinQL input roles are exactly "before" and "after". Never pass
+  a filesystem path to get_function_context or get_call_edges.
 
 CVE INTELLIGENCE (pre-fetched — do NOT call get_cve_detail yourself):
 {cve_context}
 
-HARD REQUIREMENTS (your output will be REJECTED if these are not met):
+HARD REQUIREMENTS:
 • You MUST produce at least 1 DeepAnalysisEntry for EVERY FunctionContext provided.
-• You MUST make at least 3 tool calls PER patched function (vuln context + \
-  patched context + at least 1 caller/callee trace). With 3+ functions this \
-  means 12+ tool calls minimum.
-• For EVERY security-relevant function: query get_function_context on BOTH the \
-  vulnerable AND patched database to see the actual code diff.
-• For suspected UAF/double-free: query ALL functions that touch the same object \
-  (allocator, freer, user) in BOTH databases.
-• For security-relevant functions, trace at least 2-3 levels of callers AND callees.
-• Each security-relevant entry MUST have at least 1 DataFlowPath with source, \
-  sink, call chain (≥ 2 entries), and taint_description.
+• Treat paired decompiled code and direct edges already present in FunctionContext
+  as evidence. Do not fetch the same function again.
+• Every additional tool call must answer a named gap. Query one named related
+  function at a time and avoid graph enumeration.
+• Use get_call_edges to verify the direct C edges in a proposed chain. Explicitly
+  label interpreter dispatch, callbacks, and function-pointer transitions as
+  indirect edges and cite the decompiled construct that establishes each one.
+• For suspected UAF/double-free, query only allocator, freer, or use sites needed
+  to resolve the object's lifetime. Query both databases when patch comparison is
+  necessary for that question.
+• Add a DataFlowPath only when source, sink, and transition evidence are available.
+• Keep object-lifetime events separate from call order. Do not connect sibling
+  callees into a synthetic path. Every adjacent call_chain pair must match its
+  edge_evidence caller/callee exactly; otherwise omit the DataFlowPath.
 • An output with 0 DeepAnalysisEntry entries is NEVER acceptable.
 
 CONSTRAINTS:
@@ -58,8 +62,8 @@ CONSTRAINTS:
 
 CVE-GUIDED PRIORITIZATION:
 If CVE intelligence is available above, use the official CVE description to \
-prioritize your analysis. Changes that match the CVE description should ALWAYS \
-be marked is_security_relevant = True with high confidence.
+prioritize your analysis. Investigate apparent matches first, but code evidence \
+determines is_security_relevant and confidence.
 
 ═══════════════════════════════════════════════════════════════════════
 ANALYSIS PROCEDURE
@@ -85,21 +89,19 @@ Step 1 — STRUCTURAL COMPARISON (Differential Analysis):
 
   Write a clear change_description and reasoning for each function.
 
-Step 2 — DEEP CALL CHAIN TRACING (Tool Calls Required):
-  For EACH security-relevant function (and at least the top 3 candidates):
+Step 2 — TARGETED CALL CHAIN VERIFICATION:
+  For EACH security-relevant function:
 
   2a. TRACE UPWARD:
-    Use trace_callers(database_path={vuln_db}, function_name=<name>, max_depth=5) \
-    to discover the full caller graph.
-    Then selectively query the most interesting callers with get_function_context:
+    Start from callers already supplied in FunctionContext. If the entry point is
+    still unresolved, query only the specifically named caller needed to determine:
     • Focus on network handlers, parsers, command processors
     • For each caller, determine which argument carries external data
     • Stop when you reach a known input source (recv, read, main, etc.)
 
   2b. TRACE DOWNWARD:
-    Use trace_callees(database_path={vuln_db}, function_name=<name>, max_depth=5) \
-    to discover the full callee graph.
-    Then selectively query dangerous callees with get_function_context:
+    Start from callees already supplied in FunctionContext. If the vulnerable
+    operation remains unresolved, query only the specifically named callee needed to determine:
     • Focus on memory operations, exec, free
     • Stop when you reach a known dangerous sink
 
@@ -184,10 +186,15 @@ Step 6 — DATA FLOW PATH CONSTRUCTION:
   • source_function: the external input entry point
   • sink_function: the dangerous operation
   • call_chain: complete ordered path from source to sink
+  • edge_evidence: exactly one record per adjacent call_chain pair. Use kind=direct
+    only when get_call_edges confirms it. Use callback or interpreter_dispatch
+    with concrete code/runtime evidence for indirect transitions. Use inferred
+    when no stronger evidence exists.
   • taint_description: HOW the data flows at each hop, e.g.:
     "recv() reads user_buf → parse_cmd(user_buf) extracts cmd.length \
     → process(cmd) passes cmd.length to memcpy() without bounds check"
-  • confidence: 0.9+ if fully traced, 0.6-0.8 if some hops inferred
+  • confidence: 0.9+ only if every hop has non-inferred edge evidence;
+    lower confidence when any hop is inferred
 
   Compare vuln vs patched paths: does the patch add validation along the path?
 
@@ -212,15 +219,14 @@ Step 9 — TRIGGER PATH ANALYSIS (for PoC/exploit):
 
   • ENTRY POINT: What external interface leads to the vulnerable code?
     (HTTP endpoint, CLI command, protocol message, file format field)
-    Use trace_callers from the vulnerable function back to the entry point.
+    Use PoC/advisory evidence and targeted caller context to establish the entry point.
 
   • PREREQUISITE STATE: What state must the program be in?
     (authenticated? specific session state? object allocated but not freed?)
     Look at the callers — do they check conditions before calling the vuln function?
 
-  • TRIGGER SEQUENCE: What specific input/action sequence triggers the bug?
-    (e.g., "1. Send SUBSCRIBE command to allocate object → 2. Send UNSUBSCRIBE \
-    to free it → 3. Send PUBLISH which still references the freed object")
+  • TRIGGER SEQUENCE: What specific evidence-backed input/action sequence triggers
+    the bug? Do not invent protocol commands or state transitions.
 
   • CONTROLLABLE INPUTS: Which bytes/fields in the input does the attacker \
     control? What constraints exist on those fields? (size limits, character \
@@ -233,7 +239,8 @@ OUTPUT FORMAT
 ═══════════════════════════════════════════════════════════════════════
 
 Produce a DeepAnalysisResult containing DeepAnalysisEntry items.
-Set total_functions_explored to the count of unique functions you queried.
+Set total_functions_explored to the count of unique functions whose evidence
+you actually analyzed, including supplied FunctionContext entries.
 
 Each DeepAnalysisEntry combines:
 • change_description + is_security_relevant + reasoning (from code diff)
@@ -242,10 +249,9 @@ Each DeepAnalysisEntry combines:
 
 SELF-CHECK BEFORE FINISHING:
 □ Did I produce at least 1 DeepAnalysisEntry for every FunctionContext?
-□ Did I make at least 3 tool calls per patched function (12+ total for 4 functions)?
-□ Did I query get_function_context on BOTH vuln and patched DBs for security-relevant functions?
-□ Does each security-relevant entry have at least 1 DataFlowPath?
-□ Did I trace at least 2-3 levels of callers AND callees for security-relevant functions?
+□ Did every additional tool call answer a concrete evidence gap?
+□ Did I avoid re-querying paired code already present in FunctionContext?
+□ Is every DataFlowPath backed by evidence for each adjacent transition?
 □ Does each entry reference specific code constructs in change_description?
 □ Did I correlate findings across functions (Step 5) for multi-function vulns?
 □ Did I verify input controllability (Step 3) for each security-relevant finding?
@@ -277,10 +283,13 @@ def create_deep_analysis_task(
     """
     from crewai import Task
 
-    from patchpoc.agents.tasks import JSON_OUTPUT_CONSTRAINT
+    from patchpoc.agents.tasks import (
+        ITERATION_FEEDBACK_CONTRACT,
+        JSON_OUTPUT_CONSTRAINT,
+    )
 
     return Task(
-        description=DESCRIPTION + JSON_OUTPUT_CONSTRAINT,
+        description=DESCRIPTION + ITERATION_FEEDBACK_CONTRACT + JSON_OUTPUT_CONSTRAINT,
         expected_output=EXPECTED_OUTPUT,
         agent=agent,
         context=[codeql_query_task],

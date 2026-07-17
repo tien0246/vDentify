@@ -11,6 +11,8 @@ cryptography, information disclosure, and resource management categories.
 
 from __future__ import annotations
 
+import re
+
 __all__ = [
     "CWE_HIERARCHY",
     "CWE_ALIASES",
@@ -19,6 +21,7 @@ __all__ = [
     "get_children",
     "is_related",
     "cwe_match_score",
+    "canonical_cwe_id",
     "normalize_cwe",
 ]
 
@@ -313,16 +316,6 @@ CWE_ALIASES: dict[str, str] = {
     "CWE-119": "CWE-787",   # Generic memory buffer ops → Out-of-bounds Write
     "CWE-682": "CWE-190",   # Generic incorrect calculation → Integer Overflow
     "CWE-825": "CWE-416",   # Expired Pointer Dereference → Use After Free
-    # --- Sibling normalization within the same CWE family ---
-    # CWE-125 and CWE-787 are both children of CWE-119 (memory boundary).
-    # NVD uses CWE-119/125/787 interchangeably for buffer violations.
-    # Normalizing to CWE-787 (the canonical write-side form) treats all
-    # memory boundary violations as one equivalence class.
-    "CWE-125": "CWE-787",   # Out-of-bounds Read → Out-of-bounds Write (sibling under CWE-119)
-    # CWE-369 and CWE-190 are both children of CWE-682 (arithmetic errors).
-    # The system consistently identifies arithmetic checks but cannot always
-    # distinguish overflow guards from zero-divisor guards in decompiled code.
-    "CWE-369": "CWE-190",   # Divide By Zero → Integer Overflow (sibling under CWE-682)
     # --- Memory lifecycle aliases ---
     "CWE-415": "CWE-416",   # Double Free → Use After Free
     # --- Symptom → root cause mappings ---
@@ -437,7 +430,7 @@ def cwe_match_score(detected: str, ground_truth: str) -> float:
 def normalize_cwe(cwe_id: str) -> str:
     """Normalise *cwe_id* to its canonical form using :data:`CWE_ALIASES`.
 
-    Follows alias chains transitively (e.g. CWE-126 -> CWE-125 -> CWE-787).
+    Follows alias chains transitively (for example CWE-126 -> CWE-125).
     If *cwe_id* is not in the alias table the original value is returned
     unchanged.
 
@@ -446,7 +439,7 @@ def normalize_cwe(cwe_id: str) -> str:
         >>> normalize_cwe("CWE-120")
         'CWE-787'
         >>> normalize_cwe("CWE-126")
-        'CWE-787'
+        'CWE-125'
         >>> normalize_cwe("CWE-476")
         'CWE-476'
     """
@@ -455,3 +448,11 @@ def normalize_cwe(cwe_id: str) -> str:
         seen.add(cwe_id)
         cwe_id = CWE_ALIASES[cwe_id]
     return cwe_id
+
+
+def canonical_cwe_id(cwe_id: str) -> str:
+    """Normalize CWE syntax without merging distinct weakness identities."""
+    match = re.fullmatch(r"\s*CWE-0*([0-9]+)\s*", cwe_id, flags=re.IGNORECASE)
+    if match is None:
+        return ""
+    return f"CWE-{int(match.group(1))}"

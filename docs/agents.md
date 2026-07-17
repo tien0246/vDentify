@@ -16,8 +16,8 @@ CodeQL Query → Code Analysis → Vulnerability Analysis → Report Writer
 | # | Agent | Role | Tools | Output |
 |---|-------|------|-------|--------|
 | 1 | CodeQL Query | CodeQL Query Specialist | BinQL MCP | `CodeQLQueryResult` |
-| 2 | Code Analysis | Code Analysis Expert | None (reasoning) | `CodeAnalysisResult` |
-| 3 | Vulnerability Analysis | Vulnerability Classifier | CVE Crawler | `VulnAnalysisResult` |
+| 2 | Code Analysis | Code Analysis Expert | BinQL MCP | `DeepAnalysisResult` |
+| 3 | Vulnerability Analysis | Vulnerability Classifier | BinQL MCP | `VulnAnalysisResult` |
 | 4 | Report Writer | Security Report Writer | None (synthesis) | `VulnerabilityReport` |
 
 ---
@@ -47,11 +47,10 @@ The `DiffCheckResult` is injected as context into Agent 1 (CodeQL Query).
 **Backstory:** CodeQL expert who can write precise queries to extract decompiled code, call graphs, string references, and control flow information from binary databases.
 
 **Tools:**
-- `run_query(database_path, ql_query)` - Execute arbitrary CodeQL query
-- `get_function_context(database_path, function_name_or_address)` - Decompiled code + callers + callees + strings
-- `list_functions(database_path)` - List all functions with metadata
+- `compare_function_context(vulnerable_function, patched_function)` - Retrieve one paired context using BinDiff identities
 
-**Task:** For each candidate function from the BinDiff candidate selection, query BOTH the vulnerable and patched CodeQL databases to extract decompiled pseudo-code, caller/callee relationships, and string references.
+**Task:** For each candidate function from BinDiff, retrieve exactly one paired
+vulnerable/patched context without expanding the call graph.
 
 **Context Dependencies:** Receives `DiffCheckResult` from deterministic preprocessing (injected as context).
 
@@ -234,9 +233,9 @@ CodeQL Query → Code Analysis → Vuln Analysis  (targeting specific functions)
 This loop runs up to `max_refinement_iterations` times (default: 2). New findings
 are deduplicated and merged into the final report.
 
-Configure via `config.yml`:
-```yaml
-max_refinement_iterations: 2  # 0 to disable
+Configure in `.env`:
+```dotenv
+PATCHPOC_MAX_REFINEMENT_ITERATIONS=2
 ```
 
 ## Knowledge Base Integration
@@ -252,11 +251,6 @@ See `knowledge/vuln-patterns/README.md` for the full taxonomy (13 categories).
 
 Different agents can use different LLM backends:
 
-```yaml
-# config.yml
-agent_models:
-  codeql_query: gpt-4o            # Fast, tool-using
-  code_analysis: anthropic/claude-sonnet-4-20250514  # Deep reasoning
-  vuln_analysis: anthropic/claude-sonnet-4-20250514  # Deep reasoning
-  report_writer: gpt-4o           # Good at structured output
+```dotenv
+PATCHPOC_LLM_AGENT_MODELS={"codeql_query":"gpt-4o","deep_analysis":"anthropic/claude-sonnet-4-20250514","vuln_analysis":"anthropic/claude-sonnet-4-20250514","report_writer":"gpt-4o"}
 ```

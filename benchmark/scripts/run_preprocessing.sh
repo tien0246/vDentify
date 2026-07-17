@@ -1,36 +1,35 @@
 #!/bin/bash
 set -euo pipefail
 
-BENCH_DIR="/home/hah4/projects/patchpoc/benchmark"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+BENCH_DIR="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
+REPO_DIR="$(cd -- "${BENCH_DIR}/.." && pwd)"
 BIN_DIR="${BENCH_DIR}/binaries"
 ART_DIR="${BENCH_DIR}/artifacts"
+DATASET="${BENCH_DIR}/dataset.json"
 
-declare -A PROJECTS
-PROJECTS=(
-    ["curl"]="CVE-2023-38545"
-    ["openssl"]="CVE-2022-0778"
-    ["libtiff"]="CVE-2023-3316"
-    ["libxml2"]="CVE-2022-40303"
-    ["openjpeg"]="CVE-2021-29338"
-)
-
-for proj in "${!PROJECTS[@]}"; do
-    cve="${PROJECTS[$proj]}"
-    out="${ART_DIR}/${proj}"
+while IFS=$'\t' read -r proj cve; do
+    vuln="${BIN_DIR}/${proj}-${cve}-vuln"
+    patched="${BIN_DIR}/${proj}-${cve}-patched"
+    out="${ART_DIR}/${proj}/${cve}"
+    if [[ ! -f "${vuln}" || ! -f "${patched}" ]]; then
+        echo "[-] Missing benchmark pair for ${proj} ${cve}" >&2
+        exit 1
+    fi
     mkdir -p "$out"
     
     echo "================================================================"
     echo "[*] Preprocessing: ${proj} (${cve})"
     echo "================================================================"
     
-    patchpoc \
-        --vuln "${BIN_DIR}/${proj}-vuln" \
-        --patched "${BIN_DIR}/${proj}-patched" \
-        --output "$out" \
-        --cve "$cve" \
-        --count 10 \
-        -v 2>&1 | tee "${ART_DIR}/${proj}_log.txt"
+    uv run patchpoc \
+        --vuln "${vuln}" \
+        --patched "${patched}" \
+        --output "${out}" \
+        --preprocess-only \
+        --env-file "${REPO_DIR}/.env" \
+        2>&1 | tee "${out}/preprocess.log"
     
     echo "[+] ${proj} preprocessing complete"
     echo ""
-done
+done < <(python3 "${SCRIPT_DIR}/dataset_rows.py" --dataset "${DATASET}" "$@")

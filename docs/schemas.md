@@ -2,7 +2,7 @@
 
 All inter-agent communication in PatchPOC uses typed Pydantic models. CrewAI's `output_pydantic` parameter on Tasks forces the LLM to return structured, validated data.
 
-All models are defined in `schemas/models.py`.
+All models are defined in `src/patchpoc/schemas/models.py`.
 
 ---
 
@@ -37,7 +37,7 @@ Output from deterministic BinDiff candidate selection (CLI preprocessing, not a 
 
 ### `FunctionContext`
 
-Semantic context for a single function, extracted from both vulnerable and patched CodeQL databases.
+Semantic context for a function pair extracted from one role-aware multi-binary CodeQL dataset.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
@@ -174,7 +174,7 @@ The final structured output of the entire pipeline.
 | `total_findings` | `int` | - | Number of vulnerabilities found |
 | `findings` | `list[VulnerabilityReportEntry]` | - | Detailed vulnerability entries |
 | `overall_risk_assessment` | `str` | - | Overall risk evaluation |
-| `cve_correlation` | `str` | `""` | How findings correlate with the CVE advisory |
+| `cve_correlation` | `str \| null` | `null` | Correlation with a supplied CVE advisory |
 | `recommendations` | `list[str]` | `[]` | Remediation recommendations |
 
 ---

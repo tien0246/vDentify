@@ -20,7 +20,7 @@ The preprocessor uses a **4-stage multi-stage build** to minimize the final imag
 | `base` | `python:3.13-slim` | System dependencies |
 | `hcli-installer` | `base` | Hex-Rays CLI tool installation |
 | `ida-installer` | `base` | IDA Pro 9.3 installation via hcli |
-| `codeql-installer` | `base` | CodeQL CLI v2.16.0 download |
+| `codeql-installer` | `alpine` | CodeQL CLI v2.25.0 download |
 | `final` | `base` | Combines IDA + CodeQL + Python pipeline |
 
 > **Platform constraint:** `--platform=linux/amd64` - IDA Pro does not support ARM64 Linux.
@@ -32,7 +32,8 @@ The preprocessor uses a **4-stage multi-stage build** to minimize the final imag
 make docker-build-preprocessor
 
 # Or directly:
-docker build -t patchpoc-preprocessor preprocessor/
+docker build --platform linux/amd64 \
+    -t patchpoc-preprocessor -f preprocessor/Dockerfile .
 ```
 
 ### Required Build Assets
@@ -43,9 +44,10 @@ Place in `preprocessor/assets/`:
 |------|-------------|
 | `ida-pro_93_x64linux.run` | IDA Pro 9.3 Linux installer |
 | `keygen.py` | License key generator |
-| `*.hexlic` | IDA license file |
 
 > Typically `preprocessor/assets` is a symlink to `../idapro-docker/assets`.
+> The redistributable BinExport plugin is tracked separately under
+> `preprocessor/plugins/binexport/` with its license and build provenance.
 
 ---
 
@@ -54,67 +56,64 @@ Place in `preprocessor/assets/`:
 ### Entry Point: `preprocess.py`
 
 ```bash
-docker run --rm \
+docker run --rm --platform linux/amd64 \
     -v /path/to/binaries:/data/input:ro \
     -v /path/to/output:/data/output \
     patchpoc-preprocessor \
-    --vuln /data/input/vuln_binary \
-    --patched /data/input/patched_binary
+    --before /data/input/before_binary \
+    --after /data/input/after_binary
 ```
 
 ### Pipeline Steps
 
-#### Step 1: IDA Headless Analysis (Sequential)
+#### Step 1: ida-domain Extraction
 
-Both binaries are analyzed by IDA Pro in headless mode:
+Each binary is opened once through `ida-domain`; the same database session
+produces both TRAP data and BinExport2 data:
 
-```python
-vuln_idb = run_ida_headless(vuln_binary, output_dir / "vuln")
-patched_idb = run_ida_headless(patched_binary, output_dir / "patched")
-```
-
-This creates `.i64` IDA database files with full auto-analysis (function detection, cross-references, type propagation).
-
-**Module:** `preprocessor/pipeline/ida_analysis.py`
+**Module:** `preprocessor/pipeline/trap_extractor.py`
 
 **Key details:**
 - Uses `ida-domain` Python API
-- Sets `TVHEADLESS=1` for headless operation
-- Extracts architecture, bitness, and function count
+- Runs the two isolated database lifecycles concurrently
+- Calls the bundled BinExport plugin in the active IDA session
+- Does not invoke `idat` or perform a separate IDA analysis pass
 
-#### Step 2: Parallel Branches (ThreadPoolExecutor)
+#### Step 2: BinDiff and CodeQL Build
 
-Two branches execute concurrently:
+BinDiff and the shared CodeQL database build execute concurrently after extraction.
 
 ```python
 with ThreadPoolExecutor(max_workers=2) as executor:
-    future_a = executor.submit(diffing_branch, vuln_binary, patched_binary, output_dir)
-    future_b = executor.submit(codeql_branch, vuln_binary, patched_binary, output_dir)
+    executor.submit(run_bindiff, before_export, after_export, diff_path)
+    executor.submit(build_codeql_database, codeql_inputs, codeql_db)
 ```
 
-##### Branch A: BinExport + BinDiff
+##### BinExport and BinDiff
 
-1. **BinExport** - Generate `.BinExport` files for both binaries
+1. **BinExport** - Generated during Step 1 for both binaries
    - Module: `preprocessor/pipeline/binexport.py`
-   - Uses `python-binexport` library
-   - Output: `output/vuln/vuln.BinExport`, `output/patched/patched.BinExport`
+   - Native plugin: `preprocessor/plugins/binexport/binexport12_ida64.so`
+   - Output: `output/inputs/before/*.BinExport`, `output/inputs/after/*.BinExport`
 
 2. **BinDiff** - Compare the two BinExport files
    - Module: `preprocessor/pipeline/bindiff.py`
-   - Uses `python-bindiff` library
+   - Uses `python-bindiff`; its `python-binexport` parser is a required dependency
    - Output: `output/diff.BinDiff`
 
-##### Branch B: TRAP + CodeQL
+##### TRAP and CodeQL
 
-1. **TRAP Extraction** - Generate TRAP files for CodeQL consumption
+1. **TRAP Extraction** - Generated during Step 1 for CodeQL consumption
    - Module: `preprocessor/pipeline/trap_extractor.py`
    - Uses 10 specialized extractors (see [Extractors](#extractors))
-   - Output: TRAP files in temporary directory
+   - Streams listing and pseudocode output instead of retaining whole files in memory
+   - Writes gzip-compressed TRAP files in the temporary work directory
 
-2. **CodeQL Database** - Build queryable databases
+2. **CodeQL Database** - Build one queryable multi-binary dataset
    - Module: `preprocessor/pipeline/codeql_builder.py`
-   - Calls `codeql database create` with custom binary extractor
-   - Output: `output/vuln/codeql-db/`, `output/patched/codeql-db/`
+   - Imports all role-specific TRAP roots in one dataset operation
+   - Reads the work-directory TRAP files directly, without copying them into the database
+   - Output: `output/codeql-db/`
 
 ---
 
@@ -122,19 +121,15 @@ with ThreadPoolExecutor(max_workers=2) as executor:
 
 ```
 /data/output/
-├── vuln/
-│   ├── vuln.BinExport          # BinExport for vulnerable binary
-│   └── codeql-db/              # Queryable CodeQL database
-│       ├── db-binary/
-│       ├── src.zip
-│       └── ...
-├── patched/
-│   ├── patched.BinExport       # BinExport for patched binary
-│   └── codeql-db/              # Queryable CodeQL database
-│       ├── db-binary/
-│       ├── src.zip
-│       └── ...
-└── diff.BinDiff                # BinDiff comparison results
+├── inputs/
+│   ├── before/
+│   │   ├── before.BinExport
+│   │   └── source-archive/
+│   └── after/
+│       ├── after.BinExport
+│       └── source-archive/
+├── codeql-db/                  # Both inputs, keyed by comparison and role
+└── diff.BinDiff
 ```
 
 ---
@@ -162,7 +157,9 @@ class BaseExtractor:
     def extract(self, binary_path: Path) -> list[dict]
 ```
 
-The extracted data is written as TRAP files using `TrapWriter`, then imported into CodeQL databases.
+The extracted data is streamed through `TrapWriter` into compressed TRAP files, then
+imported directly into the shared CodeQL database. Extractors retain stable addresses
+and IDs between passes rather than every `ida-domain` wrapper object.
 
 ---
 
@@ -183,18 +180,11 @@ select f.getDecompiledCode()
 
 ## Pipeline Modules Reference
 
-### `ida_analysis.py`
-
-```python
-def run_ida_headless(binary_path: Path, output_dir: Path) -> Path:
-    """Run IDA Pro headless analysis. Returns path to .i64 database."""
-```
-
 ### `binexport.py`
 
 ```python
-def generate_binexport(binary_path: Path, output_path: Path) -> Path:
-    """Generate BinExport file. Returns output path."""
+def generate_binexport(output_path: Path, plugin_path: Path = ...) -> Path:
+    """Run the BinExport plugin in the active IDA session."""
 ```
 
 ### `bindiff.py`
@@ -207,19 +197,26 @@ def run_bindiff(primary_export: Path, secondary_export: Path, output_path: Path)
 ### `trap_extractor.py`
 
 ```python
-def extract_trap(binary_path: Path, output_dir: Path, source_archive_dir: Path) -> Path:
-    """Extract TRAP files for CodeQL. Returns output directory."""
+def extract_trap(
+    binary_path: Path,
+    output_dir: Path,
+    source_archive_dir: Path,
+    binexport_path: Path,
+    comparison_key: str,
+    role: str,
+    ordinal: int,
+) -> Path:
+    """Extract BinExport and TRAP artifacts in one IDA session."""
 ```
 
 ### `codeql_builder.py`
 
 ```python
 def build_codeql_database(
-    binary_path: Path,
+    inputs: Sequence[CodeQLInput],
     output_db_path: Path,
-    codeql_binary_path: str | None = None,
 ) -> Path:
-    """Build CodeQL database from binary. Returns database path."""
+    """Build one CodeQL database from all comparison inputs."""
 ```
 
 ---

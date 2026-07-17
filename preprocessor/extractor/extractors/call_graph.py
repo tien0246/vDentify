@@ -1,45 +1,46 @@
-"""Call graph extractor."""
-
 import logging
-
+from .base import BaseExtractor
 from ida_domain.xrefs import XrefsFlags
 
-from .base import BaseExtractor
-
-logger = logging.getLogger(__name__)
-
-
 class CallGraphExtractor(BaseExtractor):
-    """Extracts inter-procedural call edges from call instructions."""
-
+    """Extracts call graph information."""
     def extract(self):
-        logger.info(f"Extracting call graph from {self.source_file}")
-        for func_ea, func in self.context["functions"].items():
-            caller_id = self.trap.define_label(
-                self.eid("func", func.start_ea), "function"
+        logging.info(f"Extracting call graph from {self.source_file}")
+        for insn_ea in sorted(self.context['call_instruction_addresses']):
+            insn = self.instructions.get_at(insn_ea)
+            if insn is None:
+                raise RuntimeError(f"Instruction disappeared at {insn_ea:#x}")
+            caller_func = self.functions.get_at(insn.ea)
+            if caller_func is None:
+                continue
+
+            insn_id = self.trap.define_label(self.eid('insn', insn.ea))
+            call_id = self.trap.define_label(self.eid('call', insn.ea))
+            dispatch = (
+                "indirect"
+                if self.instructions.is_indirect_jump_or_call(insn)
+                else "direct"
             )
+            self.trap.write_tuple("calls", call_id, insn_id, dispatch)
 
-            for insn in self.functions.get_instructions(func):
-                if not self.instructions.is_call_instruction(insn):
-                    continue
-
-                insn_id = self.trap.define_label(
-                    self.eid("insn", insn.ea), "instruction"
-                )
-
-                for xref in self.xrefs.from_ea(
-                    insn.ea, flags=XrefsFlags.CODE | XrefsFlags.NOFLOW
+            for xref in self.xrefs.from_ea(
+                insn.ea,
+                flags=XrefsFlags.CODE | XrefsFlags.NOFLOW,
+            ):
+                callee_func = self.functions.get_at(xref.to_ea)
+                callee_id = None
+                if (
+                    callee_func
+                    and callee_func.start_ea
+                    in self.context['function_addresses']
                 ):
-                    callee_func = self.functions.get_at(xref.to_ea)
-                    callee_id = 0
-                    if callee_func:
-                        callee_id = self.trap.define_label(
-                            self.eid("func", callee_func.start_ea), "function"
-                        )
+                    callee_id = self.trap.define_label(
+                        self.eid('func', callee_func.start_ea)
+                    )
 
-                    call_id = self.trap.define_label(
-                        self.eid("call", insn.ea, xref.to_ea), "call"
-                    )
-                    self.trap.write_tuple(
-                        "calls", call_id, caller_id, callee_id, insn_id
-                    )
+                self.trap.write_tuple(
+                    "call_targets", call_id,
+                    self.address_id(xref.to_ea)
+                )
+                if callee_id is not None:
+                    self.trap.write_tuple("call_callees", call_id, callee_id)

@@ -16,8 +16,9 @@ from __future__ import annotations
 
 import csv
 import logging
-import os
 from io import StringIO
+from typing import cast
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -33,6 +34,10 @@ EXPLOITDB_URL = "https://gitlab.com/exploit-database/exploitdb/-/raw/main/files_
 
 GITHUB_SEARCH_API = "https://api.github.com/search/repositories"
 GITHUB_README_MAX_CHARS = 2000
+GITHUB_ARTIFACT_MAX_FILES = 4
+GITHUB_ARTIFACT_MAX_FILE_BYTES = 40_000
+GITHUB_ARTIFACT_MAX_CHARS = 8000
+GITHUB_ARTIFACT_SCAN_LIMIT = 20
 
 TIMEOUT = 30.0
 
@@ -53,7 +58,7 @@ def _safe_get(url: str, params: dict | None = None) -> dict | None:
     try:
         resp = _get_client().get(url, params=params or {})
         resp.raise_for_status()
-        return resp.json()
+        return cast(dict, resp.json())
     except Exception as e:
         logger.warning("Request failed for %s: %s", url, e)
         return None
@@ -237,10 +242,13 @@ def _fetch_cisa_kev(cve_id: str) -> dict | None:
 
 # ── GitHub PoC fetcher ────────────────────────────────────────────────
 
-def _fetch_github_pocs(cve_id: str) -> list[dict]:
+def _fetch_github_pocs(
+    cve_id: str,
+    github_token: str | None = None,
+) -> list[dict]:
     """Fetch public PoC repositories from GitHub PoC index and GitHub Search."""
     index_pocs = _fetch_pocs_from_index(cve_id)
-    search_pocs = _search_github_repos(cve_id)
+    search_pocs = _search_github_repos(cve_id, github_token)
 
     seen_urls: set[str] = set()
     merged: list[dict] = []
@@ -254,8 +262,79 @@ def _fetch_github_pocs(cve_id: str) -> list[dict]:
         readme = _fetch_poc_readme(poc["url"])
         if readme:
             poc["readme_excerpt"] = readme
+        artifacts = _fetch_poc_artifacts(poc["url"], github_token)
+        if artifacts:
+            poc["artifact_excerpts"] = artifacts
 
     return merged[:10]
+
+
+def _github_headers(github_token: str | None = None) -> dict[str, str]:
+    headers = {"Accept": "application/vnd.github+json"}
+    if github_token:
+        headers["Authorization"] = f"Bearer {github_token}"
+    return headers
+
+
+def _fetch_poc_artifacts(
+    repo_url: str,
+    github_token: str | None = None,
+) -> list[dict[str, str]]:
+    """Fetch small source files from a GitHub PoC repository."""
+    parsed = urlsplit(repo_url)
+    path_parts = [part for part in parsed.path.split("/") if part]
+    if parsed.hostname != "github.com" or len(path_parts) != 2:
+        return []
+
+    owner, repo = path_parts
+    api_base = f"https://api.github.com/repos/{owner}/{repo}"
+    try:
+        client = _get_client()
+        metadata_response = client.get(api_base, headers=_github_headers(github_token))
+        metadata_response.raise_for_status()
+        default_branch = metadata_response.json()["default_branch"]
+
+        tree_response = client.get(
+            f"{api_base}/git/trees/{default_branch}",
+            params={"recursive": "1"},
+            headers=_github_headers(github_token),
+        )
+        tree_response.raise_for_status()
+        tree = tree_response.json()["tree"]
+    except Exception as e:
+        logger.warning("GitHub PoC artifact listing failed for %s: %s", repo_url, e)
+        return []
+
+    candidates = [
+        item for item in tree
+        if item["type"] == "blob"
+        and item["size"] <= GITHUB_ARTIFACT_MAX_FILE_BYTES
+    ]
+    candidates.sort(key=lambda item: (item["path"].count("/"), item["path"]))
+
+    excerpts: list[dict[str, str]] = []
+    remaining_chars = GITHUB_ARTIFACT_MAX_CHARS
+    for item in candidates[:GITHUB_ARTIFACT_SCAN_LIMIT]:
+        raw_url = (
+            f"https://raw.githubusercontent.com/{owner}/{repo}/"
+            f"{default_branch}/{item['path']}"
+        )
+        try:
+            response = _get_client().get(raw_url)
+            response.raise_for_status()
+            content = response.content
+            if b"\x00" in content:
+                continue
+            source = content.decode("utf-8")
+        except (httpx.HTTPError, UnicodeDecodeError) as e:
+            logger.debug("Skipping non-text PoC artifact %s: %s", item["path"], e)
+            continue
+        excerpt = source[:remaining_chars]
+        excerpts.append({"path": item["path"], "content": excerpt})
+        remaining_chars -= len(excerpt)
+        if remaining_chars == 0 or len(excerpts) == GITHUB_ARTIFACT_MAX_FILES:
+            break
+    return excerpts
 
 
 def _fetch_pocs_from_index(cve_id: str) -> list[dict]:
@@ -275,18 +354,16 @@ def _fetch_pocs_from_index(cve_id: str) -> list[dict]:
     ]
 
 
-def _search_github_repos(cve_id: str) -> list[dict]:
+def _search_github_repos(
+    cve_id: str,
+    github_token: str | None = None,
+) -> list[dict]:
     """Search GitHub repositories directly for CVE PoCs."""
-    headers = {"Accept": "application/vnd.github+json"}
-    token = os.getenv("GITHUB_TOKEN") or os.getenv("GH_TOKEN")
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
-
     try:
         resp = _get_client().get(
             GITHUB_SEARCH_API,
             params={"q": f"{cve_id} in:name,description,readme", "per_page": 5},
-            headers=headers,
+            headers=_github_headers(github_token),
         )
         if resp.status_code != 200:
             logger.warning("GitHub Search API returned %s", resp.status_code)
@@ -391,7 +468,7 @@ def _calculate_priority(
 # ══════════════════════════════════════════════════════════════════════
 
 
-def get_cve_detail(cve_id: str) -> dict:
+def get_cve_detail(cve_id: str, github_token: str | None = None) -> dict:
     """Get comprehensive CVE details from multiple intelligence sources.
 
     Returns a dict with status="success" and a "detail" sub-dict, or
@@ -420,7 +497,7 @@ def get_cve_detail(cve_id: str) -> dict:
     kev = _fetch_cisa_kev(cve_id)
     detail["cisa_kev"] = kev
 
-    github_pocs = _fetch_github_pocs(cve_id)
+    github_pocs = _fetch_github_pocs(cve_id, github_token)
     exploitdb = _fetch_exploitdb(cve_id)
 
     detail["github_pocs"] = github_pocs
@@ -432,10 +509,15 @@ def get_cve_detail(cve_id: str) -> dict:
     for poc in github_pocs:
         desc = poc.get("description", "")
         readme = poc.get("readme_excerpt", "")
+        artifacts = poc.get("artifact_excerpts", [])
         if desc:
             poc_intel_parts.append(f"[PoC repo: {poc.get('url', '')}]\n{desc}")
         if readme:
             poc_intel_parts.append(f"[README excerpt]\n{readme}")
+        for artifact in artifacts:
+            poc_intel_parts.append(
+                f"[PoC source: {artifact['path']}]\n{artifact['content']}"
+            )
     if poc_intel_parts:
         detail["poc_intelligence"] = "\n\n".join(poc_intel_parts)
 

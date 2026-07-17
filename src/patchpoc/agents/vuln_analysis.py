@@ -8,7 +8,7 @@ if TYPE_CHECKING:
     from crewai import Agent, LLM
 
 from patchpoc.config.llm_config import get_llm
-from patchpoc.knowledge_loader import get_classification_reference, get_codeql_query_reference
+from patchpoc.knowledge_loader import get_classification_reference
 
 ROLE = "Senior Vulnerability Classification and Risk Scoring Specialist"
 
@@ -97,39 +97,28 @@ BACKSTORY = (
     "vulnerable code path?\n"
     "• Verify the input TYPE allows the exploit (string not enum, buffer not constant)\n"
     "• Consider mitigations: ASLR, stack canaries, CFI may reduce exploitability\n\n"
-    "CONFIDENCE-DRIVEN DELEGATION:\n"
-    "After classifying each finding, assess your confidence (0.0–1.0):\n"
-    "• Confidence ≥ 0.8 — Accept the finding. Evidence is strong.\n"
-    "• Confidence 0.5–0.8 — Delegate to 'Binary Security Patch Differential "
-    "Analyst' for deeper code analysis of the specific function. Ask for "
-    "a detailed structural diff, data-flow analysis, and memory lifecycle.\n"
-    "• Confidence < 0.5 — Delegate to 'Binary Semantic Context Extraction "
-    "Specialist' for additional CodeQL context: more callers, callees, "
-    "string references, and related functions that interact with the same "
-    "data structure.\n"
-    "• After receiving delegated results, re-classify the finding with the "
-    "new evidence. Repeat until confidence ≥ 0.7 or evidence is exhausted.\n"
-    "• If you cannot reach confidence ≥ 0.7 after delegation, keep the "
-    "finding but set confidence to reflect your actual certainty and note "
-    "the evidence gap.\n\n"
+    "• A public PoC that demonstrates a crash or UAF does not by itself prove "
+    "arbitrary read/write or RCE. State the demonstrated effect separately from "
+    "the advisory's possible impact. Claim RCE only when a concrete control-flow "
+    "or memory-corruption primitive is established by supplied evidence.\n\n"
+    "CONFIDENCE ASSESSMENT:\n"
+    "Set confidence from the evidence actually available. Record unresolved gaps "
+    "instead of trying to raise confidence to a target threshold.\n\n"
     "You reject findings that lack a clear exploitation path and downgrade severity "
     "when real-world exploitation is impractical.\n"
     "You are explicit about uncertainty and never inflate severity without evidence.\n\n"
-    "ACTIVE INVESTIGATION:\n"
-    "You are not just a classifier — you are an investigator. The Deep Code Analyst "
-    "provides initial analysis, but YOU must verify and deepen it:\n"
-    "• Use get_function_context to read the actual vulnerable code and QUOTE it\n"
-    "• Use trace_callers to map the attack entry path\n"
-    "• Query related functions when the vulnerability spans multiple functions\n"
-    "• Compare vuln vs patched code to understand the EXACT fix\n"
-    "• Check parameter types in callers to verify input controllability\n"
-    "Do NOT just reclassify the upstream analysis — ADD NEW EVIDENCE."
+    "EVIDENCE REVIEW:\n"
+    "Start with supplied paired code and call evidence. Use a BinQL tool only when "
+    "you can state the unresolved question it answers. Verify proposed direct edges "
+    "with get_call_edges, and label callbacks or interpreter dispatch explicitly. "
+    "For get_function_context and get_call_edges, database is exactly "
+    "'vulnerable' or 'patched'; never pass a filesystem path. "
+    "Do not turn an evidence gap into an invented exploit step."
 )
 
 
 def create_vuln_analysis_agent(
     binql_tools: list | None = None,
-    workspace_tools: list | None = None,
     llm: LLM | None = None,
     max_iter: int = 15,
     verbose: bool = True,
@@ -138,34 +127,26 @@ def create_vuln_analysis_agent(
 
     Args:
         binql_tools: BinQL MCP tools for on-demand CodeQL queries.
-        workspace_tools: Sandboxed file I/O tools for persistent memory.
         llm: Optional LLM override.
         max_iter: Maximum iterations for the agent.
     """
     from crewai import Agent
 
-    # Inject knowledge base classification reference and CodeQL queries into backstory
+    # Inject the vulnerability classification reference into the backstory.
     kb_ref = get_classification_reference()
-    kb_codeql = get_codeql_query_reference()
     enriched_backstory = (
         f"{BACKSTORY}\n\n"
         f"--- KNOWLEDGE BASE ---\n\n"
-        f"{kb_ref}\n\n"
-        f"--- CODEQL QUERY REFERENCE ---\n\n"
-        f"{kb_codeql}"
-    )
-
-    all_tools = (
-        list(binql_tools or [])
-        + list(workspace_tools or [])
+        f"{kb_ref}"
     )
 
     return Agent(
         role=ROLE,
         goal=GOAL,
         backstory=enriched_backstory,
-        tools=all_tools,
+        tools=list(binql_tools or []),
         llm=llm or get_llm("vuln_analysis"),
         verbose=verbose,
-        allow_delegation=True,        max_iter=max_iter,
+        allow_delegation=False,
+        max_iter=max_iter,
     )

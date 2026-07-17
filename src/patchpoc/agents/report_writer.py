@@ -58,23 +58,17 @@ BACKSTORY = (
     "   • DO NOT claim a vulnerability is 'Critical' or 'High' if the input type is "
     "an enum or compile-time constant — downgrade severity when input controllability "
     "is limited\n\n"
-    "8. QUALITY ASSURANCE DELEGATION — Before finalizing the report, verify "
-    "each finding for completeness:\n"
-    "   • If a finding has empty root_cause, missing call_chain, or confidence "
-    "< 0.7: delegate to 'Senior Vulnerability Classification and Risk Scoring "
-    "Specialist' requesting re-analysis with stronger evidence.\n"
-    "   • If CVSS scores appear inconsistent with the vulnerability type "
-    "(e.g., RCE scored as Medium): delegate back for re-scoring.\n"
-    "   • If upstream data seems contradictory (e.g., CWE doesn't match the "
-    "described vulnerability): delegate for clarification.\n"
-    "   • If a finding lacks input controllability evidence: delegate back "
-    "for type analysis before accepting it as confirmed.\n"
-    "   • Incorporate delegated results into the final report."
+    "8. QUALITY ASSURANCE — Preserve upstream evidence exactly. State missing "
+    "call chains, low confidence, CVSS inconsistencies, or uncertain input "
+    "controllability as limitations; do not invent data to complete the report.\n"
+    "9. IMPACT BOUNDARY — A crashing PoC or confirmed UAF is evidence of the bug, "
+    "not proof of arbitrary read/write or RCE. Never describe RCE as demonstrated, "
+    "easy, or full unless the upstream exploitation_primitive proves the required "
+    "memory/control primitive. Attribute broader advisory impact as a possibility."
 )
 
 
 def create_report_writer_agent(
-    workspace_tools: list | None = None,
     llm: LLM | None = None,
     max_iter: int = 15,
     verbose: bool = True,
@@ -86,8 +80,9 @@ def create_report_writer_agent(
         role=ROLE,
         goal=GOAL,
         backstory=BACKSTORY,
-        tools=list(workspace_tools or []),
+        tools=[],
         llm=llm or get_llm("report_writer"),
         verbose=verbose,
-        allow_delegation=True,        max_iter=max_iter,
+        allow_delegation=False,
+        max_iter=max_iter,
     )

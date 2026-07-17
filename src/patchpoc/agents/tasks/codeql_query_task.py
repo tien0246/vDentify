@@ -10,75 +10,39 @@ if TYPE_CHECKING:
 from patchpoc.schemas.models import CodeQLQueryResult
 
 DESCRIPTION = """\
-Investigate candidate functions from the BinDiff results to find security-relevant \
-changes. Work like a vulnerability researcher: start with the most promising \
-candidates, query their context, analyze the differences, and follow leads \
-by querying related functions when you find something interesting.
+Retrieve paired semantic context for every candidate function from the BinDiff \
+results. This stage performs data collection only; vulnerability analysis and \
+call-chain expansion belong to downstream tasks.
 
 PRIMARY OBJECTIVE:
-Selectively query and investigate candidate functions to build FunctionContext \
-records for the ones that matter most for security analysis.
+Build one FunctionContext record for every supplied candidate.
 
 INPUT:
-• Vulnerable CodeQL database: {vuln_db}
-• Patched CodeQL database: {patched_db}
 • Candidate functions from the Diff Check Agent's output (with similarity scores)
+• Functions present on only one side from unmatched_functions
+• Full-audit mode: {audit_all}
 
-HARD REQUIREMENTS (your output will be REJECTED if these are not met):
-• You MUST query at least 3 candidate functions (both vuln and patched databases).
-• You MUST make at least 6 tool calls (get_function_context or run_query).
-• You MUST produce FunctionContext entries for every function you queried.
-• You MUST NOT stop after querying just 1 function — that is insufficient.
-
-STRATEGY — WORK LIKE A RESEARCHER:
-
-Phase 1 - TRIAGE (pick the best candidates):
-  Review the candidate function list from the Diff Check results. Prioritize:
-  • Functions with LOW similarity scores (most changed = most likely patched)
-  • Functions whose names suggest security-relevant operations (parse, auth, \
-    crypt, alloc, free, validate, check, verify, handle, process, read, write)
-  • Functions that are NOT compiler artifacts or standard library wrappers
-  Select at least the top 3-5 most promising candidates.
-
-Phase 2 - INVESTIGATE EACH SELECTED FUNCTION (repeat for every selected candidate):
-  Do NOT skip this phase. For EACH selected function:
-
-  Step 1 - Query BOTH databases (2 tool calls per function):
-    Call get_function_context({vuln_db}, "<function_name>") to get vuln version.
-    Call get_function_context({patched_db}, "<function_name>") to get patched version.
-    You need BOTH versions — without both, downstream diff analysis is impossible.
-
-  Step 2 - Quick diff assessment:
-    Compare the vuln and patched decompiled code in your head. Does this look \
-    like a security fix? Signs include:
-    • Added bounds checks, NULL checks, or input validation
-    • Added/changed memory management (malloc, free, realloc)
-    • Added error handling or early return
-    • Removed dangerous operations (strcpy → strncpy, sprintf → snprintf)
-    • Added locking or synchronization
-
-  Step 3 - Deep investigation (for security-relevant functions):
-    If the change looks security-relevant, do additional queries:
-    a) Trace upward: Query 1-2 callers to find input sources
-    b) Trace downward: Query callees to find dangerous sinks
-    c) Memory lifecycle: If you see free/alloc/use patterns, query related functions
-    d) Build the call chain: source → intermediate → vuln_function → sink
-
-  THEN MOVE TO THE NEXT CANDIDATE. Do not stop after the first function.
-
-Phase 3 - EXPAND (follow leads):
-  After investigating all selected candidates:
-  • If a function's callers or callees also appear in the candidate list, \
-    investigate those next
-  • If a security fix spans multiple functions (e.g., UAF where alloc, free, \
-    and use are in different functions), query those related functions
-  • Stop expanding when you've covered the security-relevant call paths
+HARD REQUIREMENTS:
+• Investigate every actual BinDiff candidate supplied in context. If BinDiff found
+  one changed function, one candidate is the complete patch scope; do not invent
+  extra candidates to satisfy a quota.
+• Call compare_function_context exactly once per candidate using both BinDiff
+  addresses. The tool selects the configured vulnerable and patched databases;
+  do not pass database paths. Preserve its complete paired decompilation and
+  direct call edges.
+• When full-audit mode is true, also query every unmatched function. Pass an
+  empty vulnerable selector for an added function or an empty patched selector
+  for a removed function; never substitute a same-named function on the other side.
+• Produce one FunctionContext for every resolved candidate and, in full-audit
+  mode, every resolved unmatched function. Partial one-sided context is valid.
+• Do not make any tool call other than the required paired comparison calls.
 
 CONSTRAINTS:
-• Do not query more than 15-20 functions total — be selective, not exhaustive.
 • Do not summarize or paraphrase decompiled code — preserve the full text.
 • Do not invent caller/callee/source/sink links that were not observed.
-• If data is missing, record partial context and note the gap.
+• Leave caller_chain, callee_chain, and string_references empty unless those exact
+  fields are present in the paired tool response.
+• If data is missing, record partial context rather than expanding the graph.
 
 For each investigated function, create a FunctionContext entry with:
 • function_name: primary name from the vulnerable binary
@@ -93,16 +57,17 @@ For each investigated function, create a FunctionContext entry with:
 
 SELF-CHECK BEFORE FINISHING:
 Before producing your final output, verify:
-□ Did I query at least 3 different candidate functions?
-□ Did I query BOTH the vuln and patched database for each?
-□ Do I have FunctionContext entries with both vuln AND patched decompiled code?
-□ For security-relevant functions, did I query at least 1 caller or callee?
+□ Did I query every candidate, including the valid case where there is only one?
+□ Did I use the paired comparison result for each candidate?
+□ Did I preserve one-sided context for added/removed functions in full-audit mode?
+□ Did I avoid all graph-expansion and arbitrary-query calls?
 If any answer is NO, go back and query more before finishing.
 
 DEFINITION OF DONE:
-• FunctionContext entries for at least 3 investigated candidate functions.
-• Each entry has BOTH vuln and patched decompiled code (not just one version).
-• Security-relevant functions have caller/callee chain information.
+• FunctionContext entries for every investigated BinDiff candidate.
+• Matched entries preserve both versions; unmatched entries preserve the one
+  version that exists without inventing an opposite-side match.
+• Chain fields contain no inferred or adjacency-derived paths.
 • Output is schema-valid and ready for Code Analysis task consumption.
 """
 
@@ -125,12 +90,15 @@ def create_codeql_query_task(agent: Agent, diff_context_task: Task | None = None
             agent knows which functions to query.
     """
     from crewai import Task
-    from patchpoc.agents.tasks import JSON_OUTPUT_CONSTRAINT
+    from patchpoc.agents.tasks import (
+        ITERATION_FEEDBACK_CONTRACT,
+        JSON_OUTPUT_CONSTRAINT,
+    )
 
     context = [diff_context_task] if diff_context_task else []
 
     return Task(
-        description=DESCRIPTION + JSON_OUTPUT_CONSTRAINT,
+        description=DESCRIPTION + ITERATION_FEEDBACK_CONTRACT + JSON_OUTPUT_CONSTRAINT,
         expected_output=EXPECTED_OUTPUT,
         agent=agent,
         context=context,

@@ -3,22 +3,17 @@
 import pytest
 
 from patchpoc.schemas.models import (
-    AnalysisContext,
     CVEContext,
-    CVEMatch,
     CandidateFunction,
     CodeQLQueryResult,
     DeepAnalysisEntry,
     DeepAnalysisResult,
     DiffCheckResult,
-    ExploitArtifact,
+    FunctionAnalysisStatus,
     FunctionContext,
     PatchDescription,
-    PipelineMetadata,
     SeverityLevel,
     ToolError,
-    TRAPReport,
-    TriggerStep,
     VulnAnalysisResult,
     VulnerabilityFinding,
     VulnerabilityReport,
@@ -154,6 +149,26 @@ class TestFunctionContext:
         assert ctx.callers == []
         assert ctx.callees == []
         assert ctx.string_references == []
+        assert ctx.vulnerable_analysis_status == []
+        assert ctx.patched_analysis_status == []
+
+    def test_preserves_extractor_failure_provenance(self):
+        ctx = FunctionContext(
+            function_name="test_func",
+            address="0x401000",
+            vuln_decompiled_code="(not available)",
+            patched_decompiled_code="int test_func(void) { return 0; }",
+            vulnerable_analysis_status=[
+                FunctionAnalysisStatus(
+                    stage="decompile",
+                    status="failure",
+                    error_kind="DecompilerError",
+                    message="decompiler unavailable",
+                )
+            ],
+        )
+
+        assert ctx.vulnerable_analysis_status[0].status == "failure"
 
     def test_with_context(self):
         ctx = FunctionContext(
@@ -212,6 +227,23 @@ class TestVulnerabilityFinding:
             confidence=0.9,
         )
         assert finding.cve_id is None
+
+    def test_unverified_finding_cannot_claim_exploitation_primitive(self):
+        with pytest.raises(Exception, match="exploitation_primitive requires"):
+            VulnerabilityFinding(
+                function_name="parse_packet",
+                function_address="0x401500",
+                vulnerability_type="Use-After-Free",
+                cwe_id="CWE-416",
+                root_cause="Object lifetime is not preserved during parsing",
+                severity=SeverityLevel.HIGH,
+                cvss_estimate=8.1,
+                exploitability="Potential code execution remains unverified",
+                attack_vectors=["Network"],
+                confidence=0.7,
+                verified=False,
+                exploitation_primitive="Arbitrary write",
+            )
 
     def test_cvss_bounds(self):
         with pytest.raises(Exception):
@@ -647,192 +679,6 @@ class TestFieldValidation:
             )
 
 
-# --- CVEMatch Tests ---
-
-
-class TestCVEMatch:
-    def test_valid_match(self):
-        m = CVEMatch(
-            cve_id="CVE-2024-12345",
-            matched=True,
-            confidence=0.95,
-            matched_finding="parse_request",
-            reasoning="Root cause matches advisory description",
-        )
-        assert m.matched is True
-        assert m.confidence == 0.95
-        assert m.cwe_match is False
-        assert m.cvss_delta is None
-
-    def test_invalid_cve_format(self):
-        with pytest.raises(Exception, match="Invalid CVE format"):
-            CVEMatch(
-                cve_id="not-a-cve",
-                matched=False,
-                confidence=0.0,
-                reasoning="Bad ID",
-            )
-
-    def test_confidence_bounds(self):
-        with pytest.raises(Exception):
-            CVEMatch(
-                cve_id="CVE-2024-0001",
-                matched=False,
-                confidence=1.5,
-                reasoning="Out of range",
-            )
-
-    def test_full_fields(self):
-        m = CVEMatch(
-            cve_id="CVE-2023-44487",
-            matched=True,
-            confidence=0.85,
-            matched_finding="handle_headers",
-            reasoning="HTTP/2 rapid reset pattern confirmed",
-            cwe_match=True,
-            cvss_delta=-0.5,
-        )
-        assert m.cwe_match is True
-        assert m.cvss_delta == -0.5
-
-
-# --- ExploitArtifact Tests ---
-
-
-class TestTriggerStep:
-    def test_minimal(self):
-        s = TriggerStep(step_number=1, action="connect", purpose="establish session")
-        assert s.input_data == ""
-        assert s.expected_state == ""
-
-    def test_step_number_must_be_positive(self):
-        with pytest.raises(Exception):
-            TriggerStep(step_number=0, action="x", purpose="y")
-
-
-class TestExploitArtifact:
-    def _step(self, n: int = 1) -> TriggerStep:
-        return TriggerStep(step_number=n, action="send payload", purpose="trigger bug")
-
-    def test_minimal(self):
-        ea = ExploitArtifact(
-            target_finding="vuln_func",
-            vulnerability_type="Buffer Overflow",
-            trigger_steps=[self._step()],
-            exploitation_strategy="Overwrite return address",
-            confidence=0.7,
-        )
-        assert ea.prerequisites == []
-        assert ea.mitigations == []
-        assert ea.poc_code == ""
-
-    def test_trigger_steps_required(self):
-        with pytest.raises(Exception):
-            ExploitArtifact(
-                target_finding="f",
-                vulnerability_type="UAF",
-                trigger_steps=[],
-                exploitation_strategy="reuse freed chunk",
-                confidence=0.5,
-            )
-
-    def test_full_artifact(self):
-        ea = ExploitArtifact(
-            target_finding="process_cmd",
-            vulnerability_type="Use-After-Free",
-            trigger_steps=[
-                TriggerStep(
-                    step_number=1,
-                    action="send ALLOC command",
-                    purpose="allocate chunk",
-                    input_data="ALLOC 64",
-                    expected_state="chunk allocated at heap",
-                ),
-                TriggerStep(
-                    step_number=2,
-                    action="send FREE command",
-                    purpose="free the chunk",
-                ),
-                TriggerStep(
-                    step_number=3,
-                    action="send REUSE command",
-                    purpose="trigger UAF via dangling pointer",
-                ),
-            ],
-            input_bytes="414c4c4f43203634",
-            crash_signature="SIGSEGV at 0x41414141",
-            exploitation_strategy="Heap spray + vtable overwrite",
-            prerequisites=["authenticated session"],
-            mitigations=["ASLR", "heap canary"],
-            poc_code="import socket; ...",
-            confidence=0.6,
-        )
-        assert len(ea.trigger_steps) == 3
-        assert ea.trigger_steps[0].step_number == 1
-        assert ea.mitigations == ["ASLR", "heap canary"]
-
-    def test_confidence_bounds(self):
-        with pytest.raises(Exception):
-            ExploitArtifact(
-                target_finding="f",
-                vulnerability_type="BOF",
-                trigger_steps=[self._step()],
-                exploitation_strategy="s",
-                confidence=2.0,
-            )
-
-
-# --- TRAPReport Tests ---
-
-
-class TestPipelineMetadata:
-    def test_defaults(self):
-        m = PipelineMetadata()
-        assert m.vuln_binary_hash == ""
-        assert m.tool_versions == {}
-        assert m.total_duration_seconds == 0.0
-        assert m.iterations == 1
-        assert m.quality_score == 0.0
-
-    def test_quality_score_bounds(self):
-        with pytest.raises(Exception):
-            PipelineMetadata(quality_score=1.5)
-
-
-class TestTRAPReport:
-    def test_empty_report(self):
-        r = TRAPReport()
-        assert r.diff_result is None
-        assert r.vulnerability_report is None
-        assert r.cve_match is None
-        assert r.exploit_artifacts == []
-        assert isinstance(r.metadata, PipelineMetadata)
-
-    def test_composed_report(self):
-        diff = DiffCheckResult(
-            total_functions=5,
-            candidate_functions=[],
-            summary="Minor patch",
-        )
-        cve_match = CVEMatch(
-            cve_id="CVE-2024-0001",
-            matched=True,
-            confidence=0.9,
-            reasoning="Confirmed match",
-        )
-        r = TRAPReport(
-            metadata=PipelineMetadata(
-                vuln_binary_name="target.bin",
-                total_duration_seconds=42.5,
-            ),
-            diff_result=diff,
-            cve_match=cve_match,
-        )
-        assert r.diff_result.total_functions == 5
-        assert r.cve_match.cve_id == "CVE-2024-0001"
-        assert r.metadata.vuln_binary_name == "target.bin"
-
-
 # --- ToolError Tests ---
 
 
@@ -856,63 +702,3 @@ class TestToolError:
         )
         assert e.retryable is False
         assert "path" in e.suggestion
-
-
-# --- AnalysisContext Tests ---
-
-
-class TestAnalysisContext:
-    def test_default_creation(self):
-        ctx = AnalysisContext()
-        assert ctx.vuln_binary == ""
-        assert ctx.cve_id == ""
-        assert ctx.cve_context is None
-        assert ctx.diff_result is None
-        assert ctx.exploit_artifacts == []
-        assert ctx.iteration == 0
-        assert ctx.quality_score == 0.0
-
-    def test_creation_with_inputs(self):
-        ctx = AnalysisContext(
-            vuln_binary="/tmp/vuln.bin",
-            patched_binary="/tmp/patched.bin",
-            cve_id="CVE-2024-9999",
-            output_dir="/tmp/out",
-        )
-        assert ctx.vuln_binary == "/tmp/vuln.bin"
-        assert ctx.cve_id == "CVE-2024-9999"
-
-    def test_mutation(self):
-        ctx = AnalysisContext()
-        diff = DiffCheckResult(
-            total_functions=3,
-            candidate_functions=[],
-            summary="test",
-        )
-        ctx.diff_result = diff
-        ctx.iteration = 1
-        ctx.quality_score = 0.75
-        assert ctx.diff_result.total_functions == 3
-        assert ctx.iteration == 1
-        assert ctx.quality_score == 0.75
-
-    def test_exploit_artifacts_list(self):
-        ctx = AnalysisContext()
-        step = TriggerStep(step_number=1, action="send", purpose="trigger")
-        artifact = ExploitArtifact(
-            target_finding="fn",
-            vulnerability_type="BOF",
-            trigger_steps=[step],
-            exploitation_strategy="overwrite ret",
-            confidence=0.5,
-        )
-        ctx.exploit_artifacts.append(artifact)
-        assert len(ctx.exploit_artifacts) == 1
-        assert ctx.exploit_artifacts[0].target_finding == "fn"
-
-    def test_independent_instances(self):
-        """Verify default_factory creates independent lists."""
-        ctx1 = AnalysisContext()
-        ctx2 = AnalysisContext()
-        ctx1.exploit_artifacts.append("x")
-        assert ctx2.exploit_artifacts == []

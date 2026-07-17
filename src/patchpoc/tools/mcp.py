@@ -111,16 +111,23 @@ class MCPConnection:
         }
 
         for name, url in servers.items():
+            adapter = None
             try:
                 logger.info("Connecting to %s MCP server at %s ...", name, url)
                 params = _build_server_params(url)
                 adapter = MCPServerAdapter(params, connect_timeout=self._connect_timeout)
-                setattr(self, f"_{name}_adapter", adapter)
                 tools = list(adapter.tools)
+                setattr(self, f"_{name}_adapter", adapter)
                 tool_names = [t.name for t in tools]
                 logger.info("Connected to %s MCP server: %d tools [%s]",
                              name, len(tools), ", ".join(tool_names))
             except (ConnectionError, TimeoutError, OSError, RuntimeError) as e:
+                if adapter is not None:
+                    try:
+                        adapter.stop()
+                    except (ConnectionError, OSError, RuntimeError):
+                        pass
+                setattr(self, f"_{name}_adapter", None)
                 logger.warning("Failed to connect to %s MCP server at %s: %s", name, url, e)
 
         self._connected = True

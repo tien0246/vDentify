@@ -8,15 +8,14 @@ authors = [
     {name = "Hoang Anh Hung", email = "anhhung04@proton.me"},
 ]
 dependencies = [
-    "crewai[litellm]>=0.108.0",
+    "crewai[google-genai,litellm]>=0.108.0",
     "crewai-tools[mcp]>=0.38.0",
     "fastmcp>=2.0.0",
+    "openai>=1.68.0",
     "pydantic>=2.9.0",
-    "pydantic-settings>=2.5.0",
     "rich>=13.9.0",
     "python-dotenv>=1.0.0",
     "httpx>=0.28.0",
-    "pyyaml>=6.0.3",
     "mcp>=1.26.0",
     "duckduckgo-search>=8.1.1",
 ]
@@ -68,8 +67,6 @@ target-version = "py312"
 ignore = ["E741"]
 
 [tool.ruff.lint.per-file-ignores]
-"src/patchpoc/tools/codeql_builder.py" = ["F821"]
-"src/patchpoc/tools/diff_builder.py" = ["F821"]
 "tests/*" = ["F811", "E402"]
 
 [tool.mypy]

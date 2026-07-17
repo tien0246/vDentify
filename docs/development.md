@@ -147,7 +147,7 @@ MCP servers never trigger computation. This ensures:
 
 ## Adding a New Agent
 
-1. **Define the output schema** in `schemas/models.py`:
+1. **Define the output schema** in `src/patchpoc/schemas/models.py`:
    ```python
    class NewAgentResult(BaseModel):
        field_name: str = Field(description="...")
@@ -186,10 +186,9 @@ MCP servers never trigger computation. This ensures:
    # Add to agents list and tasks list
    ```
 
-5. **Add per-agent model config** in `config.example.yml`:
-   ```yaml
-   agent_models:
-     new_agent: gpt-4o
+5. **Add per-agent model config** in `.env.example`:
+   ```dotenv
+   PATCHPOC_LLM_AGENT_MODELS={"new_agent":"gpt-4o"}
    ```
 
 ## Adding a New MCP Tool
@@ -212,14 +211,13 @@ MCP servers never trigger computation. This ensures:
 
 ## Adding a New Extractor
 
-1. **Create extractor** in `preprocessor/extractor/src/extractors/`:
+1. **Create extractor** in `preprocessor/extractor/extractors/`:
    ```python
-   from ..base_extractor import BaseExtractor
+   from .base import BaseExtractor
 
    class NewExtractor(BaseExtractor):
-       def extract(self, binary_path):
-           # Extract data from binary
-           return [{"field": "value", ...}]
+       def extract(self):
+           self.trap.write_tuple("relation_name", ...)
    ```
 
 2. **Register** in the `BinaryExtractor` class.
@@ -229,18 +227,6 @@ MCP servers never trigger computation. This ensures:
 ---
 
 ## Git Workflow
-
-### Submodules
-
-The project has 3 git submodules (reference implementations):
-
-```
-patchpoc-binary-diff/   # BinDiff tooling
-patchpoc-query/          # CodeQL query helpers
-binary2codeql/           # Binary extractor pipeline
-```
-
-These are read-only references. The active code lives in `preprocessor/`, `mcp_servers/`, and `agents/`.
 
 ### Commit Convention
 
@@ -283,11 +269,12 @@ import mcp_servers.diff.server
 
 ```bash
 # Shell into preprocessor container
-docker run --rm -it --entrypoint bash patchpoc-preprocessor
+docker run --rm --platform linux/amd64 -it --entrypoint bash patchpoc-preprocessor
 
 # Check IDA installation
-docker run --rm patchpoc-preprocessor python -c "import idapro; print(idapro.__version__)"
+docker run --rm --platform linux/amd64 patchpoc-preprocessor \
+    python -c "import idapro; print(idapro.__version__)"
 
 # Check CodeQL
-docker run --rm patchpoc-preprocessor codeql version
+docker run --rm --platform linux/amd64 patchpoc-preprocessor codeql version
 ```

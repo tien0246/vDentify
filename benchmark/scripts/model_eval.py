@@ -11,63 +11,48 @@ Results are saved to benchmark/reports/model_eval_results.json
 """
 
 import json
-import os
 import re
 import sys
 import time
-from dataclasses import dataclass, field
 from pathlib import Path
 
 import httpx
+from dotenv import dotenv_values
+from pydantic import BaseModel, Field
 
 # Add src to path for CWE taxonomy
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "src"))
-from patchpoc.cwe_taxonomy import cwe_match_score, normalize_cwe
+from patchpoc.cwe_taxonomy import canonical_cwe_id, cwe_match_score
 
 # ── Configuration ───────────────────────────────────────────────────
 
-def _load_config() -> tuple[str, str]:
-    """Load base_url and api_key from environment or config.yml."""
-    import yaml
-    base_url = os.environ.get("LLM_BASE_URL", "")
-    api_key = os.environ.get("LLM_API_KEY", "")
 
-    if not base_url or not api_key:
-        for cfg_path in [Path("config.yml"), Path.home() / ".patchpoc" / "config.yml"]:
-            if cfg_path.exists():
-                with open(cfg_path) as f:
-                    cfg = yaml.safe_load(f) or {}
-                base_url = base_url or cfg.get("llm_base_url", "")
-                api_key = api_key or cfg.get("llm_api_key", "")
-                break
+class ModelEvalConfig(BaseModel):
+    """Validated settings for the direct model-comparison benchmark."""
 
-    if not base_url or not api_key:
-        print("Error: Set LLM_BASE_URL/LLM_API_KEY via environment or config.yml")
-        sys.exit(1)
-
-    return base_url, api_key
+    base_url: str = Field(min_length=1)
+    api_key: str = Field(min_length=1)
+    models: list[str] = Field(min_length=1)
+    max_retries: int = Field(ge=0)
 
 
-BASE_URL, API_KEY = _load_config()
-TIMEOUT = 120  # seconds per request
-MAX_RETRIES = 2
+def _load_config(env_path: Path) -> ModelEvalConfig:
+    """Load benchmark credentials from the project ``.env`` file."""
+    if not env_path.is_file():
+        raise FileNotFoundError(f"Configuration file not found: {env_path}")
 
-# Models to evaluate - selected for diversity across providers and sizes
-MODELS = [
-    # Current default (baseline)
-    "mamba/google/gemma-4-31B-it",
-    # Cloud commercial models
-    "cc/claude-sonnet-4-6",
-    "cc/claude-haiku-4-5-20251001",
-    "gc/gemini-3-flash-preview",
-    "gc/gemini-3-pro-preview",
-    "cx/gpt-5.4",
-    # Code-specialized
-    "qw/qwen3-coder-plus",
-    # Security-specialized
-    "security",
-    "ollama-local/bugtrace-pro:latest",
-]
+    config = dotenv_values(env_path)
+    models_json = config.get("PATCHPOC_BENCHMARK_MODELS")
+    if not models_json:
+        raise ValueError("PATCHPOC_BENCHMARK_MODELS is required in .env")
+    return ModelEvalConfig.model_validate(
+        {
+            "base_url": config.get("PATCHPOC_LLM_BASE_URL"),
+            "api_key": config.get("PATCHPOC_LLM_API_KEY"),
+            "models": json.loads(models_json),
+            "max_retries": config.get("PATCHPOC_BENCHMARK_MAX_RETRIES"),
+        }
+    )
 
 # ── Prompt template ─────────────────────────────────────────────────
 
@@ -84,6 +69,7 @@ SYSTEM_PROMPT = (
     "- Respond with ONLY the JSON object, no explanation"
 )
 
+
 def build_user_prompt(entry: dict) -> str:
     """Build the evaluation prompt from a dataset entry."""
     return (
@@ -96,20 +82,27 @@ def build_user_prompt(entry: dict) -> str:
         "Classify this vulnerability. Respond with JSON only."
     )
 
+
 # ── API call ────────────────────────────────────────────────────────
 
-def call_model(model: str, entry: dict, client: httpx.Client) -> dict:
+
+def call_model(
+    model: str,
+    entry: dict,
+    client: httpx.Client,
+    config: ModelEvalConfig,
+) -> dict:
     """Call a model and parse the response."""
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": build_user_prompt(entry)},
     ]
 
-    for attempt in range(MAX_RETRIES + 1):
+    for attempt in range(config.max_retries + 1):
         try:
             t0 = time.time()
             resp = client.post(
-                f"{BASE_URL}/chat/completions",
+                f"{config.base_url}/chat/completions",
                 json={
                     "model": model,
                     "messages": messages,
@@ -117,13 +110,12 @@ def call_model(model: str, entry: dict, client: httpx.Client) -> dict:
                     "temperature": 0.1,
                     "stream": False,
                 },
-                timeout=TIMEOUT,
             )
             latency = time.time() - t0
 
             if resp.status_code != 200:
-                if attempt < MAX_RETRIES:
-                    time.sleep(2 ** attempt)
+                if attempt < config.max_retries:
+                    time.sleep(2**attempt)
                     continue
                 return {"error": f"HTTP {resp.status_code}: {resp.text[:200]}", "latency": latency}
 
@@ -188,17 +180,22 @@ def call_model(model: str, entry: dict, client: httpx.Client) -> dict:
             }
 
         except (httpx.TimeoutException, httpx.ConnectError) as e:
-            if attempt < MAX_RETRIES:
-                time.sleep(2 ** attempt)
+            if attempt < config.max_retries:
+                time.sleep(2**attempt)
                 continue
-            return {"error": f"Connection error: {e}", "latency": TIMEOUT}
+            return {"error": f"Connection error: {e}", "latency": 0}
         except (json.JSONDecodeError, KeyError, ValueError, UnboundLocalError) as e:
             raw_snippet = raw_text[:200] if "raw_text" in dir() else "(no response)"
-            return {"error": f"Parse error: {e} - raw: {raw_snippet}", "latency": latency if "latency" in dir() else 0}
+            return {
+                "error": f"Parse error: {e} - raw: {raw_snippet}",
+                "latency": latency if "latency" in dir() else 0,
+            }
 
     return {"error": "Max retries exceeded", "latency": 0}
 
+
 # ── Scoring ─────────────────────────────────────────────────────────
+
 
 def score_result(result: dict, gt: dict) -> dict:
     """Score a single result against ground truth."""
@@ -212,8 +209,8 @@ def score_result(result: dict, gt: dict) -> dict:
             "error": result["error"],
         }
 
-    detected_cwe = normalize_cwe(result["cwe"])
-    gt_cwe = gt["gt_cwe"]
+    detected_cwe = canonical_cwe_id(result["cwe"])
+    gt_cwe = canonical_cwe_id(gt["gt_cwe"])
 
     hierarchy_score = cwe_match_score(detected_cwe, gt_cwe)
 
@@ -229,16 +226,23 @@ def score_result(result: dict, gt: dict) -> dict:
         "gt_cvss": gt["gt_cvss"],
     }
 
+
 # ── Main evaluation loop ───────────────────────────────────────────
 
-def evaluate_model(model: str, dataset: list, client: httpx.Client) -> dict:
+
+def evaluate_model(
+    model: str,
+    dataset: list,
+    client: httpx.Client,
+    config: ModelEvalConfig,
+) -> dict:
     """Evaluate a single model on the full dataset."""
     results = []
     errors = 0
     total = len(dataset)
 
     for i, entry in enumerate(dataset):
-        result = call_model(model, entry, client)
+        result = call_model(model, entry, client, config)
         scored = score_result(result, entry)
         scored["cve"] = entry["cve"]
         scored["project"] = entry["project"]
@@ -249,7 +253,11 @@ def evaluate_model(model: str, dataset: list, client: httpx.Client) -> dict:
             errors += 1
 
         # Progress
-        status = "OK" if scored.get("cwe_exact") else ("HIER" if scored.get("cwe_hierarchy_match") else "MISS")
+        status = (
+            "OK"
+            if scored.get("cwe_exact")
+            else ("HIER" if scored.get("cwe_hierarchy_match") else "MISS")
+        )
         if "error" in scored:
             status = "ERR"
         print(f"  [{i+1:2d}/{total}] {entry['cve']:20s} {status:4s}", end="")
@@ -277,7 +285,9 @@ def evaluate_model(model: str, dataset: list, client: httpx.Client) -> dict:
         "vca_exact": sum(1 for r in valid if r["cwe_exact"]),
         "vca_exact_pct": round(100 * sum(1 for r in valid if r["cwe_exact"]) / n_valid, 1),
         "vca_hierarchy": sum(1 for r in valid if r["cwe_hierarchy_match"]),
-        "vca_hierarchy_pct": round(100 * sum(1 for r in valid if r["cwe_hierarchy_match"]) / n_valid, 1),
+        "vca_hierarchy_pct": round(
+            100 * sum(1 for r in valid if r["cwe_hierarchy_match"]) / n_valid, 1
+        ),
         "mean_cvss_delta": round(sum(r["cvss_delta"] for r in valid) / n_valid, 2),
         "mean_latency": round(sum(r["latency"] for r in valid) / n_valid, 2),
         "mean_hierarchy_score": round(sum(r["cwe_hierarchy_score"] for r in valid) / n_valid, 3),
@@ -291,8 +301,10 @@ def print_summary(all_results: list):
     print("\n" + "=" * 100)
     print("  Multi-Model Evaluation Summary")
     print("=" * 100)
-    print(f"{'Model':<45s} {'N':>3s} {'VIR%':>6s} {'VCA-E%':>7s} {'VCA-H%':>7s} "
-          f"{'ΔCVSS':>6s} {'Hier-μ':>7s} {'Lat(s)':>7s} {'Err':>4s}")
+    print(
+        f"{'Model':<45s} {'N':>3s} {'VIR%':>6s} {'VCA-E%':>7s} {'VCA-H%':>7s} "
+        f"{'ΔCVSS':>6s} {'Hier-μ':>7s} {'Lat(s)':>7s} {'Err':>4s}"
+    )
     print("-" * 100)
 
     # Sort by VCA-hierarchy descending
@@ -318,53 +330,65 @@ def print_summary(all_results: list):
     print("Hier-mu = Mean hierarchy score (1.0=exact, 0.8=parent/child, 0.6=grandparent)")
 
 
-def _save_results(all_results: list, output_path: Path, dataset_size: int):
+def _save_results(
+    all_results: list,
+    output_path: Path,
+    dataset_size: int,
+    base_url: str,
+):
     """Save current results to disk (called after each model)."""
     compact = []
     for r in all_results:
         entry = {k: v for k, v in r.items() if k != "results"}
         entry["per_cve"] = [
-            {k: v for k, v in res.items() if k != "raw"}
-            for res in r.get("results", [])
+            {k: v for k, v in res.items() if k != "raw"} for res in r.get("results", [])
         ]
         compact.append(entry)
 
     with open(output_path, "w") as f:
-        json.dump({
-            "evaluation_date": time.strftime("%Y-%m-%d %H:%M:%S"),
-            "base_url": BASE_URL,
-            "dataset_size": dataset_size,
-            "models": compact,
-        }, f, indent=2)
+        json.dump(
+            {
+                "evaluation_date": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "base_url": base_url,
+                "dataset_size": dataset_size,
+                "models": compact,
+            },
+            f,
+            indent=2,
+        )
 
 
 def main():
+    repo_dir = Path(__file__).resolve().parents[2]
+    config = _load_config(repo_dir / ".env")
+
     # Load dataset
     dataset_path = Path(__file__).resolve().parent.parent / "dataset.json"
     with open(dataset_path) as f:
         dataset = json.load(f)["dataset"]
 
     print(f"Loaded {len(dataset)} CVEs from {dataset_path.name}")
-    print(f"LLM endpoint: {BASE_URL}")
-    print(f"Models to evaluate: {len(MODELS)}")
+    print(f"LLM endpoint: {config.base_url}")
+    print(f"Models to evaluate: {len(config.models)}")
     print()
 
     # Check which models are available
     client = httpx.Client(
-        headers={"Authorization": f"Bearer {API_KEY}"},
+        headers={"Authorization": f"Bearer {config.api_key}"},
         follow_redirects=True,
+        timeout=None,
     )
 
     try:
-        resp = client.get(f"{BASE_URL}/models", timeout=10)
+        resp = client.get(f"{config.base_url}/models")
         available = {m["id"] for m in resp.json()["data"]}
     except Exception as e:
         print(f"Warning: Could not fetch model list: {e}")
-        available = set(MODELS)
+        available = set(config.models)
 
     # Filter to available models
-    models_to_eval = [m for m in MODELS if m in available]
-    skipped = [m for m in MODELS if m not in available]
+    models_to_eval = [model for model in config.models if model in available]
+    skipped = [model for model in config.models if model not in available]
     if skipped:
         print(f"Skipping unavailable models: {skipped}")
     print(f"Evaluating {len(models_to_eval)} models\n")
@@ -378,18 +402,20 @@ def main():
         print(f"  Model {i+1}/{len(models_to_eval)}: {model}")
         print(f"{'='*60}")
 
-        model_results = evaluate_model(model, dataset, client)
+        model_results = evaluate_model(model, dataset, client, config)
         all_results.append(model_results)
 
         # Print model summary
         if "vca_hierarchy_pct" in model_results:
-            print(f"\n  Summary: VIR {model_results['vir_pct']}% | "
-                  f"VCA-exact {model_results['vca_exact_pct']}% | "
-                  f"VCA-hier {model_results['vca_hierarchy_pct']}% | "
-                  f"CVSS Δ {model_results['mean_cvss_delta']}")
+            print(
+                f"\n  Summary: VIR {model_results['vir_pct']}% | "
+                f"VCA-exact {model_results['vca_exact_pct']}% | "
+                f"VCA-hier {model_results['vca_hierarchy_pct']}% | "
+                f"CVSS Δ {model_results['mean_cvss_delta']}"
+            )
 
         # Save intermediate results after each model
-        _save_results(all_results, output_path, len(dataset))
+        _save_results(all_results, output_path, len(dataset), config.base_url)
 
     # Print comparison
     print_summary(all_results)
@@ -402,16 +428,21 @@ def main():
         entry = {k: v for k, v in r.items() if k != "results"}
         # Keep per-CVE detail in separate key
         entry["per_cve"] = [
-            {k: v for k, v in res.items() if k != "raw"}
-            for res in r.get("results", [])
+            {k: v for k, v in res.items() if k != "raw"} for res in r.get("results", [])
         ]
         compact.append(entry)
 
     with open(output_path, "w") as f:
-        json.dump({"evaluation_date": time.strftime("%Y-%m-%d %H:%M:%S"),
-                    "base_url": BASE_URL,
-                    "dataset_size": len(dataset),
-                    "models": compact}, f, indent=2)
+        json.dump(
+            {
+                "evaluation_date": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "base_url": config.base_url,
+                "dataset_size": len(dataset),
+                "models": compact,
+            },
+            f,
+            indent=2,
+        )
 
     print(f"\nResults saved to {output_path}")
     client.close()

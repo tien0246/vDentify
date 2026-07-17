@@ -1,6 +1,6 @@
 """Multi-backend LLM configuration for CrewAI agents.
 
-Supports switching LLM backend via environment variables or config file.
+All user configuration is loaded from a project-local ``.env`` file.
 Supported backends:
 - OpenAI: gpt-4o, o1-preview
 - Google Gemini: gemini-2.5-pro
@@ -10,71 +10,71 @@ Supported backends:
 Different agents CAN use different models if configured per-agent.
 """
 
+import json
 import logging
-import os
 from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional
 
-import yaml
-from pydantic import BaseModel, Field, model_validator
+from dotenv import dotenv_values
+from pydantic import BaseModel, Field
 
 if TYPE_CHECKING:
-    from crewai import LLM
+    from crewai.llms.base_llm import BaseLLM
 
 logger = logging.getLogger(__name__)
 
 
 class LLMProvider(str, Enum):
     OPENAI = "openai"
+    OPENCODE = "opencode"
     GOOGLE = "google"
     ANTHROPIC = "anthropic"
     DEEPSEEK = "deepseek"
 
 
-# Default model per provider
-DEFAULT_MODELS: dict[str, str] = {
-    LLMProvider.OPENAI: "gpt-4o",
-    LLMProvider.GOOGLE: "gemini/gemini-2.5-pro-preview-03-25",
-    LLMProvider.ANTHROPIC: "anthropic/claude-sonnet-4-20250514",
-    LLMProvider.DEEPSEEK: "deepseek/deepseek-chat",
-}
-
-# Provider prefix → environment variable name
-_PROVIDER_ENV_KEYS: dict[str, list[str]] = {
-    "openai": ["OPENAI_API_KEY"],
-    "gemini": ["GOOGLE_API_KEY", "GEMINI_API_KEY"],
-    "anthropic": ["ANTHROPIC_API_KEY"],
-    "deepseek": ["DEEPSEEK_API_KEY"],
-}
+_REQUIRED_LLM_KEYS = (
+    "PATCHPOC_LLM_PROVIDER",
+    "PATCHPOC_LLM_MODEL",
+    "PATCHPOC_LLM_BASE_URL",
+    "PATCHPOC_LLM_API_KEY",
+)
 
 
 def model_supports_tool_calling(model_name: str | None = None) -> bool:
     """Probe the configured LLM to check if it supports structured tool calling.
 
     Sends a trivial chat completion with a dummy tool via the OpenAI client.
-    If the model responds with a tool_call, it supports function calling.
+    A successful response proves that the endpoint accepts tool definitions.
+    The model may choose not to call a tool for an individual probe, so tool
+    selection itself is not used as the capability signal.
     Uses the OpenAI client directly — works with any OpenAI-compatible endpoint
     without litellm's model name resolution interfering.
     """
     from openai import OpenAI
+    from openai.types.chat import ChatCompletionMessageParam, ChatCompletionToolParam
 
-    cfg = _config.llm
+    cfg = get_config().llm
     model = model_name or cfg.resolve_model()
-    api_key = cfg.resolve_api_key(model) or "dummy"
+    api_key = cfg.api_key
 
-    # Strip provider prefix (e.g. "openai/cx/gpt-5.3-codex" → "cx/gpt-5.3-codex")
+    # OpenCode config uses provider/model while its Go API receives model only.
     bare_model = model
-    if bare_model.startswith("openai/"):
-        bare_model = bare_model[len("openai/"):]
+    for prefix in ("openai/", "opencode/"):
+        if bare_model.startswith(prefix):
+            bare_model = bare_model[len(prefix) :]
+            break
 
     client = OpenAI(
         api_key=api_key,
-        base_url=cfg.base_url or None,
-        timeout=15,
+        base_url=cfg.base_url,
+        timeout=None,
     )
 
-    dummy_tool = {
+    messages: list[ChatCompletionMessageParam] = [
+        {"role": "user", "content": "Call the ping tool."}
+    ]
+    dummy_tool: ChatCompletionToolParam = {
         "type": "function",
         "function": {
             "name": "ping",
@@ -85,17 +85,19 @@ def model_supports_tool_calling(model_name: str | None = None) -> bool:
     try:
         resp = client.chat.completions.create(
             model=bare_model,
-            messages=[{"role": "user", "content": "Call the ping tool."}],
+            messages=messages,
             tools=[dummy_tool],
-            tool_choice={"type": "function", "function": {"name": "ping"}},
+            tool_choice="auto",
             max_tokens=32,
         )
         choice = resp.choices[0] if resp.choices else None
-        if choice and getattr(choice.message, "tool_calls", None):
-            logger.info("Tool-call probe: model '%s' supports tool calling ✓", model)
-            return True
-        logger.info("Tool-call probe: model '%s' did NOT return tool_calls ✗", model)
-        return False
+        called_tool = bool(choice and getattr(choice.message, "tool_calls", None))
+        logger.info(
+            "Tool-call probe: model '%s' accepted tools (called ping=%s)",
+            model,
+            called_tool,
+        )
+        return True
     except Exception as exc:
         logger.warning("Tool-call probe failed for '%s': %s — assuming no tool support", model, exc)
         return False
@@ -104,30 +106,21 @@ def model_supports_tool_calling(model_name: str | None = None) -> bool:
 class LLMConfig(BaseModel):
     """Pydantic model for LLM configuration with validation."""
 
-    provider: LLMProvider = LLMProvider.OPENAI
-    model: Optional[str] = None
-    api_key: Optional[str] = None
-    base_url: Optional[str] = None
+    provider: LLMProvider
+    model: str = Field(min_length=1)
+    api_key: str = Field(min_length=1)
+    base_url: str = Field(min_length=1)
     temperature: float = Field(default=0.1, ge=0.0, le=2.0)
     max_tokens: Optional[int] = Field(default=None, gt=0)
-    timeout: int = Field(default=300, gt=0)
     agent_models: dict[str, str] = Field(default_factory=dict)
     # Per-agent temperature overrides.
-    agent_temperatures: dict[str, float] = Field(
-        default_factory=dict
-    )
+    agent_temperatures: dict[str, float] = Field(default_factory=dict)
     # CrewAI native provider to use (e.g. "openai", "anthropic", "gemini").
     # When set, CrewAI uses the native SDK instead of LiteLLM.
     # Auto-detected from base_url when not explicitly configured.
     crewai_provider: Optional[str] = None
     # Enable streaming responses from the LLM.
     stream: bool = False
-
-    @model_validator(mode="after")
-    def _set_default_model(self) -> "LLMConfig":
-        if self.model is None:
-            self.model = DEFAULT_MODELS.get(self.provider, "gpt-4o")
-        return self
 
     def resolve_model(self, agent_name: Optional[str] = None) -> str:
         """Resolve the final model string for a given agent.
@@ -139,53 +132,14 @@ class LLMConfig(BaseModel):
             model = self.agent_models[agent_name]
             logger.info("Using agent-specific model for %s: %s", agent_name, model)
         else:
-            model = self.model or DEFAULT_MODELS.get(self.provider, "gpt-4o")
+            model = self.model
 
         # LiteLLM needs "provider/model" to route correctly with custom base_url
-        if "/" not in model and self.base_url:
+        if "/" not in model:
             model = f"{self.provider.value}/{model}"
             logger.info("Custom base_url set; using LiteLLM model string: %s", model)
 
         return model
-
-    def resolve_api_key(self, model: str) -> Optional[str]:
-        """Resolve the API key for a given model string.
-
-        Priority: explicit config key → environment variable by provider prefix.
-        """
-        if self.api_key:
-            return self.api_key
-
-        # Auto-detect from environment based on model prefix
-        for prefix, env_vars in _PROVIDER_ENV_KEYS.items():
-            if model.startswith(f"{prefix}/"):
-                for var in env_vars:
-                    val = os.getenv(var)
-                    if val:
-                        return val
-                return None
-
-        # Default to OpenAI
-        return os.getenv("OPENAI_API_KEY")
-
-    def _set_env_vars(self, model: str, api_key: Optional[str]) -> None:
-        """Set environment variables that LiteLLM reads directly."""
-        is_openai = model.startswith("openai/") or not any(
-            model.startswith(f"{p}/") for p in ("gemini", "anthropic", "deepseek")
-        )
-
-        if api_key:
-            if is_openai:
-                os.environ["OPENAI_API_KEY"] = api_key
-            elif model.startswith("anthropic/"):
-                os.environ["ANTHROPIC_API_KEY"] = api_key
-            elif model.startswith("gemini/"):
-                os.environ.setdefault("GEMINI_API_KEY", api_key)
-            elif model.startswith("deepseek/"):
-                os.environ["DEEPSEEK_API_KEY"] = api_key
-
-        if self.base_url and is_openai:
-            os.environ["OPENAI_API_BASE"] = self.base_url
 
     def resolve_temperature(self, agent_name: Optional[str] = None) -> float:
         """Resolve the effective temperature for a given agent."""
@@ -193,7 +147,7 @@ class LLMConfig(BaseModel):
             return self.agent_temperatures[agent_name]
         return self.temperature
 
-    def build_llm(self, agent_name: Optional[str] = None) -> "LLM":
+    def build_llm(self, agent_name: Optional[str] = None) -> "BaseLLM":
         """Build a CrewAI LLM instance for the specified agent.
 
         When crewai_provider is set (or auto-detected from base_url),
@@ -202,44 +156,53 @@ class LLMConfig(BaseModel):
         from crewai import LLM
 
         model = self.resolve_model(agent_name)
-        api_key = self.resolve_api_key(model)
-        self._set_env_vars(model, api_key)
+        api_key = self.api_key
         temperature = self.resolve_temperature(agent_name)
 
-        # Strip "openai/" prefix added by resolve_model — native provider
-        # receives the bare model name and routes via provider kwarg.
+        # OpenAI-compatible transports receive the API model without the
+        # configuration-level provider prefix.
         bare_model = model
-        if bare_model.startswith("openai/"):
-            bare_model = bare_model[len("openai/"):]
+        for prefix in ("openai/", "opencode/"):
+            if bare_model.startswith(prefix):
+                bare_model = bare_model[len(prefix) :]
+                break
 
         kwargs: dict[str, Any] = {
             "model": bare_model,
             "temperature": temperature,
-            "timeout": self.timeout,
+            "timeout": None,
         }
-        if api_key:
-            kwargs["api_key"] = api_key
+        kwargs["api_key"] = api_key
         if self.max_tokens:
             kwargs["max_tokens"] = self.max_tokens
-        if self.base_url:
-            kwargs["base_url"] = self.base_url
+        kwargs["base_url"] = self.base_url
 
         # Determine CrewAI native provider:
         # 1. Explicit crewai_provider from config
         # 2. Auto-detect "openai" when base_url is set (OpenAI-compatible API)
         native_provider = self.crewai_provider
-        if native_provider is None and self.base_url:
+        if native_provider is None:
             native_provider = "openai"
         if native_provider:
             kwargs["provider"] = native_provider
         if self.stream:
             kwargs["stream"] = True
 
-        key_display = f"{api_key[:8]}...{api_key[-4:]}" if api_key and len(api_key) > 16 else "***"
-        logger.info("Building LLM: model=%s, provider=%s, base_url=%s, api_key=%s, temperature=%.2f%s",
-                     bare_model, native_provider or "(auto)", self.base_url or "(default)",
-                     key_display, temperature,
-                     f" (agent={agent_name})" if agent_name else "")
+        logger.info(
+            "Building LLM: model=%s, provider=%s, base_url=%s, credential=%s, temperature=%.2f%s",
+            bare_model,
+            native_provider or "(auto)",
+            self.base_url,
+            "configured",
+            temperature,
+            f" (agent={agent_name})" if agent_name else "",
+        )
+
+        if self.provider == LLMProvider.OPENCODE:
+            from patchpoc.config.opencode_llm import OpenCodeCompletion
+
+            kwargs.pop("provider", None)
+            return OpenCodeCompletion(**kwargs)
 
         return LLM(**kwargs)
 
@@ -247,15 +210,12 @@ class LLMConfig(BaseModel):
 class AppConfig(BaseModel):
     """Full application configuration."""
 
-    llm: LLMConfig = Field(default_factory=LLMConfig)
+    llm: LLMConfig
 
     # MCP servers
     mcp_diff_server_url: str = "http://localhost:8891"
     mcp_binql_server_url: str = "http://localhost:8892"
-    mcp_cve_server_url: str = "http://localhost:8893"
-
-    # Docker
-    docker_image: str = "patchpoc-preprocessor"
+    github_token: str | None = None
 
     # Agent settings
     agent_max_iterations: int = Field(default=15, gt=0)
@@ -265,110 +225,95 @@ class AppConfig(BaseModel):
     candidate_function_count: int = Field(default=10, gt=0)
     deterministic_seed_min_confidence: float = Field(default=0.2, ge=0.0, le=1.0)
     max_refinement_iterations: int = Field(default=2, ge=0)
+    max_loop_iterations: int = Field(default=3, gt=0)
+    loop_accept_threshold: float = Field(default=0.7, ge=0.0, le=1.0)
 
     # Logging
     log_level: str = "INFO"
 
     @classmethod
-    def from_yaml(cls, raw: dict) -> "AppConfig":
-        """Build AppConfig from a flat YAML dict (legacy config format)."""
+    def from_env(cls, raw: dict[str, str]) -> "AppConfig":
+        """Build validated application configuration from parsed ``.env`` values."""
         llm_fields = {
-            "provider": raw.get("llm_provider"),
-            "model": raw.get("llm_model"),
-            "api_key": raw.get("llm_api_key"),
-            "base_url": raw.get("llm_base_url"),
-            "temperature": raw.get("temperature"),
-            "max_tokens": raw.get("max_tokens"),
-            "timeout": raw.get("llm_timeout"),
-            "agent_models": raw.get("agent_models"),
-            "agent_temperatures": raw.get("agent_temperatures"),
-            "crewai_provider": raw.get("crewai_provider"),
-            "stream": raw.get("stream"),
+            "provider": raw["PATCHPOC_LLM_PROVIDER"],
+            "model": raw["PATCHPOC_LLM_MODEL"],
+            "api_key": raw["PATCHPOC_LLM_API_KEY"],
+            "base_url": raw["PATCHPOC_LLM_BASE_URL"],
         }
-        # Remove None values so Pydantic uses defaults
-        llm_fields = {k: v for k, v in llm_fields.items() if v is not None}
-        llm = LLMConfig(**llm_fields)
+        optional_llm_fields = {
+            "PATCHPOC_LLM_TEMPERATURE": "temperature",
+            "PATCHPOC_LLM_MAX_TOKENS": "max_tokens",
+            "PATCHPOC_LLM_CREWAI_PROVIDER": "crewai_provider",
+            "PATCHPOC_LLM_STREAM": "stream",
+        }
+        for env_key, field_name in optional_llm_fields.items():
+            if value := raw.get(env_key):
+                llm_fields[field_name] = value
+        for env_key, field_name in (
+            ("PATCHPOC_LLM_AGENT_MODELS", "agent_models"),
+            ("PATCHPOC_LLM_AGENT_TEMPERATURES", "agent_temperatures"),
+        ):
+            if value := raw.get(env_key):
+                llm_fields[field_name] = json.loads(value)
+        llm = LLMConfig.model_validate(llm_fields)
 
         app_fields: dict[str, Any] = {"llm": llm}
-        for key in (
-            "mcp_diff_server_url", "mcp_binql_server_url", "mcp_cve_server_url",
-            "docker_image", "agent_max_iterations", "agent_verbose",
-            "candidate_function_count", "deterministic_seed_min_confidence",
-            "max_refinement_iterations", "log_level",
-            "agent_temperatures",
-        ):
-            if key in raw:
-                app_fields[key] = raw[key]
+        optional_app_fields = {
+            "PATCHPOC_MCP_DIFF_SERVER_URL": "mcp_diff_server_url",
+            "PATCHPOC_MCP_BINQL_SERVER_URL": "mcp_binql_server_url",
+            "PATCHPOC_GITHUB_TOKEN": "github_token",
+            "PATCHPOC_AGENT_MAX_ITERATIONS": "agent_max_iterations",
+            "PATCHPOC_AGENT_VERBOSE": "agent_verbose",
+            "PATCHPOC_CANDIDATE_FUNCTION_COUNT": "candidate_function_count",
+            "PATCHPOC_DETERMINISTIC_SEED_MIN_CONFIDENCE": "deterministic_seed_min_confidence",
+            "PATCHPOC_MAX_REFINEMENT_ITERATIONS": "max_refinement_iterations",
+            "PATCHPOC_MAX_LOOP_ITERATIONS": "max_loop_iterations",
+            "PATCHPOC_LOOP_ACCEPT_THRESHOLD": "loop_accept_threshold",
+            "PATCHPOC_LOG_LEVEL": "log_level",
+        }
+        for env_key, field_name in optional_app_fields.items():
+            if value := raw.get(env_key):
+                app_fields[field_name] = value
 
-        return cls(**app_fields)
+        return cls.model_validate(app_fields)
 
 
 # ── Module-level singleton ──────────────────────────────────────────────
 
-_config: AppConfig = AppConfig()
+_config: AppConfig | None = None
 
 
-def load_llm_config(config_path: Optional[Path] = None) -> dict:
-    """Load LLM configuration from YAML file or environment.
-
-    Configuration priority:
-    1. Environment variables (PATCHPOC_LLM_PROVIDER, PATCHPOC_LLM_MODEL)
-    2. Config file (config.yml)
-    3. Defaults (OpenAI gpt-4o)
-
-    Returns:
-        Raw config dict (for backward compatibility).
-    """
+def load_llm_config(env_path: Path | None = None) -> AppConfig:
+    """Load application configuration exclusively from a ``.env`` file."""
     global _config
 
-    raw: dict = {}
+    path = env_path or Path(".env")
+    if not path.is_file():
+        raise FileNotFoundError(
+            f"Configuration file not found: {path}. Create it from .env.example."
+        )
 
-    # Find config file
-    if config_path is None:
-        for p in (
-            Path.home() / ".patchpoc" / "config.yml",
-            Path("config.yml"),
-            Path("config.yaml"),
-        ):
-            if p.exists():
-                config_path = p
-                break
+    parsed = dotenv_values(path)
+    raw = {key: value for key, value in parsed.items() if value is not None}
+    missing = [key for key in _REQUIRED_LLM_KEYS if not raw.get(key)]
+    if missing:
+        raise ValueError(f"Missing required .env settings: {', '.join(missing)}")
 
-    if config_path and config_path.exists():
-        try:
-            with open(config_path, "r") as f:
-                raw = yaml.safe_load(f) or {}
-            logger.info("Loaded config from %s", config_path)
-        except (OSError, IOError) as e:
-            logger.warning("Failed to read config %s: %s — using defaults", config_path, e)
-        except yaml.YAMLError as e:
-            logger.warning("Invalid YAML in %s: %s — using defaults", config_path, e)
-    else:
-        logger.info("No config file found, using defaults")
-
-    # Environment variable overrides
-    env_map = {
-        "PATCHPOC_LLM_PROVIDER": "llm_provider",
-        "PATCHPOC_LLM_MODEL": "llm_model",
-        "PATCHPOC_LLM_API_KEY": "llm_api_key",
-        "PATCHPOC_LLM_BASE_URL": "llm_base_url",
-    }
-    for env_var, config_key in env_map.items():
-        val = os.getenv(env_var)
-        if val:
-            raw[config_key] = val
-
-    _config = AppConfig.from_yaml(raw)
-    logger.info("Config loaded: provider=%s, model=%s, base_url=%s",
-                _config.llm.provider.value, _config.llm.model,
-                _config.llm.base_url or "(default)")
-
-    # Return raw dict for backward compatibility
-    return raw
+    _config = AppConfig.from_env(raw)
+    logger.info("Loaded configuration from %s", path)
+    logger.info(
+        "Config loaded: provider=%s, model=%s, base_url=%s",
+        _config.llm.provider.value,
+        _config.llm.model,
+        _config.llm.base_url,
+    )
+    return _config
 
 
 def get_config() -> AppConfig:
     """Get the loaded AppConfig singleton."""
+    if _config is None:
+        raise RuntimeError("Configuration is not loaded. Call load_llm_config() first.")
     return _config
 
 
@@ -377,17 +322,15 @@ def get_config_value(key: str, default: Any = None) -> Any:
 
     Checks AppConfig fields first, then falls back to LLM config fields.
     """
-    cfg = _config
-    # Check top-level AppConfig fields
-    if hasattr(cfg, key):
-        return getattr(cfg, key)
-    # Check LLM sub-config fields
-    if hasattr(cfg.llm, key):
-        return getattr(cfg.llm, key)
+    cfg = get_config()
+    if key in AppConfig.model_fields:
+        return cfg.__dict__[key]
+    if key in LLMConfig.model_fields:
+        return cfg.llm.__dict__[key]
     return default
 
 
-def get_llm(agent_name: Optional[str] = None) -> "LLM":
+def get_llm(agent_name: Optional[str] = None) -> "BaseLLM":
     """Get a CrewAI LLM instance for the specified agent.
 
     Args:
@@ -396,4 +339,4 @@ def get_llm(agent_name: Optional[str] = None) -> "LLM":
     Returns:
         Configured CrewAI LLM instance.
     """
-    return _config.llm.build_llm(agent_name)
+    return get_config().llm.build_llm(agent_name)

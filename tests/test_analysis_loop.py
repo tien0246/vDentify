@@ -1,5 +1,6 @@
 """Tests for the autonomous analysis loop."""
 
+import json
 import pytest
 from unittest.mock import MagicMock, patch
 
@@ -8,9 +9,13 @@ from patchpoc.agents.analysis_loop import (
     IterationMemory,
     LoopConfig,
     QualityScore,
+    _enforce_tool_provenance,
+    _synchronize_report_cve,
+    finalize_result,
     score_report,
 )
 from patchpoc.schemas.models import (
+    CallEdgeEvidence,
     PatchDescription,
     SeverityLevel,
     VulnerabilityReport,
@@ -30,6 +35,22 @@ def _make_entry(
     verification_evidence: str = "",
     exploitation_primitive: str = "",
 ) -> VulnerabilityReportEntry:
+    resolved_chain = (
+        call_chain
+        if call_chain is not None
+        else ["recv", "parse", "test_func", "memcpy"]
+    )
+    edge_evidence = []
+    if verified:
+        edge_evidence = [
+            CallEdgeEvidence(
+                caller=caller,
+                callee=callee,
+                kind="direct",
+                evidence=f"CodeQL direct edge confirmed: {caller} calls {callee}",
+            )
+            for caller, callee in zip(resolved_chain, resolved_chain[1:])
+        ]
     return VulnerabilityReportEntry(
         function_name=func_name,
         function_address="0x1234",
@@ -46,11 +67,18 @@ def _make_entry(
         attack_vectors=["network"],
         source_function=source,
         sink_function=sink,
-        call_chain=call_chain or ["recv", "parse", "test_func", "memcpy"],
+        call_chain=resolved_chain,
+        edge_evidence=edge_evidence,
         confidence=confidence,
         verified=verified,
         verification_evidence=verification_evidence,
         exploitation_primitive=exploitation_primitive,
+        impact_verified=bool(exploitation_primitive),
+        impact_verification_evidence=(
+            "Runtime harness demonstrated the claimed primitive under controlled input"
+            if exploitation_primitive
+            else ""
+        ),
     )
 
 
@@ -95,6 +123,23 @@ class TestQualityScoring:
         assert qs.avg_confidence > 0.85
         assert qs.has_verification == 1.0
 
+    def test_static_provenance_gate_can_reach_default_threshold(self):
+        entry = _make_entry(
+            verified=True,
+            verification_evidence="CodeQL confirmed the changed construct and every direct edge",
+            exploitation_primitive="Unverified runtime impact claim",
+        )
+        report = _make_report(findings=[entry])
+        verified_edges = frozenset(
+            (edge.caller, edge.callee) for edge in entry.edge_evidence
+        )
+
+        _enforce_tool_provenance(report, verified_edges)
+        score = score_report(report, verified_direct_edges=verified_edges)
+
+        assert score.score >= 0.7
+        assert score.has_exploit_prim == 0.0
+
     def test_low_confidence_scores_lower(self):
         report = _make_report(findings=[
             _make_entry(confidence=0.3, call_chain=[], source=None, sink=None,
@@ -106,22 +151,174 @@ class TestQualityScoring:
         qs_good = score_report(good_report)
         assert qs.score < qs_good.score
 
-    def test_cve_match_bonus(self):
+    def test_call_chain_without_edge_evidence_gets_no_path_credit(self):
+        report = _make_report(findings=[_make_entry(verified=False)])
+
+        qs = score_report(report)
+
+        assert qs.has_call_chains == 0.0
+        assert qs.has_source_sink == 0.0
+
+    def test_supported_call_chain_gets_path_credit(self):
+        entry = _make_entry(
+            verified=True,
+            verification_evidence="Concrete direct edge evidence " * 2,
+        )
+        report = _make_report(findings=[entry])
+
+        qs = score_report(report)
+
+        assert qs.has_call_chains == 1.0
+        assert qs.has_source_sink == 1.0
+
+    def test_verified_claim_requires_observed_direct_edges_at_runtime(self):
+        entry = _make_entry(
+            verified=True,
+            verification_evidence="Concrete direct edge evidence " * 2,
+            exploitation_primitive="Controlled memory corruption primitive",
+        )
+        report = _make_report(findings=[entry])
+
+        score = score_report(
+            report,
+            verified_direct_edges=frozenset(),
+        )
+
+        assert score.has_verification == 0.0
+
+    def test_unproven_verified_claim_is_downgraded(self):
+        entry = _make_entry(
+            verified=True,
+            verification_evidence="Concrete direct edge evidence " * 2,
+            exploitation_primitive="Controlled memory corruption primitive",
+        )
+        report = _make_report(findings=[entry])
+
+        path_downgraded, impact_downgraded = _enforce_tool_provenance(
+            report, frozenset()
+        )
+
+        assert path_downgraded == 1
+        assert impact_downgraded == 1
+        assert not entry.verified
+        assert not entry.impact_verified
+        assert entry.verification_evidence == ""
+        assert entry.exploitation_primitive == ""
+        assert entry.source_function is None
+        assert entry.sink_function is None
+        assert "No exploitation primitive" in entry.exploitability
+        assert "No practical security impact" in report.executive_summary
+        diagnostics = {item.code: item.category for item in report.analysis_diagnostics}
+        assert diagnostics["unsupported_static_verification"] == "agent_error"
+        assert diagnostics["unsupported_impact_claim"] == "agent_error"
+        assert diagnostics["unsupported_data_flow_claim"] == "agent_error"
+        assert (
+            diagnostics["runtime_impact_verifier_unavailable"]
+            == "pipeline_limitation"
+        )
+        assert (
+            diagnostics["binary_taint_verifier_unavailable"]
+            == "pipeline_limitation"
+        )
+
+    def test_observed_direct_edges_preserve_verified_claim(self):
+        entry = _make_entry(
+            verified=True,
+            verification_evidence="Concrete direct edge evidence " * 2,
+        )
+        report = _make_report(findings=[entry])
+        observed = frozenset(
+            (edge.caller, edge.callee) for edge in entry.edge_evidence
+        )
+
+        path_downgraded, impact_downgraded = _enforce_tool_provenance(
+            report, observed
+        )
+        assert path_downgraded == 0
+        assert impact_downgraded == 0
+        assert entry.verified
+
+
+class TestToolEvidenceRegistry:
+    def test_records_successful_get_call_edges_output(self):
+        from patchpoc.agents.llm_hooks import (
+            _record_verified_direct_edges,
+            get_verified_direct_edges,
+            reset_tool_call_counter,
+        )
+
+        reset_tool_call_counter()
+        _record_verified_direct_edges(
+            "get_call_edges",
+            '{"status":"success","edges":['
+            '{"caller":"parse","callee":"consume"}]}'
+        )
+
+        assert get_verified_direct_edges() == frozenset({("parse", "consume")})
+
+    def test_ignores_edges_from_other_tools(self):
+        from patchpoc.agents.llm_hooks import (
+            _record_verified_direct_edges,
+            get_verified_direct_edges,
+            reset_tool_call_counter,
+        )
+
+        reset_tool_call_counter()
+        _record_verified_direct_edges(
+            "get_function_context",
+            {"status": "success", "edges": [{"caller": "a", "callee": "b"}]},
+        )
+
+        assert get_verified_direct_edges() == frozenset()
+
+    def test_records_invalid_input_role_as_agent_error(self):
+        from patchpoc.agents.llm_hooks import (
+            _record_invalid_input_role,
+            get_tool_diagnostics,
+            reset_tool_call_counter,
+        )
+
+        reset_tool_call_counter()
+        _record_invalid_input_role(
+            "get_function_context",
+            {"role": "unknown", "function_name_or_address": "parse"},
+        )
+
+        assert get_tool_diagnostics() == ((
+            "agent_error",
+            "invalid_input_role",
+            "The agent called get_function_context with role='unknown'; "
+            "the allowed values are 'before' and 'after'.",
+        ),)
+
+    def test_cve_match_is_not_applicable_to_blind_diff(self):
         entry = _make_entry()
         entry.cve_id = "CVE-2025-1234"
         report = _make_report(findings=[entry], cve_id="CVE-2025-1234")
 
         with_cve = score_report(report, has_cve=True)
         without_cve = score_report(report, has_cve=False)
-        # Both should get CVE credit since the finding has a cve_id
         assert with_cve.has_cve_match
-        assert without_cve.has_cve_match
+        assert not without_cve.has_cve_match
 
     def test_missing_cve_penalizes_when_expected(self):
         report = _make_report()  # no cve_id on findings
         with_cve = score_report(report, has_cve=True)
         without_cve = score_report(report, has_cve=False)
         assert with_cve.score < without_cve.score
+
+    def test_wrong_cve_does_not_count_as_match(self):
+        entry = _make_entry()
+        entry.cve_id = "CVE-2025-9999"
+        report = _make_report(findings=[entry])
+
+        qs = score_report(
+            report,
+            has_cve=True,
+            expected_cve_id="CVE-2025-1234",
+        )
+
+        assert not qs.has_cve_match
 
     def test_score_str_format(self):
         qs = QualityScore(
@@ -163,12 +360,72 @@ class TestQualityScoring:
     def test_partial_verification(self):
         """Reports with some verified and some unverified findings."""
         report = _make_report(findings=[
-            _make_entry(func_name="f1", verified=True,
-                       verification_evidence="confirmed bounds check missing"),
+            _make_entry(
+                func_name="f1",
+                verified=True,
+                verification_evidence=(
+                    "Confirmed the missing bounds check in vulnerable code and "
+                    "the corresponding check in patched code"
+                ),
+            ),
             _make_entry(func_name="f2", vuln_type="UAF", verified=False),
         ])
         qs = score_report(report)
         assert qs.has_verification == 0.5
+
+    def test_verified_flag_without_edge_evidence_is_not_corroborated(self):
+        entry = _make_entry(
+            verified=True,
+            verification_evidence=(
+                "Confirmed vulnerable and patched constructs with concrete code"
+            ),
+        )
+        entry.edge_evidence = []
+
+        with pytest.raises(Exception, match="edge_evidence"):
+            _make_report(findings=[entry])
+
+    def test_inferred_edge_cannot_support_verification(self):
+        entry = _make_entry(
+            verified=True,
+            verification_evidence=(
+                "Confirmed vulnerable and patched constructs with concrete code"
+            ),
+        )
+        entry.edge_evidence[1].kind = "inferred"
+
+        with pytest.raises(Exception, match="edge_evidence"):
+            _make_report(findings=[entry])
+
+
+class TestCveSynchronization:
+    def test_blind_diff_clears_agent_invented_cve_context(self):
+        entry = _make_entry()
+        entry.cve_id = "CVE-2025-9999"
+        report = _make_report(findings=[entry], cve_id="CVE-2025-9999")
+        report.cve_correlation = "Agent-invented correlation"
+
+        _synchronize_report_cve(report, "")
+
+        assert report.cve_id is None
+        assert report.cve_correlation is None
+        assert report.findings[0].cve_id is None
+
+    def test_input_cve_is_not_assigned_to_unmatched_finding(self):
+        report = _make_report(findings=[_make_entry()])
+
+        _synchronize_report_cve(report, "CVE-2025-1234")
+
+        assert report.cve_id == "CVE-2025-1234"
+        assert report.findings[0].cve_id is None
+
+    def test_multiple_findings_are_not_all_assigned_to_input_cve(self):
+        report = _make_report(findings=[_make_entry(), _make_entry(func_name="other")])
+
+        _synchronize_report_cve(report, "CVE-2025-1234")
+
+        assert report.cve_id == "CVE-2025-1234"
+        assert all(finding.cve_id is None for finding in report.findings)
 
 
 class TestIterationMemory:
@@ -223,12 +480,54 @@ class TestAnalysisLoop:
         return AnalysisLoop(
             config=config,
             mcp=mock_mcp,
-            workspace_tools=[],
             inputs={"vuln_db": "/db/vuln", "patched_db": "/db/patched", "cve_id": ""},
             prebuilt_diff_result=MagicMock(),
-            can_call_tools=True,
+            can_call_tools=kwargs.pop("can_call_tools", True),
             **kwargs,
         )
+
+    @patch(
+        "patchpoc.tools.codeql_builder.build_deterministic_codeql_context",
+        return_value=None,
+    )
+    def test_audit_all_prefetches_unmatched_functions(self, mock_build):
+        unmatched = [MagicMock(name="removed")]
+        loop = AnalysisLoop.__new__(AnalysisLoop)
+        loop.mcp = MagicMock(binql_tools=[MagicMock()])
+        loop.inputs = {
+            "vuln_db": "/db/vuln",
+            "patched_db": "/db/patched",
+            "cve_id": "",
+            "audit_all": True,
+        }
+        loop.prebuilt_diff = MagicMock(
+            candidate_functions=[], unmatched_functions=unmatched
+        )
+
+        loop._build_deterministic_context()
+
+        assert mock_build.call_args.kwargs["unmatched_functions"] == unmatched
+
+    @patch("patchpoc.agents.crew.create_crew")
+    @patch("patchpoc.agents.llm_hooks.reset_tool_call_counter")
+    @patch("patchpoc.agents.llm_hooks.get_tool_call_count", return_value=0)
+    def test_preserves_specific_cwe_in_final_report(
+        self, mock_tc, mock_reset, mock_crew
+    ):
+        entry = _make_entry(vuln_type="Double Free")
+        entry.cwe_id = "CWE-415"
+        report = _make_report(findings=[entry])
+        mock_result = MagicMock(pydantic=report)
+        mock_crew.return_value.kickoff.return_value = mock_result
+        loop = self._make_loop(
+            MagicMock(),
+            mock_result,
+            can_call_tools=False,
+        )
+
+        result = loop.run()
+
+        assert result.pydantic.findings[0].cwe_id == "CWE-415"
 
     @patch("patchpoc.agents.crew.create_crew")
     @patch("patchpoc.agents.llm_hooks.reset_tool_call_counter")
@@ -258,9 +557,186 @@ class TestAnalysisLoop:
             max_iterations=3,
             accept_threshold=0.5,
         )
-        result = loop.run()
+        with patch(
+            "patchpoc.agents.llm_hooks.get_verified_direct_edges",
+            return_value=frozenset({
+                ("recv", "parse"),
+                ("parse", "test_func"),
+                ("test_func", "memcpy"),
+            }),
+        ):
+            result = loop.run()
         assert result is mock_result
         mock_crew_instance.kickoff.assert_called_once()
+        assert mock_crew.call_args.kwargs["can_call_tools"] is True
+
+    @patch("patchpoc.agents.crew.create_crew")
+    @patch("patchpoc.agents.llm_hooks.reset_tool_call_counter")
+    @patch("patchpoc.agents.llm_hooks.get_tool_call_count", return_value=0)
+    def test_replaces_unsanitized_json_dict_in_crew_output(
+        self, mock_tc, mock_reset, mock_crew
+    ):
+        report = _make_report(findings=[
+            _make_entry(
+                verified=True,
+                verification_evidence="Concrete code and edge evidence " * 2,
+                exploitation_primitive="Claimed runtime code execution primitive",
+            ),
+        ])
+        mock_result = MagicMock(
+            pydantic=None,
+            json_dict=report.model_dump(mode="json"),
+            raw=report.model_dump_json(),
+        )
+        mock_crew.return_value.kickoff.return_value = mock_result
+        loop = self._make_loop(
+            MagicMock(),
+            mock_result,
+            can_call_tools=False,
+        )
+
+        result = loop.run()
+
+        assert result is mock_result
+        finding = result.pydantic.findings[0]
+        assert finding.impact_verified is False
+        assert finding.exploitation_primitive == ""
+        assert result.json_dict["findings"][0]["impact_verified"] is False
+        assert "unsupported_impact_claim" in {
+            item["code"] for item in result.json_dict["analysis_diagnostics"]
+        }
+
+    @patch("patchpoc.agents.crew.create_crew")
+    @patch("patchpoc.agents.llm_hooks.reset_tool_call_counter")
+    @patch("patchpoc.agents.llm_hooks.get_tool_call_count", return_value=0)
+    def test_propagates_disabled_tool_calling(
+        self, mock_tc, mock_reset, mock_crew
+    ):
+        report = _make_report()
+        mock_result = MagicMock()
+        mock_result.pydantic = report
+        mock_crew.return_value.kickoff.return_value = mock_result
+
+        loop = self._make_loop(
+            MagicMock(),
+            mock_result,
+            can_call_tools=False,
+        )
+        loop.run()
+
+        assert mock_crew.call_args.kwargs["can_call_tools"] is False
+
+    @patch("patchpoc.agents.crew.create_crew")
+    @patch("patchpoc.agents.llm_hooks.reset_tool_call_counter")
+    @patch("patchpoc.agents.llm_hooks.get_tool_call_count", return_value=0)
+    def test_report_only_mode_runs_once_without_new_evidence(
+        self, mock_tc, mock_reset, mock_crew
+    ):
+        report = _make_report(findings=[])
+        mock_result = MagicMock(pydantic=report)
+        mock_crew.return_value.kickoff.return_value = mock_result
+
+        loop = self._make_loop(
+            MagicMock(),
+            mock_result,
+            can_call_tools=False,
+            max_iterations=3,
+            accept_threshold=0.9,
+        )
+
+        assert loop.run() is mock_result
+        mock_crew.return_value.kickoff.assert_called_once()
+
+    @patch("patchpoc.agents.crew.create_crew")
+    @patch("patchpoc.agents.llm_hooks.reset_tool_call_counter")
+    @patch("patchpoc.agents.llm_hooks.get_tool_call_count", return_value=0)
+    def test_prebuilt_report_only_mode_runs_once_with_tool_capable_model(
+        self, mock_tc, mock_reset, mock_crew
+    ):
+        report = _make_report(findings=[])
+        mock_result = MagicMock(pydantic=report)
+        mock_crew.return_value.kickoff.return_value = mock_result
+
+        loop = self._make_loop(
+            MagicMock(),
+            mock_result,
+            can_call_tools=True,
+            max_iterations=3,
+            accept_threshold=0.9,
+        )
+        loop._initial_codeql = MagicMock()
+        loop._initial_deep_analysis = MagicMock()
+        loop._initial_vuln_analysis = MagicMock()
+
+        assert loop.run() is mock_result
+        mock_crew.return_value.kickoff.assert_called_once()
+
+    @patch("patchpoc.agents.crew.create_crew")
+    @patch("patchpoc.agents.llm_hooks.reset_tool_call_counter")
+    @patch("patchpoc.agents.llm_hooks.get_tool_call_count", return_value=4)
+    def test_iteration_feedback_changes_next_crew_input(
+        self, mock_tc, mock_reset, mock_crew
+    ):
+        report = _make_report(findings=[_make_entry(verified=False)])
+        mock_result = MagicMock(pydantic=report)
+        mock_crew.return_value.kickoff.return_value = mock_result
+
+        loop = self._make_loop(
+            MagicMock(),
+            mock_result,
+            max_iterations=3,
+            accept_threshold=0.99,
+        )
+
+        assert loop.run() is mock_result
+        kickoff_calls = mock_crew.return_value.kickoff.call_args_list
+        assert len(kickoff_calls) == 3
+        first = json.loads(kickoff_calls[0].kwargs["inputs"]["iteration_feedback"])
+        second = json.loads(kickoff_calls[1].kwargs["inputs"]["iteration_feedback"])
+        assert first == {
+            "contract_version": 1,
+            "directives": [],
+            "iteration": 1,
+            "previous_findings": [],
+            "prior_quality_score": None,
+        }
+        assert second["iteration"] == 2
+        assert second["prior_quality_score"] > 0
+        assert any("VERIFY 'test_func'" in item for item in second["directives"])
+        assert second["previous_findings"] == [{
+            "function_name": "test_func",
+            "verified": False,
+            "vulnerability_type": "Buffer Overflow",
+        }]
+
+    def test_refinement_merge_is_regated_and_representations_stay_synchronized(self):
+        from patchpoc.cli import _merge_findings
+
+        result = MagicMock(pydantic=_make_report(findings=[]))
+        refinement_finding = _make_entry(
+            func_name="refined_func",
+            verified=True,
+            verification_evidence="Static code and claimed edge evidence from refinement " * 2,
+            exploitation_primitive="Claimed arbitrary write from refinement",
+        ).model_dump(mode="json")
+
+        _merge_findings(result, [refinement_finding])
+        finalize_result(
+            result,
+            result.pydantic,
+            verified_direct_edges=frozenset(),
+            acceptance_threshold=0.7,
+        )
+
+        finding = result.pydantic.findings[0]
+        assert finding.verified is False
+        assert finding.impact_verified is False
+        assert finding.exploitation_primitive == ""
+        assert result.pydantic.analysis_quality is not None
+        assert result.pydantic.analysis_quality.acceptance_threshold == 0.7
+        assert result.pydantic.analysis_quality.meets_threshold is False
+        assert result.json_dict == result.pydantic.model_dump(mode="json")
+        assert json.loads(result.raw) == result.json_dict
 
     @patch("patchpoc.agents.crew.create_crew")
     @patch("patchpoc.agents.llm_hooks.reset_tool_call_counter")
@@ -320,17 +796,18 @@ class TestCVEPreFetch:
         return AnalysisLoop(
             config=LoopConfig(max_iterations=1),
             mcp=mock_mcp,
-            workspace_tools=[],
             inputs={"vuln_db": "/db/v", "patched_db": "/db/p", "cve_id": cve_id},
             prebuilt_diff_result=MagicMock(),
             can_call_tools=True,
             has_cve=bool(cve_id),
         )
 
-    def test_no_cve_returns_placeholder(self):
+    @patch("patchpoc.tools.cve.get_cve_detail")
+    def test_no_cve_returns_placeholder_without_enrichment(self, mock_get_detail):
         loop = self._make_loop_with_cve("")
         result = loop._fetch_cve_context()
         assert "No CVE ID provided" in result
+        mock_get_detail.assert_not_called()
 
     @patch("patchpoc.tools.cve.get_cve_detail")
     def test_successful_fetch_formats_context(self, mock_get_detail):
@@ -354,7 +831,10 @@ class TestCVEPreFetch:
         assert "CWE-122" in result
         assert "8.8" in result
         assert "0.42" in result
-        mock_get_detail.assert_called_once_with("CVE-2025-9999")
+        mock_get_detail.assert_called_once_with(
+            "CVE-2025-9999",
+            github_token=None,
+        )
 
     @patch("patchpoc.tools.cve.get_cve_detail")
     def test_fetch_failure_returns_error_context(self, mock_get_detail):
@@ -463,7 +943,9 @@ class TestVerificationDirectives:
         loop = self._make_loop()
         entry = _make_entry(
             verified=True,
-            verification_evidence="confirmed buffer overflow via memcpy",
+            verification_evidence=(
+                "confirmed buffer overflow via unchecked memcpy length"
+            ),
         )
         report = _make_report(findings=[entry])
         qs = score_report(report)

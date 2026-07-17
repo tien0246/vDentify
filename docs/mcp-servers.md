@@ -8,7 +8,6 @@ PatchPOC uses [FastMCP](https://github.com/jlowin/fastmcp) servers to expose que
 |--------|------|---------|----------|
 | Diff Server | 8891 | Query BinDiff results | Yes |
 | BinQL Server | 8892 | Query CodeQL databases | Yes |
-| CVE Crawler | 8893 | NVD CVE lookup | Required |
 
 ## Running Servers
 
@@ -22,12 +21,11 @@ make docker-build-all
 make docker-up
 
 # Or start via docker-compose directly
-docker compose up -d diff-server binql-server cve-server
+docker compose up -d diff-server binql-server
 
 # Check health
 curl http://localhost:8891/health
 curl http://localhost:8892/health
-curl http://localhost:8893/health
 ```
 
 ### Auto-Start from CLI
@@ -48,11 +46,11 @@ Each agent receives tools from the appropriate MCP server:
 | Stage | MCP Server | Tools |
 |-------|------------|-------|
 | BinDiff Selection (deterministic) | Diff (8891) | get_diff_summary, list_matched_functions, list_unmatched_functions |
-| CodeQL Query (deterministic) | BinQL (8892) | run_query, get_function_context, list_functions |
-| Vuln Analysis (CVE enrichment) | CVE (8893) | get_cve_detail, search_cve, get_epss_score, get_exploit_availability, get_cve_priority |
+| CodeQL Query (deterministic) | BinQL (8892) | compare_function_context, get_call_edges |
 
 Connection uses streamable-http transport (FastMCP 3.x default).
-Server URLs are configurable via `config.yml` or `config.example.yml`.
+Server URLs are configured with `PATCHPOC_MCP_DIFF_SERVER_URL` and
+`PATCHPOC_MCP_BINQL_SERVER_URL` in `.env`.
 
 ### Standalone
 
@@ -62,9 +60,6 @@ python mcp_servers/diff/server.py
 
 # BinQL server (requires CodeQL CLI)
 CODEQL_BINARY_PATH=/path/to/codeql python mcp_servers/binql/server.py
-
-# CVE crawler
-python mcp_servers/cve/server.py
 ```
 
 ---
@@ -157,17 +152,17 @@ Queries pre-built CodeQL databases using the CodeQL CLI.
 | Environment Variable | Default | Description |
 |---------------------|---------|-------------|
 | `CODEQL_BINARY_PATH` | - | Path to CodeQL CLI binary |
+| `PATCHPOC_QL_DIR` | Repository `ql/` | Directory containing `Binary.qll` |
 | `PORT` | `8892` | Server port |
 
 ### Tools
 
 #### `run_query`
 
-Executes an arbitrary CodeQL QL query against a database.
+Executes an arbitrary QL query against the shared multi-binary database.
 
 ```
 Parameters:
-  database_path: str - Path to CodeQL database directory
   ql_query: str - QL query string
 
 Returns: JSON query results (format depends on query)
@@ -176,12 +171,11 @@ Returns: JSON query results (format depends on query)
 Example:
 ```python
 run_query(
-    database_path="/data/output/vuln/codeql-db",
     ql_query="""
     import Binary
-    from Function f
-    where f.getName().matches("%parse%")
-    select f.getName(), f.getAddress()
+    from Binary::BinaryInput input, Binary::Function f
+    where input.getFile() = f.getFile() and input.isBefore()
+    select input.getRole(), f.getName(), f.getAddressStart()
     """
 )
 ```
@@ -192,7 +186,7 @@ Convenience tool that retrieves comprehensive context for a function.
 
 ```
 Parameters:
-  database_path: str - Path to CodeQL database directory
+  role: str - Exactly "before" or "after"
   function_name_or_address: str - Function name or hex address
 
 Returns: JSON with:
@@ -206,112 +200,16 @@ Returns: JSON with:
 
 #### `list_functions`
 
-Lists all functions in a CodeQL database.
+Lists all functions for one input role.
 
 ```
 Parameters:
-  database_path: str - Path to CodeQL database directory
+  role: str - Exactly "before" or "after"
 
 Returns: JSON array of:
   - name: str
   - address: str
   - size: int
-```
-
----
-
-## CVE Intelligence MCP Server (`mcp_servers/cve/server.py`)
-
-Multi-source CVE intelligence server inspired by [SploitScan](https://github.com/xaitax/SploitScan).
-Queries multiple vulnerability databases to build comprehensive exploit intelligence profiles.
-
-### Data Sources
-
-| Source | Coverage | Auth |
-|--------|----------|------|
-| cvelistV5 (GitHub) | Full CVE details | None |
-| NVD API v2.0 | CVSS, CWE, references | None (API key for higher rate limits) |
-| EPSS (FIRST.org) | Exploitation probability | None |
-| CISA KEV | Known exploited vulnerabilities | None |
-| GitHub PoC Index | Public PoC repositories | None |
-| ExploitDB | Published exploit code | None |
-
-### Configuration
-
-| Environment Variable | Default | Description |
-|---------------------|---------|-------------|
-| `PORT` | `8893` | Server port |
-
-### Tools
-
-#### `get_cve_detail`
-
-Retrieves comprehensive CVE intelligence from all sources.
-
-```
-Parameters:
-  cve_id: str - CVE identifier (e.g., "CVE-2021-41773")
-
-Returns: JSON with:
-  - description, published, CVSS score/severity/vector, CWEs
-  - epss_score (0.0-1.0), epss_percentile
-  - cisa_kev: {in_kev, ransomware_use, required_action, ...}
-  - github_pocs: [{url, description, stars, created_at}]
-  - exploitdb_exploits: [{exploit_id, description, url, type}]
-  - has_public_exploits: bool
-  - priority_rating: "A+" | "A" | "B" | "C" | "D"
-```
-
-#### `search_cve`
-
-Searches NVD by keywords.
-
-```
-Parameters:
-  keywords: str - Search keywords (e.g., "apache httpd path traversal")
-  results_per_page: int (default: 10)
-
-Returns: JSON list of {cve_id, description, cvss_score, published}
-```
-
-#### `get_epss_score`
-
-Gets EPSS exploitation probability score for a CVE.
-
-```
-Parameters:
-  cve_id: str - CVE identifier
-
-Returns: JSON with epss_score (0.0-1.0) and epss_percentile
-```
-
-#### `get_exploit_availability`
-
-Checks public exploit availability across GitHub PoCs, ExploitDB, and CISA KEV.
-
-```
-Parameters:
-  cve_id: str - CVE identifier
-
-Returns: JSON with github_pocs, exploitdb_exploits, cisa_kev status,
-  has_public_exploits, actively_exploited, total_exploit_count
-```
-
-#### `get_cve_priority`
-
-Calculates patching priority rating using CVSS, EPSS, KEV, and exploit data.
-
-```
-Parameters:
-  cve_id: str - CVE identifier
-
-Returns: JSON with priority_rating (A+ to D) and contributing factors
-  Priority levels:
-  - A+: In CISA KEV or public exploits exist
-  - A: CVSS >= 6.0 AND EPSS >= 0.2
-  - B: CVSS >= 6.0 only
-  - C: EPSS >= 0.2 only
-  - D: Low priority
 ```
 
 ---
@@ -322,13 +220,10 @@ All servers expose a `GET /health` endpoint:
 
 ```bash
 curl http://localhost:8891/health
-# {"status": "ok", "server": "diff-mcp"}
+# OK
 
 curl http://localhost:8892/health
-# {"status": "ok", "server": "binql-mcp"}
-
-curl http://localhost:8893/health
-# {"status": "ok", "server": "cve-crawler-mcp"}
+# OK
 ```
 
 ---

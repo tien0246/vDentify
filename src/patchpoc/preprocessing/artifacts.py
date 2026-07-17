@@ -4,6 +4,25 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
+def _is_codeql_database(path: Path) -> bool:
+    """Return whether a directory has the required nonempty CodeQL database markers."""
+    required_files = (
+        path / "codeql-database.yml",
+        path / "db-binary" / "binary.dbscheme",
+    )
+    return path.is_dir() and all(
+        marker.is_file() and marker.stat().st_size > 0 for marker in required_files
+    )
+
+
+def _single_binexport(directory: Path) -> Path | None:
+    exports = sorted(directory.glob("*.BinExport"))
+    if len(exports) > 1:
+        names = ", ".join(path.name for path in exports)
+        raise RuntimeError(f"Multiple BinExport artifacts under {directory}: {names}")
+    return exports[0] if exports else None
+
+
 @dataclass
 class PreprocessingArtifacts:
     """Paths to all preprocessing output artifacts."""
@@ -11,32 +30,30 @@ class PreprocessingArtifacts:
     output_dir: Path
 
     @property
-    def vuln_dir(self) -> Path:
-        return self.output_dir / "vuln"
+    def inputs_dir(self) -> Path:
+        return self.output_dir / "inputs"
 
     @property
-    def patched_dir(self) -> Path:
-        return self.output_dir / "patched"
+    def before_dir(self) -> Path:
+        return self.inputs_dir / "before"
 
     @property
-    def vuln_binexport(self) -> Path | None:
-        """First .BinExport file in the vuln directory, or None."""
-        exports = list(self.vuln_dir.glob("*.BinExport"))
-        return exports[0] if exports else None
+    def after_dir(self) -> Path:
+        return self.inputs_dir / "after"
 
     @property
-    def patched_binexport(self) -> Path | None:
-        """First .BinExport file in the patched directory, or None."""
-        exports = list(self.patched_dir.glob("*.BinExport"))
-        return exports[0] if exports else None
+    def before_binexport(self) -> Path | None:
+        """The unique before-change BinExport artifact, or ``None``."""
+        return _single_binexport(self.before_dir)
 
     @property
-    def vuln_codeql_db(self) -> Path:
-        return self.vuln_dir / "codeql-db"
+    def after_binexport(self) -> Path | None:
+        """The unique after-change BinExport artifact, or ``None``."""
+        return _single_binexport(self.after_dir)
 
     @property
-    def patched_codeql_db(self) -> Path:
-        return self.patched_dir / "codeql-db"
+    def codeql_db(self) -> Path:
+        return self.output_dir / "codeql-db"
 
     @property
     def diff_file(self) -> Path:
@@ -45,10 +62,9 @@ class PreprocessingArtifacts:
     def is_complete(self) -> bool:
         """Check if all required artifacts exist."""
         return (
-            self.vuln_binexport is not None
-            and self.patched_binexport is not None
-            and self.vuln_codeql_db.exists()
-            and self.patched_codeql_db.exists()
+            self.before_binexport is not None
+            and self.after_binexport is not None
+            and _is_codeql_database(self.codeql_db)
             and self.diff_file.exists()
         )
 
@@ -59,12 +75,16 @@ class PreprocessingArtifacts:
                 return "MISSING"
             return "OK" if p.exists() else "MISSING"
 
+        def _database_status(path: Path) -> str:
+            if not path.exists():
+                return "MISSING"
+            return "OK" if _is_codeql_database(path) else "INVALID"
+
         lines = [
             f"Preprocessing artifacts in {self.output_dir}:",
-            f"  vuln BinExport:   {_status(self.vuln_binexport)}",
-            f"  patched BinExport:{_status(self.patched_binexport)}",
-            f"  vuln CodeQL DB:   {_status(self.vuln_codeql_db)}",
-            f"  patched CodeQL DB:{_status(self.patched_codeql_db)}",
+            f"  before BinExport: {_status(self.before_binexport)}",
+            f"  after BinExport:  {_status(self.after_binexport)}",
+            f"  shared CodeQL DB: {_database_status(self.codeql_db)}",
             f"  diff.BinDiff:     {_status(self.diff_file)}",
             f"  complete:         {self.is_complete()}",
         ]

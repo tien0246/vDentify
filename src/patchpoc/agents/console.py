@@ -134,20 +134,14 @@ def format_quality_bar(score: float, threshold: float, width: int = 10) -> str:
 # ── Tool origin classification ──────────────────────────────────────
 
 MCP_TOOL_NAMES = frozenset({
-    "get_function_context", "get_callers", "get_callees",
+    "compare_function_context", "get_function_context", "get_call_edges",
+    "get_callers", "get_callees",
     "get_data_flow", "get_xrefs", "run_codeql_query",
 })
-WS_TOOL_NAMES = frozenset({
-    "workspace_read", "workspace_write", "workspace_list",
-})
-
-
 def tool_origin(name: str) -> str:
-    """Classify a tool by its origin: ``'mcp'``, ``'ws'``, or ``''``."""
+    """Classify a tool by its origin: ``'mcp'`` or ``''``."""
     if name in MCP_TOOL_NAMES:
         return "mcp"
-    if name in WS_TOOL_NAMES:
-        return "ws"
     return ""
 
 
@@ -169,6 +163,7 @@ class ToolEntry:
     response_body: str = ""   # full LLM response text (truncated for display)
     tool_args_str: str = ""   # formatted tool arguments
     tool_result_str: str = "" # formatted tool output
+    event_id: str = ""        # CrewAI start event used to pair concurrent calls
 
 
 class ActivityLog:
@@ -215,6 +210,17 @@ class ActivityLog:
                 if entry.name == name and entry.status == "running":
                     for k, v in kwargs.items():
                         setattr(entry, k, v)
+                    return
+
+    def update_event(self, event_id: str | None, **kwargs: Any) -> None:
+        """Update the running entry created by a specific CrewAI event."""
+        if event_id is None:
+            return
+        with self._lock:
+            for entry in reversed(self.entries):
+                if entry.event_id == event_id and entry.status == "running":
+                    for key, value in kwargs.items():
+                        setattr(entry, key, value)
                     return
 
     def update_running_by_kind(self, match_kind: str, **kwargs: Any) -> None:

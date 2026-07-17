@@ -1,73 +1,391 @@
-"""Microcode (intermediate representation) extractor."""
-
-import html
 import logging
-import re
+
+from ida_domain.functions import DecompilerError
+from ida_domain.microcode import MicroOperandType
 
 from .base import BaseExtractor
 
-logger = logging.getLogger(__name__)
-
-# Regex to parse a microcode line.
-# Example: '1. 0 mov    #-0x10.8, t2.8          ; 100003E34 u=           d=t2.8'
-_LINE_RE = re.compile(
-    r"^(\d+\.\s*\d+)\s+(\S+)\s*([^;]*)(?:;\s*((?:([0-9a-fA-F]+))?\s*(.*)))?$"
-)
-
 
 class MicrocodeExtractor(BaseExtractor):
-    """Extracts IDA microcode IR for functions."""
+    """Extracts microcode CFGs and normalized operand trees."""
 
     def extract(self):
-        logger.info(f"Extracting microcode from {self.source_file}")
+        logging.info(f"Extracting microcode from {self.source_file}")
 
-        for func_ea, func in self.context["functions"].items():
-            func_id = self.trap.define_label(
-                self.eid("func", func.start_ea), "function"
-            )
+        for func in self.iter_functions():
+            func_id = self.trap.define_label(self.eid("func", func.start_ea))
 
-            microcode_lines = self.functions.get_microcode(func)
-            if not microcode_lines:
+            try:
+                microcode = self.functions.get_microcode(func)
+            except DecompilerError as error:
+                logging.warning(f"Could not extract microcode for {func.start_ea:#x}: {error}")
+                self._write_analysis_status(
+                    func,
+                    func_id,
+                    status="failure",
+                    error_kind=type(error).__name__,
+                    message=str(error),
+                )
                 continue
 
-            for i, line in enumerate(microcode_lines):
-                match = _LINE_RE.match(line)
-                if not match:
-                    logger.warning(f"Could not parse microcode line: {line}")
-                    continue
-
-                m_address_num, mnemonic, operands, comment, address, _ = (
-                    match.groups()
+            blocks = list(microcode.blocks(skip_sentinels=True))
+            block_ids = {
+                block.serial: self.trap.define_label(
+                    self.eid("microcode_block", func.start_ea, block.serial)
                 )
-                m_address = m_address_num.replace(" ", "")
-                address = f"0x{address}" if address else ""
+                for block in blocks
+            }
 
-                mc_id = self.trap.define_label(
-                    self.eid("microcode_insn", func.start_ea, i),
-                    "microcode_instruction",
-                )
-
+            for block in blocks:
+                block_id = block_ids[block.serial]
                 self.trap.write_tuple(
-                    "microcode_instructions",
-                    mc_id,
-                    self.context["file_id"],
+                    "microcode_blocks",
+                    block_id,
                     func_id,
-                    m_address,
-                    address,
-                    mnemonic,
-                    comment or "",
+                    block.serial,
+                    self.address_id(block.start_ea),
+                    self.address_id(block.end_ea),
+                    block.block_type.name,
+                    microcode.maturity.name,
                 )
 
-                for j, op_str in enumerate(
-                    o.strip() for o in operands.strip().split(",")
-                ):
-                    if not op_str:
+                instruction_counter = [0]
+                for instruction in block.instructions():
+                    self._write_instruction(
+                        func,
+                        block_id,
+                        block.serial,
+                        block_ids,
+                        instruction,
+                        instruction_counter,
+                        top_level=True,
+                    )
+
+            for block in blocks:
+                predecessor_id = block_ids[block.serial]
+                for successor in block.successors():
+                    if successor.serial not in block_ids:
                         continue
-                    op_id = self.trap.define_label(
-                        self.eid("microcode_op", func.start_ea, i, j),
-                        "microcode_operand",
+                    edge_id = self.trap.define_label(
+                        self.eid(
+                            "microcode_successor",
+                            func.start_ea,
+                            block.serial,
+                            successor.serial,
+                        )
                     )
-                    escaped = html.escape(str(op_str), quote=True)
                     self.trap.write_tuple(
-                        "microcode_operands", op_id, mc_id, j, escaped
+                        "microcode_block_successors",
+                        edge_id,
+                        predecessor_id,
+                        block_ids[successor.serial],
                     )
+
+            self._write_analysis_status(
+                func,
+                func_id,
+                status="success",
+                error_kind="",
+                message="",
+            )
+            blocks.clear()
+            block_ids.clear()
+            del microcode
+
+    def _write_analysis_status(self, func, func_id, *, status, error_kind, message):
+        status_id = self.trap.define_label(self.eid("analysis_status", func.start_ea, "microcode"))
+        self.trap.write_tuple(
+            "function_analysis_status",
+            status_id,
+            func_id,
+            "microcode",
+            status,
+            error_kind,
+            message,
+        )
+
+    def _write_instruction(
+        self,
+        func,
+        block_id,
+        block_serial,
+        block_ids,
+        instruction,
+        instruction_counter,
+        top_level,
+    ):
+        instruction_index = instruction_counter[0]
+        instruction_counter[0] += 1
+        instruction_id = self.trap.define_label(
+            self.eid(
+                "microcode_instruction",
+                func.start_ea,
+                block_serial,
+                instruction_index,
+            )
+        )
+        self.trap.write_tuple(
+            "microcode_instructions",
+            instruction_id,
+            block_id,
+            instruction_index,
+            self.address_id(instruction.ea),
+            instruction.opcode.name,
+            instruction.to_text(),
+        )
+        if instruction.is_call():
+            self.trap.write_tuple("microcode_call_instructions", instruction_id)
+        if instruction.is_jump():
+            self.trap.write_tuple("microcode_jump_instructions", instruction_id)
+        if top_level:
+            self.trap.write_tuple("microcode_top_level_instructions", instruction_id)
+
+        operand_counter = [0]
+        for role, operand in (
+            ("left", instruction.left),
+            ("right", instruction.right),
+            ("dest", instruction.dest),
+        ):
+            if not operand.is_empty:
+                self._write_operand(
+                    func,
+                    instruction_id,
+                    block_id,
+                    block_serial,
+                    instruction_index,
+                    block_ids,
+                    operand,
+                    role,
+                    operand_counter,
+                    instruction_counter,
+                )
+
+        return instruction_id
+
+    def _write_operand(
+        self,
+        func,
+        instruction_id,
+        block_id,
+        block_serial,
+        instruction_index,
+        block_ids,
+        operand,
+        role,
+        operand_counter,
+        instruction_counter,
+    ):
+        operand_index = operand_counter[0]
+        operand_counter[0] += 1
+        operand_id = self.trap.define_label(
+            self.eid(
+                "microcode_operand",
+                func.start_ea,
+                block_serial,
+                instruction_index,
+                operand_index,
+            )
+        )
+        self.trap.write_tuple(
+            "microcode_operands",
+            operand_id,
+            instruction_id,
+            operand_index,
+            role,
+            operand.type.name,
+            operand.size,
+            operand.to_text(),
+        )
+
+        if operand.type == MicroOperandType.REGISTER:
+            self.trap.write_tuple(
+                "microcode_operand_registers",
+                operand_id,
+                operand.register,
+                operand.register_name,
+            )
+        elif operand.type == MicroOperandType.NUMBER:
+            self.trap.write_tuple(
+                "microcode_operand_numbers",
+                operand_id,
+                str(operand.signed_value),
+                str(operand.unsigned_value),
+            )
+        elif operand.type == MicroOperandType.GLOBAL_ADDR:
+            self.trap.write_tuple(
+                "microcode_operand_addresses",
+                operand_id,
+                self.address_id(operand.global_address),
+            )
+        elif operand.type == MicroOperandType.STACK_VAR:
+            self.trap.write_tuple(
+                "microcode_operand_stack_variables",
+                operand_id,
+                operand.stack_offset,
+            )
+            stack_variable = operand.get_stack_variable()
+            if stack_variable is not None:
+                self.trap.write_tuple(
+                    "microcode_operand_stack_frames",
+                    operand_id,
+                    stack_variable[0],
+                )
+        elif operand.type == MicroOperandType.BLOCK_REF:
+            if operand.block_ref in block_ids:
+                self.trap.write_tuple(
+                    "microcode_operand_block_refs",
+                    operand_id,
+                    block_ids[operand.block_ref],
+                )
+        elif operand.type == MicroOperandType.HELPER:
+            self.trap.write_tuple("microcode_operand_helpers", operand_id, operand.helper_name)
+        elif operand.type == MicroOperandType.STRING:
+            self.trap.write_tuple("microcode_operand_strings", operand_id, operand.string_value)
+        elif operand.type == MicroOperandType.CALL_INFO:
+            call_info = operand.call_info
+            callee_address = self.address_id(call_info.callee)
+            self.trap.write_tuple(
+                "microcode_operand_call_info",
+                operand_id,
+                call_info.fixed_arg_count,
+                call_info.calling_convention,
+                int(call_info.flags),
+                call_info.role.name,
+                call_info.arg_count,
+                int(call_info.is_vararg),
+                int(call_info.is_noret),
+                int(call_info.is_pure),
+                call_info.call_stack_pointer_delta,
+            )
+            if callee_address != 0:
+                self.trap.write_tuple(
+                    "microcode_operand_call_addresses",
+                    operand_id,
+                    callee_address,
+                )
+            for argument_index, argument in enumerate(call_info.args):
+                argument_id = self._write_operand(
+                    func,
+                    instruction_id,
+                    block_id,
+                    block_serial,
+                    instruction_index,
+                    block_ids,
+                    argument.operand,
+                    "argument",
+                    operand_counter,
+                    instruction_counter,
+                )
+                source_address = self.address_id(argument.ea)
+                self.trap.write_tuple(
+                    "microcode_call_arguments",
+                    operand_id,
+                    argument_id,
+                    argument_index,
+                    argument.name,
+                    argument.type.dstr(),
+                    argument.flags,
+                )
+                if source_address != 0:
+                    self.trap.write_tuple(
+                        "microcode_call_argument_addresses",
+                        argument_id,
+                        source_address,
+                    )
+        elif operand.type == MicroOperandType.SUB_INSN:
+            child_instruction_id = self._write_instruction(
+                func,
+                block_id,
+                block_serial,
+                block_ids,
+                operand.sub_instruction,
+                instruction_counter,
+                top_level=False,
+            )
+            self.trap.write_tuple(
+                "microcode_operand_sub_instructions",
+                operand_id,
+                child_instruction_id,
+            )
+        elif operand.type == MicroOperandType.ADDR_OF:
+            self._write_operand_child(
+                func,
+                instruction_id,
+                block_id,
+                block_serial,
+                instruction_index,
+                block_ids,
+                operand_id,
+                operand.address_target,
+                "target",
+                0,
+                operand_counter,
+                instruction_counter,
+            )
+        elif operand.type == MicroOperandType.PAIR:
+            low, high = operand.pair
+            self._write_operand_child(
+                func,
+                instruction_id,
+                block_id,
+                block_serial,
+                instruction_index,
+                block_ids,
+                operand_id,
+                low,
+                "low",
+                0,
+                operand_counter,
+                instruction_counter,
+            )
+            self._write_operand_child(
+                func,
+                instruction_id,
+                block_id,
+                block_serial,
+                instruction_index,
+                block_ids,
+                operand_id,
+                high,
+                "high",
+                1,
+                operand_counter,
+                instruction_counter,
+            )
+
+        return operand_id
+
+    def _write_operand_child(
+        self,
+        func,
+        instruction_id,
+        block_id,
+        block_serial,
+        instruction_index,
+        block_ids,
+        parent_id,
+        child,
+        role,
+        child_index,
+        operand_counter,
+        instruction_counter,
+    ):
+        child_id = self._write_operand(
+            func,
+            instruction_id,
+            block_id,
+            block_serial,
+            instruction_index,
+            block_ids,
+            child,
+            role,
+            operand_counter,
+            instruction_counter,
+        )
+        self.trap.write_tuple(
+            "microcode_operand_children",
+            parent_id,
+            child_id,
+            child_index,
+            role,
+        )

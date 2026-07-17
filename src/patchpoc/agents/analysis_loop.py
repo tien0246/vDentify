@@ -20,13 +20,18 @@ Architecture:
 
 from __future__ import annotations
 
+import json
 import logging
 from dataclasses import dataclass, field
 from typing import Any
 
 from patchpoc.agents.console import console, format_quality_bar
-from patchpoc.cwe_taxonomy import normalize_cwe
-from patchpoc.schemas.models import VulnerabilityReport
+from patchpoc.schemas.models import (
+    AnalysisDiagnostic,
+    AnalysisQuality,
+    DiagnosticCategory,
+    VulnerabilityReport,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -37,10 +42,9 @@ logger = logging.getLogger(__name__)
 class QualityScore:
     """Quantitative assessment of a VulnerabilityReport's completeness.
 
-    Scoring is tuned for **1-day analysis**: the CVE is already known, so the
-    score rewards *verification* of the actual vulnerability and the
-    *exploitation primitive* — not merely matching the CVE ID or echoing its
-    CVSS score.
+    Scoring reflects capabilities available in the static pipeline. Runtime
+    exploit impact and taint claims are tracked for diagnostics but cannot be
+    required by the acceptance gate until a verifier exists.
     """
 
     findings_count: int = 0
@@ -67,15 +71,19 @@ class QualityScore:
         )
 
 
-def score_report(report: VulnerabilityReport, has_cve: bool = False) -> QualityScore:
+def score_report(
+    report: VulnerabilityReport,
+    has_cve: bool = False,
+    expected_cve_id: str = "",
+    verified_direct_edges: frozenset[tuple[str, str]] | None = None,
+) -> QualityScore:
     """Score a VulnerabilityReport on completeness and evidence quality.
 
-    Weights are designed for **1-day vulnerability analysis** where the CVE is
-    already known input.  What matters is whether the agent:
+    Weights are designed for both blind and CVE-enriched static analysis. What
+    matters is whether the agent:
       1. Actually *verified* the vulnerability (not just labelled the diff)
-      2. Identified a concrete exploitation primitive
-      3. Traced the call chain / source→sink path
-      4. Provided a substantive root cause explanation
+      2. Traced a CodeQL-supported direct call chain
+      3. Provided a substantive root cause explanation
 
     CVE ID matching is a trivial sanity check (the agent was *told* the CVE)
     so it receives near-zero weight.
@@ -90,34 +98,50 @@ def score_report(report: VulnerabilityReport, has_cve: bool = False) -> QualityS
     confidences = [f.confidence for f in findings if f.confidence is not None]
     qs.avg_confidence = sum(confidences) / len(confidences) if confidences else 0.0
 
-    qs.has_call_chains = sum(1 for f in findings if f.call_chain) / len(findings)
+    qs.has_call_chains = sum(
+        1 for f in findings if _has_supported_call_chain(f)
+    ) / len(findings)
     qs.has_source_sink = sum(
-        1 for f in findings if f.source_function and f.sink_function
+        1 for f in findings
+        if (
+            f.source_function
+            and f.sink_function
+            and f.call_chain
+            and f.call_chain[0] == f.source_function
+            and f.call_chain[-1] == f.sink_function
+            and _has_supported_call_chain(f)
+        )
     ) / len(findings)
     qs.has_root_cause = sum(
         1 for f in findings if len(f.root_cause or "") > 20
     ) / len(findings)
-    qs.has_cve_match = any(f.cve_id for f in findings)
+    if expected_cve_id:
+        qs.has_cve_match = any(f.cve_id == expected_cve_id for f in findings)
+    elif has_cve:
+        qs.has_cve_match = any(f.cve_id for f in findings)
+    else:
+        qs.has_cve_match = False
     qs.has_verification = sum(
-        1 for f in findings if getattr(f, "verified", False)
+        1 for f in findings
+        if _has_corroborated_verification(f, verified_direct_edges)
     ) / len(findings)
     qs.has_exploit_prim = sum(
-        1 for f in findings if len(getattr(f, "exploitation_primitive", "") or "") > 10
+        1 for f in findings
+        if (
+            f.impact_verified
+            and len(f.exploitation_primitive) > 10
+            and len(f.impact_verification_evidence) >= 40
+        )
     ) / len(findings)
 
-    # ── Weights (1-day analysis) ─────────────────────────────────────
-    #
-    # Verification + exploitation primitive = 55% of the score.
-    # These are what separate "the diff touches this function" (easy,
-    # iteration 1) from "we confirmed the UAF and can trigger it via
-    # X" (hard, requires deep analysis).
-    w_verify = 0.35     # did we actually confirm the vuln?
-    w_exploit = 0.20    # do we know HOW to exploit it?
-    w_src_sink = 0.15   # source→sink path (proves reachability)
-    w_chains = 0.10     # call chains (shows structural understanding)
-    w_root = 0.10       # detailed root cause explanation
-    w_conf = 0.05       # agent self-assessed confidence
-    w_count = 0.03      # having findings at all
+    # Runtime impact and taint flow are deliberately excluded: the provenance
+    # gate removes those claims because this pipeline currently verifies static
+    # code and direct graph edges only.
+    w_verify = 0.40     # code + direct-edge corroboration
+    w_chains = 0.20     # supported call-chain structure
+    w_root = 0.20       # detailed root cause explanation
+    w_conf = 0.10       # agent self-assessed confidence
+    w_count = 0.08      # having findings at all
     w_cve = 0.02        # CVE match — trivial for 1-day (already known)
 
     count_score = min(qs.findings_count / 3.0, 1.0)
@@ -125,8 +149,6 @@ def score_report(report: VulnerabilityReport, has_cve: bool = False) -> QualityS
 
     qs.score = (
         w_verify * qs.has_verification
-        + w_exploit * qs.has_exploit_prim
-        + w_src_sink * qs.has_source_sink
         + w_chains * qs.has_call_chains
         + w_root * qs.has_root_cause
         + w_conf * qs.avg_confidence
@@ -134,6 +156,229 @@ def score_report(report: VulnerabilityReport, has_cve: bool = False) -> QualityS
         + w_cve * cve_score
     )
     return qs
+
+
+def _has_corroborated_verification(
+    finding: Any,
+    verified_direct_edges: frozenset[tuple[str, str]] | None = None,
+) -> bool:
+    if not finding.verified or len(finding.verification_evidence) < 40:
+        return False
+    if len(finding.call_chain) < 2:
+        return False
+    if len(finding.edge_evidence) != len(finding.call_chain) - 1:
+        return False
+
+    expected_pairs = list(zip(finding.call_chain, finding.call_chain[1:]))
+    actual_pairs = [(edge.caller, edge.callee) for edge in finding.edge_evidence]
+    if actual_pairs != expected_pairs:
+        return False
+    if any(edge.kind == "inferred" for edge in finding.edge_evidence):
+        return False
+    if verified_direct_edges is None:
+        return True
+
+    direct_pairs = {
+        (edge.caller, edge.callee)
+        for edge in finding.edge_evidence
+        if edge.kind == "direct"
+    }
+    return bool(direct_pairs) and direct_pairs.issubset(verified_direct_edges)
+
+
+def _enforce_tool_provenance(
+    report: VulnerabilityReport,
+    verified_direct_edges: frozenset[tuple[str, str]],
+) -> tuple[int, int]:
+    """Downgrade claims beyond evidence collected by this pipeline run."""
+    path_downgraded = 0
+    impact_downgraded = 0
+    unsupported_data_flows = 0
+    for finding in report.findings:
+        if finding.verified and not _has_corroborated_verification(
+            finding, verified_direct_edges
+        ):
+            finding.verified = False
+            finding.verification_evidence = ""
+            path_downgraded += 1
+
+        # The current toolset verifies static code and direct call edges only.
+        # It has no runtime exploit verifier, so it cannot demonstrate an
+        # arbitrary-read/write or code-execution primitive.
+        if finding.impact_verified or finding.exploitation_primitive:
+            finding.impact_verified = False
+            finding.impact_verification_evidence = ""
+            finding.exploitation_primitive = ""
+            impact_downgraded += 1
+
+        if not finding.impact_verified:
+            finding.exploitability = (
+                "No exploitation primitive was demonstrated. Static analysis "
+                "establishes only the code-level root cause and supported call path."
+            )
+            finding.attack_vectors = [
+                "External trigger conditions and practical impact require runtime validation"
+            ]
+            finding.trigger_analysis = ""
+            finding.feature_context = ""
+
+        # Direct call edges establish graph structure, not attacker-controlled
+        # data flow. The current pipeline has no taint verifier.
+        if finding.source_function or finding.sink_function:
+            unsupported_data_flows += 1
+            finding.source_function = None
+            finding.sink_function = None
+
+    if report.findings and not any(f.impact_verified for f in report.findings):
+        verified_count = sum(1 for finding in report.findings if finding.verified)
+        report.executive_summary = (
+            f"Static analysis identified {len(report.findings)} finding(s); "
+            f"{verified_count} have a CodeQL-supported root cause and call path. "
+            "No practical security impact was demonstrated."
+        )
+        report.overall_risk_assessment = (
+            "The code-level weakness should be patched, but practical impact and "
+            "the reported severity remain provisional until runtime validation."
+        )
+        if report.cve_id:
+            has_matching_finding = any(
+                finding.cve_id == report.cve_id for finding in report.findings
+            )
+            if has_matching_finding:
+                report.cve_correlation = (
+                    "A code-supported finding matches the supplied CVE context; "
+                    "exploitability claims were not independently reproduced."
+                )
+            else:
+                report.cve_correlation = (
+                    "No code-supported finding was established as matching the supplied CVE."
+                )
+        report.recommendations = [
+            "Apply the vendor-provided patch or upgrade containing the fix.",
+            "Restrict access to the affected feature until patched.",
+            "Use runtime reproduction to establish trigger reliability and impact.",
+        ]
+
+    diagnostics = list(report.analysis_diagnostics)
+    diagnostic_codes = {diagnostic.code for diagnostic in diagnostics}
+
+    def add_diagnostic(diagnostic: AnalysisDiagnostic) -> None:
+        if diagnostic.code not in diagnostic_codes:
+            diagnostics.append(diagnostic)
+            diagnostic_codes.add(diagnostic.code)
+
+    if path_downgraded:
+        add_diagnostic(AnalysisDiagnostic(
+            category=DiagnosticCategory.AGENT_ERROR,
+            code="unsupported_static_verification",
+            message=(
+                "The agent marked findings verified without direct-edge results "
+                "supporting every reported static transition."
+            ),
+        ))
+    if impact_downgraded:
+        add_diagnostic(AnalysisDiagnostic(
+            category=DiagnosticCategory.AGENT_ERROR,
+            code="unsupported_impact_claim",
+            message=(
+                "The agent claimed an exploitation primitive without runtime "
+                "evidence demonstrating that primitive."
+            ),
+        ))
+    if unsupported_data_flows:
+        add_diagnostic(AnalysisDiagnostic(
+            category=DiagnosticCategory.AGENT_ERROR,
+            code="unsupported_data_flow_claim",
+            message=(
+                "The agent labeled call-graph nodes as source or sink without "
+                "taint or data-flow evidence."
+            ),
+        ))
+    if report.findings:
+        add_diagnostic(AnalysisDiagnostic(
+                category=DiagnosticCategory.PIPELINE_LIMITATION,
+                code="runtime_impact_verifier_unavailable",
+                message=(
+                    "This pipeline run had no runtime verifier capable of "
+                    "demonstrating a practical exploitation primitive."
+                ),
+            ))
+        add_diagnostic(AnalysisDiagnostic(
+                category=DiagnosticCategory.PIPELINE_LIMITATION,
+                code="binary_taint_verifier_unavailable",
+                message=(
+                    "This pipeline run had no binary taint verifier capable of "
+                    "establishing attacker-controlled source-to-sink flow."
+                ),
+            ))
+    report.analysis_diagnostics = diagnostics
+
+    return path_downgraded, impact_downgraded
+
+
+def _has_supported_call_chain(finding: Any) -> bool:
+    """Return whether every reported hop has a matching evidence record."""
+    if len(finding.call_chain) < 2:
+        return False
+    if len(finding.edge_evidence) != len(finding.call_chain) - 1:
+        return False
+
+    expected_pairs = list(zip(finding.call_chain, finding.call_chain[1:]))
+    actual_pairs = [(edge.caller, edge.callee) for edge in finding.edge_evidence]
+    return actual_pairs == expected_pairs
+
+
+def _synchronize_report_cve(report: VulnerabilityReport, cve_id: str) -> None:
+    if not cve_id:
+        report.cve_id = None
+        report.cve_correlation = None
+        for finding in report.findings:
+            finding.cve_id = None
+        return
+    report.cve_id = cve_id
+
+
+def finalize_result(
+    result: Any,
+    report: VulnerabilityReport,
+    *,
+    expected_cve_id: str = "",
+    verified_direct_edges: frozenset[tuple[str, str]] = frozenset(),
+    tool_diagnostics: tuple[tuple[str, str, str], ...] = (),
+    acceptance_threshold: float = 0.7,
+) -> tuple[int, int]:
+    """Apply the final evidence gate and synchronize all result representations."""
+    _synchronize_report_cve(report, expected_cve_id)
+    path_downgraded, impact_downgraded = _enforce_tool_provenance(
+        report, verified_direct_edges
+    )
+    diagnostic_codes = {diagnostic.code for diagnostic in report.analysis_diagnostics}
+    for category, code, message in tool_diagnostics:
+        if code in diagnostic_codes:
+            continue
+        report.analysis_diagnostics.append(AnalysisDiagnostic(
+            category=DiagnosticCategory(category),
+            code=code,
+            message=message,
+        ))
+        diagnostic_codes.add(code)
+
+    quality = score_report(
+        report,
+        has_cve=bool(expected_cve_id),
+        expected_cve_id=expected_cve_id,
+        verified_direct_edges=verified_direct_edges,
+    )
+    report.analysis_quality = AnalysisQuality(
+        score=quality.score,
+        acceptance_threshold=acceptance_threshold,
+        meets_threshold=quality.score >= acceptance_threshold,
+    )
+
+    result.pydantic = report
+    result.json_dict = report.model_dump(mode="json")
+    result.raw = report.model_dump_json()
+    return path_downgraded, impact_downgraded
 
 
 # ── Iteration memory ────────────────────────────────────────────────
@@ -205,22 +450,22 @@ class AnalysisLoop:
         config: LoopConfig,
         *,
         mcp: Any,
-        workspace_tools: list,
         inputs: dict,
         prebuilt_diff_result: Any,
         can_call_tools: bool,
         has_cve: bool = False,
+        github_token: str | None = None,
         initial_codeql: Any = None,
         initial_deep_analysis: Any = None,
         initial_vuln_analysis: Any = None,
     ):
         self.config = config
         self.mcp = mcp
-        self.ws_tools = workspace_tools
         self.inputs = inputs
         self.prebuilt_diff = prebuilt_diff_result
         self.can_call_tools = can_call_tools
         self.has_cve = has_cve
+        self.github_token = github_token
         self.memory = IterationMemory()
 
         # Pre-built context from the caller (e.g. when model can't call tools)
@@ -230,6 +475,29 @@ class AnalysisLoop:
 
         self._best_result: Any = None
         self._best_score: float = -1.0
+
+    def _feedback_input(self, quality: QualityScore | None = None) -> str:
+        """Serialize the versioned next-iteration input contract as JSON."""
+        target_iteration = (
+            self.memory.iteration + 1
+            if quality is not None
+            else max(self.memory.iteration, 1)
+        )
+        payload = {
+            "contract_version": 1,
+            "iteration": target_iteration,
+            "prior_quality_score": quality.score if quality is not None else None,
+            "directives": list(self.memory.learnings),
+            "previous_findings": [
+                {
+                    "function_name": finding.get("function_name", ""),
+                    "vulnerability_type": finding.get("vulnerability_type", ""),
+                    "verified": bool(finding.get("verified", False)),
+                }
+                for finding in self.memory.all_findings
+            ],
+        }
+        return json.dumps(payload, sort_keys=True)
 
     # ── CVE pre-fetch ──────────────────────────────────────────────
 
@@ -248,7 +516,10 @@ class AnalysisLoop:
             from patchpoc.tools.cve import get_cve_detail
 
             logger.info("Pre-fetching CVE intelligence for %s", cve_id)
-            payload = get_cve_detail(cve_id)
+            payload = get_cve_detail(
+                cve_id,
+                github_token=self.github_token,
+            )
 
             if payload.get("status") != "success":
                 logger.warning("CVE pre-fetch returned non-success: %s", payload.get("status"))
@@ -291,7 +562,7 @@ class AnalysisLoop:
                 parts.append(f"Public Exploits: {detail.get('total_exploit_count', 0)} found")
                 poc_intel = detail.get("poc_intelligence", "")
                 if poc_intel:
-                    parts.append(f"PoC Intelligence:\n{poc_intel[:1000]}")
+                    parts.append(f"PoC Intelligence:\n{poc_intel[:10000]}")
             else:
                 parts.append("Public Exploits: None found")
 
@@ -326,11 +597,17 @@ class AnalysisLoop:
     def run(self) -> Any:
         """Execute the autonomous analysis loop.  Returns the best crew result."""
         from patchpoc.agents.crew import create_crew
-        from patchpoc.agents.llm_hooks import reset_tool_call_counter, get_tool_call_count
+        from patchpoc.agents.llm_hooks import (
+            get_tool_call_count,
+            get_tool_diagnostics,
+            get_verified_direct_edges,
+            reset_tool_call_counter,
+        )
 
         # Pre-fetch CVE intelligence and inject into inputs for template substitution
         cve_context = self._fetch_cve_context()
         self.inputs["cve_context"] = cve_context
+        self.inputs["iteration_feedback"] = self._feedback_input()
 
         prebuilt_codeql = self._initial_codeql
         prebuilt_deep_analysis = self._initial_deep_analysis
@@ -356,18 +633,18 @@ class AnalysisLoop:
             # Build crew with accumulated context from previous iterations
             crew = create_crew(
                 binql_mcp_tools=self.mcp.binql_tools,
-                workspace_tools=self.ws_tools,
                 prebuilt_diff_result=self.prebuilt_diff,
                 prebuilt_codeql_result=prebuilt_codeql,
                 prebuilt_deep_analysis=prebuilt_deep_analysis,
                 prebuilt_vuln_analysis=prebuilt_vuln_analysis,
+                can_call_tools=self.can_call_tools,
             )
 
             reset_tool_call_counter()
             result = None
 
             try:
-                result = crew.kickoff(inputs=self.inputs)
+                result = crew.kickoff(inputs=dict(self.inputs))
             except Exception as e:
                 logger.warning(
                     "Loop iteration %d: crew failed: %s", iteration, e,
@@ -375,6 +652,8 @@ class AnalysisLoop:
                 logger.debug("Crew exception:", exc_info=True)
 
             tool_calls = get_tool_call_count()
+            tool_diagnostics = get_tool_diagnostics()
+            verified_direct_edges = get_verified_direct_edges()
 
             # ── Evaluate result quality ─────────────────────────────
             report = self._extract_report(result)
@@ -403,7 +682,35 @@ class AnalysisLoop:
             if report is None:
                 continue
 
-            qs = score_report(report, has_cve=self.has_cve)
+            expected_cve_id = self.inputs.get("cve_id", "")
+            path_downgraded, impact_downgraded = finalize_result(
+                result,
+                report,
+                expected_cve_id=expected_cve_id,
+                verified_direct_edges=verified_direct_edges,
+                tool_diagnostics=tuple(tool_diagnostics),
+                acceptance_threshold=self.config.accept_threshold,
+            )
+            if path_downgraded:
+                logger.warning(
+                    "Loop iteration %d: downgraded %d verified finding(s) "
+                    "without get_call_edges provenance",
+                    iteration,
+                    path_downgraded,
+                )
+            if impact_downgraded:
+                logger.warning(
+                    "Loop iteration %d: removed %d impact claim(s) because "
+                    "the pipeline collected no runtime exploit evidence",
+                    iteration,
+                    impact_downgraded,
+                )
+            qs = score_report(
+                report,
+                has_cve=self.has_cve,
+                expected_cve_id=expected_cve_id,
+                verified_direct_edges=verified_direct_edges,
+            )
             self.memory.quality_history.append(qs)
             new_findings = self.memory.record_findings(report)
 
@@ -453,6 +760,22 @@ class AnalysisLoop:
                 )
                 break
 
+            # Once all upstream artifacts are prebuilt, this iteration contains
+            # only report synthesis. Model-level tool support cannot create new
+            # evidence because no evidence-gathering task remains in the crew.
+            report_only = all((
+                prebuilt_codeql is not None,
+                prebuilt_deep_analysis is not None,
+                prebuilt_vuln_analysis is not None,
+            ))
+            if tool_calls == 0 and (report_only or not self.can_call_tools):
+                logger.info(
+                    "Loop iteration %d: report-only mode has no new evidence "
+                    "source — accepting best result",
+                    iteration,
+                )
+                break
+
             if self.memory.has_converged(self.config.convergence_window):
                 logger.info(
                     "⏹ Loop iteration %d: findings converged — "
@@ -474,6 +797,7 @@ class AnalysisLoop:
                     prebuilt_deep_analysis_ref=prebuilt_deep_analysis,
                     prebuilt_vuln_analysis_ref=prebuilt_vuln_analysis,
                 )
+                self.inputs["iteration_feedback"] = self._feedback_input(qs)
 
                 # If tool calls were 0 and we have MCP, build deterministic context
                 if (self.can_call_tools and tool_calls == 0
@@ -504,57 +828,7 @@ class AnalysisLoop:
                 f"{self.config.max_iterations} iterations"
             )
 
-        # Post-process: normalize CWE classifications to canonical forms
-        self._best_result = self._normalize_cwes(self._best_result)
-
         return self._best_result
-
-    def _normalize_cwes(self, result: Any) -> Any:
-        """Normalize CWE identifiers in findings to canonical forms.
-
-        Maps common aliases (e.g. CWE-122 -> CWE-787, CWE-415 -> CWE-416)
-        using the CWE taxonomy hierarchy to reduce symptom-vs-root-cause
-        classification errors. Normalizes both the ``cwe_id`` field and
-        any CWE references in ``vulnerability_type``.
-        """
-        report = self._extract_report(result)
-        if report is None or not report.findings:
-            return result
-
-        import re
-
-        changed = False
-        for finding in report.findings:
-            # Normalize the cwe_id field (primary classification field)
-            if finding.cwe_id:
-                original_id = finding.cwe_id
-                normalized_id = normalize_cwe(original_id)
-                if normalized_id != original_id:
-                    finding.cwe_id = normalized_id
-                    logger.info(
-                        "CWE normalized: %s -> %s (cwe_id) for %s",
-                        original_id, normalized_id, finding.function_name,
-                    )
-                    changed = True
-
-            # Also normalize CWE references in vulnerability_type text
-            if finding.vulnerability_type:
-                cwe_match = re.search(r"CWE-(\d+)", finding.vulnerability_type)
-                if cwe_match:
-                    original = f"CWE-{cwe_match.group(1)}"
-                    normalized = normalize_cwe(original)
-                    if normalized != original:
-                        finding.vulnerability_type = (
-                            finding.vulnerability_type.replace(original, normalized)
-                        )
-                        changed = True
-
-        if changed:
-            logger.info(
-                "Applied CWE normalization to %d findings", len(report.findings),
-            )
-
-        return result
 
     def _extract_report(self, result: Any) -> VulnerabilityReport | None:
         """Try to extract a VulnerabilityReport from a crew result."""
@@ -603,9 +877,12 @@ class AnalysisLoop:
         try:
             prebuilt_codeql = build_deterministic_codeql_context(
                 binql_tools=self.mcp.binql_tools,
-                vuln_db=self.inputs["vuln_db"],
-                patched_db=self.inputs["patched_db"],
                 candidate_functions=self.prebuilt_diff.candidate_functions,
+                unmatched_functions=(
+                    self.prebuilt_diff.unmatched_functions
+                    if self.inputs.get("audit_all", False)
+                    else []
+                ),
                 cve_id=self.inputs.get("cve_id"),
             )
         except Exception as e:

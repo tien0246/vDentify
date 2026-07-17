@@ -7,6 +7,7 @@ during the Docker preprocessing phase. It does NOT trigger any computation.
 import json
 import logging
 import os
+from pathlib import Path
 
 from fastmcp import FastMCP
 from starlette.requests import Request
@@ -15,6 +16,70 @@ from starlette.responses import PlainTextResponse
 logger = logging.getLogger(__name__)
 
 mcp = FastMCP("Diff MCP Server")
+
+
+def _output_root() -> Path:
+    return Path(os.environ.get("PATCHPOC_OUTPUT_ROOT", "/data/output")).resolve()
+
+
+def _validated_artifact_path(value: str, *, expected_suffix: str) -> str:
+    """Resolve an existing analysis artifact confined to the output root."""
+    path = Path(value)
+    if not path.is_absolute():
+        raise ValueError(f"artifact path must be absolute, got {value!r}")
+    resolved = path.resolve()
+    try:
+        resolved.relative_to(_output_root())
+    except ValueError as error:
+        raise ValueError(f"artifact path escapes output root: {value!r}") from error
+    if resolved.suffix != expected_suffix:
+        raise ValueError(
+            f"expected a {expected_suffix} artifact, got {resolved.name!r}"
+        )
+    if not resolved.is_file():
+        raise ValueError(f"artifact file does not exist: {resolved}")
+    return str(resolved)
+
+
+def _readiness_error() -> str | None:
+    """Return why the Diff service is not ready, or ``None`` when ready."""
+    try:
+        import bindiff.file  # noqa: F401
+        import binexport  # noqa: F401
+    except ImportError as error:
+        return f"required Python dependency is unavailable: {error.name}"
+
+    return _artifact_readiness_error(_output_root())
+
+
+def _artifact_readiness_error(root: Path) -> str | None:
+    """Validate the precomputed artifacts required by Diff tools."""
+    if not root.is_dir():
+        return f"output root does not exist: {root}"
+    diff_path = root / "diff.BinDiff"
+    if not diff_path.is_file():
+        return f"required artifact does not exist: {diff_path}"
+    for role in ("before", "after"):
+        role_dir = root / "inputs" / role
+        exports = sorted(role_dir.glob("*.BinExport"))
+        if not exports:
+            return f"no BinExport artifact found under {role_dir}"
+        if len(exports) > 1:
+            return f"multiple BinExport artifacts found under {role_dir}"
+    return None
+
+
+# Keep this contract aligned with patchpoc.tools.diff_builder:
+# filter confidence >= minimum and similarity < maximum, then order by
+# similarity ascending, confidence descending, primary address ascending, and
+# secondary address ascending before applying the result limit.
+def _candidate_order_key(match: object) -> tuple[float, float, int, int]:
+    return (
+        match.similarity,
+        -match.confidence,
+        match.address1,
+        match.address2,
+    )
 
 
 @mcp.tool()
@@ -31,7 +96,9 @@ def get_diff_summary(diff_path: str) -> str:
 
     logger.info("Tool call: get_diff_summary(diff_path=%s)", diff_path)
     try:
-        diff = BindiffFile(diff_path)
+        diff = BindiffFile(
+            _validated_artifact_path(diff_path, expected_suffix=".BinDiff")
+        )
         summary = {
             "similarity": diff.similarity,
             "confidence": diff.confidence,
@@ -52,23 +119,23 @@ def list_matched_functions(
     diff_path: str,
     primary_export_path: str,
     secondary_export_path: str,
-    count: int = 20,
+    count: int | None = 20,
     min_confidence: float = 0.0,
     max_similarity: float | None = None,
 ) -> str:
-    """List matched functions between two binaries, sorted by (+similarity, -confidence).
+    """List matches using the documented deterministic candidate contract.
 
-    Returns functions with confidence >= min_confidence and similarity <= max_similarity.
-    Results are sorted to prioritize low-similarity matches first (most changed),
-    then highest confidence as a tie-breaker.
+    Returns functions with confidence >= min_confidence and similarity < max_similarity.
+    Results prioritize low similarity, then high confidence, then ascending
+    primary and secondary addresses. Filtering occurs before limiting.
 
     Args:
         diff_path: Path to the pre-computed .BinDiff file.
-        primary_export_path: Path to the primary (vulnerable) .BinExport file.
-        secondary_export_path: Path to the secondary (patched) .BinExport file.
-        count: Maximum number of results to return.
+        primary_export_path: Path to the primary (before) .BinExport file.
+        secondary_export_path: Path to the secondary (after) .BinExport file.
+        count: Maximum number of results, or ``None`` for all matches.
         min_confidence: Minimum confidence score to include.
-        max_similarity: Maximum similarity score to include (default: 0.999999).
+        max_similarity: Exclusive maximum similarity (default: 1.0).
 
     Returns:
         JSON string with matched function pairs and their metrics.
@@ -77,37 +144,40 @@ def list_matched_functions(
     from bindiff.file import BindiffFile
 
     if max_similarity is None:
-        max_similarity = 0.999999
+        max_similarity = 1.0
     if min_confidence is None:
         min_confidence = 0.0
-    if count is None:
-        count = 20
-
     logger.info(
-        "Tool call: list_matched_functions(diff_path=%s, count=%d, min_confidence=%.3f, max_similarity=%.6f)",
+        "Tool call: list_matched_functions(diff_path=%s, count=%s, min_confidence=%.3f, max_similarity=%.6f)",
         diff_path,
         count,
         min_confidence,
         max_similarity,
     )
     try:
-        diff = BindiffFile(diff_path)
-        primary_prog = ProgramBinExport(primary_export_path)
-        secondary_prog = ProgramBinExport(secondary_export_path)
-
-        # Sort by (+similarity, -confidence) so changed code is surfaced first.
-        sorted_matches = sorted(
-            diff.function_matches,
-            key=lambda m: (m.similarity, -m.confidence),
+        diff = BindiffFile(
+            _validated_artifact_path(diff_path, expected_suffix=".BinDiff")
         )
+        primary_prog = ProgramBinExport(
+            _validated_artifact_path(
+                primary_export_path, expected_suffix=".BinExport"
+            )
+        )
+        secondary_prog = ProgramBinExport(
+            _validated_artifact_path(
+                secondary_export_path, expected_suffix=".BinExport"
+            )
+        )
+
+        sorted_matches = sorted(diff.function_matches, key=_candidate_order_key)
 
         results = []
         for match in sorted_matches:
             if match.confidence < min_confidence:
                 continue
-            if match.similarity > max_similarity:
+            if match.similarity >= max_similarity:
                 continue
-            if len(results) >= count:
+            if count is not None and len(results) >= count:
                 break
 
             try:
@@ -137,15 +207,15 @@ def list_unmatched_functions(
     diff_path: str,
     primary_export_path: str,
     secondary_export_path: str,
-    count: int | None = None,
+    count: int | None = 20,
 ) -> str:
     """List functions that exist in only one version of the binary.
 
     Args:
         diff_path: Path to the pre-computed .BinDiff file.
-        primary_export_path: Path to the primary (vulnerable) .BinExport file.
-        secondary_export_path: Path to the secondary (patched) .BinExport file.
-        count: Maximum number of results per side.
+        primary_export_path: Path to the primary (before) .BinExport file.
+        secondary_export_path: Path to the secondary (after) .BinExport file.
+        count: Maximum number of results per side, or ``None`` for all.
 
     Returns:
         JSON string with unmatched functions from both primary and secondary binaries.
@@ -154,12 +224,20 @@ def list_unmatched_functions(
     from bindiff.file import BindiffFile
 
     logger.info("Tool call: list_unmatched_functions(diff_path=%s, count=%s)", diff_path, count)
-    if count is None:
-        count = 20
     try:
-        diff = BindiffFile(diff_path)
-        primary_prog = ProgramBinExport(primary_export_path)
-        secondary_prog = ProgramBinExport(secondary_export_path)
+        diff = BindiffFile(
+            _validated_artifact_path(diff_path, expected_suffix=".BinDiff")
+        )
+        primary_prog = ProgramBinExport(
+            _validated_artifact_path(
+                primary_export_path, expected_suffix=".BinExport"
+            )
+        )
+        secondary_prog = ProgramBinExport(
+            _validated_artifact_path(
+                secondary_export_path, expected_suffix=".BinExport"
+            )
+        )
 
         all_primary_addrs = set(primary_prog.keys())
         matched_primary_addrs = set(diff.primary_functions_match.keys())
@@ -170,12 +248,18 @@ def list_unmatched_functions(
         unmatched_secondary_addrs = all_secondary_addrs - matched_secondary_addrs
 
         primary_unmatched = []
-        for addr in list(unmatched_primary_addrs)[:count]:
+        primary_addresses = sorted(unmatched_primary_addrs)
+        secondary_addresses = sorted(unmatched_secondary_addrs)
+        if count is not None:
+            primary_addresses = primary_addresses[:count]
+            secondary_addresses = secondary_addresses[:count]
+
+        for addr in primary_addresses:
             func = primary_prog[addr]
             primary_unmatched.append({"name": func.name, "address": hex(addr)})
 
         secondary_unmatched = []
-        for addr in list(unmatched_secondary_addrs)[:count]:
+        for addr in secondary_addresses:
             func = secondary_prog[addr]
             secondary_unmatched.append({"name": func.name, "address": hex(addr)})
 
@@ -193,6 +277,8 @@ def list_unmatched_functions(
 
 @mcp.custom_route("/health", methods=["GET"])
 async def health_check(request: Request) -> PlainTextResponse:
+    if error := _readiness_error():
+        return PlainTextResponse(error, status_code=503)
     return PlainTextResponse("OK")
 
 
@@ -204,7 +290,8 @@ def main():
     )
     port = int(os.getenv("PORT", "8891"))
     logger.info("Starting Diff MCP Server on port %d", port)
-    mcp.run(transport="http", host="0.0.0.0", port=port)
+    host = os.getenv("HOST", "127.0.0.1")
+    mcp.run(transport="http", host=host, port=port)
 
 
 if __name__ == "__main__":

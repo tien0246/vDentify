@@ -5,14 +5,22 @@ import subprocess
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
 
 from patchpoc.preprocessing.artifacts import PreprocessingArtifacts
 from patchpoc.preprocessing.cache import (
+    compute_contract_fingerprint,
     compute_binary_hash,
     get_cache_key,
     is_cached,
     write_cache_manifest,
 )
+
+
+def _create_codeql_database(path: Path) -> None:
+    (path / "db-binary").mkdir(parents=True)
+    (path / "codeql-database.yml").write_text("primaryLanguage: binary\n")
+    (path / "db-binary" / "binary.dbscheme").write_text("binary schema\n")
 
 
 class TestComputeBinaryHash:
@@ -64,41 +72,35 @@ class TestPreprocessingArtifacts:
     """Test artifact path resolution and completeness check."""
 
     def test_is_complete_when_all_exist(self, tmp_path):
-        vuln = tmp_path / "vuln"
-        patched = tmp_path / "patched"
-        vuln.mkdir()
-        patched.mkdir()
-        (vuln / "target.BinExport").touch()
-        (patched / "target.BinExport").touch()
-        (vuln / "codeql-db").mkdir()
-        (patched / "codeql-db").mkdir()
+        before = tmp_path / "inputs" / "before"
+        after = tmp_path / "inputs" / "after"
+        before.mkdir(parents=True)
+        after.mkdir()
+        (before / "target.BinExport").touch()
+        (after / "target.BinExport").touch()
+        _create_codeql_database(tmp_path / "codeql-db")
         (tmp_path / "diff.BinDiff").touch()
 
         arts = PreprocessingArtifacts(tmp_path)
         assert arts.is_complete()
 
     def test_is_incomplete_missing_binexport(self, tmp_path):
-        vuln = tmp_path / "vuln"
-        patched = tmp_path / "patched"
-        vuln.mkdir()
-        patched.mkdir()
-        # No BinExport files
-        (vuln / "codeql-db").mkdir()
-        (patched / "codeql-db").mkdir()
+        (tmp_path / "inputs" / "before").mkdir(parents=True)
+        (tmp_path / "inputs" / "after").mkdir()
+        _create_codeql_database(tmp_path / "codeql-db")
         (tmp_path / "diff.BinDiff").touch()
 
         arts = PreprocessingArtifacts(tmp_path)
         assert not arts.is_complete()
 
     def test_is_incomplete_missing_diff(self, tmp_path):
-        vuln = tmp_path / "vuln"
-        patched = tmp_path / "patched"
-        vuln.mkdir()
-        patched.mkdir()
-        (vuln / "target.BinExport").touch()
-        (patched / "target.BinExport").touch()
-        (vuln / "codeql-db").mkdir()
-        (patched / "codeql-db").mkdir()
+        before = tmp_path / "inputs" / "before"
+        after = tmp_path / "inputs" / "after"
+        before.mkdir(parents=True)
+        after.mkdir()
+        (before / "target.BinExport").touch()
+        (after / "target.BinExport").touch()
+        _create_codeql_database(tmp_path / "codeql-db")
         # No diff.BinDiff
 
         arts = PreprocessingArtifacts(tmp_path)
@@ -108,22 +110,56 @@ class TestPreprocessingArtifacts:
         arts = PreprocessingArtifacts(tmp_path)
         assert not arts.is_complete()
 
+    def test_is_incomplete_with_empty_codeql_database_directories(self, tmp_path):
+        before = tmp_path / "inputs" / "before"
+        after = tmp_path / "inputs" / "after"
+        before.mkdir(parents=True)
+        after.mkdir()
+        (before / "target.BinExport").touch()
+        (after / "target.BinExport").touch()
+        (tmp_path / "codeql-db").mkdir()
+        (tmp_path / "diff.BinDiff").touch()
+
+        assert not PreprocessingArtifacts(tmp_path).is_complete()
+
+    def test_is_incomplete_with_empty_codeql_database_marker(self, tmp_path):
+        before = tmp_path / "inputs" / "before"
+        after = tmp_path / "inputs" / "after"
+        before.mkdir(parents=True)
+        after.mkdir()
+        (before / "target.BinExport").touch()
+        (after / "target.BinExport").touch()
+        _create_codeql_database(tmp_path / "codeql-db")
+        (tmp_path / "codeql-db" / "db-binary" / "binary.dbscheme").write_text("")
+        (tmp_path / "diff.BinDiff").touch()
+
+        assert not PreprocessingArtifacts(tmp_path).is_complete()
+
     def test_binexport_returns_none_when_missing(self, tmp_path):
-        (tmp_path / "vuln").mkdir()
+        (tmp_path / "inputs" / "before").mkdir(parents=True)
         arts = PreprocessingArtifacts(tmp_path)
-        assert arts.vuln_binexport is None
+        assert arts.before_binexport is None
 
     def test_binexport_returns_path_when_present(self, tmp_path):
-        vuln = tmp_path / "vuln"
-        vuln.mkdir()
-        export = vuln / "test.BinExport"
+        before = tmp_path / "inputs" / "before"
+        before.mkdir(parents=True)
+        export = before / "test.BinExport"
         export.touch()
         arts = PreprocessingArtifacts(tmp_path)
-        assert arts.vuln_binexport == export
+        assert arts.before_binexport == export
+
+    def test_multiple_binexports_are_rejected_as_ambiguous(self, tmp_path):
+        before = tmp_path / "inputs" / "before"
+        before.mkdir(parents=True)
+        (before / "old.BinExport").touch()
+        (before / "new.BinExport").touch()
+
+        with pytest.raises(RuntimeError, match="Multiple BinExport artifacts"):
+            _ = PreprocessingArtifacts(tmp_path).before_binexport
 
     def test_summary_contains_status(self, tmp_path):
-        (tmp_path / "vuln").mkdir()
-        (tmp_path / "patched").mkdir()
+        (tmp_path / "inputs" / "before").mkdir(parents=True)
+        (tmp_path / "inputs" / "after").mkdir()
         arts = PreprocessingArtifacts(tmp_path)
         s = arts.summary()
         assert "MISSING" in s
@@ -174,10 +210,105 @@ class TestCacheRoundTrip:
         write_cache_manifest(out, v, p, tool_versions={"ida": "9.1", "codeql": "2.20"})
 
         manifest = json.loads((out / ".cache_manifest.json").read_text())
-        assert manifest["vuln_hash"].startswith("sha256:")
-        assert manifest["patched_hash"].startswith("sha256:")
+        assert manifest["before_hash"].startswith("sha256:")
+        assert manifest["after_hash"].startswith("sha256:")
         assert "created_at" in manifest
         assert manifest["tool_versions"] == {"ida": "9.1", "codeql": "2.20"}
+        assert manifest["contract_fingerprint"].startswith("sha256:")
+
+    def test_contract_fingerprint_is_independent_of_project_path(self, tmp_path):
+        roots = (tmp_path / "checkout-a", tmp_path / "checkout-b")
+        for root in roots:
+            (root / "producer").mkdir(parents=True)
+            (root / "producer" / "extract.py").write_text("produce()\n")
+            (root / "schema.dbscheme").write_text("schema\n")
+
+        first = compute_contract_fingerprint(
+            roots[0],
+            ("producer", "schema.dbscheme"),
+            {"tools": {"codeql": "2.25.0"}},
+        )
+        second = compute_contract_fingerprint(
+            roots[1],
+            ("schema.dbscheme", "producer"),
+            {"tools": {"codeql": "2.25.0"}},
+        )
+
+        assert first == second
+
+    def test_cache_invalidates_when_contract_asset_changes(self, tmp_path):
+        v = tmp_path / "v"
+        p = tmp_path / "p"
+        v.write_bytes(b"vuln")
+        p.write_bytes(b"patched")
+        contract_root = tmp_path / "contract"
+        (contract_root / "producer").mkdir(parents=True)
+        producer = contract_root / "producer" / "extract.py"
+        producer.write_text("version = 1\n")
+        out = tmp_path / "output"
+
+        write_cache_manifest(
+            out,
+            v,
+            p,
+            project_root=contract_root,
+            asset_paths=("producer",),
+        )
+        assert is_cached(
+            out,
+            v,
+            p,
+            project_root=contract_root,
+            asset_paths=("producer",),
+        )
+
+        producer.write_text("version = 2\n")
+        assert not is_cached(
+            out,
+            v,
+            p,
+            project_root=contract_root,
+            asset_paths=("producer",),
+        )
+
+    def test_cache_invalidates_when_tool_or_config_contract_changes(self, tmp_path):
+        v = tmp_path / "v"
+        p = tmp_path / "p"
+        v.write_bytes(b"vuln")
+        p.write_bytes(b"patched")
+        contract_root = tmp_path / "contract"
+        contract_root.mkdir()
+        (contract_root / "schema").write_text("schema\n")
+        out = tmp_path / "output"
+
+        write_cache_manifest(
+            out,
+            v,
+            p,
+            tool_versions={"codeql": "2.25.0"},
+            config={"docker_image": "preprocessor:v1"},
+            project_root=contract_root,
+            asset_paths=("schema",),
+        )
+
+        assert not is_cached(
+            out,
+            v,
+            p,
+            tool_versions={"codeql": "2.26.0"},
+            config={"docker_image": "preprocessor:v1"},
+            project_root=contract_root,
+            asset_paths=("schema",),
+        )
+        assert not is_cached(
+            out,
+            v,
+            p,
+            tool_versions={"codeql": "2.25.0"},
+            config={"docker_image": "preprocessor:v2"},
+            project_root=contract_root,
+            asset_paths=("schema",),
+        )
 
     def test_corrupted_manifest_returns_not_cached(self, tmp_path):
         v = tmp_path / "v"
@@ -213,15 +344,22 @@ class TestRunPreprocessingWithCache:
         out = tmp_path / "output"
 
         # Set up complete artifacts + cache manifest
-        write_cache_manifest(out, v, p)
-        vuln_dir = out / "vuln"
-        patched_dir = out / "patched"
-        vuln_dir.mkdir(parents=True)
-        patched_dir.mkdir(parents=True)
-        (vuln_dir / "target.BinExport").touch()
-        (patched_dir / "target.BinExport").touch()
-        (vuln_dir / "codeql-db").mkdir()
-        (patched_dir / "codeql-db").mkdir()
+        write_cache_manifest(
+            out,
+            v,
+            p,
+            config={
+                "docker_image": "patchpoc-preprocessor",
+                "docker_platform": "linux/amd64",
+            },
+        )
+        before_dir = out / "inputs" / "before"
+        after_dir = out / "inputs" / "after"
+        before_dir.mkdir(parents=True)
+        after_dir.mkdir(parents=True)
+        (before_dir / "target.BinExport").touch()
+        (after_dir / "target.BinExport").touch()
+        _create_codeql_database(out / "codeql-db")
         (out / "diff.BinDiff").touch()
 
         run_preprocessing(v, p, out)
@@ -238,15 +376,22 @@ class TestRunPreprocessingWithCache:
         p.write_bytes(b"patched")
         out = tmp_path / "output"
 
-        write_cache_manifest(out, v, p)
-        vuln_dir = out / "vuln"
-        patched_dir = out / "patched"
-        vuln_dir.mkdir(parents=True)
-        patched_dir.mkdir(parents=True)
-        (vuln_dir / "target.BinExport").touch()
-        (patched_dir / "target.BinExport").touch()
-        (vuln_dir / "codeql-db").mkdir()
-        (patched_dir / "codeql-db").mkdir()
+        write_cache_manifest(
+            out,
+            v,
+            p,
+            config={
+                "docker_image": "patchpoc-preprocessor",
+                "docker_platform": "linux/amd64",
+            },
+        )
+        before_dir = out / "inputs" / "before"
+        after_dir = out / "inputs" / "after"
+        before_dir.mkdir(parents=True)
+        after_dir.mkdir(parents=True)
+        (before_dir / "target.BinExport").touch()
+        (after_dir / "target.BinExport").touch()
+        _create_codeql_database(out / "codeql-db")
         (out / "diff.BinDiff").touch()
 
         mock_run.return_value = subprocess.CompletedProcess(
@@ -254,3 +399,135 @@ class TestRunPreprocessingWithCache:
         )
         run_preprocessing(v, p, out, force=True)
         mock_run.assert_called_once()
+        assert not (out / "inputs" / "before" / "target.BinExport").exists()
+        assert not (out / "inputs" / "after" / "target.BinExport").exists()
+        assert not (out / "diff.BinDiff").exists()
+
+    @patch("patchpoc.preprocessing.docker.subprocess.run")
+    def test_cache_miss_removes_stale_pair_artifacts(self, mock_run, tmp_path):
+        from patchpoc.preprocessing import run_preprocessing
+
+        vuln = tmp_path / "vuln-input"
+        patched = tmp_path / "patched-input"
+        vuln.write_bytes(b"vulnerable")
+        patched.write_bytes(b"patched")
+        output = tmp_path / "output"
+        (output / "vuln").mkdir(parents=True)
+        (output / "patched").mkdir()
+        (output / "vuln" / "stale.BinExport").touch()
+        (output / "patched" / "stale.BinExport").touch()
+        (output / "diff.BinDiff").touch()
+        mock_run.return_value = subprocess.CompletedProcess(
+            args=[], returncode=0, stdout="", stderr=""
+        )
+
+        run_preprocessing(vuln, patched, output)
+
+        assert not (output / "vuln").exists()
+        assert not (output / "patched").exists()
+        assert not (output / "diff.BinDiff").exists()
+
+    @patch("patchpoc.preprocessing.docker.subprocess.run")
+    def test_source_mount_is_read_only(self, mock_run, tmp_path):
+        from patchpoc.preprocessing import run_preprocessing
+
+        mock_run.return_value = subprocess.CompletedProcess(
+            args=[], returncode=0, stdout="", stderr=""
+        )
+        vuln = tmp_path / "vuln"
+        patched = tmp_path / "patched"
+        vuln.write_bytes(b"vulnerable")
+        patched.write_bytes(b"patched")
+
+        run_preprocessing(vuln, patched, tmp_path / "output")
+
+        command = mock_run.call_args.args[0]
+        assert command[:6] == [
+            "docker", "run", "--rm", "--platform", "linux/amd64", "--name"
+        ]
+        assert f"{tmp_path.resolve()}:/data/input:ro" in command
+        assert f"{(tmp_path / 'output').resolve()}:/data/output" in command
+
+    @patch("patchpoc.preprocessing.docker.subprocess.run")
+    def test_different_directories_with_spaces_create_output(self, mock_run, tmp_path):
+        from patchpoc.preprocessing import run_preprocessing
+
+        mock_run.return_value = subprocess.CompletedProcess(
+            args=[], returncode=0, stdout="", stderr=""
+        )
+        vuln_dir = tmp_path / "vulnerable builds"
+        patched_dir = tmp_path / "patched builds"
+        vuln_dir.mkdir()
+        patched_dir.mkdir()
+        vuln = vuln_dir / "old binary"
+        patched = patched_dir / "new binary"
+        vuln.write_bytes(b"vulnerable")
+        patched.write_bytes(b"patched")
+        output = tmp_path / "analysis output"
+
+        run_preprocessing(vuln, patched, output)
+
+        assert output.is_dir()
+        command = mock_run.call_args.args[0]
+        assert command[:6] == [
+            "docker", "run", "--rm", "--platform", "linux/amd64", "--name"
+        ]
+        assert f"{vuln_dir.resolve()}:/data/input_before:ro" in command
+        assert f"{patched_dir.resolve()}:/data/input_after:ro" in command
+        assert "/data/input_before/old binary" in command
+        assert "/data/input_after/new binary" in command
+
+    @patch("patchpoc.preprocessing.docker.subprocess.run")
+    def test_interrupt_force_removes_named_container(self, mock_run, tmp_path):
+        from patchpoc.preprocessing import run_preprocessing
+
+        vuln = tmp_path / "vuln"
+        patched = tmp_path / "patched"
+        vuln.write_bytes(b"vulnerable")
+        patched.write_bytes(b"patched")
+        mock_run.side_effect = [
+            KeyboardInterrupt,
+            subprocess.CompletedProcess(args=[], returncode=0),
+        ]
+
+        with pytest.raises(KeyboardInterrupt):
+            run_preprocessing(vuln, patched, tmp_path / "output")
+
+        run_command = mock_run.call_args_list[0].args[0]
+        cleanup_command = mock_run.call_args_list[1].args[0]
+        container_name = run_command[run_command.index("--name") + 1]
+        assert cleanup_command == ["docker", "rm", "-f", container_name]
+
+    @patch("patchpoc.preprocessing.docker.subprocess.run")
+    def test_failure_message_preserves_trailing_exception(self, mock_run, tmp_path):
+        from patchpoc.preprocessing import run_preprocessing
+
+        before = tmp_path / "before"
+        after = tmp_path / "after"
+        before.write_bytes(b"before")
+        after.write_bytes(b"after")
+        stderr = "initial log\n" + ("progress\n" * 500) + "fatal importer error"
+        mock_run.return_value = subprocess.CompletedProcess(
+            args=[], returncode=1, stdout="", stderr=stderr
+        )
+
+        with pytest.raises(RuntimeError, match="fatal importer error"):
+            run_preprocessing(before, after, tmp_path / "output")
+
+
+class TestStartMCPServers:
+    @patch("patchpoc.preprocessing.docker.subprocess.run")
+    def test_passes_resolved_output_dir_to_compose(
+        self, mock_run, tmp_path
+    ):
+        from patchpoc.preprocessing import start_mcp_servers
+
+        compose = tmp_path / "docker-compose.yml"
+        compose.write_text("services: {}", encoding="utf-8")
+        output = tmp_path / "relative output"
+
+        assert start_mcp_servers(compose, output_dir=output) is True
+
+        assert mock_run.call_args.kwargs["env"]["PATCHPOC_OUTPUT_DIR"] == str(
+            output.resolve()
+        )

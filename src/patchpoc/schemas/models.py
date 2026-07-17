@@ -6,9 +6,8 @@ return validated, typed data conforming to these schemas.
 """
 
 import re
-from dataclasses import dataclass, field as dc_field
 from enum import Enum
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -82,7 +81,9 @@ class UnmatchedFunction(BaseModel):
 
     name: str = Field(description="Function name")
     address: str = Field(description="Hex address")
-    binary: str = Field(description="Which binary: 'vulnerable' or 'patched'")
+    binary: Literal["vulnerable", "patched"] = Field(
+        description="Binary side containing the function"
+    )
 
 
 class DiffCheckResult(BaseModel):
@@ -102,11 +103,22 @@ class DiffCheckResult(BaseModel):
 # --- CodeQL Query Agent Output ---
 
 
+class FunctionAnalysisStatus(BaseModel):
+    """Extractor outcome for one analysis stage on a function."""
+
+    stage: Literal["decompile", "microcode"]
+    status: Literal["success", "failure"]
+    error_kind: str = ""
+    message: str = ""
+
+
 class FunctionContext(BaseModel):
     """Semantic context extracted for a candidate function from CodeQL databases."""
 
     function_name: str
     address: str
+    patched_function_name: str = ""
+    patched_address: str = ""
     vuln_decompiled_code: str = Field(
         description="Decompiled C pseudo-code from vulnerable version"
     )
@@ -114,30 +126,46 @@ class FunctionContext(BaseModel):
         description="Decompiled C pseudo-code from patched version"
     )
     callers: list[str] = Field(
-        default_factory=list, description="Functions that call this function"
+        default_factory=list,
+        description="Functions that call the vulnerable function",
     )
     callees: list[str] = Field(
-        default_factory=list, description="Functions called by this function"
+        default_factory=list,
+        description="Functions called by the vulnerable function",
     )
     string_references: list[str] = Field(
-        default_factory=list, description="String literals referenced in this function"
+        default_factory=list,
+        description="String literals referenced by the vulnerable function",
+    )
+    patched_callers: list[str] = Field(default_factory=list)
+    patched_callees: list[str] = Field(default_factory=list)
+    patched_string_references: list[str] = Field(default_factory=list)
+    vulnerable_code_truncated: bool = False
+    patched_code_truncated: bool = False
+    vulnerable_analysis_status: list[FunctionAnalysisStatus] = Field(
+        default_factory=list,
+        description="Extractor outcomes for the vulnerable function",
+    )
+    patched_analysis_status: list[FunctionAnalysisStatus] = Field(
+        default_factory=list,
+        description="Extractor outcomes for the patched function",
+    )
+    context_changes: list[str] = Field(
+        default_factory=list,
+        description="Changed evidence categories retained beyond the pseudocode diff",
     )
     caller_chain: list[str] = Field(
         default_factory=list,
         description=(
             "All traced caller chains from entry points to this function, "
-            "ranked by security relevance. Each entry is a formatted string "
-            "like 'recv → parse_cmd → target_func'. Chains containing known "
-            "source functions (e.g. recv, read, main) are ranked first."
+            "deduplicated and ranked by structural directness."
         ),
     )
     callee_chain: list[str] = Field(
         default_factory=list,
         description=(
             "All traced callee chains from this function to downstream sinks, "
-            "ranked by security relevance. Each entry is a formatted string "
-            "like 'target_func → helper → free'. Chains containing "
-            "known sink functions (e.g. memcpy, free, system) are ranked first."
+            "deduplicated and ranked by structural directness."
         ),
     )
     code_diff: str = Field(
@@ -164,6 +192,26 @@ class CodeQLQueryResult(BaseModel):
 # --- Function Research Agent Output ---
 
 
+class CallEdgeEvidence(BaseModel):
+    """Evidence for one transition in a reported call chain."""
+
+    caller: str
+    callee: str
+    kind: str = Field(
+        description=(
+            "Transition kind: direct, callback, interpreter_dispatch, or inferred"
+        ),
+        pattern="^(direct|callback|interpreter_dispatch|inferred)$",
+    )
+    evidence: str = Field(
+        min_length=10,
+        description=(
+            "CodeQL edge result for direct calls, or concrete code/runtime evidence "
+            "for indirect transitions"
+        ),
+    )
+
+
 class DataFlowPath(BaseModel):
     """A single traced data flow path from source to sink."""
 
@@ -179,6 +227,10 @@ class DataFlowPath(BaseModel):
             "Complete ordered list of functions from source to sink, "
             "e.g., ['recv', 'parse_request', 'process_cmd', 'memcpy']"
         ),
+    )
+    edge_evidence: list[CallEdgeEvidence] = Field(
+        default_factory=list,
+        description="One evidence record for each adjacent pair in call_chain",
     )
     taint_description: str = Field(
         description=(
@@ -329,12 +381,15 @@ class VulnerabilityFinding(BaseModel):
         default_factory=list,
         description="Function call chain from source to sink, e.g., ['recv', 'parse_cmd', 'process_buf', 'memcpy']",
     )
+    edge_evidence: list[CallEdgeEvidence] = Field(
+        default_factory=list,
+        description="One evidence record for each adjacent pair in call_chain",
+    )
     feature_context: str = Field(
         default="",
         description=(
-            "Application feature that this vulnerability affects, derived from "
-            "web search grounding. E.g. 'scripting engine — EVAL command "
-            "parsing allows remote code execution via crafted scripts'."
+            "Application feature or subsystem affected by the code change; "
+            "keep impact claims separate from subsystem identification"
         ),
     )
     verified: bool = Field(
@@ -366,6 +421,20 @@ class VulnerabilityFinding(BaseModel):
             "Empty if exploitation path not yet determined."
         ),
     )
+    impact_verified: bool = Field(
+        default=False,
+        description=(
+            "Whether the exploitation primitive was demonstrated by runtime "
+            "evidence, independently of static root-cause verification"
+        ),
+    )
+    impact_verification_evidence: str = Field(
+        default="",
+        description=(
+            "Runtime evidence demonstrating the claimed primitive or impact; "
+            "empty when impact_verified is false"
+        ),
+    )
     trigger_analysis: str = Field(
         default="",
         description=(
@@ -388,6 +457,49 @@ class VulnerabilityFinding(BaseModel):
         if v is not None and v != "" and not re.match(r"^CVE-\d{4}-\d{4,}$", v):
             raise ValueError(f"Invalid CVE format: {v!r} (expected CVE-YYYY-NNNNN)")
         return v or None
+
+    @model_validator(mode="after")
+    def validate_exploitation_evidence(self):
+        if self.exploitation_primitive and not self.impact_verified:
+            raise ValueError(
+                "exploitation_primitive requires impact_verified=true"
+            )
+        if self.impact_verified:
+            if not self.verified:
+                raise ValueError("impact_verified=true requires verified=true")
+            if len(self.exploitation_primitive) < 10:
+                raise ValueError(
+                    "impact_verified=true requires an exploitation_primitive"
+                )
+            if len(self.impact_verification_evidence) < 40:
+                raise ValueError(
+                    "impact_verified=true requires runtime impact evidence"
+                )
+        if self.verified:
+            if len(self.verification_evidence) < 40:
+                raise ValueError(
+                    "verified=true requires concrete verification_evidence"
+                )
+            if len(self.call_chain) < 2:
+                raise ValueError("verified=true requires a call_chain")
+            expected = list(zip(self.call_chain, self.call_chain[1:]))
+            actual = [(edge.caller, edge.callee) for edge in self.edge_evidence]
+            if actual != expected or any(
+                edge.kind == "inferred" for edge in self.edge_evidence
+            ):
+                raise ValueError(
+                    "verified=true requires one non-inferred edge_evidence "
+                    "record for every adjacent call_chain pair"
+                )
+        if self.source_function and (
+            not self.call_chain or self.call_chain[0] != self.source_function
+        ):
+            raise ValueError("source_function must be the first call_chain entry")
+        if self.sink_function and (
+            not self.call_chain or self.call_chain[-1] != self.sink_function
+        ):
+            raise ValueError("sink_function must be the last call_chain entry")
+        return self
 
 
 class VulnAnalysisResult(BaseModel):
@@ -432,6 +544,10 @@ class VulnerabilityReportEntry(BaseModel):
         default_factory=list,
         description="Function call chain from source to sink",
     )
+    edge_evidence: list[CallEdgeEvidence] = Field(
+        default_factory=list,
+        description="Evidence and dispatch kind for every call-chain transition",
+    )
     confidence: Optional[float] = Field(
         default=None,
         ge=0.0,
@@ -441,8 +557,7 @@ class VulnerabilityReportEntry(BaseModel):
     feature_context: str = Field(
         default="",
         description=(
-            "Application feature this vulnerability affects, e.g. "
-            "'scripting engine — EVAL command parsing'."
+            "Application feature or subsystem affected by the code change"
         ),
     )
     verified: bool = Field(
@@ -466,6 +581,16 @@ class VulnerabilityReportEntry(BaseModel):
             "what gets corrupted, and how."
         ),
     )
+    impact_verified: bool = Field(
+        default=False,
+        description=(
+            "Whether runtime evidence demonstrates the exploitation primitive"
+        ),
+    )
+    impact_verification_evidence: str = Field(
+        default="",
+        description="Runtime evidence for the demonstrated impact",
+    )
     trigger_analysis: str = Field(
         default="",
         description="How to trigger this vulnerability from external input.",
@@ -485,6 +610,70 @@ class VulnerabilityReportEntry(BaseModel):
             raise ValueError(f"Invalid CVE format: {v!r} (expected CVE-YYYY-NNNNN)")
         return v or None
 
+    @model_validator(mode="after")
+    def validate_exploitation_evidence(self):
+        if self.exploitation_primitive and not self.impact_verified:
+            raise ValueError(
+                "exploitation_primitive requires impact_verified=true"
+            )
+        if self.impact_verified:
+            if not self.verified:
+                raise ValueError("impact_verified=true requires verified=true")
+            if len(self.exploitation_primitive) < 10:
+                raise ValueError(
+                    "impact_verified=true requires an exploitation_primitive"
+                )
+            if len(self.impact_verification_evidence) < 40:
+                raise ValueError(
+                    "impact_verified=true requires runtime impact evidence"
+                )
+        if self.verified:
+            if len(self.verification_evidence) < 40:
+                raise ValueError(
+                    "verified=true requires concrete verification_evidence"
+                )
+            expected = list(zip(self.call_chain, self.call_chain[1:]))
+            actual = [(edge.caller, edge.callee) for edge in self.edge_evidence]
+            if len(expected) == 0 or actual != expected or any(
+                edge.kind == "inferred" for edge in self.edge_evidence
+            ):
+                raise ValueError(
+                    "verified=true requires one non-inferred edge_evidence "
+                    "record for every adjacent call_chain pair"
+                )
+        if self.source_function and (
+            not self.call_chain or self.call_chain[0] != self.source_function
+        ):
+            raise ValueError("source_function must be the first call_chain entry")
+        if self.sink_function and (
+            not self.call_chain or self.call_chain[-1] != self.sink_function
+        ):
+            raise ValueError("sink_function must be the last call_chain entry")
+        return self
+
+
+class DiagnosticCategory(str, Enum):
+    """Origin of an analysis diagnostic."""
+
+    AGENT_ERROR = "agent_error"
+    PIPELINE_LIMITATION = "pipeline_limitation"
+
+
+class AnalysisDiagnostic(BaseModel):
+    """Machine-readable distinction between bad output and missing capability."""
+
+    category: DiagnosticCategory
+    code: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
+    message: str = Field(min_length=10)
+
+
+class AnalysisQuality(BaseModel):
+    """Final evidence-aware report quality relative to the configured gate."""
+
+    score: float = Field(ge=0.0, le=1.0)
+    acceptance_threshold: float = Field(ge=0.0, le=1.0)
+    meets_threshold: bool
+
 
 class VulnerabilityReport(BaseModel):
     """Final structured vulnerability report - output of the Report Writer Agent."""
@@ -499,158 +688,27 @@ class VulnerabilityReport(BaseModel):
     total_findings: int
     findings: list[VulnerabilityReportEntry]
     overall_risk_assessment: str
-    cve_correlation: str = Field(
-        default="",
+    cve_correlation: Optional[str] = Field(
+        default=None,
         description="How findings correlate with the input CVE advisory",
     )
     recommendations: list[str] = Field(default_factory=list)
+    analysis_diagnostics: list[AnalysisDiagnostic] = Field(
+        default_factory=list,
+        description=(
+            "Detected agent-output errors and pipeline capability limitations"
+        ),
+    )
+    analysis_quality: AnalysisQuality | None = Field(
+        default=None,
+        description="Final quality score after evidence gating and refinement",
+    )
 
     @model_validator(mode="after")
     def sync_total_findings(self) -> "VulnerabilityReport":
         """Ensure total_findings matches the actual findings list length."""
         self.total_findings = len(self.findings)
         return self
-
-
-# --- CVE Correlation Agent Output ---
-
-
-class CVEMatch(BaseModel):
-    """Result of correlating analysis findings with a known CVE."""
-
-    cve_id: str = Field(description="The CVE being matched against")
-    matched: bool = Field(description="Whether findings match the CVE")
-    confidence: float = Field(
-        ge=0.0, le=1.0,
-        description="Confidence in the match (0.0 = no match, 1.0 = certain)",
-    )
-    matched_finding: Optional[str] = Field(
-        default=None,
-        description="Function name of the finding that best matches the CVE",
-    )
-    reasoning: str = Field(
-        description="Detailed explanation of why findings do or don't match the CVE"
-    )
-    cwe_match: bool = Field(
-        default=False,
-        description="Whether the discovered CWE matches the CVE's official CWE",
-    )
-    cvss_delta: Optional[float] = Field(
-        default=None,
-        description="Difference between estimated and official CVSS scores",
-    )
-
-    @field_validator("cve_id")
-    @classmethod
-    def validate_cve_format(cls, v: str) -> str:
-        if not re.match(r"^CVE-\d{4}-\d{4,}$", v):
-            raise ValueError(f"Invalid CVE format: {v!r}")
-        return v
-
-
-# --- Exploit Synthesis Agent Output ---
-
-
-class TriggerStep(BaseModel):
-    """A single step in an exploit trigger sequence."""
-
-    step_number: int = Field(ge=1, description="Sequence number")
-    action: str = Field(description="What to do (e.g., 'send HTTP POST to /api/eval')")
-    purpose: str = Field(description="Why this step is needed")
-    input_data: str = Field(
-        default="",
-        description="Specific input bytes/payload for this step",
-    )
-    expected_state: str = Field(
-        default="",
-        description="Expected program state after this step",
-    )
-
-
-class ExploitArtifact(BaseModel):
-    """Proof-of-concept exploit generated for a confirmed vulnerability."""
-
-    target_finding: str = Field(
-        description="Function name of the vulnerability being exploited"
-    )
-    vulnerability_type: str = Field(
-        description="Type of vulnerability (e.g., Use-After-Free, Buffer Overflow)"
-    )
-    trigger_steps: list[TriggerStep] = Field(
-        min_length=1,
-        description="Ordered sequence of steps to trigger the vulnerability",
-    )
-    input_bytes: str = Field(
-        default="",
-        description="Raw input payload (hex-encoded or base64) that triggers the bug",
-    )
-    crash_signature: str = Field(
-        default="",
-        description="Expected crash: signal, register state, crash address pattern",
-    )
-    exploitation_strategy: str = Field(
-        description="High-level strategy: what primitive is leveraged and how"
-    )
-    prerequisites: list[str] = Field(
-        default_factory=list,
-        description="Required conditions (auth, state, config) before exploitation",
-    )
-    mitigations: list[str] = Field(
-        default_factory=list,
-        description="Active mitigations that may prevent exploitation (ASLR, canary, CFI)",
-    )
-    poc_code: str = Field(
-        default="",
-        description="Python/C proof-of-concept code (if feasible to generate)",
-    )
-    confidence: float = Field(
-        ge=0.0, le=1.0,
-        description="Confidence that this PoC would work against the vulnerable binary",
-    )
-
-
-# --- TRAP Report (Final Pipeline Output) ---
-
-
-class PipelineMetadata(BaseModel):
-    """Metadata about the analysis pipeline run."""
-
-    vuln_binary_hash: str = Field(default="", description="SHA-256 of vulnerable binary")
-    patched_binary_hash: str = Field(default="", description="SHA-256 of patched binary")
-    vuln_binary_name: str = Field(default="", description="Filename of vulnerable binary")
-    patched_binary_name: str = Field(default="", description="Filename of patched binary")
-    tool_versions: dict[str, str] = Field(
-        default_factory=dict,
-        description="Versions of tools used (ida, codeql, bindiff, llm_model)",
-    )
-    total_duration_seconds: float = Field(
-        default=0.0, description="Total pipeline wall-clock time"
-    )
-    iterations: int = Field(default=1, description="Number of analysis loop iterations")
-    quality_score: float = Field(
-        default=0.0, ge=0.0, le=1.0, description="Final quality score"
-    )
-
-
-class TRAPReport(BaseModel):
-    """Final structured output of the entire PatchPOC pipeline.
-
-    TRAP = Triage, Research, Analysis, and PoC — the four phases of the pipeline.
-    """
-
-    metadata: PipelineMetadata = Field(default_factory=PipelineMetadata)
-    diff_result: Optional[DiffCheckResult] = Field(
-        default=None, description="Diff triage results"
-    )
-    vulnerability_report: Optional[VulnerabilityReport] = Field(
-        default=None, description="Full vulnerability analysis report"
-    )
-    cve_match: Optional[CVEMatch] = Field(
-        default=None, description="CVE correlation result (if CVE was provided)"
-    )
-    exploit_artifacts: list[ExploitArtifact] = Field(
-        default_factory=list, description="Generated PoC/exploit artifacts"
-    )
 
 
 # --- Tool Error ---
@@ -673,42 +731,3 @@ class ToolError(BaseModel):
         default="",
         description="Suggested corrective action for the agent",
     )
-
-
-# --- Shared Pipeline State ---
-
-
-@dataclass
-class AnalysisContext:
-    """Shared mutable state passed through the analysis pipeline.
-
-    This replaces agents reading files directly. Each pipeline stage
-    reads from and writes to this context object.
-    """
-
-    # Input configuration
-    vuln_binary: str = ""
-    patched_binary: str = ""
-    cve_id: str = ""
-    output_dir: str = ""
-
-    # Preprocessing artifacts
-    vuln_db: str = ""
-    patched_db: str = ""
-    diff_path: str = ""
-    vuln_binexport: str = ""
-    patched_binexport: str = ""
-
-    # Pipeline state (populated as pipeline progresses)
-    cve_context: Optional[CVEContext] = None
-    diff_result: Optional[DiffCheckResult] = None
-    codeql_result: Optional[CodeQLQueryResult] = None
-    deep_analysis: Optional[DeepAnalysisResult] = None
-    vuln_analysis: Optional[VulnAnalysisResult] = None
-    cve_match: Optional[CVEMatch] = None
-    report: Optional[VulnerabilityReport] = None
-    exploit_artifacts: list = dc_field(default_factory=list)
-
-    # Metadata
-    iteration: int = 0
-    quality_score: float = 0.0

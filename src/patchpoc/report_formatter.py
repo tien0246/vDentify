@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
 from rich.console import Console, Group
 from rich.markup import escape
@@ -83,17 +83,17 @@ def _kv(key: str, value: str, key_width: int = 18) -> str:
 def _extract_data(result: Any) -> dict:
     """Pull structured data from CrewOutput / dict / pydantic model."""
     if hasattr(result, "pydantic") and result.pydantic is not None:
-        return result.pydantic.model_dump()
+        return cast(dict, result.pydantic.model_dump())
     if hasattr(result, "json_dict") and result.json_dict:
-        return result.json_dict
+        return cast(dict, result.json_dict)
     if hasattr(result, "raw") and result.raw:
         import json as _json
         try:
-            return _json.loads(result.raw)
+            return cast(dict, _json.loads(result.raw))
         except (ValueError, TypeError):
             pass
     if hasattr(result, "model_dump"):
-        return result.model_dump()
+        return cast(dict, result.model_dump())
     if isinstance(result, dict):
         return result
     return {}

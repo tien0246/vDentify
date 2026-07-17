@@ -15,6 +15,10 @@ import sys
 import textwrap
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING, Any, TypedDict
+
+if TYPE_CHECKING:
+    from patchpoc.schemas.models import VulnerabilityReportEntry
 
 logging.basicConfig(
     level=logging.ERROR,
@@ -25,13 +29,21 @@ logging.basicConfig(
 logging.getLogger("patchpoc").setLevel(logging.INFO)
 logger = logging.getLogger("patchpoc")
 
+
+class _AnalysisInputs(TypedDict):
+    diff_path: str
+    vuln_export: str
+    patched_export: str
+    count: int | None
+    cve_id: str
+    cve_context: str
+    audit_all: bool
+
 # ── Extracted tool modules ──────────────────────────────────────────
 # Deterministic builder functions live in patchpoc.tools.{diff_builder,codeql_builder}.
 # Import public names and provide underscore-prefixed aliases for backward compat.
 
 from patchpoc.tools.diff_builder import (  # noqa: E402
-    COMPILER_ARTIFACT_PATTERNS,
-    is_compiler_artifact,
     build_deterministic_candidate_seed,
     build_deterministic_candidate_seed_from_mcp,
     build_deterministic_diff_result_from_mcp,
@@ -58,8 +70,6 @@ from patchpoc.tools.codeql_builder import (  # noqa: E402
 )
 
 # Backward-compatible underscore-prefixed aliases
-_COMPILER_ARTIFACT_PATTERNS = COMPILER_ARTIFACT_PATTERNS
-_is_compiler_artifact = is_compiler_artifact
 _build_deterministic_candidate_seed = build_deterministic_candidate_seed
 _build_deterministic_candidate_seed_from_mcp = build_deterministic_candidate_seed_from_mcp
 _build_deterministic_diff_result_from_mcp = build_deterministic_diff_result_from_mcp
@@ -106,7 +116,8 @@ def run_analysis(
     count: int = 10,
     cve_id: str | None = None,
     audit_all: bool = False,
-) -> dict:
+    env_file: Path | None = None,
+) -> object:
     """Run CrewAI multi-agent analysis with iterative refinement.
 
     After the main crew run, checks if any code changes flagged
@@ -128,15 +139,15 @@ def run_analysis(
     from patchpoc.agents.llm_hooks import register_llm_logging_hooks
     from patchpoc.tools.mcp import create_mcp_connection
 
-    load_llm_config()
+    load_llm_config(env_file)
     register_llm_logging_hooks()
 
-    # Use config value for count if not explicitly overridden
+    candidate_count: int | None = count
     if audit_all:
-        count = 5000  # effectively unlimited — fetch everything
+        candidate_count = None
         logger.info("Audit-all mode: analyzing ALL changed functions")
     elif count == 10:  # default was used
-        count = get_config_value("candidate_function_count", count)
+        candidate_count = int(get_config_value("candidate_function_count", count))
 
     seed_min_conf = float(get_config_value("deterministic_seed_min_confidence", 0.2))
     seed_min_conf = max(0.0, min(1.0, seed_min_conf))
@@ -147,36 +158,48 @@ def run_analysis(
     with create_mcp_connection() as mcp:
         logger.info("MCP server connections:\n%s", mcp.summary())
 
-        if not mcp.diff_tools:
+        local_diff_path = output_dir / "diff.BinDiff"
+        from patchpoc.preprocessing.artifacts import PreprocessingArtifacts
+
+        artifacts = PreprocessingArtifacts(output_dir)
+        vuln_export = artifacts.before_binexport
+        patched_export = artifacts.after_binexport
+        local_diff_available = (
+            local_diff_path.is_file()
+            and vuln_export is not None
+            and patched_export is not None
+        )
+
+        if not mcp.diff_tools and not local_diff_available:
             raise RuntimeError(
-                "Diff MCP server not available — BinDiff candidate selection "
-                "requires diff tools. Start servers with: make docker-up"
+                "BinDiff candidate selection requires either the Diff MCP server "
+                "or local diff.BinDiff and BinExport artifacts"
+            )
+        if not mcp.diff_tools:
+            logger.warning(
+                "Diff MCP server not available — using local BinDiff artifacts"
             )
         if not mcp.binql_tools:
-            logger.warning(
-                "BinQL MCP server not available — codeql_query agent will have "
-                "no tools. Analysis may be limited. Start servers: make docker-up"
+            raise RuntimeError(
+                "BinQL MCP is required for evidence-backed analysis. "
+                "Start the MCP services before running analysis"
             )
+        _preflight_check(mcp)
 
-        inputs = {
+        inputs: _AnalysisInputs = {
             "diff_path": _to_mcp_path(output_dir / "diff.BinDiff", output_dir),
-            "vuln_db": _to_mcp_path(output_dir / "vuln" / "codeql-db", output_dir),
-            "patched_db": _to_mcp_path(output_dir / "patched" / "codeql-db", output_dir),
-            "vuln_export": _to_mcp_path(output_dir / "vuln", output_dir),
-            "patched_export": _to_mcp_path(output_dir / "patched", output_dir),
-            "count": count,
+            "vuln_export": _to_mcp_path(output_dir / "inputs" / "before", output_dir),
+            "patched_export": _to_mcp_path(output_dir / "inputs" / "after", output_dir),
+            "count": candidate_count,
             "cve_id": cve_id or "",
             "cve_context": "(No CVE ID provided — classify from code-level evidence only.)",
+            "audit_all": audit_all,
         }
 
-        # Find the actual BinExport files
-        vuln_exports = list((output_dir / "vuln").glob("*.BinExport"))
-        patched_exports = list((output_dir / "patched").glob("*.BinExport"))
-
-        if vuln_exports:
-            inputs["vuln_export"] = _to_mcp_path(vuln_exports[0], output_dir)
-        if patched_exports:
-            inputs["patched_export"] = _to_mcp_path(patched_exports[0], output_dir)
+        if vuln_export is not None:
+            inputs["vuln_export"] = _to_mcp_path(vuln_export, output_dir)
+        if patched_export is not None:
+            inputs["patched_export"] = _to_mcp_path(patched_export, output_dir)
 
         # Deterministic BinDiff candidate selection (no LLM involved).
         # Try MCP first, then local BinDiff reader as fallback.
@@ -187,7 +210,7 @@ def run_analysis(
                 diff_path=inputs["diff_path"],
                 vuln_export=inputs["vuln_export"],
                 patched_export=inputs["patched_export"],
-                count=count,
+                count=candidate_count,
                 min_confidence=float(seed_min_conf),
             )
             if prebuilt_diff_result:
@@ -203,9 +226,9 @@ def run_analysis(
             try:
                 prebuilt_diff_result = build_deterministic_diff_result_local(
                     diff_path=output_dir / "diff.BinDiff",
-                    vuln_export=vuln_exports[0] if vuln_exports else output_dir / "vuln",
-                    patched_export=patched_exports[0] if patched_exports else output_dir / "patched",
-                    count=count,
+                    vuln_export=vuln_export or output_dir / "vuln",
+                    patched_export=patched_export or output_dir / "patched",
+                    count=candidate_count,
                     min_confidence=float(seed_min_conf),
                 )
                 if prebuilt_diff_result:
@@ -246,9 +269,10 @@ def run_analysis(
             try:
                 prebuilt_codeql_result = build_deterministic_codeql_context(
                     binql_tools=mcp.binql_tools,
-                    vuln_db=inputs["vuln_db"],
-                    patched_db=inputs["patched_db"],
                     candidate_functions=prebuilt_diff_result.candidate_functions,
+                    unmatched_functions=(
+                        prebuilt_diff_result.unmatched_functions if audit_all else []
+                    ),
                     cve_id=inputs.get("cve_id"),
                 )
             except Exception as e:
@@ -286,10 +310,6 @@ def run_analysis(
                     len(prebuilt_vuln_analysis.findings),
                 )
 
-        # ── Create workspace tools ───────────────────────────────────
-        from patchpoc.tools.workspace import create_workspace_tools
-        ws_tools = create_workspace_tools(output_dir)
-
         # ── Autonomous analysis loop ────────────────────────────────
         # Replaces the previous linear flow (crew → fallback → refinement)
         # with a Sisyphus-style persistence loop that iterates until the
@@ -305,11 +325,11 @@ def run_analysis(
                 accept_threshold=accept_threshold,
             ),
             mcp=mcp,
-            workspace_tools=ws_tools,
-            inputs=inputs,
+            inputs=dict(inputs),
             prebuilt_diff_result=prebuilt_diff_result,
             can_call_tools=can_call_tools,
             has_cve=bool(cve_id),
+            github_token=get_config_value("github_token"),
             initial_codeql=prebuilt_codeql_result,
             initial_deep_analysis=prebuilt_deep_analysis,
             initial_vuln_analysis=prebuilt_vuln_analysis,
@@ -395,11 +415,8 @@ def run_analysis(
             refinement_crew = create_refinement_crew(
                 target_functions=needed_functions,
                 binql_mcp_tools=mcp.binql_tools,
-                workspace_tools=ws_tools,
             )
             refinement_inputs = {
-                "vuln_db": inputs["vuln_db"],
-                "patched_db": inputs["patched_db"],
                 "cve_id": cve_id or "",
                 "cve_context": inputs.get("cve_context", "(No CVE ID provided.)"),
             }
@@ -432,56 +449,59 @@ def run_analysis(
 
         # Merge refinement findings into the final result
         if all_extra_findings:
-            result = _merge_findings(result, all_extra_findings)
+            from patchpoc.agents.llm_hooks import get_verified_direct_edges
+
+            result = _merge_findings(
+                result,
+                all_extra_findings,
+                verified_direct_edges=get_verified_direct_edges(),
+            )
             logger.info(
                 "Merged %d refinement findings into final report",
                 len(all_extra_findings),
             )
 
+        # Refinement output is agent-authored too. Re-run the same final gate
+        # after all merges and rewrite every representation atomically.
+        from patchpoc.agents.analysis_loop import finalize_result
+        from patchpoc.agents.llm_hooks import (
+            get_tool_diagnostics,
+            get_verified_direct_edges,
+        )
+
+        finalize_result(
+            result,
+            result.pydantic,
+            expected_cve_id=cve_id or "",
+            verified_direct_edges=get_verified_direct_edges(),
+            tool_diagnostics=tuple(get_tool_diagnostics()),
+            acceptance_threshold=accept_threshold,
+        )
+
         return result
 
 
-def _preflight_check(mcp: object, crew: object) -> None:
-    """Validate that agents have the tools and configuration they need.
-
-    Logs warnings for issues that may cause silent failures at runtime.
-    Does NOT raise — allows analysis to proceed with degraded capabilities.
-    """
+def _preflight_check(mcp: object) -> None:
+    """Validate the evidence pipeline before starting any agent work."""
     # Check BinQL tools (critical — agents query CodeQL on-demand)
     binql_tools = getattr(mcp, "binql_tools", None) or []
     binql_names = {getattr(t, "name", "") for t in binql_tools}
-    required_binql = {"get_function_context", "run_query"}
+    required_binql = {
+        "compare_function_context",
+        "get_function_context",
+        "run_query",
+    }
     missing_binql = required_binql - binql_names
     if missing_binql:
-        logger.error(
-            "BinQL MCP missing tools: %s — agents cannot query function context",
-            ", ".join(sorted(missing_binql)),
+        missing = ", ".join(sorted(missing_binql))
+        raise RuntimeError(
+            f"BinQL MCP missing required tools: {missing}"
         )
 
-    # Check crew has agents (should never be empty but guards against wiring bugs)
-    agents = getattr(crew, "agents", [])
-    tasks = getattr(crew, "tasks", [])
-
-    # Count workspace tools across agents
-    ws_count = 0
-    for agent in agents:
-        agent_tools = getattr(agent, "tools", [])
-        for t in agent_tools:
-            if getattr(t, "name", "").startswith("workspace_"):
-                ws_count += 1
-                break
-
-    if not agents:
-        logger.error("Crew has no agents — analysis will fail")
-    elif not tasks:
-        logger.error("Crew has no tasks — analysis will fail")
-    else:
-        logger.info(
-            "Pre-flight OK: %d agents, %d tasks, binql_tools=%d, "
-            "workspace_enabled=%d/%d agents",
-            len(agents), len(tasks), len(binql_tools),
-            ws_count, len(agents),
-        )
+    logger.info(
+        "Pre-flight OK: binql_tools=%d",
+        len(binql_tools),
+    )
 
 
 def _extract_context_gaps(result: object, already_queried: set[str]) -> list[str]:
@@ -557,76 +577,85 @@ def _extract_findings(result: object) -> list[dict]:
     return findings
 
 
-def _merge_findings(result: object, extra_findings: list[dict]) -> object:
-    """Merge refinement findings into the main crew result.
+def _finding_evidence_rank(finding: "VulnerabilityReportEntry") -> tuple:
+    """Order refinement candidates by independently inspectable evidence."""
+    verified = int(finding.verified)
+    return (
+        verified,
+        len(finding.edge_evidence) if verified else 0,
+        len(finding.verification_evidence) if verified else 0,
+        int(finding.impact_verified),
+        len(finding.impact_verification_evidence),
+        len(finding.root_cause),
+        finding.confidence or 0.0,
+    )
 
-    Deduplicates by (function_name, vulnerability_type) — existing findings
-    take precedence over refinement findings.  Logs every merge decision.
-    """
-    import json as _json
+
+def _merge_findings(
+    result: Any,
+    extra_findings: list[dict],
+    verified_direct_edges: frozenset[tuple[str, str]] = frozenset(),
+) -> object:
+    """Add new findings and replace duplicates only with stronger evidence."""
+    from patchpoc.schemas.models import VulnerabilityReportEntry
 
     if not extra_findings:
         return result
 
-    merged_count = 0
-    skipped_dup = 0
-
-    # Get the final report (VulnerabilityReport) from result
-    pydantic_out = getattr(result, "pydantic", None)
-    if pydantic_out is not None and hasattr(pydantic_out, "findings"):
-        # Deduplicate by function_name + vulnerability_type
-        existing_keys = {
-            (f.function_name, f.vulnerability_type)
-            for f in pydantic_out.findings
-        }
-        for ef in extra_findings:
-            key = (ef.get("function_name", ""), ef.get("vulnerability_type", ""))
-            if key in existing_keys:
-                skipped_dup += 1
-                logger.debug("  Skipped duplicate refinement finding: %s (%s)", key[0], key[1])
-                continue
-            from patchpoc.schemas.models import VulnerabilityReportEntry
-            # Ensure patch_description exists (required for report entry)
-            if "patch_description" not in ef or ef["patch_description"] is None:
-                ef["patch_description"] = {"what_changed": "See refinement analysis", "how_it_fixes": "See refinement analysis"}
-            try:
-                entry = VulnerabilityReportEntry(**ef)
-                pydantic_out.findings.append(entry)
-                pydantic_out.total_findings = len(pydantic_out.findings)
-                existing_keys.add(key)
-                merged_count += 1
-                logger.info("  + Added refinement finding: %s (%s)", key[0], key[1])
-            except (ValueError, TypeError, KeyError) as e:
-                logger.warning("  Could not merge finding %s: %s", key[0], e)
-
-        logger.info(
-            "Merge complete: %d added, %d duplicates skipped, %d total findings",
-            merged_count, skipped_dup, len(pydantic_out.findings),
+    report = result.pydantic
+    if report is None:
+        raise RuntimeError(
+            "Refinement requires a validated VulnerabilityReport output"
         )
-        return result
-
-    # Fallback: try to parse raw JSON and merge
-    raw = getattr(result, "raw", "")
-    if raw:
+    positions = {
+        (finding.function_name, finding.vulnerability_type): index
+        for index, finding in enumerate(report.findings)
+    }
+    added = 0
+    updated = 0
+    rejected = 0
+    for payload in extra_findings:
         try:
-            data = _json.loads(raw)
-            if "findings" in data:
-                existing_keys = {
-                    (f.get("function_name", ""), f.get("vulnerability_type", ""))
-                    for f in data["findings"]
-                }
-                for ef in extra_findings:
-                    key = (ef.get("function_name", ""), ef.get("vulnerability_type", ""))
-                    if key not in existing_keys:
-                        data["findings"].append(ef)
-                        existing_keys.add(key)
-                        merged_count += 1
-                data["total_findings"] = len(data["findings"])
-                result.raw = _json.dumps(data)
-                logger.info("Merge complete (raw JSON path): %d added", merged_count)
-        except (ValueError, TypeError):
-            logger.warning("Failed to merge findings into raw JSON result")
+            entry = VulnerabilityReportEntry.model_validate(payload)
+        except ValueError as error:
+            rejected += 1
+            logger.warning("Rejected invalid refinement finding: %s", error)
+            continue
 
+        from patchpoc.agents.analysis_loop import _has_corroborated_verification
+
+        if entry.verified and not _has_corroborated_verification(
+            entry, verified_direct_edges
+        ):
+            entry.verified = False
+            entry.verification_evidence = ""
+        entry.impact_verified = False
+        entry.impact_verification_evidence = ""
+        entry.exploitation_primitive = ""
+
+        key = (entry.function_name, entry.vulnerability_type)
+        position = positions.get(key)
+        if position is None:
+            positions[key] = len(report.findings)
+            report.findings.append(entry)
+            added += 1
+            continue
+
+        existing = report.findings[position]
+        if _finding_evidence_rank(entry) > _finding_evidence_rank(existing):
+            report.findings[position] = entry
+            updated += 1
+        else:
+            rejected += 1
+
+    report.total_findings = len(report.findings)
+    logger.info(
+        "Refinement merge complete: %d added, %d updated, %d rejected, %d total",
+        added,
+        updated,
+        rejected,
+        report.total_findings,
+    )
     return result
 
 
@@ -649,16 +678,16 @@ Examples:
   patchpoc --vuln ./bins/vuln --patched ./bins/patched --cve CVE-2024-1234 --skip-preprocessing --output ./precomputed/
 
   # Analyze more functions
-  patchpoc --vuln ./bins/vuln --patched ./bins/patched --cve CVE-2024-1234 --count 20
+  patchpoc --before ./bins/before --after ./bins/after --count 20
         """,
     )
     parser.add_argument(
-        "--vuln", type=Path, required=True,
-        help="Path to the vulnerable binary",
+        "--before", "--vuln", dest="before", type=Path, required=True,
+        help="Path to the binary before the change",
     )
     parser.add_argument(
-        "--patched", type=Path, required=True,
-        help="Path to the patched binary",
+        "--after", "--patched", dest="after", type=Path, required=True,
+        help="Path to the binary after the change",
     )
     parser.add_argument(
         "--cve", type=str, default=None,
@@ -682,12 +711,24 @@ Examples:
         help="Skip Docker preprocessing (use pre-computed outputs)",
     )
     parser.add_argument(
+        "--preprocess-only", action="store_true",
+        help="Build preprocessing artifacts and exit before MCP/LLM analysis",
+    )
+    parser.add_argument(
         "--docker-image", type=str, default="patchpoc-preprocessor",
         help="Docker image name for preprocessing (default: patchpoc-preprocessor)",
     )
     parser.add_argument(
         "--start-servers", action="store_true",
         help="Auto-start MCP servers via docker-compose before analysis",
+    )
+    parser.add_argument(
+        "--env-file", type=Path, default=Path(".env"),
+        help="Path to the project .env configuration file (default: .env)",
+    )
+    parser.add_argument(
+        "--compose-file", type=Path, default=Path("docker-compose.yml"),
+        help="Path to docker-compose.yml used by --start-servers",
     )
     parser.add_argument(
         "--output-json", type=Path, default=None,
@@ -701,7 +742,7 @@ Examples:
 
     # Apply log_level from config if available
     from patchpoc.config.llm_config import load_llm_config, get_config_value
-    load_llm_config()
+    load_llm_config(args.env_file)
     config_log_level = get_config_value("log_level", "INFO")
     logging.getLogger().setLevel(getattr(logging, config_log_level.upper(), logging.INFO))
 
@@ -723,23 +764,28 @@ Examples:
 
     try:
         run_preprocessing(
-            args.vuln, args.patched, args.output,
+            args.before, args.after, args.output,
             docker_image=args.docker_image,
             skip_docker=args.skip_preprocessing,
         )
-    except subprocess.CalledProcessError as e:
+    except (subprocess.CalledProcessError, RuntimeError) as e:
         logger.error("Preprocessing failed: %s", e)
         sys.exit(1)
 
     phase1_elapsed = time.time() - phase1_start
     logger.info("[Phase 1] Complete (%.2fs)", phase1_elapsed)
+    if args.preprocess_only:
+        return
 
     # Phase 1.5: Start MCP servers if requested
     if args.start_servers:
         logger.info("=" * 60)
         logger.info("[Phase 1.5] Starting MCP Servers")
         logger.info("=" * 60)
-        if not start_mcp_servers():
+        if not start_mcp_servers(
+            docker_compose_file=args.compose_file,
+            output_dir=args.output.resolve(),
+        ):
             logger.error("Failed to start MCP servers. Start manually: make docker-up")
             sys.exit(1)
 
@@ -753,6 +799,7 @@ Examples:
         result = run_analysis(
             args.output, count=args.count, cve_id=args.cve,
             audit_all=args.audit_all,
+            env_file=args.env_file,
         )
     except KeyboardInterrupt:
         logger.info("Analysis interrupted by user")

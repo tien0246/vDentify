@@ -14,7 +14,7 @@ PatchPOC analyzes two ELF x86_64 binaries (vulnerable and patched versions) to l
 ### Core Documentation
 - **[Architecture Overview](architecture.md)** - System design, data flow, project structure
 - **[Usage Guide](usage.md)** - CLI reference, Makefile targets, Docker Compose services
-- **[Configuration](configuration.md)** - LLM backends, per-agent models, environment variables
+- **[Configuration](configuration.md)** - `.env`, LLM backends, and per-agent models
 
 ### Technical Reference
 - **[Agent Pipeline](agents.md)** - 5 agents, their roles, tools, and context dependencies

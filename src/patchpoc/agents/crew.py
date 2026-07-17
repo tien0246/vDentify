@@ -11,10 +11,10 @@ from __future__ import annotations
 import json
 import logging
 import textwrap
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 if TYPE_CHECKING:
-    from crewai import Crew
+    from crewai import BaseAgent, Crew
 
 from patchpoc.agents.console import console
 from patchpoc.agents.llm_hooks import _emit_tool_summary, stop_live_panel
@@ -30,29 +30,33 @@ from patchpoc.agents.tasks import (
 )
 from patchpoc.config.llm_config import get_config_value
 
+
+class _SupportsFunctionCalling(Protocol):
+    def supports_function_calling(self) -> bool: ...
+
+
 logger = logging.getLogger(__name__)
 
-# Workspace instructions appended to every agent backstory when workspace tools
-# are available.  Kept here (not in each agent file) for single-source-of-truth.
-WORKSPACE_INSTRUCTIONS = (
-    "\n\nWORKSPACE (persistent file storage):\n"
-    "You have access to a workspace directory where you can read and write files. "
-    "Use this to persist notes, intermediate analysis, context gathered from web "
-    "search, and any data you want to share with downstream agents.\n\n"
-    "Available workspace tools:\n"
-    "• workspace_write(path, content, mode='overwrite') — write a file "
-    "(mode='append' to add to existing). Paths are relative to workspace root.\n"
-    "• workspace_read(path) — read a file from the workspace.\n"
-    "• workspace_list(path='.') — list files and directories in the workspace.\n\n"
-    "BEST PRACTICES:\n"
-    "• Save web search results and CVE intelligence to workspace files so "
-    "downstream agents can reference them without re-searching.\n"
-    "• Write analysis notes and reasoning to files for audit trail.\n"
-    "• Check workspace_list('.') at the start to see what previous agents wrote.\n"
-    "• Use descriptive filenames like 'cve_research.md', 'function_context.md', "
-    "'web_search_results.md'.\n"
-    "• All paths must be relative — no absolute paths or '..' traversal."
-)
+_CODEQL_AGENT_TOOLS = {
+    "compare_function_context",
+}
+_DEEP_ANALYSIS_TOOLS = {
+    "get_function_context",
+    "get_call_edges",
+}
+_VULNERABILITY_TOOLS = {
+    "get_function_context",
+    "get_call_edges",
+}
+
+_CODEQL_MAX_ITERATIONS = 3
+_DEEP_ANALYSIS_MAX_ITERATIONS = 10
+_VULNERABILITY_MAX_ITERATIONS = 6
+
+
+def _select_tools(tools: list, allowed_names: set[str]) -> list:
+    """Select the MCP tools relevant to one analysis stage."""
+    return [tool for tool in tools if tool.name in allowed_names]
 
 # ── Task completion display ─────────────────────────────────────────
 _TASK_COUNTER = 0
@@ -501,11 +505,11 @@ def _format_data_summary(data: dict, model_name: str) -> str:
 
 def create_crew(
     binql_mcp_tools: list | None = None,
-    workspace_tools: list | None = None,
     prebuilt_diff_result: Any | None = None,
     prebuilt_codeql_result: Any | None = None,
     prebuilt_deep_analysis: Any | None = None,
     prebuilt_vuln_analysis: Any | None = None,
+    can_call_tools: bool = True,
 ) -> Crew:
     """Create and configure the PatchPOC analysis crew.
 
@@ -519,8 +523,6 @@ def create_crew(
 
     Args:
         binql_mcp_tools: MCP tools for the CodeQL Query Agent.
-        workspace_tools: Sandboxed file I/O tools (read, write, list)
-            rooted at the output directory.
         prebuilt_diff_result: Pre-built DiffCheckResult from deterministic
             BinDiff analysis. Injected as context for downstream tasks.
         prebuilt_codeql_result: Pre-built CodeQLQueryResult from deterministic
@@ -529,6 +531,9 @@ def create_crew(
             analysis. When provided, the Deep Analysis task is bypassed.
         prebuilt_vuln_analysis: Pre-built VulnAnalysisResult from deterministic
             classification. When provided, the Vuln Analysis task is bypassed.
+        can_call_tools: Whether the configured model accepts tool definitions.
+            When false, all context must already be pre-fetched and agents are
+            created without tools or delegation.
 
     Returns:
         Configured CrewAI Crew ready for kickoff.
@@ -539,8 +544,7 @@ def create_crew(
     from crewai.events.utils.console_formatter import set_suppress_console_output
     set_suppress_console_output(True)
 
-    ws_tools = list(workspace_tools or [])
-
+    binql_tools = list(binql_mcp_tools or []) if can_call_tools else []
     from crewai import Crew, Process, Task
     from crewai.tasks.task_output import TaskOutput
 
@@ -551,36 +555,39 @@ def create_crew(
     # Our llm_hooks and task_callback handle all user-facing output
     verbose = False
 
-    # Create agents — all receive workspace tools for persistent memory
+    codeql_tools = _select_tools(binql_tools, _CODEQL_AGENT_TOOLS)
+    deep_tools = _select_tools(binql_tools, _DEEP_ANALYSIS_TOOLS)
+    vulnerability_tools = _select_tools(binql_tools, _VULNERABILITY_TOOLS)
+
+    # Typed task outputs are the only cross-stage context. Workspace access
+    # would allow stale reports from previous runs to contaminate analysis.
     codeql_query_agent = create_codeql_query_agent(
-        binql_mcp_tools,
-        workspace_tools=ws_tools,
-        max_iter=max_iter,
+        codeql_tools,
+        max_iter=min(max_iter, _CODEQL_MAX_ITERATIONS),
         verbose=agent_verbose,
     )
     deep_analyst_agent = create_deep_code_analyst_agent(
-        binql_mcp_tools,
-        workspace_tools=ws_tools,
-        max_iter=max_iter,
+        deep_tools,
+        max_iter=min(max_iter, _DEEP_ANALYSIS_MAX_ITERATIONS),
         verbose=agent_verbose,
     )
     vuln_analysis_agent = create_vuln_analysis_agent(
-        binql_tools=binql_mcp_tools,
-        workspace_tools=ws_tools,
-        max_iter=max_iter,
+        binql_tools=vulnerability_tools,
+        max_iter=min(max_iter, _VULNERABILITY_MAX_ITERATIONS),
         verbose=agent_verbose,
     )
     report_writer_agent = create_report_writer_agent(
-        workspace_tools=ws_tools,
         max_iter=max_iter,
         verbose=agent_verbose,
     )
 
-    # Inject workspace instructions into agent backstories when tools are available
-    if ws_tools:
-        for agent in [codeql_query_agent, deep_analyst_agent,
-                      vuln_analysis_agent, report_writer_agent]:
-            agent.backstory = (agent.backstory or "") + WORKSPACE_INSTRUCTIONS
+    for agent in (
+        codeql_query_agent,
+        deep_analyst_agent,
+        vuln_analysis_agent,
+        report_writer_agent,
+    ):
+        agent.allow_delegation = False
 
     # Display agent configuration
     from rich.table import Table
@@ -619,17 +626,13 @@ def create_crew(
             str(model_name),
             f"[{tool_style}]{tool_count}[/{tool_style}]",
             f"[{deleg_style}]{deleg_label}[/{deleg_style}]",
-            str(max_iter),
+            str(agent.max_iter),
         )
 
         if tool_count > 0:
             # Check actual function calling support via CrewAI's LLM method
-            llm = agent.llm
-            supports_fc = (
-                hasattr(llm, "supports_function_calling")
-                and callable(getattr(llm, "supports_function_calling", None))
-                and llm.supports_function_calling()
-            )
+            llm = cast(_SupportsFunctionCalling, agent.llm)
+            supports_fc = llm.supports_function_calling()
             if not supports_fc:
                 logger.warning(
                     "Agent %s has %d tools but model '%s' may not support tool calling "
@@ -764,7 +767,7 @@ def create_crew(
     # All agents must be in the crew for delegation to work — even if their
     # task is bypassed by prebuilt context, downstream agents may delegate
     # work back to them.
-    all_agents = [
+    all_agents: list["BaseAgent"] = [
         codeql_query_agent,
         deep_analyst_agent,
         vuln_analysis_agent,
@@ -811,20 +814,21 @@ TARGET FUNCTIONS (query these specifically):
 {target_functions}
 
 INPUT:
-• Vulnerable CodeQL database: {vuln_db}
-• Patched CodeQL database: {patched_db}
+• BinQL input roles are exactly "before" and "after".
 
 For EACH target function listed above:
 
-Step 1 - Query the vulnerable database:
-  Call get_function_context({vuln_db}, "<function_name>") to retrieve:
+Step 1 - Query the before-change input:
+  Call get_function_context(role="before", \
+function_name_or_address="<function_name>") to retrieve:
   • Decompiled C pseudo-code (vuln version)
   • Caller functions (who calls this function)
   • Callee functions (what this function calls)
   • String references
 
-Step 2 - Query the patched database:
-  Call get_function_context({patched_db}, "<function_name>") to retrieve \
+Step 2 - Query the after-change input:
+  Call get_function_context(role="after", \
+function_name_or_address="<function_name>") to retrieve \
   the same data from the patched version.
 
 Step 3 - Trace call chains (1-2 levels):
@@ -884,7 +888,6 @@ description than the previous primary finding.
 def create_refinement_crew(
     target_functions: list[str],
     binql_mcp_tools: list | None = None,
-    workspace_tools: list | None = None,
 ) -> Crew:
     """Create a lightweight crew for iterative refinement.
 
@@ -894,7 +897,6 @@ def create_refinement_crew(
     Args:
         target_functions: Function names to query and analyze.
         binql_mcp_tools: MCP tools for CodeQL queries.
-        workspace_tools: Sandboxed file I/O tools.
 
     Returns:
         Configured CrewAI Crew for the refinement iteration.
@@ -913,33 +915,29 @@ def create_refinement_crew(
         ", ".join(target_functions[:10]),
     )
 
-    ws_tools = list(workspace_tools or [])
     max_iter = get_config_value("agent_max_iterations", 15)
     agent_verbose = get_config_value("agent_verbose", True)
 
+    binql_tools = list(binql_mcp_tools or [])
+    codeql_tools = _select_tools(binql_tools, _CODEQL_AGENT_TOOLS)
+    analysis_tools = _select_tools(binql_tools, _DEEP_ANALYSIS_TOOLS)
+    vulnerability_tools = _select_tools(binql_tools, _VULNERABILITY_TOOLS)
+
     codeql_agent = create_codeql_query_agent(
-        binql_mcp_tools,
-        workspace_tools=ws_tools,
+        codeql_tools,
         max_iter=max_iter,
         verbose=agent_verbose,
     )
     analysis_agent = create_deep_code_analyst_agent(
-        binql_mcp_tools=binql_mcp_tools,
-        workspace_tools=ws_tools,
+        binql_mcp_tools=analysis_tools,
         max_iter=max_iter,
         verbose=agent_verbose,
     )
     vuln_agent = create_vuln_analysis_agent(
-        binql_tools=binql_mcp_tools,
-        workspace_tools=ws_tools,
+        binql_tools=vulnerability_tools,
         max_iter=max_iter,
         verbose=agent_verbose,
     )
-
-    # Inject workspace instructions into agent backstories
-    if ws_tools:
-        for agent in [codeql_agent, analysis_agent, vuln_agent]:
-            agent.backstory = (agent.backstory or "") + WORKSPACE_INSTRUCTIONS
 
     target_str = "\n".join(f"  • {fn}" for fn in target_functions)
 

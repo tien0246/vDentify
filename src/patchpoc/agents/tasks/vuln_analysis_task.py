@@ -35,12 +35,16 @@ CVE INTELLIGENCE (pre-fetched — do NOT call get_cve_detail yourself):
 CONSTRAINTS:
 • Do not assign CWE/CVSS without code-level evidence.
 • Do not assign {cve_id} to unrelated secondary findings.
+• When no CVE ID is supplied, leave every finding's cve_id null and do not infer
+  a CVE from function names or vulnerability patterns.
 • Prefer lower confidence over fabricated certainty.
 
-HARD REQUIREMENTS (your output will be REJECTED if these are not met):
-• You MUST use tools (get_function_context or run_query) at least 2 times \
-  before producing findings. Do NOT classify without investigating the code.
-• You MUST produce at least 1 VulnerabilityFinding with a valid CWE ID.
+HARD REQUIREMENTS:
+• Use the upstream FunctionContext and DataFlowPath evidence first. Call a tool
+  only when a concrete unresolved question affects classification; never repeat
+  an upstream context lookup solely to increase tool-call count.
+• Produce findings only for supported vulnerabilities. A clean patch may validly
+  produce zero findings.
 • If a CVE ID is provided, review the PRE-FETCHED CVE INTELLIGENCE above \
   FIRST, then use the official CVE description to guide your classification.
 • You MUST NOT classify a vulnerability without first reading the decompiled \
@@ -62,19 +66,10 @@ Step 0 - CVE Intelligence Review (DO THIS FIRST):
 
     CRITICAL: The CVE description is a strong contextual signal — use it to \
     guide your analysis but do not dismiss findings that don't perfectly match. \
-    Your primary job is to find the code change that corresponds to this CVE. \
-    Read the description and identify the finding whose change description, \
-    function name, or vulnerability pattern best matches — that is your \
-    PRIMARY finding. Process it FIRST.
+    Identify a CVE-matched finding only when code evidence agrees with the
+    advisory. Process that finding first when it exists.
 
-    You may call get_cve_detail("{cve_id}") again ONLY if you need additional \
-    fields not included in the pre-fetched data. In most cases, the pre-fetched \
-    intelligence is sufficient.
-
-  If NO CVE ID is provided:
-    Use search_cve with keywords derived from the code changes (function names, \
-    vulnerability patterns) to discover any matching CVEs. Proceed with \
-    classification using code-level evidence.
+  If NO CVE ID is provided, classify only from code-level evidence.
 
 CVE-MATCHED FINDING FIRST:
 When a CVE ID is provided, process findings in this order:
@@ -92,11 +87,8 @@ For the PRIMARY finding:
 
 For SECONDARY findings:
   • Analyze ALL remaining security-relevant changes, not just the CVE match
-  • Each patch often fixes multiple bugs — some may be undisclosed vulnerabilities
   • Look for: collateral security fixes, related hardening, defense-in-depth additions
-  • A single patch commit may address 2-5+ distinct vulnerability classes
   • Do NOT assign the CVE ID to secondary findings unless the CVE clearly covers them
-  • Secondary findings may warrant their own CVE — use search_cve to check
 
 For EACH security-relevant finding:
 
@@ -150,34 +142,25 @@ Step 2 - Root Cause Identification:
   Describe the SPECIFIC coding error in the vulnerable version, not a generic \
   vulnerability description. Reference concrete code constructs:
   BAD: "The function has a buffer overflow"
-  GOOD: "The memcpy() at offset 0x4a1230 copies user_len bytes into a \
-  stack buffer of fixed size 256 without checking if user_len exceeds 256"
+  GOOD: "The copy operation uses the caller-controlled length without comparing \
+  it to the destination object's extracted capacity"
 
   For UAF/double-free, the root cause must explain the LIFETIME ERROR:
   BAD: "The function has a use-after-free"
-  GOOD: "In freeClient(), the client struct is freed via zfree(c) at line 15, \
-  but the pointer c remains in the linked list. When processEvents() iterates \
-  the list, it dereferences the freed c->fd field at line 42"
+  GOOD: "The release operation frees the object while an extracted owner \
+  container retains its pointer; a later dereference through that container \
+  accesses the released object"
 
 Step 3 - Source-Sink-Chain Analysis:
   Using the caller_chain and callee_chain from the CodeQL context, establish:
   
-  SOURCE: Identify the entry point where attacker-controlled data enters the \
-  program. Common sources:
-  • Network: recv, read, accept, SSL_read, evbuffer_pullup
-  • File: fread, mmap, open+read
-  • Environment: getenv, argv (via main)
-  • User input: scanf, fgets, readline
-  Set source_function to the identified source function name.
+  SOURCE: Identify an entry point only when extracted code or runtime evidence \
+  shows attacker-controlled data entering the reported path. Set source_function \
+  to the exact observed function name; otherwise leave it empty.
   
-  SINK: Identify the dangerous operation where tainted data triggers the bug. \
-  Common sinks:
-  • Memory: memcpy, strcpy, sprintf, memmove (buffer overflow)
-  • Allocation: malloc, realloc, calloc (integer overflow → undersized alloc)
-  • Lifetime: free, delete (use-after-free, double-free)
-  • Execution: system, exec*, popen, eval (command injection)
-  • Output: write, send, printf (info leak)
-  Set sink_function to the identified sink function name.
+  SINK: Identify a dangerous operation only when evidence shows the relevant \
+  value or object reaches it. Set sink_function to the exact observed function \
+  name; otherwise leave it empty.
   
   CALL CHAIN: Record the complete call path from source to sink:
   call_chain = ["source_func", "intermediate_1", ..., "vuln_func", ..., "sink_func"]
@@ -207,7 +190,7 @@ Step 5 - EXPLOITATION ANALYSIS (for PoC writing):
     • What is the minimum sequence of operations to trigger the bug?
     • What authentication/authorization is required (if any)?
     • What state must the target be in?
-    Use trace_callers to verify the path from external input to the vuln function.
+    Verify the path from supplied PoC/advisory evidence and focused edge/context evidence.
 
   5b. ATTACKER CONTROL:
     • What specific input bytes/fields does the attacker control?
@@ -234,17 +217,8 @@ Step 5 - EXPLOITATION ANALYSIS (for PoC writing):
 Step 6 - CONCRETE ATTACK VECTOR (for PoC/exploit):
   Describe a step-by-step attack that triggers this vulnerability:
 
-  BAD: "Send a crafted request to trigger the overflow"
-  GOOD: "1. Connect to the target's Redis instance on port 6379
-         2. Send AUTH command if authentication is configured
-         3. Send 'SUBSCRIBE channel_name' to allocate a client object
-         4. Send 'UNSUBSCRIBE' which frees the pubsub_patterns list
-         5. Immediately send 'PUBLISH channel_name payload' which triggers \
-            listSearchKey() on the freed list → UAF read at offset +0x20
-         6. Control the freed object's content via a SETRANGE to a key that \
-            gets allocated in the same slab → arbitrary read/write primitive"
-
-  Each vector must reference the actual functions and code paths from your analysis.
+  Each vector must reference only functions, inputs, and state transitions present
+  in the supplied evidence. Do not adapt examples from unrelated products or bugs.
   Set attack_vectors to a list of these step-by-step descriptions.
 
 Step 7 - Confidence Score:
@@ -263,8 +237,8 @@ Step 8 - VERIFICATION (CRITICAL — this is what separates real findings from gu
   For EACH finding, perform targeted verification:
 
   8a. Confirm the vulnerable construct exists:
-    • Use get_function_context or run_query to read the VULNERABLE version of \
-      the function. Find the EXACT code construct that creates the vulnerability.
+    • Use supplied paired context first. Use get_function_context only for a named \
+      related function whose code is absent. Find the EXACT vulnerable construct.
     • QUOTE the specific vulnerable code (e.g., "memcpy(buf, src, user_len) \
       where buf is char[256] and user_len is unchecked").
     • If you cannot find the vulnerable construct in the actual decompiled code, \
@@ -277,7 +251,7 @@ Step 8 - VERIFICATION (CRITICAL — this is what separates real findings from gu
     • If the patch doesn't address the claimed vulnerability, reclassify.
 
   8c. Confirm exploitability (source → sink reachability WITH TYPE CHECK):
-    • Use trace_callers on the vulnerable function to find paths from input sources.
+    • Use focused call-edge evidence and named caller context to verify input reachability.
     • Verify that attacker-controlled data can actually reach the vulnerable code.
     • CRITICAL TYPE CHECK: Determine the TYPE of input that reaches the \
       vulnerable parameter:
@@ -296,41 +270,53 @@ Step 8 - VERIFICATION (CRITICAL — this is what separates real findings from gu
       (e.g., "despite being cast to int, the value originates from a parsed header \
       field with no validation") or lower confidence to < 0.5.
 
-  8d. Determine the exploitation primitive:
+  8d. Assess, but do not assume, an exploitation primitive:
     • What exactly does the attacker control? (buffer content? length? index? pointer?)
     • What can they corrupt? (stack return address? heap metadata? vtable pointer?)
     • What is the exploitation outcome? (crash/DoS? info leak? code execution?)
-    • Set exploitation_primitive to a concrete description, e.g.:
+    • Static decompiled code and call edges do not demonstrate heap control,
+      arbitrary read/write, control-flow hijack, or code execution.
+    • Set impact_verified=true and exploitation_primitive only when runtime
+      evidence directly demonstrates the primitive. Put that concrete evidence
+      in impact_verification_evidence. Otherwise set impact_verified=false and
+      leave both exploitation fields empty.
+    • A valid demonstrated primitive would look like:
       "Attacker controls the 'len' parameter via HTTP Content-Length header. \
        This enables writing up to 0xFFFF bytes past a 256-byte stack buffer, \
        overwriting the saved return address at rbp+8. With a controlled payload, \
        this gives arbitrary code execution."
 
   8e. Set verification status:
-    • If Steps 8a-8d all succeed: set verified=true, fill verification_evidence \
-      with the quoted code and traced paths
+    • Populate edge_evidence with exactly one record for every adjacent pair in
+      call_chain. kind=direct requires a get_call_edges result. callback and
+      interpreter_dispatch require concrete code/runtime evidence. inferred is
+      allowed for analysis but cannot support verified=true.
+    • If Steps 8a-8c succeed and every chain edge is supported without
+      kind=inferred: set verified=true and fill verification_evidence
     • If any step fails: keep verified=false, explain what couldn't be confirmed \
       in verification_evidence, and LOWER confidence accordingly
-    • A verified finding with exploitation_primitive is worth far more than 3 \
-      unverified guesses
+    • verified=true confirms the code-level weakness, not its practical impact.
+      Never set impact_verified from CodeQL evidence alone.
 
 DEFINITION OF DONE:
 • Every security-relevant DeepAnalysisEntry is either mapped to a finding or explicitly rejected.
 • Findings include concrete root cause and practical attack vector language.
-• source_function, sink_function, and call_chain are populated when evidence exists.
-• At least the PRIMARY finding has verified=true with verification_evidence.
-• exploitation_primitive is populated for verified findings.
+• call_chain is populated from verified edges. source_function and sink_function
+  remain empty unless taint/data-flow evidence establishes attacker input and the
+  dangerous operation; call adjacency alone is insufficient.
+• verified=true is used only when code evidence and every call-chain edge support it.
+• exploitation_primitive is populated only for independently runtime-verified impact.
 • Output is schema-valid and internally consistent (severity, CVSS, exploitability).
 
 SELF-CHECK BEFORE FINISHING:
 Before producing your final output, verify:
 □ Did I review the pre-fetched CVE intelligence (if provided)?
 □ Does my CWE classification match the CVE description (if available)?
-□ Did I use tools to research at least the primary finding?
+□ Did I use the supplied CodeQL evidence before requesting any additional tool data?
 □ Does each finding have a specific root_cause referencing actual code?
-□ Did I VERIFY the primary finding (Step 8) with quoted code evidence?
-□ Is exploitation_primitive set for verified findings?
-□ Did I produce at least 1 VulnerabilityFinding?
+□ Does every verified finding have one non-inferred edge_evidence record per chain hop?
+□ Is exploitation_primitive empty unless runtime evidence supports impact_verified=true?
+□ Did I avoid creating a finding when code evidence was insufficient?
 If any answer is NO, go back and investigate more before finishing.
 
 IMPORTANT:
@@ -343,28 +329,13 @@ IMPORTANT:
   explain why — do not fabricate a match.
 • If a finding lacks sufficient evidence for classification, assign confidence \
   < 0.5 rather than fabricating details.
-• Always use available CVE tools (get_cve_detail, search_cve, get_epss_score, \
-  get_cve_priority) to enrich findings with real-world intelligence.
-• USE YOUR TOOLS PROACTIVELY: If you have BinQL tools (get_function_context, \
-  run_query), use them to explore related functions on-demand. For each finding:
-  1. Query callers of the vulnerable function to find attack entry points (sources)
-  2. Query callees to find dangerous operations triggered (sinks)
-  3. Follow the most promising 2-5 functions — don't exhaustively query everything
-  4. Build the source→sink call chain from your tool queries
-  This is critical for confirming exploitability and computing accurate CVSS scores.
+• CVE intelligence is already supplied in the task. Do not request unavailable CVE tools.
+• Use BinQL only for a named gap that upstream evidence does not answer. Verify a
+  proposed direct chain with get_call_edges before requesting additional contexts.
 • If a CVE ID is provided, set the cve_id field to "{cve_id}" ONLY for the \
   finding that corresponds to the input CVE. Do not assign the same CVE to \
   unrelated findings.
-• BE THOROUGH: A good analysis finds 1 primary + N secondary vulnerabilities. \
-  Missing a real vulnerability is worse than reporting a low-confidence one.
-• DELEGATE TO IMPROVE CONFIDENCE: If a finding has confidence < 0.7 and you \
-  believe more evidence could raise it:
-  - Delegate to 'Deep Binary Security Analyst' for deeper code \
-    analysis of the specific function.
-  - Delegate to 'Binary Semantic Context Extraction Specialist' for additional \
-    CodeQL context (callers, callees, related functions).
-  Incorporate the returned data and re-classify the finding. Repeat until \
-  confidence ≥ 0.7 or evidence is exhausted.
+• Zero findings is valid when code evidence does not establish a vulnerability.
 """
 
 EXPECTED_OUTPUT = (
@@ -373,7 +344,7 @@ EXPECTED_OUTPUT = (
   "severity/CVSS estimate, exploitability evidence, attack vectors, confidence, "
   "best-available source-to-sink chain fields, verification status (verified=true "
   "when confirmed by CodeQL evidence), verification_evidence with quoted code, "
-  "and exploitation_primitive describing the concrete attack capability."
+  "and separate impact_verified status for any demonstrated attack capability."
 )
 
 
@@ -391,12 +362,15 @@ def create_vuln_analysis_task(
     """
     from crewai import Task
 
-    from patchpoc.agents.tasks import JSON_OUTPUT_CONSTRAINT
+    from patchpoc.agents.tasks import (
+        ITERATION_FEEDBACK_CONTRACT,
+        JSON_OUTPUT_CONSTRAINT,
+    )
 
     ctx = [deep_analysis_task, codeql_query_task]
 
     return Task(
-        description=DESCRIPTION + JSON_OUTPUT_CONSTRAINT,
+        description=DESCRIPTION + ITERATION_FEEDBACK_CONTRACT + JSON_OUTPUT_CONSTRAINT,
         expected_output=EXPECTED_OUTPUT,
         agent=agent,
         context=ctx,

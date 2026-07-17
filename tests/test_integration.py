@@ -1,34 +1,22 @@
-"""Integration tests for the refactored PatchPOC pipeline.
+"""Integration tests for the PatchPOC analysis flow.
 
 These tests verify the full pipeline with mock data — no real LLM, Docker,
 or MCP servers required. They validate:
 - Model chain: DiffCheckResult → DeepAnalysisResult → VulnAnalysisResult → VulnerabilityReport
-- Pipeline context flow
-- CVE-mode branching
-- TRAP report output contract
 - Preprocessing cache
 """
 
 from __future__ import annotations
 
-from unittest.mock import patch
-
-import pytest
-
 from patchpoc.schemas.models import (
-    AnalysisContext,
     CandidateFunction,
-    CVEMatch,
+    CallEdgeEvidence,
     DataFlowPath,
     DeepAnalysisEntry,
     DeepAnalysisResult,
     DiffCheckResult,
-    ExploitArtifact,
     PatchDescription,
-    PipelineMetadata,
     SeverityLevel,
-    TRAPReport,
-    TriggerStep,
     VulnAnalysisResult,
     VulnerabilityFinding,
     VulnerabilityReport,
@@ -117,9 +105,28 @@ class TestModelChain:
                     source_function="luaL_loadbuffer",
                     sink_function="luaY_parser",
                     call_chain=["luaL_loadbuffer", "lua_load", "luaY_parser"],
+                    edge_evidence=[
+                        CallEdgeEvidence(
+                            caller="luaL_loadbuffer",
+                            callee="lua_load",
+                            kind="direct",
+                            evidence="CodeQL direct call edge",
+                        ),
+                        CallEdgeEvidence(
+                            caller="lua_load",
+                            callee="luaY_parser",
+                            kind="callback",
+                            evidence="Parser callback passed to protected parser",
+                        ),
+                    ],
                     verified=True,
                     verification_evidence="Vuln version has no depth check; patched adds `if (depth > 200) luaD_throw()`",
                     exploitation_primitive="Stack exhaustion via ~200 levels of nested parentheses",
+                    impact_verified=True,
+                    impact_verification_evidence=(
+                        "Runtime harness reproduced deterministic stack exhaustion "
+                        "with a nested-parentheses input"
+                    ),
                     trigger_analysis="Send EVAL command with Lua script: '(((((...)))))'",
                 ),
             ]
@@ -150,10 +157,13 @@ class TestModelChain:
                     source_function=finding.source_function,
                     sink_function=finding.sink_function,
                     call_chain=finding.call_chain,
+                    edge_evidence=finding.edge_evidence,
                     confidence=finding.confidence,
                     verified=finding.verified,
                     verification_evidence=finding.verification_evidence,
                     exploitation_primitive=finding.exploitation_primitive,
+                    impact_verified=finding.impact_verified,
+                    impact_verification_evidence=finding.impact_verification_evidence,
                     trigger_analysis=finding.trigger_analysis,
                 ),
             ],
@@ -176,77 +186,6 @@ class TestModelChain:
         assert vuln.findings[0].verified
         assert report.total_findings == 1
         assert report.findings[0].verified
-
-    def test_full_chain_with_cve(self):
-        """Verify the model chain with CVE correlation."""
-        self._make_vuln_analysis()
-
-        cve_match = CVEMatch(
-            cve_id="CVE-2024-31449",
-            matched=True,
-            confidence=0.9,
-            matched_finding="luaY_parser",
-            reasoning="Finding matches CVE description of stack overflow in Lua parser",
-            cwe_match=True,
-            cvss_delta=0.0,
-        )
-
-        assert cve_match.matched
-        assert cve_match.confidence == 0.9
-        assert cve_match.cwe_match
-
-    def test_trap_report_output_contract(self):
-        """Verify TRAPReport contains all required fields."""
-        diff = self._make_diff_result()
-        vuln = self._make_vuln_analysis()
-        report = self._make_report(vuln)
-
-        trap = TRAPReport(
-            metadata=PipelineMetadata(
-                vuln_binary_hash="sha256:abc123",
-                patched_binary_hash="sha256:def456",
-                vuln_binary_name="redis-server-vuln",
-                patched_binary_name="redis-server-patched",
-                tool_versions={"codeql": "2.20", "bindiff": "8.0"},
-                total_duration_seconds=120.5,
-                iterations=2,
-                quality_score=0.85,
-            ),
-            diff_result=diff,
-            vulnerability_report=report,
-            exploit_artifacts=[
-                ExploitArtifact(
-                    target_finding="luaY_parser",
-                    vulnerability_type="Stack Overflow",
-                    trigger_steps=[
-                        TriggerStep(
-                            step_number=1,
-                            action="Connect to Redis on port 6379",
-                            purpose="Establish client connection",
-                        ),
-                        TriggerStep(
-                            step_number=2,
-                            action="Send EVAL with nested script",
-                            purpose="Trigger parser stack overflow",
-                            input_data="EVAL '(((((((((...))))))))'",
-                        ),
-                    ],
-                    crash_signature="SIGSEGV in luaY_parser at stack boundary",
-                    exploitation_strategy="Stack exhaustion DoS",
-                    confidence=0.8,
-                ),
-            ],
-        )
-
-        # Validate output contract
-        assert trap.metadata.vuln_binary_hash != ""
-        assert trap.metadata.patched_binary_hash != ""
-        assert trap.metadata.quality_score > 0
-        assert trap.diff_result is not None
-        assert trap.vulnerability_report is not None
-        assert len(trap.vulnerability_report.findings) > 0
-        assert len(trap.exploit_artifacts) > 0
-        assert trap.exploit_artifacts[0].trigger_steps[0].step_number == 1
 
     def test_model_serialization_round_trip(self):
         """Verify models survive JSON serialization and deserialization."""
@@ -280,47 +219,6 @@ class TestModelChain:
         vuln_chain = vuln.findings[0].call_chain
         report_chain = report.findings[0].call_chain
         assert analysis_chain == vuln_chain == report_chain
-
-
-# ===========================================================================
-# TestPipelineContext
-# ===========================================================================
-
-
-class TestPipelineContext:
-    """Verify context creation and mutation."""
-
-    def test_context_creation(self, tmp_path):
-        from patchpoc.pipeline.context import create_context
-
-        ctx = create_context("/vuln.bin", "/patched.bin", tmp_path, cve_id="CVE-2024-1234")
-        assert ctx.cve_id == "CVE-2024-1234"
-        assert "vuln/codeql-db" in ctx.vuln_db
-
-    def test_context_without_cve(self, tmp_path):
-        from patchpoc.pipeline.context import create_context
-
-        ctx = create_context("/vuln.bin", "/patched.bin", tmp_path)
-        assert ctx.cve_id == ""
-
-    def test_context_mutation(self):
-        ctx = AnalysisContext()
-        ctx.iteration = 1
-        ctx.quality_score = 0.85
-        assert ctx.iteration == 1
-        assert ctx.quality_score == 0.85
-
-    def test_context_accepts_pipeline_results(self):
-        """Context should accept all pipeline result types."""
-        ctx = AnalysisContext()
-        ctx.diff_result = DiffCheckResult(
-            total_functions=1,
-            candidate_functions=[],
-            summary="empty",
-        )
-        ctx.vuln_analysis = VulnAnalysisResult(findings=[])
-        assert ctx.diff_result is not None
-        assert ctx.vuln_analysis is not None
 
 
 # ===========================================================================
@@ -392,187 +290,3 @@ class TestPreprocessingCache:
         f = tmp_path / "f.bin"
         f.write_bytes(b"test")
         assert compute_binary_hash(f).startswith("sha256:")
-
-
-# ===========================================================================
-# TestCrewAssembly (mocked — no real LLM)
-# ===========================================================================
-
-
-class _FakeAgent:
-    """Minimal fake Agent that accepts any kwargs."""
-
-    def __init__(self, **kwargs):
-        for k, v in kwargs.items():
-            setattr(self, k, v)
-        self.backstory = kwargs.get("backstory", "")
-        self.tools = kwargs.get("tools", [])
-
-
-class _FakeTask:
-    """Minimal fake Task that records its constructor args."""
-
-    def __init__(self, **kwargs):
-        for k, v in kwargs.items():
-            setattr(self, k, v)
-        self.output = None
-
-
-class _FakeCrew:
-    """Minimal fake Crew that records agents/tasks."""
-
-    def __init__(self, **kwargs):
-        self.agents = kwargs.get("agents", [])
-        self.tasks = kwargs.get("tasks", [])
-        self.process = kwargs.get("process")
-        self.verbose = kwargs.get("verbose", False)
-        self.task_callback = kwargs.get("task_callback")
-
-
-class _FakeTaskOutput:
-    """Minimal fake TaskOutput."""
-
-    def __init__(self, **kwargs):
-        for k, v in kwargs.items():
-            setattr(self, k, v)
-
-
-def _agent_factory_patches():
-    return [
-        patch(
-            "patchpoc.pipeline.crew.create_diff_triage_agent",
-            side_effect=lambda **kw: _FakeAgent(role="DiffTriage", **kw),
-        ),
-        patch(
-            "patchpoc.pipeline.crew.create_function_analyst_agent",
-            side_effect=lambda **kw: _FakeAgent(role="FunctionAnalyst", **kw),
-        ),
-        patch(
-            "patchpoc.pipeline.crew.create_vuln_classifier_agent",
-            side_effect=lambda **kw: _FakeAgent(role="VulnClassifier", **kw),
-        ),
-        patch(
-            "patchpoc.pipeline.crew.create_exploit_synthesis_agent",
-            side_effect=lambda **kw: _FakeAgent(role="ExploitSynthesis", **kw),
-        ),
-        patch(
-            "patchpoc.pipeline.crew.create_cve_correlation_agent",
-            side_effect=lambda **kw: _FakeAgent(role="CVECorrelation", **kw),
-        ),
-    ]
-
-
-def _task_factory_patches():
-    return [
-        patch(
-            "patchpoc.pipeline.crew.create_diff_triage_task",
-            side_effect=lambda agent: _FakeTask(name="diff_triage"),
-        ),
-        patch(
-            "patchpoc.pipeline.crew.create_function_analysis_task",
-            side_effect=lambda agent, ctx: _FakeTask(name="function_analysis"),
-        ),
-        patch(
-            "patchpoc.pipeline.crew.create_vuln_classification_task",
-            side_effect=lambda agent, ctx: _FakeTask(name="vuln_classification"),
-        ),
-        patch(
-            "patchpoc.pipeline.crew.create_cve_correlation_task",
-            side_effect=lambda agent, ctx: _FakeTask(name="cve_correlation"),
-        ),
-        patch(
-            "patchpoc.pipeline.crew.create_exploit_synthesis_task",
-            side_effect=lambda agent, vt, ft, **kw: _FakeTask(
-                name="exploit_synthesis"
-            ),
-        ),
-    ]
-
-
-@pytest.fixture()
-def _mock_crew():
-    """Apply all crewai mocks needed for crew assembly integration tests."""
-    patches = (
-        _agent_factory_patches()
-        + _task_factory_patches()
-        + [
-            patch("crewai.Crew", _FakeCrew),
-            patch("crewai.Task", _FakeTask),
-            patch("crewai.tasks.task_output.TaskOutput", _FakeTaskOutput),
-            patch(
-                "patchpoc.pipeline.crew.get_config_value",
-                side_effect=lambda key, default=None: default,
-            ),
-        ]
-    )
-    [p.start() for p in patches]
-    yield
-    for p in patches:
-        p.stop()
-
-
-@pytest.mark.usefixtures("_mock_crew")
-class TestCrewAssembly:
-    """Verify crew creation in both CVE and discovery modes."""
-
-    def test_discovery_mode_crew(self):
-        from patchpoc.pipeline.crew import create_analysis_crew
-
-        crew = create_analysis_crew(cve_mode=False)
-        assert len(crew.agents) == 4
-        assert len(crew.tasks) == 4
-
-    def test_cve_mode_crew(self):
-        from patchpoc.pipeline.crew import create_analysis_crew
-
-        crew = create_analysis_crew(cve_mode=True)
-        assert len(crew.agents) == 5
-        assert len(crew.tasks) == 5
-
-    def test_prebuilt_reduces_tasks(self):
-        from patchpoc.pipeline.crew import create_analysis_crew
-
-        diff = DiffCheckResult(
-            total_functions=1,
-            candidate_functions=[
-                CandidateFunction(
-                    primary_name="f",
-                    primary_address="0x1000",
-                    secondary_name="f",
-                    secondary_address="0x2000",
-                    similarity=0.9,
-                    confidence=0.9,
-                )
-            ],
-            summary="test",
-        )
-        analysis = DeepAnalysisResult(
-            analyses=[
-                DeepAnalysisEntry(
-                    function_name="f",
-                    change_description="test change",
-                    is_security_relevant=True,
-                    reasoning="test reasoning",
-                    summary="test summary",
-                )
-            ],
-        )
-
-        crew = create_analysis_crew(
-            prebuilt_diff_result=diff,
-            prebuilt_deep_analysis=analysis,
-        )
-        # With diff + analysis prebuilt, only vuln + exploit tasks remain
-        assert len(crew.tasks) == 2
-
-    def test_prebuilt_diff_only(self):
-        from patchpoc.pipeline.crew import create_analysis_crew
-
-        diff = DiffCheckResult(
-            total_functions=1,
-            candidate_functions=[],
-            summary="test",
-        )
-        crew = create_analysis_crew(prebuilt_diff_result=diff)
-        # Diff prebuilt → 3 active tasks (analysis, vuln, exploit)
-        assert len(crew.tasks) == 3

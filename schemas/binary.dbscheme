@@ -1,12 +1,36 @@
-/*- Files and folders -*/
-
 files(
   unique int id: @file,
   string name: string ref
 );
 
-sourceLocationPrefix(string prefix : string ref); // don't remove this line, important for import trap
+#keyset[comparison_key, role]
+binary_inputs(
+  unique int id: @binary_input,
+  int file: @file ref,
+  string comparison_key: string ref,
+  string role: string ref,
+  int ordinal: int ref
+);
 
+sourceLocationPrefix(string prefix : string ref);
+
+locations(
+  unique int id: @location,
+  int file: @file ref,
+  int begin_line: int ref,
+  int begin_column: int ref,
+  int end_line: int ref,
+  int end_column: int ref
+);
+
+#keyset[file, value]
+addresses(
+  unique int id: @address,
+  int file: @file ref,
+  string value: string ref
+);
+
+#keyset[file]
 database_metadata(
   unique int id: @database_metadata,
   int file: @file ref,
@@ -17,109 +41,848 @@ database_metadata(
   string sha256: string ref,
   string crc32: string ref,
   int file_size: int ref,
-  string address_base: string ref
+  int base_address: @address ref
 );
 
-/*- Binary analysis tables -*/
-
-functions(
-    unique int id: @function,
-    int file: @file ref,
-    string name: string ref,
-    string address_start: string ref,
-    string address_end: string ref,
-    int func_size: int ref
-);
-
+#keyset[file, start_address]
 segments(
-    unique int id: @segment,
-    int file: @file ref,
-    string name: string ref,
-    string address_start: string ref,
-    string address_end: string ref,
-    int permissions: int ref
+  unique int id: @segment,
+  int file: @file ref,
+  string name: string ref,
+  int start_address: @address ref,
+  int end_address: @address ref,
+  int permissions: int ref
 );
 
+#keyset[file, start_address]
+functions(
+  unique int id: @function,
+  int file: @file ref,
+  string name: string ref,
+  int start_address: @address ref,
+  int end_address: @address ref,
+  string signature: string ref,
+  int flags: int ref,
+  int size: int ref
+);
+
+#keyset[function, start_address]
+function_chunks(
+  unique int id: @function_chunk,
+  int function: @function ref,
+  int start_address: @address ref,
+  int end_address: @address ref,
+  int is_main: int ref
+);
+
+#keyset[address]
 instructions(
-    unique int id: @instruction,
-    int file: @file ref,
-    int function: @function ref,
-    string address: string ref,
-    string mnemonic: string ref,
-    int breaks_flow: int ref,
-    int is_indirect: int ref
+  unique int id: @instruction,
+  int address: @address ref,
+  string mnemonic: string ref
 );
 
-basic_blocks(
-    unique int id: @basic_block,
-    int file: @file ref,
-    int function: @function ref,
-    string address_start: string ref,
-    string address_end: string ref
+#keyset[function, instruction]
+function_instructions(
+  int function: @function ref,
+  int instruction: @instruction ref
 );
 
-successors(
-    unique int id: @successor,
-    int predecessor: @basic_block ref,
-    int successor: @basic_block ref
+#keyset[instruction]
+instruction_flow_breaks(
+  int instruction: @instruction ref
 );
 
-calls(
-    unique int id: @call,
-    int caller: @function ref,
-    int callee: @function ref,
-    int instruction: @instruction ref
+#keyset[instruction]
+indirect_instructions(
+  int instruction: @instruction ref
 );
 
+#keyset[instruction]
+instruction_locations(
+  int instruction: @instruction ref,
+  int location: @location ref
+);
+
+#keyset[instruction, op_index]
 operands(
-    unique int id: @operand,
-    int instruction: @instruction ref,
-    int op_index: int ref,
-    string op_value: string ref,
-    string address_op: string ref,
-    string op_displacement: string ref,
-    string op_formatted: string ref,
-    string access_type: string ref,
-    string data_type: string ref,
-    int is_floating_point: int ref,
-    int target_function: @function ref
+  unique int id: @operand,
+  int instruction: @instruction ref,
+  int op_index: int ref,
+  string op_value: string ref,
+  string displacement: string ref,
+  string formatted: string ref,
+  string access_type: string ref,
+  string data_type: string ref
 );
 
+#keyset[operand]
+floating_point_operands(
+  int operand: @operand ref
+);
+
+#keyset[operand]
+operand_addresses(
+  int operand: @operand ref,
+  int address: @address ref
+);
+
+#keyset[operand]
+operand_target_functions(
+  int operand: @operand ref,
+  int target_function: @function ref
+);
+
+#keyset[function, start_address]
+basic_blocks(
+  unique int id: @basic_block,
+  int function: @function ref,
+  int start_address: @address ref,
+  int end_address: @address ref
+);
+
+#keyset[predecessor, successor]
+basic_block_successors(
+  unique int id: @basic_block_successor,
+  int predecessor: @basic_block ref,
+  int successor: @basic_block ref
+);
+
+#keyset[block, instruction_index]
+basic_block_instructions(
+  int block: @basic_block ref,
+  int instruction: @instruction ref,
+  int instruction_index: int ref
+);
+
+#keyset[function]
+function_entry_blocks(
+  int function: @function ref,
+  int block: @basic_block ref
+);
+
+#keyset[instruction]
+calls(
+  unique int id: @call,
+  int instruction: @instruction ref,
+  string dispatch: string ref
+);
+
+#keyset[call, target_address]
+call_targets(
+  int call: @call ref,
+  int target_address: @address ref
+);
+
+#keyset[call, callee]
+call_callees(
+  int call: @call ref,
+  int callee: @function ref
+);
+
+#keyset[file, address]
 strings(
-    unique int id: @string,
-    int file: @file ref,
-    string value: string ref,
-    string address: string ref,
-    int length: int ref
+  unique int id: @string,
+  int file: @file ref,
+  int address: @address ref,
+  string value: string ref,
+  int length: int ref
 );
 
+#keyset[file, address]
 names(
-    unique int id: @name,
-    int file: @file ref,
-    string value: string ref,
-    string address: string ref
+  unique int id: @name,
+  int file: @file ref,
+  int address: @address ref,
+  string value: string ref
 );
 
-microcode_instructions(
-    unique int id: @microcode_instruction,
-    int file: @file ref,
-    int function: @function ref,
-    string m_address: string ref,
-    string address: string ref,
-    string mnemonic: string ref,
-    string comment: string ref
+#keyset[file, address]
+import_symbols(
+  unique int id: @import_symbol,
+  int file: @file ref,
+  int address: @address ref,
+  string module_name: string ref,
+  string name: string ref,
+  int ordinal: int ref
 );
 
-microcode_operands(
-    unique int id: @microcode_operand,
-    int instruction: @microcode_instruction ref,
-    int op_index: int ref,
-    string operand: string ref
-);
-
+#keyset[function]
 decompiled_code(
-    unique int id: @decompiled_code,
-    int file: @file ref,
-    int function: @function ref,
-    string code: string ref
+  unique int id: @decompiled_code,
+  int function: @function ref,
+  string code: string ref
+);
+
+#keyset[function, stage]
+function_analysis_status(
+  unique int id: @function_analysis_status,
+  int function: @function ref,
+  string stage: string ref,
+  string status: string ref,
+  string error_kind: string ref,
+  string message: string ref
+);
+
+#keyset[code]
+decompiled_code_locations(
+  int code: @decompiled_code ref,
+  int location: @location ref
+);
+
+#keyset[node]
+#keyset[function, item_index]
+pseudocode_node_info(
+  int node: @pseudocode_node ref,
+  int function: @function ref,
+  int item_index: int ref
+);
+
+#keyset[node]
+pseudocode_node_addresses(
+  int node: @pseudocode_node ref,
+  int address: @address ref
+);
+
+#keyset[node]
+pseudocode_node_locations(
+  int node: @pseudocode_node ref,
+  int location: @location ref
+);
+
+pseudocode_instructions(
+  unique int id: @pseudocode_instruction,
+  int opcode: int ref,
+  string op: string ref
+);
+
+case @pseudocode_instruction.opcode of
+   70 = @pseudo_empty_instruction
+|  71 = @pseudo_block_instruction
+|  72 = @pseudo_expression_instruction
+|  73 = @pseudo_if_instruction
+|  74 = @pseudo_for_instruction
+|  75 = @pseudo_while_instruction
+|  76 = @pseudo_do_instruction
+|  77 = @pseudo_switch_instruction
+|  78 = @pseudo_break_instruction
+|  79 = @pseudo_continue_instruction
+|  80 = @pseudo_return_instruction
+|  81 = @pseudo_goto_instruction
+|  82 = @pseudo_asm_instruction
+|  83 = @pseudo_try_instruction
+|  84 = @pseudo_throw_instruction
+;
+
+pseudocode_expressions(
+  unique int id: @pseudocode_expression,
+  int opcode: int ref,
+  string op: string ref,
+  string text: string ref,
+  int type_id: @type ref
+);
+
+case @pseudocode_expression.opcode of
+    0 = @pseudo_empty_expression
+|   1 = @pseudo_comma_expression
+|   2 = @pseudo_assign_expression
+|   3 = @pseudo_assign_bor_expression
+|   4 = @pseudo_assign_xor_expression
+|   5 = @pseudo_assign_band_expression
+|   6 = @pseudo_assign_add_expression
+|   7 = @pseudo_assign_sub_expression
+|   8 = @pseudo_assign_mul_expression
+|   9 = @pseudo_assign_sshr_expression
+|  10 = @pseudo_assign_ushr_expression
+|  11 = @pseudo_assign_shl_expression
+|  12 = @pseudo_assign_sdiv_expression
+|  13 = @pseudo_assign_udiv_expression
+|  14 = @pseudo_assign_smod_expression
+|  15 = @pseudo_assign_umod_expression
+|  16 = @pseudo_ternary_expression
+|  17 = @pseudo_logical_or_expression
+|  18 = @pseudo_logical_and_expression
+|  19 = @pseudo_bitwise_or_expression
+|  20 = @pseudo_bitwise_xor_expression
+|  21 = @pseudo_bitwise_and_expression
+|  22 = @pseudo_equal_expression
+|  23 = @pseudo_not_equal_expression
+|  24 = @pseudo_signed_ge_expression
+|  25 = @pseudo_unsigned_ge_expression
+|  26 = @pseudo_signed_le_expression
+|  27 = @pseudo_unsigned_le_expression
+|  28 = @pseudo_signed_gt_expression
+|  29 = @pseudo_unsigned_gt_expression
+|  30 = @pseudo_signed_lt_expression
+|  31 = @pseudo_unsigned_lt_expression
+|  32 = @pseudo_signed_shift_right_expression
+|  33 = @pseudo_unsigned_shift_right_expression
+|  34 = @pseudo_shift_left_expression
+|  35 = @pseudo_add_expression
+|  36 = @pseudo_sub_expression
+|  37 = @pseudo_mul_expression
+|  38 = @pseudo_signed_div_expression
+|  39 = @pseudo_unsigned_div_expression
+|  40 = @pseudo_signed_mod_expression
+|  41 = @pseudo_unsigned_mod_expression
+|  42 = @pseudo_float_add_expression
+|  43 = @pseudo_float_sub_expression
+|  44 = @pseudo_float_mul_expression
+|  45 = @pseudo_float_div_expression
+|  46 = @pseudo_float_neg_expression
+|  47 = @pseudo_neg_expression
+|  48 = @pseudo_cast_expression
+|  49 = @pseudo_logical_not_expression
+|  50 = @pseudo_bitwise_not_expression
+|  51 = @pseudo_pointer_expression
+|  52 = @pseudo_reference_expression
+|  53 = @pseudo_post_increment_expression
+|  54 = @pseudo_post_decrement_expression
+|  55 = @pseudo_pre_increment_expression
+|  56 = @pseudo_pre_decrement_expression
+|  57 = @pseudo_call_expression
+|  58 = @pseudo_index_expression
+|  59 = @pseudo_member_expression
+|  60 = @pseudo_member_pointer_expression
+|  61 = @pseudo_number_expression
+|  62 = @pseudo_float_number_expression
+|  63 = @pseudo_string_expression
+|  64 = @pseudo_object_expression
+|  65 = @pseudo_variable_expression
+|  66 = @pseudo_embedded_instruction_expression
+|  67 = @pseudo_sizeof_expression
+|  68 = @pseudo_helper_expression
+|  69 = @pseudo_type_expression
+;
+
+@pseudo_assignment_expression =
+    @pseudo_assign_expression
+  | @pseudo_assign_bor_expression
+  | @pseudo_assign_xor_expression
+  | @pseudo_assign_band_expression
+  | @pseudo_assign_add_expression
+  | @pseudo_assign_sub_expression
+  | @pseudo_assign_mul_expression
+  | @pseudo_assign_sshr_expression
+  | @pseudo_assign_ushr_expression
+  | @pseudo_assign_shl_expression
+  | @pseudo_assign_sdiv_expression
+  | @pseudo_assign_udiv_expression
+  | @pseudo_assign_smod_expression
+  | @pseudo_assign_umod_expression
+;
+
+@pseudo_compound_assignment_expression =
+    @pseudo_assign_bor_expression
+  | @pseudo_assign_xor_expression
+  | @pseudo_assign_band_expression
+  | @pseudo_assign_add_expression
+  | @pseudo_assign_sub_expression
+  | @pseudo_assign_mul_expression
+  | @pseudo_assign_sshr_expression
+  | @pseudo_assign_ushr_expression
+  | @pseudo_assign_shl_expression
+  | @pseudo_assign_sdiv_expression
+  | @pseudo_assign_udiv_expression
+  | @pseudo_assign_smod_expression
+  | @pseudo_assign_umod_expression
+;
+
+@pseudo_update_expression =
+    @pseudo_post_increment_expression
+  | @pseudo_post_decrement_expression
+  | @pseudo_pre_increment_expression
+  | @pseudo_pre_decrement_expression
+;
+
+@pseudo_binary_expression =
+    @pseudo_comma_expression
+  | @pseudo_logical_or_expression
+  | @pseudo_logical_and_expression
+  | @pseudo_bitwise_or_expression
+  | @pseudo_bitwise_xor_expression
+  | @pseudo_bitwise_and_expression
+  | @pseudo_equal_expression
+  | @pseudo_not_equal_expression
+  | @pseudo_signed_ge_expression
+  | @pseudo_unsigned_ge_expression
+  | @pseudo_signed_le_expression
+  | @pseudo_unsigned_le_expression
+  | @pseudo_signed_gt_expression
+  | @pseudo_unsigned_gt_expression
+  | @pseudo_signed_lt_expression
+  | @pseudo_unsigned_lt_expression
+  | @pseudo_signed_shift_right_expression
+  | @pseudo_unsigned_shift_right_expression
+  | @pseudo_shift_left_expression
+  | @pseudo_add_expression
+  | @pseudo_sub_expression
+  | @pseudo_mul_expression
+  | @pseudo_signed_div_expression
+  | @pseudo_unsigned_div_expression
+  | @pseudo_signed_mod_expression
+  | @pseudo_unsigned_mod_expression
+  | @pseudo_float_add_expression
+  | @pseudo_float_sub_expression
+  | @pseudo_float_mul_expression
+  | @pseudo_float_div_expression
+;
+
+@pseudo_unary_expression =
+    @pseudo_float_neg_expression
+  | @pseudo_neg_expression
+  | @pseudo_cast_expression
+  | @pseudo_logical_not_expression
+  | @pseudo_bitwise_not_expression
+  | @pseudo_pointer_expression
+  | @pseudo_reference_expression
+;
+
+@pseudo_member_access_expression =
+    @pseudo_member_expression
+  | @pseudo_member_pointer_expression
+;
+
+@pseudo_pointer_access_expression =
+    @pseudo_pointer_expression
+  | @pseudo_member_pointer_expression
+;
+
+@pseudo_loop_instruction =
+    @pseudo_for_instruction
+  | @pseudo_while_instruction
+  | @pseudo_do_instruction
+;
+
+@pseudocode_node = @pseudocode_instruction | @pseudocode_expression;
+
+#keyset[parent, child_index]
+#keyset[child]
+pseudocode_parent_edges(
+  int parent: @pseudocode_node ref,
+  int child: @pseudocode_node ref,
+  int child_index: int ref,
+  string role: string ref
+);
+
+#keyset[expression]
+pseudocode_numbers(
+  int expression: @pseudo_number_expression ref,
+  string signed_value: string ref,
+  string unsigned_value: string ref
+);
+
+#keyset[expression]
+pseudocode_strings(
+  int expression: @pseudo_string_expression ref,
+  string value: string ref
+);
+
+#keyset[expression]
+pseudocode_objects(
+  int expression: @pseudo_object_expression ref,
+  int address: @address ref,
+  string name: string ref
+);
+
+#keyset[expression]
+pseudocode_helpers(
+  int expression: @pseudo_helper_expression ref,
+  string name: string ref
+);
+
+#keyset[expression]
+pseudocode_member_accesses(
+  int expression: @pseudo_member_access_expression ref,
+  int member_offset: int ref
+);
+
+#keyset[expression]
+pseudocode_pointer_accesses(
+  int expression: @pseudo_pointer_access_expression ref,
+  int access_size: int ref
+);
+
+#keyset[call]
+pseudocode_call_targets(
+  int call: @pseudo_call_expression ref,
+  int address: @address ref
+);
+
+#keyset[call, callee]
+pseudocode_call_callees(
+  int call: @pseudo_call_expression ref,
+  int callee: @function ref
+);
+
+#keyset[call]
+pseudocode_call_instructions(
+  int call: @pseudo_call_expression ref,
+  int instruction: @instruction ref
+);
+
+types(
+  unique int id: @type,
+  int file: @file ref,
+  string name: string ref,
+  string spelling: string ref,
+  int kind: int ref,
+  int size: int ref
+);
+
+case @type.kind of
+    0 = @unknown_type
+|   1 = @void_type
+|   2 = @pointer_type
+|   3 = @array_type
+|   4 = @function_type
+|   5 = @struct_type
+|   6 = @union_type
+|   7 = @enum_type
+|   8 = @boolean_type
+|   9 = @bitfield_type
+|  10 = @floating_type
+|  11 = @integer_type
+|  12 = @other_type
+;
+
+@aggregate_type = @struct_type | @union_type;
+
+#keyset[pointer]
+pointer_type_targets(
+  int pointer: @pointer_type ref,
+  int target: @type ref
+);
+
+#keyset[array]
+array_type_elements(
+  int array: @array_type ref,
+  int element: @type ref,
+  int length: int ref
+);
+
+#keyset[function_type]
+function_type_returns(
+  int function_type: @function_type ref,
+  int return_type: @type ref
+);
+
+#keyset[function_type, parameter_index]
+function_type_parameters(
+  unique int id: @function_type_parameter,
+  int function_type: @function_type ref,
+  int parameter_index: int ref,
+  string name: string ref,
+  int type_id: @type ref
+);
+
+#keyset[owner, member_index]
+type_members(
+  unique int id: @type_member,
+  int owner: @aggregate_type ref,
+  int member_index: int ref,
+  string name: string ref,
+  int type_id: @type ref,
+  int offset: int ref,
+  int size: int ref
+);
+
+#keyset[member]
+bitfield_members(
+  int member: @type_member ref,
+  int bit_offset: int ref,
+  int bit_size: int ref
+);
+
+#keyset[enum_type, member_index]
+enum_members(
+  unique int id: @enum_member,
+  int enum_type: @enum_type ref,
+  int member_index: int ref,
+  string name: string ref,
+  string value: string ref
+);
+
+#keyset[type_id]
+type_qualifiers(
+  int type_id: @type ref,
+  int is_const: int ref,
+  int is_volatile: int ref
+);
+
+#keyset[function, variable_index]
+local_variables(
+  unique int id: @local_variable,
+  int function: @function ref,
+  int variable_index: int ref,
+  string name: string ref,
+  int type_id: @type ref,
+  int width: int ref,
+  string kind: string ref,
+  string location_kind: string ref
+);
+
+#keyset[variable]
+local_variable_definitions(
+  int variable: @local_variable ref,
+  int address: @address ref,
+  int block_serial: int ref
+);
+
+#keyset[function]
+function_types(
+  int function: @function ref,
+  int type_id: @function_type ref
+);
+
+#keyset[function, argument_index]
+#keyset[variable]
+function_arguments(
+  int function: @function ref,
+  int variable: @local_variable ref,
+  int argument_index: int ref
+);
+
+#keyset[variable]
+local_variable_stack_locations(
+  int variable: @local_variable ref,
+  int stack_offset: int ref
+);
+
+#keyset[variable]
+local_variable_register_locations(
+  int variable: @local_variable ref,
+  int register_number: int ref,
+  int register_offset: int ref
+);
+
+#keyset[variable]
+local_variable_register_pairs(
+  int variable: @local_variable ref,
+  int first_register: int ref,
+  int second_register: int ref
+);
+
+#keyset[variable]
+local_variable_register_relative_locations(
+  int variable: @local_variable ref,
+  int register_number: int ref,
+  int offset: int ref
+);
+
+#keyset[variable]
+local_variable_static_locations(
+  int variable: @local_variable ref,
+  int address: @address ref
+);
+
+#keyset[expression]
+pseudocode_variable_references(
+  int expression: @pseudocode_expression ref,
+  int variable: @local_variable ref
+);
+
+#keyset[call_expression, argument_index]
+pseudocode_call_arguments(
+  int call_expression: @pseudo_call_expression ref,
+  int argument_expression: @pseudocode_expression ref,
+  int argument_index: int ref
+);
+
+#keyset[call_expression, argument_index]
+pseudocode_call_argument_types(
+  int call_expression: @pseudo_call_expression ref,
+  int argument_index: int ref,
+  int formal_type: @type ref
+);
+
+#keyset[node]
+pseudocode_node_labels(
+  int node: @pseudocode_node ref,
+  int label: int ref
+);
+
+#keyset[goto_instruction]
+pseudocode_goto_targets(
+  int goto_instruction: @pseudo_goto_instruction ref,
+  int target: @pseudocode_instruction ref
+);
+
+#keyset[case_instruction, value]
+pseudocode_case_values(
+  int case_instruction: @pseudocode_instruction ref,
+  string value: string ref
+);
+
+#keyset[case_instruction]
+pseudocode_default_cases(
+  int case_instruction: @pseudocode_instruction ref
+);
+
+#keyset[predecessor, successor, kind]
+pseudocode_cfg_edges(
+  unique int id: @pseudocode_cfg_edge,
+  int predecessor: @pseudocode_instruction ref,
+  int successor: @pseudocode_instruction ref,
+  string kind: string ref
+);
+
+#keyset[function]
+function_pseudocode_entries(
+  int function: @function ref,
+  int entry: @pseudocode_instruction ref
+);
+
+#keyset[function, serial]
+microcode_blocks(
+  unique int id: @microcode_block,
+  int function: @function ref,
+  int serial: int ref,
+  int start_address: @address ref,
+  int end_address: @address ref,
+  string block_type: string ref,
+  string maturity: string ref
+);
+
+#keyset[predecessor, successor]
+microcode_block_successors(
+  unique int id: @microcode_block_successor,
+  int predecessor: @microcode_block ref,
+  int successor: @microcode_block ref
+);
+
+#keyset[block, op_index]
+microcode_instructions(
+  unique int id: @microcode_instruction,
+  int block: @microcode_block ref,
+  int op_index: int ref,
+  int address: @address ref,
+  string opcode: string ref,
+  string text: string ref
+);
+
+#keyset[instruction]
+microcode_call_instructions(
+  int instruction: @microcode_instruction ref
+);
+
+#keyset[instruction]
+microcode_jump_instructions(
+  int instruction: @microcode_instruction ref
+);
+
+#keyset[instruction]
+microcode_top_level_instructions(
+  int instruction: @microcode_instruction ref
+);
+
+#keyset[instruction, op_index]
+microcode_operands(
+  unique int id: @microcode_operand,
+  int instruction: @microcode_instruction ref,
+  int op_index: int ref,
+  string role: string ref,
+  string operand_type: string ref,
+  int size: int ref,
+  string text: string ref
+);
+
+#keyset[parent, child_index]
+microcode_operand_children(
+  int parent: @microcode_operand ref,
+  int child: @microcode_operand ref,
+  int child_index: int ref,
+  string role: string ref
+);
+
+#keyset[operand]
+microcode_operand_registers(
+  int operand: @microcode_operand ref,
+  int register_number: int ref,
+  string register_name: string ref
+);
+
+#keyset[operand]
+microcode_operand_numbers(
+  int operand: @microcode_operand ref,
+  string signed_value: string ref,
+  string unsigned_value: string ref
+);
+
+#keyset[operand]
+microcode_operand_addresses(
+  int operand: @microcode_operand ref,
+  int address: @address ref
+);
+
+#keyset[operand]
+microcode_operand_stack_variables(
+  int operand: @microcode_operand ref,
+  int stack_offset: int ref
+);
+
+#keyset[operand]
+microcode_operand_stack_frames(
+  int operand: @microcode_operand ref,
+  int frame_index: int ref
+);
+
+#keyset[operand]
+microcode_operand_block_refs(
+  int operand: @microcode_operand ref,
+  int block: @microcode_block ref
+);
+
+#keyset[operand]
+microcode_operand_helpers(
+  int operand: @microcode_operand ref,
+  string helper_name: string ref
+);
+
+#keyset[operand]
+microcode_operand_strings(
+  int operand: @microcode_operand ref,
+  string value: string ref
+);
+
+#keyset[operand]
+microcode_operand_call_info(
+  int operand: @microcode_operand ref,
+  int fixed_arg_count: int ref,
+  int calling_convention: int ref,
+  int flags: int ref,
+  string role: string ref,
+  int arg_count: int ref,
+  int is_vararg: int ref,
+  int is_noret: int ref,
+  int is_pure: int ref,
+  int stack_pointer_delta: int ref
+);
+
+#keyset[operand]
+microcode_operand_call_addresses(
+  int operand: @microcode_operand ref,
+  int callee_address: @address ref
+);
+
+#keyset[call_operand, argument_index]
+microcode_call_arguments(
+  int call_operand: @microcode_operand ref,
+  int argument_operand: @microcode_operand ref,
+  int argument_index: int ref,
+  string name: string ref,
+  string type_name: string ref,
+  int flags: int ref
+);
+
+#keyset[argument_operand]
+microcode_call_argument_addresses(
+  int argument_operand: @microcode_operand ref,
+  int source_address: @address ref
+);
+
+#keyset[operand]
+microcode_operand_sub_instructions(
+  int operand: @microcode_operand ref,
+  int instruction: @microcode_instruction ref
 );

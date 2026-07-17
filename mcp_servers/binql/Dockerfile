@@ -12,7 +12,7 @@ RUN apt-get -o Acquire::Retries=5 \
     && rm -rf /var/lib/apt/lists/*
 
 # Install CodeQL CLI
-ARG CODEQL_VERSION=2.16.0
+ARG CODEQL_VERSION=2.25.0
 RUN mkdir -p /opt/codeql && \
     wget -q "https://github.com/github/codeql-cli-binaries/releases/download/v${CODEQL_VERSION}/codeql-linux64.zip" -O /tmp/codeql.zip && \
     unzip -q /tmp/codeql.zip -d /opt/ && \
@@ -21,16 +21,16 @@ RUN mkdir -p /opt/codeql && \
 ENV PATH="/opt/codeql:${PATH}"
 
 RUN pip install --no-cache-dir \
-    fastmcp>=2.0.0 \
-    starlette>=0.41.0 \
-    pydantic>=2.9.0
+    "fastmcp>=2.0.0" \
+    "starlette>=0.41.0" \
+    "pydantic>=2.9.0"
 
-COPY server.py /app/server.py
-COPY schemas/ /app/schemas/
+COPY mcp_servers/binql/server.py /app/server.py
 COPY ql/ /app/ql/
 
 EXPOSE 8892
 
 ENV CODEQL_BINARY_PATH=/opt/codeql
+ENV PATCHPOC_QL_DIR=/app/ql
 
 CMD ["python", "/app/server.py"]

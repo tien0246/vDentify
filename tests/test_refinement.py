@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
 
 from patchpoc.cli import _extract_context_gaps, _extract_findings, _merge_findings
 
@@ -145,6 +146,111 @@ class TestMergeFindings:
         )
         return SimpleNamespace(pydantic=pydantic_out, raw="")
 
+    @staticmethod
+    def _valid_finding(**overrides):
+        payload = {
+            "function_name": "foo",
+            "function_address": "0x401000",
+            "vulnerability_type": "Buffer Overflow",
+            "cwe_id": "CWE-121",
+            "root_cause": "A caller-controlled length exceeds the destination buffer.",
+            "patch_description": {
+                "what_changed": "Added a bounds check",
+                "how_it_fixes": "Rejects lengths larger than the destination",
+            },
+            "severity": "high",
+            "cvss_estimate": 8.0,
+            "exploitability": "A crafted input can reach the unsafe copy",
+            "attack_vectors": ["Submit an oversized input"],
+            "confidence": 0.4,
+        }
+        payload.update(overrides)
+        return payload
+
+    def test_stronger_duplicate_replaces_existing_finding(self):
+        from patchpoc.schemas.models import VulnerabilityReport, VulnerabilityReportEntry
+
+        existing = VulnerabilityReportEntry.model_validate(self._valid_finding())
+        report = VulnerabilityReport(
+            executive_summary="One finding",
+            binary_info="test binary",
+            total_findings=1,
+            findings=[existing],
+            overall_risk_assessment="High risk",
+        )
+        result = SimpleNamespace(pydantic=report, raw="")
+
+        _merge_findings(result, [self._valid_finding(confidence=0.9)])
+
+        assert result.pydantic.total_findings == 1
+        assert result.pydantic.findings[0].confidence == 0.9
+
+    def test_weaker_duplicate_does_not_replace_existing_finding(self):
+        from patchpoc.schemas.models import VulnerabilityReport, VulnerabilityReportEntry
+
+        existing = VulnerabilityReportEntry.model_validate(
+            self._valid_finding(confidence=0.9)
+        )
+        report = VulnerabilityReport(
+            executive_summary="One finding",
+            binary_info="test binary",
+            total_findings=1,
+            findings=[existing],
+            overall_risk_assessment="High risk",
+        )
+        result = SimpleNamespace(pydantic=report, raw="")
+
+        _merge_findings(result, [self._valid_finding(confidence=0.2)])
+
+        assert result.pydantic.findings[0].confidence == 0.9
+
+    def test_unobserved_refinement_cannot_replace_verified_finding(self):
+        from patchpoc.schemas.models import VulnerabilityReport, VulnerabilityReportEntry
+
+        existing_payload = self._valid_finding(
+            verified=True,
+            verification_evidence=(
+                "CodeQL confirmed the direct caller-to-target edge and guarded copy."
+            ),
+            call_chain=["entry", "foo"],
+            edge_evidence=[{
+                "caller": "entry",
+                "callee": "foo",
+                "kind": "direct",
+                "evidence": "Observed direct call edge in the vulnerable database",
+            }],
+        )
+        existing = VulnerabilityReportEntry.model_validate(existing_payload)
+        report = VulnerabilityReport(
+            executive_summary="One verified finding",
+            binary_info="test binary",
+            total_findings=1,
+            findings=[existing],
+            overall_risk_assessment="High risk",
+        )
+        result = SimpleNamespace(pydantic=report, raw="")
+        fabricated = self._valid_finding(
+            verified=True,
+            confidence=1.0,
+            verification_evidence="Agent-authored claim with enough text but no observed edge. " * 2,
+            call_chain=["invented", "foo"],
+            edge_evidence=[{
+                "caller": "invented",
+                "callee": "foo",
+                "kind": "direct",
+                "evidence": "Claimed direct edge that was not returned by BinQL",
+            }],
+        )
+
+        _merge_findings(
+            result,
+            [fabricated],
+            verified_direct_edges=frozenset({("entry", "foo")}),
+        )
+
+        assert result.pydantic.findings[0].call_chain == ["entry", "foo"]
+        assert result.pydantic.findings[0].verified is True
+
     def test_merge_new_finding(self):
         result = self._make_report([
             {"function_name": "foo", "vulnerability_type": "Buffer Overflow"},
@@ -187,7 +293,7 @@ class TestMergeFindings:
         merged = _merge_findings(result, extra)
         assert merged.pydantic.total_findings == 1
 
-    def test_merge_adds_default_patch_description(self):
+    def test_merge_rejects_missing_patch_description(self):
         result = self._make_report([])
         extra = [
             {
@@ -204,40 +310,15 @@ class TestMergeFindings:
             },
         ]
         merged = _merge_findings(result, extra)
-        assert merged is not None
+        assert merged.pydantic.total_findings == 0
 
-    def test_merge_with_no_pydantic_falls_back_to_raw_json(self):
-        import json
-        data = {
-            "findings": [
-                {"function_name": "foo", "vulnerability_type": "BOF"},
-            ],
-            "total_findings": 1,
-        }
-        result = SimpleNamespace(pydantic=None, raw=json.dumps(data))
+    def test_merge_requires_validated_report(self):
+        result = SimpleNamespace(pydantic=None, raw="{}")
         extra = [
             {"function_name": "bar", "vulnerability_type": "UAF"},
         ]
-        merged = _merge_findings(result, extra)
-        parsed = json.loads(merged.raw)
-        assert parsed["total_findings"] == 2
-        assert len(parsed["findings"]) == 2
-
-    def test_merge_with_no_pydantic_dedup_raw_json(self):
-        import json
-        data = {
-            "findings": [
-                {"function_name": "foo", "vulnerability_type": "BOF"},
-            ],
-            "total_findings": 1,
-        }
-        result = SimpleNamespace(pydantic=None, raw=json.dumps(data))
-        extra = [
-            {"function_name": "foo", "vulnerability_type": "BOF"},  # duplicate
-        ]
-        merged = _merge_findings(result, extra)
-        parsed = json.loads(merged.raw)
-        assert parsed["total_findings"] == 1
+        with pytest.raises(RuntimeError, match="validated VulnerabilityReport"):
+            _merge_findings(result, extra)
 
     def test_merge_empty_extra_findings_is_noop(self):
         result = self._make_report([

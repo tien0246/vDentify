@@ -2,12 +2,15 @@ services:
   # ── Preprocessing container ─────────────────────────────────────────
   # Runs IDA + BinExport + BinDiff + TRAP + CodeQL DB construction
   preprocessor:
+    platform: linux/amd64
     build:
       context: .
       dockerfile: preprocessor/Dockerfile
+      platforms:
+        - linux/amd64
     volumes:
       - ./input:/data/input
-      - ./output:/data/output
+      - ${PATCHPOC_OUTPUT_DIR:-./output}:/data/output
     profiles:
       - preprocess
 
@@ -19,23 +22,40 @@ services:
       dockerfile: Dockerfile
     environment:
       - PORT=8891
+      - HOST=0.0.0.0
+      - PATCHPOC_OUTPUT_ROOT=/data/output
     ports:
-      - "8891:8891"
+      - "127.0.0.1:8891:8891"
     volumes:
-      - ./output:/data/output:ro
+      - ${PATCHPOC_OUTPUT_DIR:-./output}:/data/output:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8891/health', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
     restart: unless-stopped
 
   # ── BinQL MCP Server ────────────────────────────────────────────────
   # Query pre-built CodeQL databases
   binql-server:
+    platform: linux/amd64
     build:
-      context: mcp_servers/binql
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: mcp_servers/binql/Dockerfile
+      platforms:
+        - linux/amd64
     environment:
       - PORT=8892
+      - HOST=0.0.0.0
       - CODEQL_BINARY_PATH=/opt/codeql
+      - PATCHPOC_OUTPUT_ROOT=/data/output
     ports:
-      - "8892:8892"
+      - "127.0.0.1:8892:8892"
     volumes:
-      - ./output:/data/output
+      - ${PATCHPOC_OUTPUT_DIR:-./output}:/data/output
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8892/health', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
     restart: unless-stopped
