@@ -19,6 +19,7 @@ from patchpoc.schemas.models import (
     CVSS31Metrics,
     PatchDescription,
     SeverityLevel,
+    StaticEvidenceStep,
     VulnerabilityReport,
     VulnerabilityReportEntry,
 )
@@ -106,6 +107,7 @@ def _observed_flow(entry: VulnerabilityReportEntry):
     return frozenset({
         ("before", entry.function_name, entry.function_address),
         ("before", entry.source_function, "0x1000"),
+        ("before", entry.sink_function, "0x2000"),
     })
 
 
@@ -210,6 +212,51 @@ class TestQualityScoring:
         )
 
         assert score.has_verification == 0.0
+
+    def test_ordered_static_evidence_uses_reference_provenance(self):
+        entry = _make_entry(
+            verified=False,
+            call_chain=[],
+            source=None,
+            sink=None,
+        )
+        entry.verified = True
+        entry.verification_evidence = (
+            "Paired pseudocode confirms the missing lifetime guard and its fix."
+        )
+        entry.ordered_evidence = [
+            StaticEvidenceStep(
+                role="before",
+                function_name=entry.function_name,
+                function_address=entry.function_address,
+                kind="lifetime",
+                evidence_id="before-reference",
+                description="The vulnerable version leaves the object unrooted.",
+            ),
+            StaticEvidenceStep(
+                role="after",
+                function_name=entry.function_name,
+                function_address=entry.function_address,
+                kind="lifetime",
+                evidence_id="after-reference",
+                description="The patched version roots it across the operation.",
+            ),
+        ]
+        report = _make_report(findings=[entry])
+
+        accepted = score_report(
+            report,
+            verified_direct_edges=frozenset(),
+            static_evidence_ids=frozenset({"before-reference", "after-reference"}),
+        )
+        rejected = score_report(
+            report,
+            verified_direct_edges=frozenset(),
+            static_evidence_ids=frozenset({"before-reference"}),
+        )
+
+        assert accepted.has_verification == 1.0
+        assert rejected.has_verification == 0.0
 
     def test_unproven_verified_claim_is_downgraded(self):
         entry = _make_entry(

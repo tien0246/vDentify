@@ -469,3 +469,34 @@ class TestDeterministicSeedParsing:
 
         assert payload["status"] == "success"
         assert payload["matched_functions"][0]["primary_name"] == "foo"
+
+
+class TestFinalFindingGate:
+    @staticmethod
+    def _finding(name: str):
+        return SimpleNamespace(
+            function_name=name,
+            function_address="0x1000",
+            vulnerability_type="Use-After-Free",
+            cwe_id="CWE-416",
+        )
+
+    def test_accepts_preserved_candidate_findings(self):
+        from patchpoc.cli import _validate_report_finding_set
+
+        finding = self._finding("parse")
+        report = SimpleNamespace(findings=[finding])
+        assessments = [SimpleNamespace(findings=[finding])]
+
+        _validate_report_finding_set(report, assessments)
+
+    def test_rejects_dropped_candidate_finding(self):
+        from patchpoc.cli import _validate_report_finding_set
+
+        assessments = [SimpleNamespace(findings=[self._finding("parse")])]
+
+        with pytest.raises(RuntimeError, match="missing="):
+            _validate_report_finding_set(
+                SimpleNamespace(findings=[]),
+                assessments,
+            )

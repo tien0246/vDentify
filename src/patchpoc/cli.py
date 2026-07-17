@@ -102,6 +102,34 @@ def _to_mcp_path(host_path: Path, output_dir: Path) -> str:
     return str(Path("/data/output") / rel)
 
 
+def _finding_identity(finding: Any) -> tuple[str, str, str, str]:
+    """Return fields that a report stage must preserve from candidate analysis."""
+    return (
+        finding.function_name,
+        finding.function_address,
+        finding.vulnerability_type,
+        finding.cwe_id,
+    )
+
+
+def _validate_report_finding_set(report: Any, assessments: list[Any]) -> None:
+    """Prevent correlation/report stages from adding or dropping findings."""
+    expected = {
+        _finding_identity(finding)
+        for assessment in assessments
+        for finding in assessment.findings
+    }
+    actual = {_finding_identity(finding) for finding in report.findings}
+    if actual == expected:
+        return
+    missing = sorted(expected - actual)
+    unexpected = sorted(actual - expected)
+    raise RuntimeError(
+        "Final report finding set diverged from verified candidate assessments: "
+        f"missing={missing}, unexpected={unexpected}"
+    )
+
+
 # Preprocessing and MCP server management are in the preprocessing module.
 # Re-export for backward compatibility with call sites in this file.
 from patchpoc.preprocessing import run_preprocessing, start_mcp_servers  # noqa: E402
@@ -230,8 +258,16 @@ def run_analysis(
             prebuilt_diff_result.candidate_functions,
             prebuilt_diff_result.unmatched_functions if audit_all else [],
         )
+        logger.info(
+            "Evidence frontier: %d changed candidates, %d semantic no-ops",
+            len(evidence.candidates),
+            len(evidence.semantic_noops),
+        )
         if not evidence.candidates:
-            raise RuntimeError("Deterministic evidence builder returned no candidates")
+            raise RuntimeError(
+                "All selected functions are semantic no-ops in the extracted "
+                "pseudocode, graph, strings, and analysis status"
+            )
         binql_tools_by_name = {tool.name: tool for tool in mcp.binql_tools}
 
         def execute_work_orders(work_orders):
@@ -284,6 +320,9 @@ def run_analysis(
             output_dir / "analysis-state.json",
             max_evidence_rounds=max(1, max_refinements),
             work_order_executor=execute_work_orders,
+            compatible_evidence_digests=frozenset({
+                evidence.source_candidate_digest
+            }),
         )
 
         def analyze_candidate(candidate, work_orders):
@@ -316,6 +355,7 @@ def run_analysis(
             encoding="utf-8",
         )
         logger.info("Candidate execution metrics written to %s", metrics_path)
+        pipeline.require_complete()
 
         cve_context = "(No CVE ID provided.)"
         if cve_id:
@@ -345,6 +385,7 @@ def run_analysis(
         result.pydantic = VulnerabilityReport.model_validate(
             result.pydantic.model_dump()
         )
+        _validate_report_finding_set(result.pydantic, assessments)
         finalization_metrics = {
             "elapsed_seconds": time.monotonic() - finalization_started,
             "tool_calls": max(
@@ -376,6 +417,12 @@ def run_analysis(
             ),
             value_flow_functions=(
                 pipeline.value_flow_functions() | get_value_flow_functions()
+            ),
+            static_evidence_ids=frozenset(
+                side.code_reference.evidence_id
+                for candidate in evidence.candidates
+                for side in (candidate.before, candidate.after)
+                if side is not None and side.code_reference is not None
             ),
             tool_diagnostics=(
                 tuple(get_tool_diagnostics()) + pipeline.diagnostics()

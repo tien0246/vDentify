@@ -14,6 +14,7 @@ from patchpoc.schemas.models import (
     FunctionContext,
     PatchDescription,
     SeverityLevel,
+    StaticEvidenceStep,
     ToolError,
     VulnAnalysisResult,
     VulnerabilityFinding,
@@ -259,6 +260,68 @@ class TestVulnerabilityFinding:
             exploitation_primitive="Arbitrary write",
         )
         assert finding.exploitation_primitive == "Arbitrary write"
+
+    def test_verified_local_temporal_finding_uses_ordered_evidence(self):
+        finding = VulnerabilityFinding(
+            function_name="parse_object",
+            function_address="0x401500",
+            vulnerability_type="Use-After-Free",
+            cwe_id="CWE-416",
+            root_cause="The object is not rooted while allocation can trigger collection.",
+            severity=SeverityLevel.HIGH,
+            cvss_estimate=8.1,
+            cvss_metrics=TEST_CVSS,
+            exploitability="A collected object can be dereferenced by the parser.",
+            attack_vectors=["Crafted parser input"],
+            confidence=0.9,
+            verified=True,
+            verification_evidence=(
+                "The before and after pseudocode establish the missing root and "
+                "the patched lifetime boundary."
+            ),
+            ordered_evidence=[
+                StaticEvidenceStep(
+                    role="before",
+                    function_name="parse_object",
+                    function_address="0x401500",
+                    kind="allocation",
+                    evidence_id="before-reference",
+                    description="The parser allocates and retains the managed object.",
+                ),
+                StaticEvidenceStep(
+                    role="after",
+                    function_name="parse_object",
+                    function_address="0x401520",
+                    kind="lifetime",
+                    evidence_id="after-reference",
+                    description="The patch roots the object across the parser lifetime.",
+                ),
+            ],
+        )
+
+        assert finding.call_chain == []
+        assert finding.verified
+
+    def test_source_and_sink_are_not_forced_to_call_chain_endpoints(self):
+        finding = VulnerabilityFinding(
+            function_name="parse_object",
+            function_address="0x401500",
+            vulnerability_type="Use-After-Free",
+            cwe_id="CWE-416",
+            root_cause="A managed object can be collected while parsing continues.",
+            severity=SeverityLevel.HIGH,
+            cvss_estimate=8.1,
+            cvss_metrics=TEST_CVSS,
+            exploitability="A later parser dereference can access released storage.",
+            attack_vectors=["Crafted parser input"],
+            confidence=0.7,
+            source_function="load_buffer",
+            sink_function="collector",
+            call_chain=["protected_parse", "parse_object"],
+        )
+
+        assert finding.source_function == "load_buffer"
+        assert finding.sink_function == "collector"
 
     def test_cvss_bounds(self):
         with pytest.raises(Exception):

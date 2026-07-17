@@ -152,6 +152,7 @@ class FunctionSideEvidence(BaseModel):
     context_truncated: bool = False
     analysis_status: list[FunctionAnalysisStatus] = Field(default_factory=list)
     code_reference: EvidenceReference | None = None
+    assembly_digest: str = ""
 
 
 class FunctionEvidencePair(BaseModel):
@@ -164,7 +165,14 @@ class FunctionEvidencePair(BaseModel):
     after: FunctionSideEvidence | None = None
     diff_hunks: list[CodeDiffHunk] = Field(default_factory=list)
     changed_evidence: list[
-        Literal["function", "pseudocode", "call_graph", "strings", "analysis_status"]
+        Literal[
+            "function",
+            "pseudocode",
+            "assembly",
+            "call_graph",
+            "strings",
+            "analysis_status",
+        ]
     ] = Field(default_factory=list)
     added_callers: list[str] = Field(default_factory=list)
     removed_callers: list[str] = Field(default_factory=list)
@@ -180,6 +188,17 @@ class EvidenceBundle(BaseModel):
     """Deterministic compact evidence for a candidate frontier."""
 
     candidates: list[FunctionEvidencePair]
+    semantic_noops: list[FunctionEvidencePair] = Field(
+        default_factory=list,
+        description=(
+            "Matched functions with no pseudocode, graph, string, or analysis-status "
+            "delta; retained for metrics but excluded from LLM analysis"
+        ),
+    )
+    source_candidate_digest: str = Field(
+        default="",
+        description="Digest of the unfiltered deterministic candidate batch",
+    )
 
 
 class EvidenceRequest(BaseModel):
@@ -333,6 +352,30 @@ class CallEdgeEvidence(BaseModel):
             "CodeQL edge result for direct calls, or concrete static code evidence "
             "for indirect transitions"
         ),
+    )
+
+
+class StaticEvidenceStep(BaseModel):
+    """One ordered static event supporting a local or temporal root cause."""
+
+    role: Literal["before", "after"]
+    function_name: str
+    function_address: str = ""
+    kind: str = Field(
+        min_length=2,
+        pattern=r"^[a-z][a-z0-9_]*$",
+        description=(
+            "Evidence event category such as allocation, state_transition, "
+            "lifetime, check, dereference, or cleanup"
+        ),
+    )
+    evidence_id: str = Field(
+        min_length=8,
+        description="Stable EvidenceReference identifier supporting this event",
+    )
+    description: str = Field(
+        min_length=10,
+        description="Concrete code-level event and its role in the ordered sequence",
     )
 
 
@@ -519,11 +562,22 @@ class VulnerabilityFinding(BaseModel):
     )
     call_chain: list[str] = Field(
         default_factory=list,
-        description="Function call chain from source to sink, e.g., ['recv', 'parse_cmd', 'process_buf', 'memcpy']",
+        description=(
+            "Ordered reachability chain relevant to the finding. This is not a "
+            "substitute for value-flow evidence and need not begin at source_function "
+            "or end at sink_function"
+        ),
     )
     edge_evidence: list[CallEdgeEvidence] = Field(
         default_factory=list,
         description="One evidence record for each adjacent pair in call_chain",
+    )
+    ordered_evidence: list[StaticEvidenceStep] = Field(
+        default_factory=list,
+        description=(
+            "Ordered static events for local, temporal, lifetime, and state bugs "
+            "that are not naturally represented as source-to-sink flow"
+        ),
     )
     feature_context: str = Field(
         default="",
@@ -592,25 +646,21 @@ class VulnerabilityFinding(BaseModel):
                 raise ValueError(
                     "verified=true requires concrete verification_evidence"
                 )
-            if len(self.call_chain) < 2:
-                raise ValueError("verified=true requires a call_chain")
-            expected = list(zip(self.call_chain, self.call_chain[1:]))
-            actual = [(edge.caller, edge.callee) for edge in self.edge_evidence]
-            if actual != expected or any(
-                edge.kind == "inferred" for edge in self.edge_evidence
-            ):
+            if self.call_chain:
+                expected = list(zip(self.call_chain, self.call_chain[1:]))
+                actual = [(edge.caller, edge.callee) for edge in self.edge_evidence]
+                if len(expected) == 0 or actual != expected or any(
+                    edge.kind == "inferred" for edge in self.edge_evidence
+                ):
+                    raise ValueError(
+                        "verified=true requires one non-inferred edge_evidence "
+                        "record for every adjacent call_chain pair"
+                    )
+            elif len(self.ordered_evidence) < 2:
                 raise ValueError(
-                    "verified=true requires one non-inferred edge_evidence "
-                    "record for every adjacent call_chain pair"
+                    "verified=true requires a supported call_chain or at least "
+                    "two ordered_evidence steps"
                 )
-        if self.source_function and (
-            not self.call_chain or self.call_chain[0] != self.source_function
-        ):
-            raise ValueError("source_function must be the first call_chain entry")
-        if self.sink_function and (
-            not self.call_chain or self.call_chain[-1] != self.sink_function
-        ):
-            raise ValueError("sink_function must be the last call_chain entry")
         return self
 
 
@@ -670,11 +720,18 @@ class VulnerabilityReportEntry(BaseModel):
     )
     call_chain: list[str] = Field(
         default_factory=list,
-        description="Function call chain from source to sink",
+        description=(
+            "Ordered reachability chain relevant to the finding; source/sink "
+            "semantics are established separately by value-flow evidence"
+        ),
     )
     edge_evidence: list[CallEdgeEvidence] = Field(
         default_factory=list,
         description="Evidence and dispatch kind for every call-chain transition",
+    )
+    ordered_evidence: list[StaticEvidenceStep] = Field(
+        default_factory=list,
+        description="Ordered static events supporting a local or temporal root cause",
     )
     confidence: Optional[float] = Field(
         default=None,
@@ -735,23 +792,21 @@ class VulnerabilityReportEntry(BaseModel):
                 raise ValueError(
                     "verified=true requires concrete verification_evidence"
                 )
-            expected = list(zip(self.call_chain, self.call_chain[1:]))
-            actual = [(edge.caller, edge.callee) for edge in self.edge_evidence]
-            if len(expected) == 0 or actual != expected or any(
-                edge.kind == "inferred" for edge in self.edge_evidence
-            ):
+            if self.call_chain:
+                expected = list(zip(self.call_chain, self.call_chain[1:]))
+                actual = [(edge.caller, edge.callee) for edge in self.edge_evidence]
+                if len(expected) == 0 or actual != expected or any(
+                    edge.kind == "inferred" for edge in self.edge_evidence
+                ):
+                    raise ValueError(
+                        "verified=true requires one non-inferred edge_evidence "
+                        "record for every adjacent call_chain pair"
+                    )
+            elif len(self.ordered_evidence) < 2:
                 raise ValueError(
-                    "verified=true requires one non-inferred edge_evidence "
-                    "record for every adjacent call_chain pair"
+                    "verified=true requires a supported call_chain or at least "
+                    "two ordered_evidence steps"
                 )
-        if self.source_function and (
-            not self.call_chain or self.call_chain[0] != self.source_function
-        ):
-            raise ValueError("source_function must be the first call_chain entry")
-        if self.sink_function and (
-            not self.call_chain or self.call_chain[-1] != self.sink_function
-        ):
-            raise ValueError("sink_function must be the last call_chain entry")
         return self
 
 

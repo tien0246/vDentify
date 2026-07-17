@@ -74,6 +74,7 @@ def score_report(
     has_cve: bool = False,
     expected_cve_id: str = "",
     verified_direct_edges: frozenset[tuple[str, str, str, str, str]] | None = None,
+    static_evidence_ids: frozenset[str] | None = None,
 ) -> QualityScore:
     """Score a VulnerabilityReport on completeness and evidence quality.
 
@@ -104,9 +105,6 @@ def score_report(
         if (
             f.source_function
             and f.sink_function
-            and f.call_chain
-            and f.call_chain[0] == f.source_function
-            and f.call_chain[-1] == f.sink_function
             and _has_supported_call_chain(f)
         )
     ) / len(findings)
@@ -121,7 +119,11 @@ def score_report(
         qs.has_cve_match = False
     qs.has_verification = sum(
         1 for f in findings
-        if _has_corroborated_verification(f, verified_direct_edges)
+        if _has_corroborated_verification(
+            f,
+            verified_direct_edges,
+            static_evidence_ids,
+        )
     ) / len(findings)
     qs.has_exploit_prim = sum(
         1 for f in findings
@@ -152,9 +154,19 @@ def score_report(
 def _has_corroborated_verification(
     finding: Any,
     verified_direct_edges: frozenset[tuple[str, str, str, str, str]] | None = None,
+    static_evidence_ids: frozenset[str] | None = None,
 ) -> bool:
     if not finding.verified or len(finding.verification_evidence) < 40:
         return False
+    if not finding.call_chain:
+        if len(finding.ordered_evidence) < 2:
+            return False
+        referenced_ids = {
+            step.evidence_id for step in finding.ordered_evidence
+        }
+        if static_evidence_ids is None:
+            return True
+        return bool(referenced_ids) and referenced_ids.issubset(static_evidence_ids)
     if len(finding.call_chain) < 2:
         return False
     if len(finding.edge_evidence) != len(finding.call_chain) - 1:
@@ -204,13 +216,16 @@ def _enforce_tool_provenance(
     report: VulnerabilityReport,
     verified_direct_edges: frozenset[tuple[str, str, str, str, str]],
     value_flow_functions: frozenset[tuple[str, str, str]] = frozenset(),
+    static_evidence_ids: frozenset[str] | None = None,
 ) -> tuple[int, int]:
     """Downgrade static claims beyond evidence collected by this pipeline run."""
     path_downgraded = 0
     data_flow_downgraded = 0
     for finding in report.findings:
         if finding.verified and not _has_corroborated_verification(
-            finding, verified_direct_edges
+            finding,
+            verified_direct_edges,
+            static_evidence_ids,
         ):
             finding.verified = False
             finding.verification_evidence = ""
@@ -223,6 +238,8 @@ def _enforce_tool_provenance(
             required_flow_names = {finding.function_name}
             if finding.source_function:
                 required_flow_names.add(finding.source_function)
+            if finding.sink_function:
+                required_flow_names.add(finding.sink_function)
             if not required_flow_names.issubset(flow_names):
                 data_flow_downgraded += 1
                 finding.source_function = None
@@ -288,6 +305,7 @@ def finalize_result(
     expected_cve_id: str = "",
     verified_direct_edges: frozenset[tuple[str, str, str, str, str]] = frozenset(),
     value_flow_functions: frozenset[tuple[str, str, str]] = frozenset(),
+    static_evidence_ids: frozenset[str] = frozenset(),
     tool_diagnostics: tuple[tuple[str, str, str], ...] = (),
     acceptance_threshold: float = 0.7,
 ) -> tuple[int, int]:
@@ -299,7 +317,10 @@ def finalize_result(
         finding.cvss_estimate = calculate_cvss31(finding.cvss_metrics)
         finding.severity = severity_for_score(finding.cvss_estimate)
     path_downgraded, data_flow_downgraded = _enforce_tool_provenance(
-        report, verified_direct_edges, value_flow_functions
+        report,
+        verified_direct_edges,
+        value_flow_functions,
+        static_evidence_ids,
     )
     diagnostic_codes = {diagnostic.code for diagnostic in report.analysis_diagnostics}
     for category, code, message in tool_diagnostics:
@@ -317,6 +338,7 @@ def finalize_result(
         has_cve=bool(expected_cve_id),
         expected_cve_id=expected_cve_id,
         verified_direct_edges=verified_direct_edges,
+        static_evidence_ids=static_evidence_ids,
     )
     report.analysis_quality = AnalysisQuality(
         score=quality.score,

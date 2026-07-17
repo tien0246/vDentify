@@ -84,7 +84,37 @@ def build_deterministic_evidence_bundle(
     ))
     if payload.get("status") != "success":
         raise RuntimeError(payload.get("error", "Compact evidence collection failed"))
-    return EvidenceBundle.model_validate({"candidates": payload["candidates"]})
+    collected = EvidenceBundle.model_validate({"candidates": payload["candidates"]})
+    source_candidate_digest = hashlib.sha256(
+        json.dumps(
+            [
+                candidate.model_dump(mode="json")
+                for candidate in collected.candidates
+            ],
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+    ).hexdigest()
+    semantic_noops = [
+        candidate
+        for candidate in collected.candidates
+        if not candidate.changed_evidence
+    ]
+    changed_candidates = [
+        candidate
+        for candidate in collected.candidates
+        if candidate.changed_evidence
+    ]
+    if semantic_noops:
+        logger.info(
+            "Excluded %d semantic no-op candidates before LLM analysis",
+            len(semantic_noops),
+        )
+    return EvidenceBundle(
+        candidates=changed_candidates,
+        semantic_noops=semantic_noops,
+        source_candidate_digest=source_candidate_digest,
+    )
 
 
 def normalize_decompiled(code: str) -> str:

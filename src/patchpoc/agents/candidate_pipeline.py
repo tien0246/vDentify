@@ -38,6 +38,7 @@ class CandidatePipeline:
         checkpoint_path: Path,
         max_evidence_rounds: int = 2,
         work_order_executor: WorkOrderExecutor | None = None,
+        compatible_evidence_digests: frozenset[str] = frozenset(),
     ):
         if max_evidence_rounds < 1:
             raise ValueError("max_evidence_rounds must be positive")
@@ -45,6 +46,7 @@ class CandidatePipeline:
         self.checkpoint_path = checkpoint_path
         self.max_evidence_rounds = max_evidence_rounds
         self.work_order_executor = work_order_executor
+        self.compatible_evidence_digests = compatible_evidence_digests
         self.evidence_digest = hashlib.sha256(
             json.dumps(
                 [candidate.model_dump(mode="json") for candidate in candidates],
@@ -70,11 +72,14 @@ class CandidatePipeline:
                 CandidateState.VERIFIED,
                 CandidateState.REJECTED,
                 CandidateState.INSUFFICIENT,
-                CandidateState.AGENT_ERROR,
             }:
                 continue
+            if state.state is CandidateState.AGENT_ERROR:
+                state.state = CandidateState.CONTEXT_READY
+                state.failure_category = ""
+                state.failure_reason = ""
             requests = tuple(state.evidence_requests)
-            for _round in range(self.max_evidence_rounds):
+            for round_index in range(self.max_evidence_rounds):
                 if requests:
                     if self.work_order_executor is None:
                         state.state = CandidateState.INSUFFICIENT
@@ -108,18 +113,27 @@ class CandidatePipeline:
                     self._checkpoint()
                 state.state = CandidateState.INVESTIGATING
                 self._checkpoint()
-                from patchpoc.agents.llm_hooks import get_tool_call_count
+                from patchpoc.agents.llm_hooks import (
+                    get_tool_call_count,
+                    get_value_flow_functions,
+                    get_verified_direct_edges,
+                )
 
                 started = time.monotonic()
                 tool_calls_before = get_tool_call_count()
+                direct_edges_before = get_verified_direct_edges()
+                value_flows_before = get_value_flow_functions()
                 try:
                     assessment, token_metrics = analyzer(candidate, requests)
                 except Exception as error:
-                    state.state = CandidateState.AGENT_ERROR
                     state.failure_category = "agent_error"
                     state.failure_reason = (
                         f"{type(error).__name__}: {error}"
                     )[:1000]
+                    if round_index + 1 < self.max_evidence_rounds:
+                        state.state = CandidateState.CONTEXT_READY
+                        continue
+                    state.state = CandidateState.AGENT_ERROR
                     break
                 finally:
                     state.metrics.rounds += 1
@@ -127,20 +141,15 @@ class CandidatePipeline:
                     state.metrics.tool_calls += max(
                         0, get_tool_call_count() - tool_calls_before
                     )
+                    self._capture_hook_provenance(
+                        state,
+                        direct_edges_before,
+                        value_flows_before,
+                    )
+                    self._checkpoint()
                 state.metrics.prompt_tokens += token_metrics.prompt_tokens
                 state.metrics.completion_tokens += token_metrics.completion_tokens
                 state.metrics.total_tokens += token_metrics.total_tokens
-                from patchpoc.agents.llm_hooks import (
-                    get_value_flow_functions,
-                    get_verified_direct_edges,
-                )
-
-                state.verified_direct_edges = sorted(
-                    set(state.verified_direct_edges) | get_verified_direct_edges()
-                )
-                state.value_flow_functions = sorted(
-                    set(state.value_flow_functions) | get_value_flow_functions()
-                )
                 if assessment.candidate_id != candidate.candidate_id:
                     state.state = CandidateState.AGENT_ERROR
                     state.failure_category = "agent_error"
@@ -148,6 +157,17 @@ class CandidatePipeline:
                         "Candidate assessment ID does not match the scheduled candidate"
                     )
                     break
+                invalid_reference = self._invalid_static_evidence_reference(
+                    candidate,
+                    assessment,
+                )
+                if invalid_reference:
+                    state.state = CandidateState.AGENT_ERROR
+                    state.failure_category = "agent_error"
+                    state.failure_reason = invalid_reference
+                    break
+                state.failure_category = ""
+                state.failure_reason = ""
                 self._apply_cvss(assessment)
                 self.assessments[candidate.candidate_id] = assessment
 
@@ -212,6 +232,69 @@ class CandidatePipeline:
             if state.failure_category == "pipeline_limitation"
         )
         return agent_errors + limitations
+
+    def require_complete(self) -> None:
+        """Reject finalization while any scheduled candidate is unresolved."""
+        incomplete = [
+            state
+            for state in self.states.values()
+            if state.state not in {CandidateState.VERIFIED, CandidateState.REJECTED}
+        ]
+        if not incomplete:
+            return
+        details = "; ".join(
+            f"{state.candidate_id}={state.state.value}: {state.failure_reason}"
+            for state in incomplete
+        )
+        raise RuntimeError(
+            "Candidate analysis is incomplete; refusing to produce a clean final "
+            f"report. {details}"
+        )
+
+    @staticmethod
+    def _capture_hook_provenance(
+        state: CandidateWorkState,
+        direct_edges_before: frozenset[tuple[str, str, str, str, str]],
+        value_flows_before: frozenset[tuple[str, str, str]],
+    ) -> None:
+        """Persist tool provenance even when structured output conversion fails."""
+        from patchpoc.agents.llm_hooks import (
+            get_value_flow_functions,
+            get_verified_direct_edges,
+        )
+
+        state.verified_direct_edges = sorted(
+            set(state.verified_direct_edges)
+            | (get_verified_direct_edges() - direct_edges_before)
+        )
+        state.value_flow_functions = sorted(
+            set(state.value_flow_functions)
+            | (get_value_flow_functions() - value_flows_before)
+        )
+
+    @staticmethod
+    def _invalid_static_evidence_reference(
+        candidate: FunctionEvidencePair,
+        assessment: CandidateAssessment,
+    ) -> str:
+        available = {
+            side.code_reference.evidence_id
+            for side in (candidate.before, candidate.after)
+            if side is not None and side.code_reference is not None
+        }
+        for finding in assessment.findings:
+            if not finding.verified or finding.call_chain:
+                continue
+            referenced = {
+                step.evidence_id for step in finding.ordered_evidence
+            }
+            unknown = sorted(referenced - available)
+            if unknown:
+                return (
+                    "Verified ordered_evidence references unknown evidence IDs: "
+                    + ", ".join(unknown)
+                )
+        return ""
 
     @staticmethod
     def _record_targeted_provenance(
@@ -291,7 +374,11 @@ class CandidatePipeline:
         payload = json.loads(self.checkpoint_path.read_text(encoding="utf-8"))
         if payload.get("version") != 1:
             raise RuntimeError("Candidate checkpoint version is incompatible")
-        if payload.get("evidence_digest") != self.evidence_digest:
+        saved_digest = payload.get("evidence_digest")
+        if (
+            saved_digest != self.evidence_digest
+            and saved_digest not in self.compatible_evidence_digests
+        ):
             raise RuntimeError("Candidate checkpoint does not match current evidence")
         saved_states = payload.get("states", {})
         saved_assessments = payload.get("assessments", {})
@@ -331,15 +418,19 @@ class CandidatePipeline:
         }
         requests: list[EvidenceRequest] = []
         for finding in assessment.findings:
-            claimed_edges = set(zip(finding.call_chain, finding.call_chain[1:]))
-            if finding.verified and claimed_edges - observed_edges:
+            claimed_direct_edges = {
+                (edge.caller, edge.callee)
+                for edge in finding.edge_evidence
+                if edge.kind == "direct"
+            }
+            for caller, callee in sorted(claimed_direct_edges - observed_edges):
                 requests.append(EvidenceRequest(
                     kind="call_chain",
                     role="before",
                     function_name_or_address=finding.function_address,
-                    related_functions=finding.call_chain,
+                    related_functions=[caller, callee],
                     reason=(
-                        "The verified finding contains direct transitions absent "
+                        "The verified finding contains a direct transition absent "
                         "from the recorded static provenance."
                     ),
                 ))
@@ -347,6 +438,8 @@ class CandidatePipeline:
                 required_flow_names = {finding.function_name}
                 if finding.source_function:
                     required_flow_names.add(finding.source_function)
+                if finding.sink_function:
+                    required_flow_names.add(finding.sink_function)
                 for function_name in sorted(
                     required_flow_names - observed_flow_names
                 ):
@@ -395,13 +488,15 @@ class CandidatePipeline:
                     function_name_or_address=before_selector,
                     reason="The claimed source-to-sink path requires typed value-flow evidence.",
                 ))
-            if len(finding.call_chain) >= 2:
+            for edge in finding.edge_evidence:
+                if edge.kind != "direct":
+                    continue
                 requests.append(EvidenceRequest(
                     kind="call_chain",
                     role="before",
                     function_name_or_address=before_selector,
-                    related_functions=finding.call_chain,
-                    reason="Every adjacent direct transition in the proposed chain must be verified.",
+                    related_functions=[edge.caller, edge.callee],
+                    reason="The proposed direct transition must be verified.",
                 ))
         return CandidatePipeline._dedupe_requests(requests)
 

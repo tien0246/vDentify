@@ -81,8 +81,10 @@ REPORT STRUCTURE:
    • attack_vectors: from the finding
    • source_function: from the finding — the entry point where attacker data enters
    • sink_function: from the finding — the dangerous operation triggered
-   • call_chain: from the finding — complete path from source to sink
+   • call_chain: from the finding — ordered reachability path; do not reinterpret it
+     as value flow
    • edge_evidence: from the finding — preserve every edge and transition kind
+   • ordered_evidence: from the finding — preserve every static event and evidence ID
    • confidence: from the finding — a float between 0.0 and 1.0 indicating
      analysis confidence in this vulnerability (e.g. 0.8 = high). Preserve
      the value exactly as given.

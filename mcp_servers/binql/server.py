@@ -366,7 +366,11 @@ def _diff_hunks(
     return selected, hunk_offset + len(selected) < len(raw_hunks)
 
 
-def _compact_side(role: InputRole, context: dict | None) -> dict | None:
+def _compact_side(
+    role: InputRole,
+    context: dict | None,
+    assembly_digest: str = "",
+) -> dict | None:
     if context is None:
         return None
     callers = sorted({entry["name"] for entry in context["callers"]})
@@ -391,6 +395,70 @@ def _compact_side(role: InputRole, context: dict | None) -> dict | None:
         "context_truncated": max(len(callers), len(callees), len(strings)) > MAX_CONTEXT_ITEMS,
         "analysis_status": statuses,
         "code_reference": _evidence_reference(role, context),
+        "assembly_digest": assembly_digest,
+    }
+
+
+def _query_instruction_fingerprints(
+    selectors: dict[InputRole, list[str]],
+) -> dict[tuple[str, str, str], str]:
+    filters = [
+        "(input.getRole() = " + json.dumps(role) + " and "
+        + _function_filter(selector) + ")"
+        for role, role_selectors in selectors.items()
+        for selector in sorted(set(role_selectors))
+        if selector
+    ]
+    query = f"""
+        import Binary
+        from Binary::BinaryInput input, Binary::Function f,
+          Binary::Instruction instruction, int operandIndex, string operand
+        where input.getFile() = f.getFile() and ({' or '.join(filters)}) and
+          instruction.getFunction() = f and (
+            operandIndex = -1 and operand = ""
+            or exists(Binary::Operand op |
+              op.getInstruction() = instruction and
+              operandIndex = op.getIndex() and (
+                exists(Binary::Function target |
+                  target = op.getTargetFunction() and
+                  operand = "function:" + target.getName())
+                or not exists(Binary::Function target |
+                    target = op.getTargetFunction()) and
+                  exists(Binary::String s |
+                    op.getOperandAddress() = s.getStringAddress() and
+                    operand = "string:" + s.getValue())
+                or not exists(Binary::Function target |
+                    target = op.getTargetFunction()) and
+                  not exists(Binary::String s |
+                    op.getOperandAddress() = s.getStringAddress()) and
+                  operand = op.getFormatted()
+              ))
+          )
+        select input.getRole(), f.getName(), f.getAddressStart(),
+          instruction.getAddress(), instruction.getMnemonic(), operandIndex, operand
+    """
+    grouped: dict[tuple[str, str, str], list[tuple[int, int, str, str]]] = {}
+    for role, name, function_address, address, mnemonic, index, operand in (
+        _run_json_query(query)
+    ):
+        key = (role, name, function_address)
+        grouped.setdefault(key, []).append((
+            int(address, 16),
+            int(index),
+            mnemonic,
+            operand,
+        ))
+    return {
+        key: hashlib.sha256(
+            json.dumps(
+                [
+                    (mnemonic, index, operand)
+                    for _, index, mnemonic, operand in sorted(entries)
+                ],
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
+        for key, entries in grouped.items()
     }
 
 
@@ -434,6 +502,7 @@ def compare_function_evidence_batch(
         if after_selector:
             selectors["after"].append(after_selector)
     contexts = _query_function_context_batch(database_path, selectors)
+    instruction_fingerprints = _query_instruction_fingerprints(selectors)
 
     evidence: list[dict] = []
     for candidate in candidates:
@@ -459,8 +528,20 @@ def compare_function_evidence_batch(
         if after_selector and after_context is None:
             return json.dumps({"status": "failure", "error": f"after selector not found: {after_selector}"})
 
-        before_side = _compact_side("before", before_context)
-        after_side = _compact_side("after", after_context)
+        before_digest = (
+            instruction_fingerprints.get((
+                "before", before_context["name"], before_context["address"]
+            ), "")
+            if before_context else ""
+        )
+        after_digest = (
+            instruction_fingerprints.get((
+                "after", after_context["name"], after_context["address"]
+            ), "")
+            if after_context else ""
+        )
+        before_side = _compact_side("before", before_context, before_digest)
+        after_side = _compact_side("after", after_context, after_digest)
         before_code = before_context["decompiled_code"] if before_context else ""
         after_code = after_context["decompiled_code"] if after_context else ""
         hunks, has_more = _diff_hunks(
@@ -471,17 +552,31 @@ def compare_function_evidence_batch(
             hunk_limit=hunk_limit,
             hunk_line_limit=hunk_line_limit,
         )
-        before_callers = set(before_side["callers"] if before_side else [])
-        after_callers = set(after_side["callers"] if after_side else [])
-        before_callees = set(before_side["callees"] if before_side else [])
-        after_callees = set(after_side["callees"] if after_side else [])
-        before_strings = set(before_side["string_references"] if before_side else [])
-        after_strings = set(after_side["string_references"] if after_side else [])
+        before_callers = {
+            entry["name"] for entry in before_context["callers"]
+        } if before_context else set()
+        after_callers = {
+            entry["name"] for entry in after_context["callers"]
+        } if after_context else set()
+        before_callees = {
+            entry["name"] for entry in before_context["callees"]
+        } if before_context else set()
+        after_callees = {
+            entry["name"] for entry in after_context["callees"]
+        } if after_context else set()
+        before_strings = {
+            entry["value"] for entry in before_context["strings"]
+        } if before_context else set()
+        after_strings = {
+            entry["value"] for entry in after_context["strings"]
+        } if after_context else set()
         changed: list[str] = []
         if before_context is None or after_context is None:
             changed.append("function")
         if before_code != after_code:
             changed.append("pseudocode")
+        if before_digest != after_digest:
+            changed.append("assembly")
         if before_callers != after_callers or before_callees != after_callees:
             changed.append("call_graph")
         if before_strings != after_strings:
@@ -499,12 +594,12 @@ def compare_function_evidence_batch(
             "after": after_side,
             "diff_hunks": hunks,
             "changed_evidence": changed,
-            "added_callers": sorted(after_callers - before_callers),
-            "removed_callers": sorted(before_callers - after_callers),
-            "added_callees": sorted(after_callees - before_callees),
-            "removed_callees": sorted(before_callees - after_callees),
-            "added_strings": sorted(after_strings - before_strings),
-            "removed_strings": sorted(before_strings - after_strings),
+            "added_callers": sorted(after_callers - before_callers)[:MAX_CONTEXT_ITEMS],
+            "removed_callers": sorted(before_callers - after_callers)[:MAX_CONTEXT_ITEMS],
+            "added_callees": sorted(after_callees - before_callees)[:MAX_CONTEXT_ITEMS],
+            "removed_callees": sorted(before_callees - after_callees)[:MAX_CONTEXT_ITEMS],
+            "added_strings": sorted(after_strings - before_strings)[:MAX_CONTEXT_ITEMS],
+            "removed_strings": sorted(before_strings - after_strings)[:MAX_CONTEXT_ITEMS],
             "has_more_diff_hunks": has_more,
         })
     return json.dumps({"status": "success", "candidates": evidence})

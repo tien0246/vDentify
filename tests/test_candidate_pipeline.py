@@ -150,24 +150,27 @@ def test_verified_claim_schedules_only_missing_provenance(tmp_path):
             assert {
                 item.request.function_name_or_address
                 for item in _candidate.targeted_evidence
-            } == {"main"}
+            } == {"main", "memcpy"}
         return _verified_with_flow_claim(), CandidateRunMetrics(total_tokens=10)
 
     def execute(requests):
-        assert len(requests) == 1
-        request = requests[0]
-        assert request.kind == "value_flow"
-        assert request.function_name_or_address == "main"
-        return [TargetedEvidence(
-            request=request,
-            payload={
-                "status": "success",
-                "role": "before",
-                "function_name": "main",
-                "function_address": "0x2000",
-                "edges": [{"source": {}, "sink": {}}],
-            },
-        )]
+        assert len(requests) == 2
+        assert {
+            request.function_name_or_address for request in requests
+        } == {"main", "memcpy"}
+        return [
+            TargetedEvidence(
+                request=request,
+                payload={
+                    "status": "success",
+                    "role": "before",
+                    "function_name": request.function_name_or_address,
+                    "function_address": "0x2000",
+                    "edges": [{"source": {}, "sink": {}}],
+                },
+            )
+            for request in requests
+        ]
 
     pipeline = CandidatePipeline(
         [candidate],
@@ -185,7 +188,10 @@ def test_verified_claim_schedules_only_missing_provenance(tmp_path):
 
     assert calls == 2
     assert state.state is CandidateState.VERIFIED
-    assert state.completed_work_orders == ["value_flow:before:main"]
+    assert state.completed_work_orders == [
+        "value_flow:before:main",
+        "value_flow:before:memcpy",
+    ]
 
 
 def test_resume_passes_saved_targeted_work_orders(tmp_path):
@@ -247,6 +253,25 @@ def test_resume_rejects_checkpoint_for_different_evidence(tmp_path):
         raise AssertionError("stale checkpoint was accepted")
 
 
+def test_resume_migrates_checkpoint_matching_unfiltered_frontier(tmp_path):
+    checkpoint = tmp_path / "state.json"
+    changed = _candidate("changed")
+    semantic_noop = _candidate("semantic-noop")
+    original = CandidatePipeline([changed, semantic_noop], checkpoint)
+    original.states["changed"].state = CandidateState.REJECTED
+    original.assessments["changed"] = _rejected("changed")
+    original._checkpoint()
+
+    filtered = CandidatePipeline(
+        [changed],
+        checkpoint,
+        compatible_evidence_digests=frozenset({original.evidence_digest}),
+    )
+
+    assert filtered.states["changed"].state is CandidateState.REJECTED
+    assert filtered.assessments["changed"] == _rejected("changed")
+
+
 def test_agent_output_error_is_isolated_and_checkpointed(tmp_path):
     first = _candidate("first")
     second = _candidate("second")
@@ -266,6 +291,38 @@ def test_agent_output_error_is_isolated_and_checkpointed(tmp_path):
         "agent_error",
         "candidate_output_error",
     )
+
+
+def test_transient_structured_output_error_is_retried(tmp_path):
+    calls = 0
+
+    def analyze(candidate, requests):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise ValueError("invalid structured output")
+        return _rejected(candidate.candidate_id), CandidateRunMetrics(total_tokens=10)
+
+    pipeline = CandidatePipeline([_candidate()], tmp_path / "state.json")
+
+    assert pipeline.run(analyze) == [_rejected()]
+    assert calls == 2
+    assert pipeline.states["candidate-1"].state is CandidateState.REJECTED
+
+
+def test_incomplete_candidate_blocks_finalization(tmp_path):
+    def analyze(candidate, requests):
+        raise ValueError("invalid structured output")
+
+    pipeline = CandidatePipeline([_candidate()], tmp_path / "state.json")
+    pipeline.run(analyze)
+
+    try:
+        pipeline.require_complete()
+    except RuntimeError as error:
+        assert "refusing to produce a clean final report" in str(error)
+    else:
+        raise AssertionError("incomplete candidate was accepted")
 
 
 def test_cvss31_known_critical_vector():
@@ -328,3 +385,45 @@ def test_evidence_builder_sends_explicit_batch_limits():
     assert received["hunk_limit"] == 20
     assert received["context_lines"] == 3
     assert received["hunk_line_limit"] == 120
+
+
+def test_evidence_builder_excludes_semantic_noops():
+    from patchpoc.schemas.models import CandidateFunction
+    from patchpoc.tools.codeql_builder import build_deterministic_evidence_bundle
+
+    def run(**kwargs):
+        return json.dumps({
+            "status": "success",
+            "candidates": [
+                {
+                    "candidate_id": "same",
+                    "similarity": 0.99,
+                    "confidence": 1.0,
+                    "changed_evidence": [],
+                },
+                {
+                    "candidate_id": "changed",
+                    "similarity": 0.9,
+                    "confidence": 1.0,
+                    "changed_evidence": ["pseudocode"],
+                },
+            ],
+        })
+
+    tool = SimpleNamespace(name="compare_function_evidence_batch", run=run)
+    candidates = [
+        CandidateFunction(
+            primary_name=name,
+            primary_address=address,
+            secondary_name=name,
+            secondary_address=address,
+            similarity=0.9,
+            confidence=1.0,
+        )
+        for name, address in (("same", "0x1000"), ("changed", "0x2000"))
+    ]
+
+    bundle = build_deterministic_evidence_bundle([tool], candidates)
+
+    assert [item.candidate_id for item in bundle.candidates] == ["changed"]
+    assert [item.candidate_id for item in bundle.semantic_noops] == ["same"]

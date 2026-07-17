@@ -1065,6 +1065,16 @@ class TestCompactEvidenceBatch:
 
         monkeypatch.setattr(binql_server, "_configured_database_path", lambda: "/data/db")
         monkeypatch.setattr(binql_server, "_query_function_context_batch", query_batch)
+        monkeypatch.setattr(
+            binql_server,
+            "_query_instruction_fingerprints",
+            lambda selectors: {
+                ("before", "parse", "0x1000"): "assembly-before",
+                ("after", "parse", "0x1100"): "assembly-after",
+                ("before", "copy", "0x2000"): "assembly-same",
+                ("after", "copy", "0x2100"): "assembly-same",
+            },
+        )
         result = json.loads(binql_server.compare_function_evidence_batch(
             [
                 {
@@ -1090,6 +1100,36 @@ class TestCompactEvidenceBatch:
         assert result["candidates"][0]["diff_hunks"][0]["truncated"] is True
         assert "decompiled_code" not in result["candidates"][0]["before"]
         assert result["candidates"][1]["changed_evidence"] == []
+
+    def test_retains_assembly_only_change(self, binql_server, monkeypatch):
+        contexts = {
+            "before": [self._context("copy", "0x1000", "same code")],
+            "after": [self._context("copy", "0x1100", "same code")],
+        }
+        monkeypatch.setattr(binql_server, "_configured_database_path", lambda: "/data/db")
+        monkeypatch.setattr(
+            binql_server,
+            "_query_function_context_batch",
+            lambda database_path, selectors: contexts,
+        )
+        monkeypatch.setattr(
+            binql_server,
+            "_query_instruction_fingerprints",
+            lambda selectors: {
+                ("before", "copy", "0x1000"): "assembly-before",
+                ("after", "copy", "0x1100"): "assembly-after",
+            },
+        )
+
+        result = json.loads(binql_server.compare_function_evidence_batch([{
+            "candidate_id": "assembly-only",
+            "before_function": "0x1000",
+            "after_function": "0x1100",
+            "similarity": 0.9,
+            "confidence": 1.0,
+        }]))
+
+        assert result["candidates"][0]["changed_evidence"] == ["assembly"]
 
     @staticmethod
     def _context(name, address, code):

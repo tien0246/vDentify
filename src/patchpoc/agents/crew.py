@@ -848,6 +848,9 @@ Use the supplied compact FunctionEvidencePair. Changed hunks are evidence; uncha
 or omitted code is not. Full code must be requested with get_code_slice. Use typed
 and value-flow tools only for a concrete unresolved question. Use verify_call_chain
 for every direct chain claim. Do not use CVE information in this code-only stage.
+Call chains describe reachability, not value flow. Set source_function or sink_function
+only when trace_value_flow supports that role; they do not have to be the endpoints of
+the reachability chain.
 
 Targeted work orders from the deterministic gate:
 {work_order_json}
@@ -856,7 +859,9 @@ Return CandidateAssessment with the exact candidate_id. Include one DeepAnalysis
 for this candidate. Emit a VulnerabilityFinding only when changed code supports a
 specific root cause. Every finding must include CVSS31Metrics; the numeric score is
 computed by code. Set verified only when static root cause and every claimed direct
-edge/value-flow step have tool evidence. Static evidence may support an
+edge/value-flow step have tool evidence. For a local lifetime, temporal, or state bug,
+use ordered_evidence with the exact before/after EvidenceReference IDs instead of
+inventing a source-to-sink chain. Static evidence may support an
 exploitation_primitive and trigger_analysis when the derivation is explicit.
 If evidence is still missing, add a precise EvidenceRequest instead of guessing.
 """,
@@ -899,7 +904,10 @@ def create_evidence_report_crew(
         max_iter=get_config_value("agent_max_iterations", 15),
         verbose=get_config_value("agent_verbose", True),
     )
-    bundle = CandidateAssessmentBundle(assessments=assessments)
+    finding_assessments = [
+        assessment for assessment in assessments if assessment.findings
+    ]
+    bundle = CandidateAssessmentBundle(assessments=finding_assessments)
     bundle_task = Task(
         description="Code-only candidate assessments produced independently.",
         expected_output="CandidateAssessmentBundle",
@@ -920,8 +928,10 @@ CVE context is optional and is introduced only in this stage:
 Merge findings only when their existing evidence references establish a shared
 object, state, or verified transition. Do not manufacture a cross-function story
 from adjacency or similar names. Preserve CVSS31Metrics so code can calculate the
-score. Associate {cve_id} only when code evidence agrees with the advisory. An
-empty finding list is valid.
+score. Preserve ordered_evidence, call_chain, and edge_evidence exactly; correlation
+must not replace a local temporal sequence with a source-to-sink narrative. Associate
+{cve_id} only when code evidence agrees with the advisory. An empty finding list is
+valid.
 """,
         expected_output="A correlated VulnAnalysisResult grounded in candidate evidence.",
         agent=correlation_agent,
@@ -931,7 +941,7 @@ empty finding list is valid.
     deep_result = DeepAnalysisResult(
         analyses=[
             analysis
-            for assessment in assessments
+            for assessment in finding_assessments
             for analysis in assessment.analyses
         ],
         total_functions_explored=len(assessments),
