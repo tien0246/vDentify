@@ -218,7 +218,7 @@ class AppConfig(BaseModel):
     github_token: str | None = None
 
     # Agent settings
-    agent_max_iterations: int = Field(default=15, gt=0)
+    agent_max_iterations: int = Field(default=0, ge=0)
     agent_verbose: bool = True
 
     # Analysis

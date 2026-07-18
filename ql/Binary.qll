@@ -86,6 +86,10 @@ module Binary {
   class MicrocodeCallInfoOperand = Microcode::MicrocodeCallInfoOperand;
   class MicrocodeCallArgument = Microcode::MicrocodeCallArgument;
 
+  predicate topLevelMicrocodeInstruction(MicrocodeInstruction instruction) {
+    Microcode::topLevelInstruction(instruction)
+  }
+
   module ControlFlow = ControlFlowImpl::ControlFlow;
   module LocalFlow = LocalFlowImpl::LocalFlow;
   module DecompileFlow = DecompileFlowImpl::DecompileFlow;

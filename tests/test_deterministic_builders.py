@@ -65,10 +65,7 @@ class TestExtractDecompiledCode:
         assert _extract_decompiled_code([]) == ""  # type: ignore[arg-type]
 
     def test_header_only_no_data(self):
-        table = (
-            "|    col0     |   col1   |   col2\n"
-            "+-------------+----------+--------\n"
-        )
+        table = "|    col0     |   col1   |   col2\n+-------------+----------+--------\n"
         assert _extract_decompiled_code(table) == ""
 
     def test_separator_only(self):
@@ -105,13 +102,7 @@ class TestExtractDecompiledCode:
 class TestExtractNamesFromTable:
     """Tests for function name extraction from pipe-delimited tables."""
 
-    SAMPLE_TABLE = (
-        "|   col0   |\n"
-        "+----------+\n"
-        "| f_parser |\n"
-        "| dispatch_call |\n"
-        "| scan_next |\n"
-    )
+    SAMPLE_TABLE = "|   col0   |\n+----------+\n| f_parser |\n| dispatch_call |\n| scan_next |\n"
 
     def test_extracts_names(self):
         names = _extract_names_from_table(self.SAMPLE_TABLE)
@@ -141,13 +132,7 @@ class TestExtractNamesFromTable:
 class TestExtractStringsFromTable:
     """Tests for string literal extraction from pipe-delimited tables."""
 
-    SAMPLE_TABLE = (
-        "|   col0   |\n"
-        "+----------+\n"
-        "| hello |\n"
-        "| &#x27;escaped&#x27; |\n"
-        "| a &amp; b |\n"
-    )
+    SAMPLE_TABLE = "|   col0   |\n+----------+\n| hello |\n| &#x27;escaped&#x27; |\n| a &amp; b |\n"
 
     def test_extracts_strings(self):
         strings = _extract_strings_from_table(self.SAMPLE_TABLE)
@@ -222,16 +207,18 @@ class TestBuildDeterministicCodeAnalysis:
         def _make(contexts: list[dict]) -> CodeQLQueryResult:
             fcs = []
             for c in contexts:
-                fcs.append(FunctionContext(
-                    function_name=c.get("name", "test_func"),
-                    address=c.get("addr", "0x1000"),
-                    vuln_decompiled_code=c.get("vuln", "(not available)"),
-                    patched_decompiled_code=c.get("patched", "(not available)"),
-                    callers=c.get("callers", []),
-                    callees=c.get("callees", []),
-                    string_references=c.get("strings", []),
-                    code_diff=c.get("diff", ""),
-                ))
+                fcs.append(
+                    FunctionContext(
+                        function_name=c.get("name", "test_func"),
+                        address=c.get("addr", "0x1000"),
+                        vuln_decompiled_code=c.get("vuln", "(not available)"),
+                        patched_decompiled_code=c.get("patched", "(not available)"),
+                        callers=c.get("callers", []),
+                        callees=c.get("callees", []),
+                        string_references=c.get("strings", []),
+                        code_diff=c.get("diff", ""),
+                    )
+                )
             return CodeQLQueryResult(function_contexts=fcs)
 
         return _make
@@ -247,12 +234,16 @@ class TestBuildDeterministicCodeAnalysis:
             "grow_stack(a1, 1);\n"
             "set_input(a1, v13, a2, v8);"
         )
-        result = make_codeql_result([{
-            "name": "parse_input",
-            "vuln": vuln,
-            "patched": patched,
-            "diff": "+grow_stack",
-        }])
+        result = make_codeql_result(
+            [
+                {
+                    "name": "parse_input",
+                    "vuln": vuln,
+                    "patched": patched,
+                    "diff": "+grow_stack",
+                }
+            ]
+        )
         analysis = _build_deterministic_deep_analysis(result)
         assert analysis is not None
         assert len(analysis.analyses) == 1
@@ -271,10 +262,14 @@ class TestBuildDeterministicCodeAnalysis:
     def test_unavailable_code_skipped(self, make_codeql_result):
         from patchpoc.cli import _build_deterministic_deep_analysis
 
-        result = make_codeql_result([{
-            "vuln": "(not available)",
-            "patched": "(not available)",
-        }])
+        result = make_codeql_result(
+            [
+                {
+                    "vuln": "(not available)",
+                    "patched": "(not available)",
+                }
+            ]
+        )
         analysis = _build_deterministic_deep_analysis(result)
         assert analysis is None
 
@@ -283,11 +278,15 @@ class TestBuildDeterministicCodeAnalysis:
 
         vuln = "memcpy(dst, src, len);"
         patched = "if (len > MAX_SIZE) return;\nmemcpy(dst, src, len);"
-        result = make_codeql_result([{
-            "vuln": vuln,
-            "patched": patched,
-            "diff": "+if (len > MAX_SIZE) return;",
-        }])
+        result = make_codeql_result(
+            [
+                {
+                    "vuln": vuln,
+                    "patched": patched,
+                    "diff": "+if (len > MAX_SIZE) return;",
+                }
+            ]
+        )
         analysis = _build_deterministic_deep_analysis(result)
         assert analysis is not None
         assert analysis.analyses[0].is_security_relevant is False
@@ -295,20 +294,22 @@ class TestBuildDeterministicCodeAnalysis:
     def test_multiple_functions_analyzed(self, make_codeql_result):
         from patchpoc.cli import _build_deterministic_deep_analysis
 
-        result = make_codeql_result([
-            {
-                "name": "func_a",
-                "vuln": "int a = 1;",
-                "patched": "int a = 2;",
-                "diff": "-int a = 1;\n+int a = 2;",
-            },
-            {
-                "name": "func_b",
-                "vuln": "free(ptr);",
-                "patched": "free(ptr);\nptr = NULL;",
-                "diff": "+ptr = NULL;",
-            },
-        ])
+        result = make_codeql_result(
+            [
+                {
+                    "name": "func_a",
+                    "vuln": "int a = 1;",
+                    "patched": "int a = 2;",
+                    "diff": "-int a = 1;\n+int a = 2;",
+                },
+                {
+                    "name": "func_b",
+                    "vuln": "free(ptr);",
+                    "patched": "free(ptr);\nptr = NULL;",
+                    "diff": "+ptr = NULL;",
+                },
+            ]
+        )
         analysis = _build_deterministic_deep_analysis(result)
         assert analysis is not None
         assert len(analysis.analyses) == 2
@@ -326,11 +327,15 @@ class TestBuildDeterministicCodeAnalysis:
         vuln = "x = 1;"
         patched = "x = 2;\ngrow_stack(a, 1);"
         diff_text = "-x = 1;\n+x = 2;\n+grow_stack(a, 1);"
-        result = make_codeql_result([{
-            "vuln": vuln,
-            "patched": patched,
-            "diff": diff_text,
-        }])
+        result = make_codeql_result(
+            [
+                {
+                    "vuln": vuln,
+                    "patched": patched,
+                    "diff": diff_text,
+                }
+            ]
+        )
         analysis = _build_deterministic_deep_analysis(result)
         assert analysis is not None
         assert "Unified diff:" in analysis.analyses[0].change_description
@@ -450,28 +455,22 @@ class TestCrewBypassDecisions:
 
         # After the fix, codeql_query_task should ONLY be created in the
         # else branch (when NOT bypassed)
-        lines = source.split('\n')
-        codeql_task_creates = [
-            i for i, l in enumerate(lines)
-            if 'create_codeql_query_task' in l
-        ]
+        lines = source.split("\n")
+        codeql_task_creates = [i for i, l in enumerate(lines) if "create_codeql_query_task" in l]
         # Should only appear once (in the else branch)
-        assert len(codeql_task_creates) == 1, \
+        assert len(codeql_task_creates) == 1, (
             f"create_codeql_query_task should appear exactly once, found {len(codeql_task_creates)}"
+        )
 
-        code_analysis_creates = [
-            i for i, l in enumerate(lines)
-            if 'create_deep_analysis_task' in l
-        ]
-        assert len(code_analysis_creates) == 1, \
+        code_analysis_creates = [i for i, l in enumerate(lines) if "create_deep_analysis_task" in l]
+        assert len(code_analysis_creates) == 1, (
             f"create_deep_analysis_task should appear exactly once, found {len(code_analysis_creates)}"
+        )
 
-        vuln_analysis_creates = [
-            i for i, l in enumerate(lines)
-            if 'create_vuln_analysis_task' in l
-        ]
-        assert len(vuln_analysis_creates) == 1, \
+        vuln_analysis_creates = [i for i, l in enumerate(lines) if "create_vuln_analysis_task" in l]
+        assert len(vuln_analysis_creates) == 1, (
             f"create_vuln_analysis_task should appear exactly once, found {len(vuln_analysis_creates)}"
+        )
 
 
 # ── _build_deterministic_vuln_analysis ──────────────────────────────
@@ -493,28 +492,32 @@ class TestBuildDeterministicVulnAnalysis:
         def _make(changes_data: list[dict], contexts: list[dict] | None = None):
             changes = []
             for cd in changes_data:
-                changes.append(DeepAnalysisEntry(
-                    function_name=cd.get("name", "test_func"),
-                    change_description=cd.get("desc", "some change"),
-                    is_security_relevant=cd.get("sec", True),
-                    reasoning=cd.get("reason", "test reason"),
-                ))
+                changes.append(
+                    DeepAnalysisEntry(
+                        function_name=cd.get("name", "test_func"),
+                        change_description=cd.get("desc", "some change"),
+                        is_security_relevant=cd.get("sec", True),
+                        reasoning=cd.get("reason", "test reason"),
+                    )
+                )
             deep_analysis = DeepAnalysisResult(analyses=changes)
 
             fcs = []
             if contexts:
                 for ctx in contexts:
-                    fcs.append(FunctionContext(
-                        function_name=ctx.get("name", "test_func"),
-                        address=ctx.get("addr", "0x1000"),
-                        vuln_decompiled_code=ctx.get("vuln", ""),
-                        patched_decompiled_code=ctx.get("patched", ""),
-                        callers=ctx.get("callers", []),
-                        callees=ctx.get("callees", []),
-                        string_references=ctx.get("strings", []),
-                        caller_chain=ctx.get("caller_chain", []),
-                        callee_chain=ctx.get("callee_chain", []),
-                    ))
+                    fcs.append(
+                        FunctionContext(
+                            function_name=ctx.get("name", "test_func"),
+                            address=ctx.get("addr", "0x1000"),
+                            vuln_decompiled_code=ctx.get("vuln", ""),
+                            patched_decompiled_code=ctx.get("patched", ""),
+                            callers=ctx.get("callers", []),
+                            callees=ctx.get("callees", []),
+                            string_references=ctx.get("strings", []),
+                            caller_chain=ctx.get("caller_chain", []),
+                            callee_chain=ctx.get("callee_chain", []),
+                        )
+                    )
             codeql_result = CodeQLQueryResult(function_contexts=fcs)
             return deep_analysis, codeql_result
 
@@ -524,10 +527,21 @@ class TestBuildDeterministicVulnAnalysis:
         from patchpoc.cli import _build_deterministic_vuln_analysis
 
         deep_analysis, codeql = make_inputs(
-            [{"name": "parse_input", "desc": "Added stack anchor before allocation",
-              "reason": "Prevents use-after-free via dangling pointer"}],
-            [{"name": "parse_input", "addr": "0x22ef30",
-              "callers": ["handle_request"], "callees": ["free"]}],
+            [
+                {
+                    "name": "parse_input",
+                    "desc": "Added stack anchor before allocation",
+                    "reason": "Prevents use-after-free via dangling pointer",
+                }
+            ],
+            [
+                {
+                    "name": "parse_input",
+                    "addr": "0x22ef30",
+                    "callers": ["handle_request"],
+                    "callees": ["free"],
+                }
+            ],
         )
         result = _build_deterministic_vuln_analysis(deep_analysis, codeql, cve_id="CVE-2025-49844")
         assert result is not None
@@ -547,18 +561,29 @@ class TestBuildDeterministicVulnAnalysis:
         from patchpoc.cli import _build_deterministic_vuln_analysis
 
         deep_analysis, codeql = make_inputs(
-            [{"name": "parse_input", "desc": "Anchors buffer before free (use-after-free fix)",
-              "reason": "Prevents UAF via dangling pointer"}],
-            [{"name": "parse_input", "addr": "0x22ef30",
-              "callers": ["handle_request"], "callees": ["free"],
-              "caller_chain": [
-                  "recv → handle_request → parse_input",
-                  "main → serverCron → handle_request → parse_input",
-              ],
-              "callee_chain": [
-                  "parse_input → free",
-                  "parse_input → malloc",
-              ]}],
+            [
+                {
+                    "name": "parse_input",
+                    "desc": "Anchors buffer before free (use-after-free fix)",
+                    "reason": "Prevents UAF via dangling pointer",
+                }
+            ],
+            [
+                {
+                    "name": "parse_input",
+                    "addr": "0x22ef30",
+                    "callers": ["handle_request"],
+                    "callees": ["free"],
+                    "caller_chain": [
+                        "recv → handle_request → parse_input",
+                        "main → serverCron → handle_request → parse_input",
+                    ],
+                    "callee_chain": [
+                        "parse_input → free",
+                        "parse_input → malloc",
+                    ],
+                }
+            ],
         )
         result = _build_deterministic_vuln_analysis(deep_analysis, codeql, cve_id="CVE-2025-49844")
         assert result is not None
@@ -663,10 +688,12 @@ class TestBuildDeterministicVulnAnalysis:
     def test_multiple_findings(self, make_inputs):
         from patchpoc.cli import _build_deterministic_vuln_analysis
 
-        deep_analysis, codeql = make_inputs([
-            {"name": "func_a", "desc": "freed memory use-after-free"},
-            {"name": "func_b", "desc": "bounds check overflow"},
-        ])
+        deep_analysis, codeql = make_inputs(
+            [
+                {"name": "func_a", "desc": "freed memory use-after-free"},
+                {"name": "func_b", "desc": "bounds check overflow"},
+            ]
+        )
         result = _build_deterministic_vuln_analysis(deep_analysis, codeql)
         assert result is not None
         assert len(result.findings) == 2
@@ -966,14 +993,18 @@ class TestTraceCallChains:
         from types import SimpleNamespace
         import json
 
-        callers_response = json.dumps({
-            "status": "success",
-            "chains": [["main", "handle_request", "parse_input"]],
-        })
-        callees_response = json.dumps({
-            "status": "success",
-            "chains": [["parse_input", "validate", "free"]],
-        })
+        callers_response = json.dumps(
+            {
+                "status": "success",
+                "chains": [["main", "handle_request", "parse_input"]],
+            }
+        )
+        callees_response = json.dumps(
+            {
+                "status": "success",
+                "chains": [["parse_input", "validate", "free"]],
+            }
+        )
 
         callers_tool = SimpleNamespace(
             name="trace_callers",
@@ -1039,9 +1070,7 @@ def binql_server():
 
 
 class TestCompactEvidenceBatch:
-    def test_uses_one_query_and_returns_only_bounded_hunks(
-        self, binql_server, monkeypatch
-    ):
+    def test_uses_one_query_and_returns_only_bounded_hunks(self, binql_server, monkeypatch):
         calls = 0
 
         def query_batch(database_path, selectors):
@@ -1075,25 +1104,27 @@ class TestCompactEvidenceBatch:
                 ("after", "copy", "0x2100"): "assembly-same",
             },
         )
-        result = json.loads(binql_server.compare_function_evidence_batch(
-            [
-                {
-                    "candidate_id": "one",
-                    "before_function": "0x1000",
-                    "after_function": "0x1100",
-                    "similarity": 0.5,
-                    "confidence": 0.9,
-                },
-                {
-                    "candidate_id": "two",
-                    "before_function": "0x2000",
-                    "after_function": "0x2100",
-                    "similarity": 0.8,
-                    "confidence": 0.9,
-                },
-            ],
-            hunk_line_limit=3,
-        ))
+        result = json.loads(
+            binql_server.compare_function_evidence_batch(
+                [
+                    {
+                        "candidate_id": "one",
+                        "before_function": "0x1000",
+                        "after_function": "0x1100",
+                        "similarity": 0.5,
+                        "confidence": 0.9,
+                    },
+                    {
+                        "candidate_id": "two",
+                        "before_function": "0x2000",
+                        "after_function": "0x2100",
+                        "similarity": 0.8,
+                        "confidence": 0.9,
+                    },
+                ],
+                hunk_line_limit=3,
+            )
+        )
 
         assert calls == 1
         assert result["status"] == "success"
@@ -1121,13 +1152,19 @@ class TestCompactEvidenceBatch:
             },
         )
 
-        result = json.loads(binql_server.compare_function_evidence_batch([{
-            "candidate_id": "assembly-only",
-            "before_function": "0x1000",
-            "after_function": "0x1100",
-            "similarity": 0.9,
-            "confidence": 1.0,
-        }]))
+        result = json.loads(
+            binql_server.compare_function_evidence_batch(
+                [
+                    {
+                        "candidate_id": "assembly-only",
+                        "before_function": "0x1000",
+                        "after_function": "0x1100",
+                        "similarity": 0.9,
+                        "confidence": 1.0,
+                    }
+                ]
+            )
+        )
 
         assert result["candidates"][0]["changed_evidence"] == ["assembly"]
 
@@ -1143,22 +1180,195 @@ class TestCompactEvidenceBatch:
             "analysis_status": [],
         }
 
-    def test_paginated_tools_normalize_null_adapter_defaults(
-        self, binql_server, monkeypatch
-    ):
+    def test_paginated_tools_normalize_null_adapter_defaults(self, binql_server, monkeypatch):
         monkeypatch.setattr(binql_server, "_run_json_query", lambda query: [])
 
-        types = json.loads(binql_server.get_function_types(
-            "before", "copy_field", None, None
-        ))
-        flow = json.loads(binql_server.trace_value_flow(
-            "before", "copy_field", None, None
-        ))
+        types = json.loads(binql_server.get_function_types("before", "copy_field", None, None))
+        flow = json.loads(binql_server.trace_value_flow("before", "copy_field", None, None))
 
         assert types["status"] == "success"
         assert types["offset"] == 0
         assert flow["status"] == "success"
         assert flow["offset"] == 0
+
+
+class TestBoundedBinaryEvidenceTools:
+    def test_read_memory_uses_archived_binary_without_storing_bytes(
+        self, binql_server, monkeypatch, tmp_path
+    ):
+        import sys
+
+        binary_path = tmp_path / "binary"
+        binary_path.write_bytes(b"binary")
+        parsed = SimpleNamespace(
+            get_content_from_virtual_address=lambda address, length: memoryview(
+                b"time\0Returns "[:length]
+            )
+        )
+        monkeypatch.setitem(sys.modules, "lief", SimpleNamespace(parse=lambda path: parsed))
+        monkeypatch.setattr(
+            binql_server,
+            "_resolve_archived_binary",
+            lambda role: (binary_path, "after/binary"),
+        )
+        monkeypatch.setattr(
+            binql_server,
+            "_run_json_query",
+            lambda query: [[".rodata", "0x2000", "0x3000", 4]],
+        )
+
+        result = json.loads(binql_server.read_memory("after", "0x2b4000", 12))
+
+        assert result["status"] == "success"
+        assert result["hex"].startswith("74696d6500")
+        assert result["string"] == "time"
+        assert result["segment"]["name"] == ".rodata"
+
+    def test_read_memory_rejects_unbounded_request(self, binql_server):
+        result = json.loads(binql_server.read_memory("before", "0x1000", 4097))
+
+        assert result["status"] == "failure"
+
+    def test_address_references_combines_ir_levels(self, binql_server, monkeypatch):
+        monkeypatch.setattr(
+            binql_server,
+            "_run_json_query",
+            lambda query: [
+                ["assembly_operand", "f", "0x1000", "0x1010", 1, "0x2000"],
+                ["pseudocode_object", "f", "0x1000", "0x1010", 7, "global"],
+                ["microcode_address", "f", "0x1000", "0x1010", 3, "mov #0x2000"],
+            ],
+        )
+
+        result = json.loads(binql_server.get_address_references("before", "0x2000", None, None))
+
+        assert result["status"] == "success"
+        assert result["total"] == 3
+        assert {item["kind"] for item in result["references"]} == {
+            "assembly_operand",
+            "pseudocode_object",
+            "microcode_address",
+        }
+
+    def test_assembly_diff_is_on_demand_and_paginated(self, binql_server, monkeypatch):
+        before = [
+            {"address": "0x1000", "mnemonic": "mov", "operands": ["x0", "#1"]},
+            {"address": "0x1004", "mnemonic": "ret", "operands": []},
+        ]
+        after = [
+            {"address": "0x2000", "mnemonic": "mov", "operands": ["x0", "#2"]},
+            {"address": "0x2004", "mnemonic": "ret", "operands": []},
+        ]
+
+        def query(role, selector):
+            return ("f", "0x1000", before) if role == "before" else ("f", "0x2000", after)
+
+        monkeypatch.setattr(binql_server, "_query_assembly", query)
+
+        result = json.loads(binql_server.get_assembly_diff("f", "f"))
+
+        assert result["status"] == "success"
+        assert len(result["hunks"]) == 1
+        assert result["hunks"][0]["before"][0]["address"] == "0x1000"
+        assert result["hunks"][0]["after"][0]["address"] == "0x2000"
+
+    def test_assembly_diff_does_not_truncate_large_hunks(self, binql_server, monkeypatch):
+        before = [
+            {"address": hex(0x1000 + index), "mnemonic": "mov", "operands": [f"#{index}"]}
+            for index in range(121)
+        ]
+        after = [
+            {"address": hex(0x2000 + index), "mnemonic": "add", "operands": [f"#{index}"]}
+            for index in range(121)
+        ]
+
+        def query(role, selector):
+            return ("f", "0x1000", before) if role == "before" else ("f", "0x2000", after)
+
+        monkeypatch.setattr(binql_server, "_query_assembly", query)
+
+        result = json.loads(binql_server.get_assembly_diff("f", "f", hunk_limit=21))
+
+        assert result["status"] == "success"
+        assert len(result["hunks"][0]["before"]) == 121
+        assert len(result["hunks"][0]["after"]) == 121
+        assert "truncated" not in result["hunks"][0]
+        assert "hunks_truncated" not in result
+
+    def test_microcode_slice_is_paginated(self, binql_server, monkeypatch):
+        monkeypatch.setattr(
+            binql_server,
+            "_run_json_query",
+            lambda query: [
+                ["f", "0x1000", 0, 0, "0x1000", "mov", "mov #1, r0"],
+                ["f", "0x1000", 0, 1, "0x1004", "ret", "ret"],
+            ],
+        )
+
+        result = json.loads(binql_server.get_microcode_slice("before", "f", 1, 1))
+
+        assert result["status"] == "success"
+        assert result["total"] == 2
+        assert result["has_more"] is False
+        assert result["instructions"][0]["opcode"] == "ret"
+
+    def test_microcode_slice_accepts_null_start_address(self, binql_server, monkeypatch):
+        monkeypatch.setattr(binql_server, "_run_json_query", lambda query: [])
+
+        result = json.loads(binql_server.get_microcode_slice("before", "f", start_address=None))
+
+        assert result["status"] == "success"
+
+    def test_call_chain_reports_multi_source_provenance(self, binql_server, monkeypatch):
+        monkeypatch.setattr(
+            binql_server,
+            "_run_json_query",
+            lambda query: [
+                [
+                    0,
+                    "entry",
+                    "0x1000",
+                    "parse",
+                    "0x2000",
+                    "assembly_direct_xref",
+                    "0x1010",
+                    4,
+                ],
+                [
+                    0,
+                    "entry",
+                    "0x1000",
+                    "parse",
+                    "0x2000",
+                    "hexrays_pseudocode",
+                    "0x1010",
+                    2,
+                ],
+                [
+                    1,
+                    "parse",
+                    "0x2000",
+                    "dispatch",
+                    "0x3000",
+                    "hexrays_microcode",
+                    "0x2020",
+                    3,
+                ],
+            ],
+        )
+
+        result = json.loads(
+            binql_server.verify_call_chain("before", ["entry", "parse", "dispatch"])
+        )
+
+        assert result["status"] == "success"
+        assert result["complete"] is True
+        assert result["direct_complete"] is False
+        assert result["edges"][0]["verified"] is True
+        assert len(result["edges"][0]["sources"]) == 2
+        assert result["edges"][1]["resolved"] is True
+        assert result["edges"][1]["verified"] is False
+        assert result["edges"][1]["provenance"] == "hexrays_microcode"
 
 
 class TestFunctionFilter:
@@ -1175,7 +1385,7 @@ class TestFunctionFilter:
     def test_name_is_json_escaped(self, binql_server):
         predicate = binql_server._function_filter('function"name')
 
-        assert predicate == 'f.getName() = "function\\\"name"'
+        assert predicate == 'f.getName() = "function\\"name"'
 
 
 class TestDatabasePathValidation:
@@ -1183,33 +1393,25 @@ class TestDatabasePathValidation:
         with pytest.raises(ValueError, match="absolute path"):
             binql_server._validate_database_path("vuln")
 
-    def test_accepts_binary_codeql_database(
-        self, binql_server, tmp_path, monkeypatch
-    ):
+    def test_accepts_binary_codeql_database(self, binql_server, tmp_path, monkeypatch):
         database = tmp_path / "codeql-db"
         schema_dir = database / "db-binary"
         schema_dir.mkdir(parents=True)
         (schema_dir / "binary.dbscheme").write_text("schema", encoding="utf-8")
         monkeypatch.setenv("PATCHPOC_OUTPUT_ROOT", str(tmp_path))
 
-        assert binql_server._validate_database_path(str(database)) == str(
-            database.resolve()
-        )
+        assert binql_server._validate_database_path(str(database)) == str(database.resolve())
 
 
 class TestConfiguredDatabaseSelection:
-    def test_resolves_shared_database_from_output_root(
-        self, binql_server, tmp_path, monkeypatch
-    ):
+    def test_resolves_shared_database_from_output_root(self, binql_server, tmp_path, monkeypatch):
         database = tmp_path / "codeql-db"
         schema_dir = database / "db-binary"
         schema_dir.mkdir(parents=True)
         (schema_dir / "binary.dbscheme").write_text("schema", encoding="utf-8")
         monkeypatch.setenv("PATCHPOC_OUTPUT_ROOT", str(tmp_path))
 
-        assert binql_server._configured_database_path() == str(
-            database.resolve()
-        )
+        assert binql_server._configured_database_path() == str(database.resolve())
 
 
 class TestParseTraceEdges:
@@ -1242,9 +1444,7 @@ class TestParseTraceEdges:
 
 class TestBuildTraceQuery:
     def test_builds_one_select_for_caller_depths(self, binql_server):
-        query = binql_server._build_trace_query(
-            'f.getName() = "target"', 2, "callers", "before"
-        )
+        query = binql_server._build_trace_query('f.getName() = "target"', 2, "callers", "before")
 
         assert query.count("select depth") == 1
         assert "\nunion\n" not in query
@@ -1252,9 +1452,7 @@ class TestBuildTraceQuery:
         assert "c2.getCallee() = c1.getCaller()" in query
 
     def test_builds_callee_joins(self, binql_server):
-        query = binql_server._build_trace_query(
-            'f.getName() = "target"', 2, "callees", "after"
-        )
+        query = binql_server._build_trace_query('f.getName() = "target"', 2, "callees", "after")
 
         assert "c1.getCaller() = f" in query
         assert "c2.getCaller() = c1.getCallee()" in query
@@ -1312,7 +1510,9 @@ class TestBuildCallGraph:
 class TestResolveFeatureContext:
     """Tests for _resolve_feature_context (web search + CVE client, no MCP tools)."""
 
-    @patch("patchpoc.tools.web_search.web_search", return_value={"status": "success", "results": []})
+    @patch(
+        "patchpoc.tools.web_search.web_search", return_value={"status": "success", "results": []}
+    )
     def test_unknown_function_empty_search(self, mock_ws):
         from patchpoc.cli import _resolve_feature_context
 
@@ -1329,7 +1529,13 @@ class TestResolveFeatureContext:
 
         mock_ws.return_value = {
             "status": "success",
-            "results": [{"title": "Source Code Reference", "snippet": "Internal hash table resizing", "url": "http://example.com"}],
+            "results": [
+                {
+                    "title": "Source Code Reference",
+                    "snippet": "Internal hash table resizing",
+                    "url": "http://example.com",
+                }
+            ],
         }
 
         ctx = _resolve_feature_context(
@@ -1340,7 +1546,9 @@ class TestResolveFeatureContext:
         assert "hash table" in ctx.lower() or "Source Code Reference" in ctx
 
     @patch("patchpoc.tools.cve.get_cve_detail")
-    @patch("patchpoc.tools.web_search.web_search", return_value={"status": "success", "results": []})
+    @patch(
+        "patchpoc.tools.web_search.web_search", return_value={"status": "success", "results": []}
+    )
     def test_cve_detail_fallback(self, mock_ws, mock_cve):
         from patchpoc.cli import _resolve_feature_context
 
@@ -1361,7 +1569,9 @@ class TestResolveFeatureContext:
 class TestResolveFeatureContextsBatch:
     """Tests for batch feature context resolution."""
 
-    @patch("patchpoc.tools.web_search.web_search", return_value={"status": "success", "results": []})
+    @patch(
+        "patchpoc.tools.web_search.web_search", return_value={"status": "success", "results": []}
+    )
     def test_resolves_multiple(self, mock_ws):
         from patchpoc.cli import _resolve_feature_contexts_batch
         from patchpoc.schemas.models import FunctionContext
@@ -1403,26 +1613,32 @@ class TestVulnAnalysisFeatureContext:
             FunctionContext,
         )
 
-        deep_analysis = DeepAnalysisResult(analyses=[
-            DeepAnalysisEntry(
-                function_name="parse_input",
-                change_description="Added anchor to prevent use-after-free",
-                is_security_relevant=True,
-                reasoning="Prevents UAF",
-            ),
-        ])
-        codeql = CodeQLQueryResult(function_contexts=[
-            FunctionContext(
-                function_name="parse_input",
-                address="0x22ef30",
-                vuln_decompiled_code="...",
-                patched_decompiled_code="...",
-                feature_context="network protocol — input parsing and validation",
-            ),
-        ])
+        deep_analysis = DeepAnalysisResult(
+            analyses=[
+                DeepAnalysisEntry(
+                    function_name="parse_input",
+                    change_description="Added anchor to prevent use-after-free",
+                    is_security_relevant=True,
+                    reasoning="Prevents UAF",
+                ),
+            ]
+        )
+        codeql = CodeQLQueryResult(
+            function_contexts=[
+                FunctionContext(
+                    function_name="parse_input",
+                    address="0x22ef30",
+                    vuln_decompiled_code="...",
+                    patched_decompiled_code="...",
+                    feature_context="network protocol — input parsing and validation",
+                ),
+            ]
+        )
         result = _build_deterministic_vuln_analysis(deep_analysis, codeql)
         assert result is not None
-        assert result.findings[0].feature_context == "network protocol — input parsing and validation"
+        assert (
+            result.findings[0].feature_context == "network protocol — input parsing and validation"
+        )
 
 
 # ── _normalize_decompiled ────────────────────────────────────────────
@@ -1487,52 +1703,72 @@ class TestTieredConfidence:
             changes = []
             contexts = []
             for spec in changes_spec:
-                changes.append(DeepAnalysisEntry(
-                    function_name=spec["name"],
-                    change_description=spec.get("desc", "changed"),
-                    is_security_relevant=spec.get("sec", True),
-                    reasoning=spec.get("reason", "test reasoning"),
-                ))
-                contexts.append(FunctionContext(
-                    function_name=spec["name"],
-                    address="0x1000",
-                    vuln_decompiled_code="old code",
-                    patched_decompiled_code="new code",
-                    code_diff=spec.get("diff", ""),
-                ))
+                changes.append(
+                    DeepAnalysisEntry(
+                        function_name=spec["name"],
+                        change_description=spec.get("desc", "changed"),
+                        is_security_relevant=spec.get("sec", True),
+                        reasoning=spec.get("reason", "test reasoning"),
+                    )
+                )
+                contexts.append(
+                    FunctionContext(
+                        function_name=spec["name"],
+                        address="0x1000",
+                        vuln_decompiled_code="old code",
+                        patched_decompiled_code="new code",
+                        code_diff=spec.get("diff", ""),
+                    )
+                )
             return (
                 DeepAnalysisResult(analyses=changes),
                 CodeQLQueryResult(function_contexts=contexts),
             )
+
         return _make
 
     def test_security_relevant_confidence_is_not_keyword_dependent(self, make_inputs):
         from patchpoc.cli import _build_deterministic_vuln_analysis
 
-        ca, cq = make_inputs([{
-            "name": "f", "desc": "use-after-free in parser",
-            "sec": True,
-        }])
+        ca, cq = make_inputs(
+            [
+                {
+                    "name": "f",
+                    "desc": "use-after-free in parser",
+                    "sec": True,
+                }
+            ]
+        )
         r = _build_deterministic_vuln_analysis(ca, cq)
         assert r.findings[0].confidence == 0.5
 
     def test_security_relevant_change_has_evidence_confidence(self, make_inputs):
         from patchpoc.cli import _build_deterministic_vuln_analysis
 
-        ca, cq = make_inputs([{
-            "name": "f", "desc": "refactored internal logic xyz",
-            "sec": True,
-        }])
+        ca, cq = make_inputs(
+            [
+                {
+                    "name": "f",
+                    "desc": "refactored internal logic xyz",
+                    "sec": True,
+                }
+            ]
+        )
         r = _build_deterministic_vuln_analysis(ca, cq)
         assert r.findings[0].confidence == 0.5
 
     def test_keywords_do_not_raise_nonsecurity_confidence(self, make_inputs):
         from patchpoc.cli import _build_deterministic_vuln_analysis
 
-        ca, cq = make_inputs([{
-            "name": "f", "desc": "buffer overflow in input handling",
-            "sec": False,
-        }])
+        ca, cq = make_inputs(
+            [
+                {
+                    "name": "f",
+                    "desc": "buffer overflow in input handling",
+                    "sec": False,
+                }
+            ]
+        )
         r = _build_deterministic_vuln_analysis(ca, cq)
         assert r.findings[0].confidence == 0.2
 
@@ -1540,10 +1776,15 @@ class TestTieredConfidence:
         """A non-security change stays at informational confidence."""
         from patchpoc.cli import _build_deterministic_vuln_analysis
 
-        ca, cq = make_inputs([{
-            "name": "f", "desc": "refactored logging output",
-            "sec": False,
-        }])
+        ca, cq = make_inputs(
+            [
+                {
+                    "name": "f",
+                    "desc": "refactored logging output",
+                    "sec": False,
+                }
+            ]
+        )
         r = _build_deterministic_vuln_analysis(ca, cq)
         assert r.findings[0].confidence == 0.2
         assert r.findings[0].vulnerability_type == "Unclassified Patch Change"
@@ -1553,11 +1794,13 @@ class TestTieredConfidence:
         """Findings should be sorted by confidence descending."""
         from patchpoc.cli import _build_deterministic_vuln_analysis
 
-        ca, cq = make_inputs([
-            {"name": "low", "desc": "minor tweak", "sec": False},
-            {"name": "high", "desc": "freed UAF buffer", "sec": True},
-            {"name": "mid", "desc": "some unusual logic refactor", "sec": True},
-        ])
+        ca, cq = make_inputs(
+            [
+                {"name": "low", "desc": "minor tweak", "sec": False},
+                {"name": "high", "desc": "freed UAF buffer", "sec": True},
+                {"name": "mid", "desc": "some unusual logic refactor", "sec": True},
+            ]
+        )
         r = _build_deterministic_vuln_analysis(ca, cq)
         confs = [f.confidence for f in r.findings]
         assert confs == sorted(confs, reverse=True)
@@ -1581,34 +1824,42 @@ class TestNoTextBasedCWEClassification:
         )
 
         def _make(desc, sec=True):
-            ca = DeepAnalysisResult(analyses=[
-                DeepAnalysisEntry(
-                    function_name="target",
-                    change_description=desc,
-                    is_security_relevant=sec,
-                    reasoning="test",
-                ),
-            ])
-            cq = CodeQLQueryResult(function_contexts=[
-                FunctionContext(
-                    function_name="target",
-                    address="0x1000",
-                    vuln_decompiled_code="old",
-                    patched_decompiled_code="new",
-                ),
-            ])
+            ca = DeepAnalysisResult(
+                analyses=[
+                    DeepAnalysisEntry(
+                        function_name="target",
+                        change_description=desc,
+                        is_security_relevant=sec,
+                        reasoning="test",
+                    ),
+                ]
+            )
+            cq = CodeQLQueryResult(
+                function_contexts=[
+                    FunctionContext(
+                        function_name="target",
+                        address="0x1000",
+                        vuln_decompiled_code="old",
+                        patched_decompiled_code="new",
+                    ),
+                ]
+            )
             return ca, cq
+
         return _make
 
-    @pytest.mark.parametrize("description", [
-        "parameterized sql query SELECT",
-        "fixed authentication bypass in login",
-        "unsafe deserialization via pickle",
-        "type confusion in cast operation",
-        "out-of-bounds read in array index",
-        "prevent sensitive data leak via disclosure",
-        "SSRF via request to internal URL",
-    ])
+    @pytest.mark.parametrize(
+        "description",
+        [
+            "parameterized sql query SELECT",
+            "fixed authentication bypass in login",
+            "unsafe deserialization via pickle",
+            "type confusion in cast operation",
+            "out-of-bounds read in array index",
+            "prevent sensitive data leak via disclosure",
+            "SSRF via request to internal URL",
+        ],
+    )
     def test_description_does_not_assign_cwe(self, make_inputs, description):
         from patchpoc.cli import _build_deterministic_vuln_analysis
 
@@ -1631,11 +1882,13 @@ class TestQuerySingleFunction:
         import json
 
         tool = MagicMock()
-        tool.run.return_value = json.dumps({
-            "status": "success",
-            "before": [],
-            "after": [],
-        })
+        tool.run.return_value = json.dumps(
+            {
+                "status": "success",
+                "before": [],
+                "after": [],
+            }
+        )
 
         result = _query_single_function(
             compare_ctx_tool=tool,
@@ -1651,14 +1904,16 @@ class TestQuerySingleFunction:
         from patchpoc.cli import _query_single_function
 
         tool = MagicMock()
-        tool.run.return_value = json.dumps({
-            "status": "success",
-            "before": [
-                {"name": "duplicate", "address": "0x1000"},
-                {"name": "duplicate", "address": "0x2000"},
-            ],
-            "after": [],
-        })
+        tool.run.return_value = json.dumps(
+            {
+                "status": "success",
+                "before": [
+                    {"name": "duplicate", "address": "0x1000"},
+                    {"name": "duplicate", "address": "0x2000"},
+                ],
+                "after": [],
+            }
+        )
 
         with pytest.raises(RuntimeError, match="Ambiguous before function"):
             _query_single_function(
@@ -1673,23 +1928,31 @@ class TestQuerySingleFunction:
         from unittest.mock import MagicMock
         import json
 
-        response = json.dumps({
-            "status": "success",
-            "before": [{
-                "name": "f", "address": "0x1000",
-                "decompiled_code": "void f() { old(); }",
-                "callers": [{"name": "caller1", "address": "0x2000"}],
-                "callees": [{"name": "callee1", "address": "0x3000"}],
-                "strings": [],
-            }],
-            "after": [{
-                "name": "f_patched", "address": "0x2000",
-                "decompiled_code": "void f() { new(); }",
-                "callers": [{"name": "patched_caller", "address": "0x2100"}],
-                "callees": [{"name": "patched_callee", "address": "0x2200"}],
-                "strings": [{"value": "patched string", "address": "0x2300"}],
-            }],
-        })
+        response = json.dumps(
+            {
+                "status": "success",
+                "before": [
+                    {
+                        "name": "f",
+                        "address": "0x1000",
+                        "decompiled_code": "void f() { old(); }",
+                        "callers": [{"name": "caller1", "address": "0x2000"}],
+                        "callees": [{"name": "callee1", "address": "0x3000"}],
+                        "strings": [],
+                    }
+                ],
+                "after": [
+                    {
+                        "name": "f_patched",
+                        "address": "0x2000",
+                        "decompiled_code": "void f() { new(); }",
+                        "callers": [{"name": "patched_caller", "address": "0x2100"}],
+                        "callees": [{"name": "patched_callee", "address": "0x2200"}],
+                        "strings": [{"value": "patched string", "address": "0x2300"}],
+                    }
+                ],
+            }
+        )
         tool = MagicMock()
         tool.run.return_value = response
 
@@ -1716,19 +1979,31 @@ class TestQuerySingleFunction:
         import json
 
         # These may be semantic constants; no typed relocation evidence exists.
-        response = json.dumps({
-            "status": "success",
-            "before": [{
-                "name": "f", "address": "0x1000",
-                "decompiled_code": "void f() { call(0x12345678); }",
-                "callers": [], "callees": [], "strings": [],
-            }],
-            "after": [{
-                "name": "f", "address": "0x1000",
-                "decompiled_code": "void f() { call(0xAABBCCDD); }",
-                "callers": [], "callees": [], "strings": [],
-            }],
-        })
+        response = json.dumps(
+            {
+                "status": "success",
+                "before": [
+                    {
+                        "name": "f",
+                        "address": "0x1000",
+                        "decompiled_code": "void f() { call(0x12345678); }",
+                        "callers": [],
+                        "callees": [],
+                        "strings": [],
+                    }
+                ],
+                "after": [
+                    {
+                        "name": "f",
+                        "address": "0x1000",
+                        "decompiled_code": "void f() { call(0xAABBCCDD); }",
+                        "callers": [],
+                        "callees": [],
+                        "strings": [],
+                    }
+                ],
+            }
+        )
         tool = MagicMock()
         tool.run.return_value = response
 
@@ -1746,21 +2021,33 @@ class TestQuerySingleFunction:
         from patchpoc.cli import _query_single_function
 
         tool = MagicMock()
-        tool.run.return_value = json.dumps({
-            "status": "success",
-            "before": [{
-                "name": "f", "address": "0x1000",
-                "decompiled_code": "void f() { work(); }",
-                "callers": [{"name": "old_caller", "address": "0x2000"}],
-                "callees": [], "strings": [], "analysis_status": [],
-            }],
-            "after": [{
-                "name": "f", "address": "0x1000",
-                "decompiled_code": "void f() { work(); }",
-                "callers": [{"name": "new_caller", "address": "0x3000"}],
-                "callees": [], "strings": [], "analysis_status": [],
-            }],
-        })
+        tool.run.return_value = json.dumps(
+            {
+                "status": "success",
+                "before": [
+                    {
+                        "name": "f",
+                        "address": "0x1000",
+                        "decompiled_code": "void f() { work(); }",
+                        "callers": [{"name": "old_caller", "address": "0x2000"}],
+                        "callees": [],
+                        "strings": [],
+                        "analysis_status": [],
+                    }
+                ],
+                "after": [
+                    {
+                        "name": "f",
+                        "address": "0x1000",
+                        "decompiled_code": "void f() { work(); }",
+                        "callers": [{"name": "new_caller", "address": "0x3000"}],
+                        "callees": [],
+                        "strings": [],
+                        "analysis_status": [],
+                    }
+                ],
+            }
+        )
 
         result = _query_single_function(
             compare_ctx_tool=tool,
@@ -1785,14 +2072,23 @@ class TestQuerySingleFunction:
         from patchpoc.cli import _query_single_function
 
         for context in vulnerable + patched:
-            context.update({
-                "decompiled_code": "void f() {}",
-                "callers": [], "callees": [], "strings": [], "analysis_status": [],
-            })
+            context.update(
+                {
+                    "decompiled_code": "void f() {}",
+                    "callers": [],
+                    "callees": [],
+                    "strings": [],
+                    "analysis_status": [],
+                }
+            )
         tool = MagicMock()
-        tool.run.return_value = json.dumps({
-            "status": "success", "before": vulnerable, "after": patched,
-        })
+        tool.run.return_value = json.dumps(
+            {
+                "status": "success",
+                "before": vulnerable,
+                "after": patched,
+            }
+        )
 
         result = _query_single_function(
             compare_ctx_tool=tool,
@@ -1920,14 +2216,16 @@ class TestDiscoverRelatedFunctions:
             vuln_decompiled_code="code",
             patched_decompiled_code="code2",
         )
-        deep_analysis = DeepAnalysisResult(analyses=[
-            DeepAnalysisEntry(
-                function_name="target",
-                change_description="Added calls: grow_stack, check_gc\nRemoved calls: oldFunc",
-                is_security_relevant=True,
-                reasoning="test",
-            ),
-        ])
+        deep_analysis = DeepAnalysisResult(
+            analyses=[
+                DeepAnalysisEntry(
+                    function_name="target",
+                    change_description="Added calls: grow_stack, check_gc\nRemoved calls: oldFunc",
+                    is_security_relevant=True,
+                    reasoning="test",
+                ),
+            ]
+        )
         visited = {"target"}
         result = _discover_related_functions([fc], code_analysis=deep_analysis, visited=visited)
 
@@ -2002,6 +2300,7 @@ class TestPreflightCheck:
             ],
         )
         import logging
+
         with caplog.at_level(logging.INFO):
             _preflight_check(mcp)
         assert "Pre-flight OK" in caplog.text
@@ -2013,7 +2312,6 @@ class TestPreflightCheck:
         mcp = SimpleNamespace(binql_tools=[], diff_tools=[])
         with pytest.raises(RuntimeError, match="BinQL MCP missing required tools"):
             _preflight_check(mcp)
-
 
 
 # ── Extract findings ────────────────────────────────────────────────
@@ -2090,9 +2388,7 @@ class TestDeterministicCandidateOrdering:
         monkeypatch.setitem(sys.modules, "bindiff.file", bindiff_file_module)
         monkeypatch.setitem(sys.modules, "binexport", binexport_module)
 
-    def test_mcp_path_filters_ranks_deduplicates_and_limits(
-        self, monkeypatch, tmp_path
-    ):
+    def test_mcp_path_filters_ranks_deduplicates_and_limits(self, monkeypatch, tmp_path):
         from mcp_servers.diff.server import list_matched_functions
         from patchpoc.tools.diff_builder import (
             build_deterministic_candidate_seed_from_mcp,
@@ -2123,8 +2419,12 @@ class TestDeterministicCandidateOrdering:
         monkeypatch.setenv("PATCHPOC_OUTPUT_ROOT", str(tmp_path))
 
         mcp_payload = list_matched_functions(
-            str(diff_path), str(vuln_path), str(patched_path), count=None,
-            min_confidence=0.5, max_similarity=1.0,
+            str(diff_path),
+            str(vuln_path),
+            str(patched_path),
+            count=None,
+            min_confidence=0.5,
+            max_similarity=1.0,
         )
         mcp_tool = SimpleNamespace(name="list_matched_functions")
         with patch(
@@ -2132,12 +2432,18 @@ class TestDeterministicCandidateOrdering:
             return_value=mcp_payload,
         ) as call_tool:
             via_mcp = build_deterministic_candidate_seed_from_mcp(
-                [mcp_tool], "diff", "vuln", "patched", count=3,
+                [mcp_tool],
+                "diff",
+                "vuln",
+                "patched",
+                count=3,
                 min_confidence=0.5,
             )
 
         assert [item["primary_address"] for item in via_mcp] == [
-            "0x40", "0x10", "0x20",
+            "0x40",
+            "0x10",
+            "0x20",
         ]
         assert json.loads(mcp_payload)["matched_functions"][0]["primary_address"] == "0x40"
         assert call_tool.call_args.kwargs["count"] is None

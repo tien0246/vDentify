@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import sys
 import textwrap
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
@@ -41,26 +42,37 @@ _CODEQL_AGENT_TOOLS = {
     "get_code_slice",
 }
 _DEEP_ANALYSIS_TOOLS = {
+    "get_address_references",
+    "get_assembly_diff",
     "get_code_slice",
     "get_function_types",
+    "get_microcode_slice",
+    "read_memory",
     "trace_value_flow",
     "verify_call_chain",
 }
 _VULNERABILITY_TOOLS = {
+    "get_address_references",
+    "get_assembly_diff",
     "get_code_slice",
     "get_function_types",
+    "get_microcode_slice",
+    "read_memory",
     "trace_value_flow",
     "verify_call_chain",
 }
-
-_CODEQL_MAX_ITERATIONS = 3
-_DEEP_ANALYSIS_MAX_ITERATIONS = 10
-_VULNERABILITY_MAX_ITERATIONS = 6
 
 
 def _select_tools(tools: list, allowed_names: set[str]) -> list:
     """Select the MCP tools relevant to one analysis stage."""
     return [tool for tool in tools if tool.name in allowed_names]
+
+
+def _agent_max_iterations() -> int:
+    """Return CrewAI's iteration value, treating zero as unbounded."""
+    configured = get_config_value("agent_max_iterations", 0)
+    return sys.maxsize if configured == 0 else configured
+
 
 # ── Task completion display ─────────────────────────────────────────
 _TASK_COUNTER = 0
@@ -144,6 +156,7 @@ def _extract_tool_calls(raw: str) -> list[dict] | None:
     tool call info for display.
     """
     import re
+
     if "ToolCall" not in raw and "Function(" not in raw:
         return None
 
@@ -316,25 +329,33 @@ def _format_data_summary(data: dict, model_name: str) -> str:
     if model_name == "DiffCheckResult":
         total = data.get("total_functions", "?")
         candidates = data.get("candidate_functions", [])
-        lines.append(f"[bold bright_white]Functions:[/bold bright_white] {total} total · [bright_cyan]{len(candidates)}[/bright_cyan] candidates")
+        lines.append(
+            f"[bold bright_white]Functions:[/bold bright_white] {total} total · [bright_cyan]{len(candidates)}[/bright_cyan] candidates"
+        )
         for c in candidates:
             name = c.get("primary_name", c.get("name", "?"))
             sim = c.get("similarity", "?")
             if isinstance(sim, (int, float)):
                 sim_pct = f"{sim:.0%}"
                 sim_style = "green" if sim >= 0.7 else "yellow" if sim >= 0.5 else "red"
-                lines.append(f"  [dim]•[/dim] [bright_cyan]{escape(name)}[/bright_cyan]  [{sim_style}]{sim_pct}[/{sim_style}]")
+                lines.append(
+                    f"  [dim]•[/dim] [bright_cyan]{escape(name)}[/bright_cyan]  [{sim_style}]{sim_pct}[/{sim_style}]"
+                )
             else:
                 lines.append(f"  [dim]•[/dim] [bright_cyan]{escape(name)}[/bright_cyan]  {sim}")
         unmatched = data.get("unmatched_functions", [])
         if unmatched:
             lines.append(f"[bold bright_white]Unmatched:[/bold bright_white] {len(unmatched)}")
             for u in unmatched:
-                lines.append(f"  [dim]•[/dim] {escape(u.get('name', '?'))} [dim]({u.get('binary', '?')})[/dim]")
+                lines.append(
+                    f"  [dim]•[/dim] {escape(u.get('name', '?'))} [dim]({u.get('binary', '?')})[/dim]"
+                )
 
     elif model_name == "CodeQLQueryResult":
         results = data.get("function_contexts", [])
-        lines.append(f"[bold bright_white]Functions analyzed:[/bold bright_white] [bright_cyan]{len(results)}[/bright_cyan]")
+        lines.append(
+            f"[bold bright_white]Functions analyzed:[/bold bright_white] [bright_cyan]{len(results)}[/bright_cyan]"
+        )
         for r in results[:5]:
             name = r.get("function_name", "?")
             lines.append(f"  [dim]•[/dim] [bright_cyan]{escape(name)}[/bright_cyan]")
@@ -360,7 +381,9 @@ def _format_data_summary(data: dict, model_name: str) -> str:
             callees_n = len(a.get("callees_explored", []))
             path_str = f"{len(paths)} path{'s' if len(paths) != 1 else ''}"
             depth_str = f"↑{callers_n} ↓{callees_n}"
-            pattern_str = f" · {len(patterns)} pattern{'s' if len(patterns) != 1 else ''}" if patterns else ""
+            pattern_str = (
+                f" · {len(patterns)} pattern{'s' if len(patterns) != 1 else ''}" if patterns else ""
+            )
             relevance_str = "  [red]⚠ security-relevant[/red]" if relevant else "  [dim]clean[/dim]"
             lines.append(
                 f"  [dim]•[/dim] [bright_cyan]{escape(name)}[/bright_cyan]{relevance_str}"
@@ -371,10 +394,12 @@ def _format_data_summary(data: dict, model_name: str) -> str:
                 snk = p.get("sink_function", "?")
                 chain = p.get("call_chain", [])
                 conf = p.get("confidence", 0)
-                chain_str = " → ".join(escape(c) for c in chain) if chain else f"{escape(src)} → … → {escape(snk)}"
-                lines.append(
-                    f"    [dim]{chain_str}[/dim]  [dim]conf={conf:.0%}[/dim]"
+                chain_str = (
+                    " → ".join(escape(c) for c in chain)
+                    if chain
+                    else f"{escape(src)} → … → {escape(snk)}"
                 )
+                lines.append(f"    [dim]{chain_str}[/dim]  [dim]conf={conf:.0%}[/dim]")
             if len(paths) > 2:
                 lines.append(f"    [dim]… and {len(paths) - 2} more paths[/dim]")
         if len(analyses) > 5:
@@ -382,7 +407,9 @@ def _format_data_summary(data: dict, model_name: str) -> str:
 
     elif model_name == "VulnAnalysisResult":
         findings = data.get("findings", [])
-        lines.append(f"[bold bright_white]Findings:[/bold bright_white] [bold]{len(findings)}[/bold]")
+        lines.append(
+            f"[bold bright_white]Findings:[/bold bright_white] [bold]{len(findings)}[/bold]"
+        )
         for f in findings[:5]:
             name = f.get("function_name", "?")
             vuln_type = f.get("vulnerability_type", "?")
@@ -395,7 +422,9 @@ def _format_data_summary(data: dict, model_name: str) -> str:
             cvss_str = f" [dim]CVSS {cvss:.1f}[/dim]" if isinstance(cvss, (int, float)) else ""
             verified = f.get("verified", False)
             vfy_str = " [bold green]✓[/bold green]" if verified else " [yellow]○[/yellow]"
-            lines.append(f"  [dim]•[/dim] [bright_cyan]{escape(name)}[/bright_cyan]: {escape(vuln_type)} [{sev_style}]{sev}[/{sev_style}]{cvss_str}{vfy_str}")
+            lines.append(
+                f"  [dim]•[/dim] [bright_cyan]{escape(name)}[/bright_cyan]: {escape(vuln_type)} [{sev_style}]{sev}[/{sev_style}]{cvss_str}{vfy_str}"
+            )
         if len(findings) > 5:
             lines.append(f"  [dim]… and {len(findings) - 5} more[/dim]")
 
@@ -433,7 +462,9 @@ def _format_data_summary(data: dict, model_name: str) -> str:
         summary = data.get("executive_summary", "")
         if summary:
             lines.append("")
-            lines.append(f"[bold bright_white]Summary:[/bold bright_white] {textwrap.shorten(escape(summary), 300)}")
+            lines.append(
+                f"[bold bright_white]Summary:[/bold bright_white] {textwrap.shorten(escape(summary), 300)}"
+            )
 
         # Findings table
         if findings:
@@ -467,18 +498,14 @@ def _format_data_summary(data: dict, model_name: str) -> str:
                 # Show verification status
                 verified = f.get("verified", False)
                 if verified:
-                    lines.append(
-                        "           [bold green]✓ verified[/bold green]"
-                    )
+                    lines.append("           [bold green]✓ verified[/bold green]")
                     prim = f.get("exploitation_primitive", "")
                     if prim:
                         lines.append(
                             f"           [dim]primitive: {textwrap.shorten(escape(prim), 120)}[/dim]"
                         )
                 else:
-                    lines.append(
-                        "           [yellow]○ unverified[/yellow]"
-                    )
+                    lines.append("           [yellow]○ unverified[/yellow]")
 
                 # Show call chain if present
                 chain = f.get("call_chain", [])
@@ -493,14 +520,18 @@ def _format_data_summary(data: dict, model_name: str) -> str:
         risk = data.get("overall_risk_assessment", "")
         if risk:
             lines.append("")
-            lines.append(f"[bold bright_white]Risk:[/bold bright_white] {textwrap.shorten(escape(risk), 200)}")
+            lines.append(
+                f"[bold bright_white]Risk:[/bold bright_white] {textwrap.shorten(escape(risk), 200)}"
+            )
 
     else:
         for k, v in list(data.items())[:8]:
             if isinstance(v, list):
                 lines.append(f"[bold bright_white]{escape(k)}:[/bold bright_white] {len(v)} items")
             elif isinstance(v, str):
-                lines.append(f"[bold bright_white]{escape(k)}:[/bold bright_white] {textwrap.shorten(escape(v), 100)}")
+                lines.append(
+                    f"[bold bright_white]{escape(k)}:[/bold bright_white] {textwrap.shorten(escape(v), 100)}"
+                )
             else:
                 lines.append(f"[bold bright_white]{escape(k)}:[/bold bright_white] {v}")
 
@@ -546,6 +577,7 @@ def create_crew(
 
     # Suppress CrewAI's built-in console output (prints full task descriptions)
     from crewai.events.utils.console_formatter import set_suppress_console_output
+
     set_suppress_console_output(True)
 
     binql_tools = list(binql_mcp_tools or []) if can_call_tools else []
@@ -553,7 +585,7 @@ def create_crew(
     from crewai.tasks.task_output import TaskOutput
 
     # Load config values
-    max_iter = get_config_value("agent_max_iterations", 15)
+    max_iter = _agent_max_iterations()
     agent_verbose = get_config_value("agent_verbose", True)
     # verbose=False prevents CrewAI from printing full task descriptions/prompts
     # Our llm_hooks and task_callback handle all user-facing output
@@ -567,17 +599,17 @@ def create_crew(
     # would allow stale reports from previous runs to contaminate analysis.
     codeql_query_agent = create_codeql_query_agent(
         codeql_tools,
-        max_iter=min(max_iter, _CODEQL_MAX_ITERATIONS),
+        max_iter=max_iter,
         verbose=agent_verbose,
     )
     deep_analyst_agent = create_deep_code_analyst_agent(
         deep_tools,
-        max_iter=min(max_iter, _DEEP_ANALYSIS_MAX_ITERATIONS),
+        max_iter=max_iter,
         verbose=agent_verbose,
     )
     vuln_analysis_agent = create_vuln_analysis_agent(
         binql_tools=vulnerability_tools,
-        max_iter=min(max_iter, _VULNERABILITY_MAX_ITERATIONS),
+        max_iter=max_iter,
         verbose=agent_verbose,
     )
     report_writer_agent = create_report_writer_agent(
@@ -595,6 +627,7 @@ def create_crew(
 
     # Display agent configuration
     from rich.table import Table
+
     agent_display = [
         ("codeql_query", codeql_query_agent),
         ("deep_analyst", deep_analyst_agent),
@@ -641,7 +674,9 @@ def create_crew(
                 logger.warning(
                     "Agent %s has %d tools but model '%s' may not support tool calling "
                     "— agent will rely on context injection instead",
-                    name, tool_count, model_name,
+                    name,
+                    tool_count,
+                    model_name,
                 )
 
     console.print()
@@ -723,7 +758,8 @@ def create_crew(
         effective_deep_analysis_task = deep_analysis_context_task
     else:
         deep_analysis_task = create_deep_analysis_task(
-            deep_analyst_agent, effective_codeql_task,
+            deep_analyst_agent,
+            effective_codeql_task,
         )
         effective_deep_analysis_task = deep_analysis_task
 
@@ -823,7 +859,7 @@ def create_candidate_analysis_crew(
     tools = _select_tools(binql_mcp_tools, _DEEP_ANALYSIS_TOOLS)
     analyst = create_candidate_analyst(
         tools,
-        max_iter=min(get_config_value("agent_max_iterations", 15), 10),
+        max_iter=_agent_max_iterations(),
         verbose=get_config_value("agent_verbose", True),
     )
     evidence_task = Task(
@@ -847,10 +883,19 @@ def create_candidate_analysis_crew(
 Use the supplied compact FunctionEvidencePair. Changed hunks are evidence; unchanged
 or omitted code is not. Full code must be requested with get_code_slice. Use typed
 and value-flow tools only for a concrete unresolved question. Use verify_call_chain
-for every direct chain claim. Do not use CVE information in this code-only stage.
+for every chain claim. Its resolved edges may come from assembly, pseudocode, or
+microcode; only verified=true with assembly_direct_xref is a direct machine-level
+edge. Preserve weaker provenance instead of presenting it as direct verification.
+When pseudocode contains an address-like integer, use read_memory and
+get_address_references before classifying it as an invalid pointer or scalar constant.
+Use get_assembly_diff only when pseudocode evidence is absent or ambiguous; assembly
+is intentionally omitted from the initial evidence pack to conserve context. Prefer a
+bounded get_microcode_slice for transformed control/data operations when Hex-Rays
+analysis succeeded; use assembly for exact machine semantics or decompiler failures.
 Call chains describe reachability, not value flow. Set source_function or sink_function
 only when trace_value_flow supports that role; they do not have to be the endpoints of
-the reachability chain.
+the reachability chain. Sequential sibling calls from the same function are ordered
+events, not caller-to-callee edges, and must not be joined into a call_chain.
 
 Targeted work orders from the deterministic gate:
 {work_order_json}
@@ -897,16 +942,14 @@ def create_evidence_report_crew(
 
     correlation_agent = create_vuln_analysis_agent(
         binql_tools=_select_tools(binql_mcp_tools, _VULNERABILITY_TOOLS),
-        max_iter=min(get_config_value("agent_max_iterations", 15), 6),
+        max_iter=_agent_max_iterations(),
         verbose=get_config_value("agent_verbose", True),
     )
     report_agent = create_report_writer_agent(
-        max_iter=get_config_value("agent_max_iterations", 15),
+        max_iter=_agent_max_iterations(),
         verbose=get_config_value("agent_verbose", True),
     )
-    finding_assessments = [
-        assessment for assessment in assessments if assessment.findings
-    ]
+    finding_assessments = [assessment for assessment in assessments if assessment.findings]
     bundle = CandidateAssessmentBundle(assessments=finding_assessments)
     bundle_task = Task(
         description="Code-only candidate assessments produced independently.",
@@ -940,9 +983,7 @@ valid.
     )
     deep_result = DeepAnalysisResult(
         analyses=[
-            analysis
-            for assessment in finding_assessments
-            for analysis in assessment.analyses
+            analysis for assessment in finding_assessments for analysis in assessment.analyses
         ],
         total_functions_explored=len(assessments),
     )
@@ -1124,10 +1165,9 @@ def create_refinement_crew(
     from patchpoc.agents.tasks import JSON_OUTPUT_CONSTRAINT
 
     codeql_task = Task(
-        description=_REFINEMENT_CODEQL_DESC.replace("{target_functions}", target_str) + JSON_OUTPUT_CONSTRAINT,
-        expected_output=(
-            "A CodeQLQueryResult with FunctionContext for each target function."
-        ),
+        description=_REFINEMENT_CODEQL_DESC.replace("{target_functions}", target_str)
+        + JSON_OUTPUT_CONSTRAINT,
+        expected_output=("A CodeQLQueryResult with FunctionContext for each target function."),
         agent=codeql_agent,
         output_json=CodeQLQueryResult,
     )

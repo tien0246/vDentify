@@ -29,8 +29,12 @@ def _mock_get_config_value(key: str, default=None):
 def _binql_tools():
     return [
         SimpleNamespace(name="compare_function_evidence_batch"),
+        SimpleNamespace(name="get_address_references"),
+        SimpleNamespace(name="get_assembly_diff"),
         SimpleNamespace(name="get_code_slice"),
         SimpleNamespace(name="get_function_types"),
+        SimpleNamespace(name="get_microcode_slice"),
+        SimpleNamespace(name="read_memory"),
         SimpleNamespace(name="trace_value_flow"),
         SimpleNamespace(name="verify_call_chain"),
     ]
@@ -239,7 +243,7 @@ class TestConfigWiring:
             encoding="utf-8",
         )
         load_llm_config(env_path)
-        assert get_config_value("agent_max_iterations", 15) == 15
+        assert get_config_value("agent_max_iterations", 15) == 0
         assert get_config_value("agent_verbose", True) is True
         assert get_config_value("candidate_function_count", 10) == 10
         assert get_config_value("log_level", "INFO") == "INFO"

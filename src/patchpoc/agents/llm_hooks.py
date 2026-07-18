@@ -24,8 +24,14 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import textwrap
+import threading
 import time
+import uuid
+from contextlib import contextmanager
+from contextvars import ContextVar
+from pathlib import Path
 from typing import Any, TypedDict
 
 from rich.text import Text
@@ -167,6 +173,90 @@ _live: Any = None  # rich.live.Live | None
 _event_logger: _EventLogger | None = None
 _framework_patched = False
 _logging_filter_installed = False
+_audit_dir: Path | None = None
+_audit_run_id = ""
+_audit_lock = threading.Lock()
+_audit_context: ContextVar[dict[str, str]] = ContextVar(
+    "patchpoc_audit_context",
+    default={},
+)
+
+
+def configure_audit(output_dir: Path) -> None:
+    """Configure append-only local API and tool audit logs for one analysis run."""
+    global _audit_dir, _audit_run_id
+    _audit_dir = output_dir.resolve() / "audit"
+    _audit_dir.mkdir(parents=True, exist_ok=True)
+    _audit_run_id = uuid.uuid4().hex
+
+
+@contextmanager
+def audit_scope(**context: str):
+    """Attach stable stage and candidate metadata to nested LLM/tool calls."""
+    current = dict(_audit_context.get())
+    current.update({key: value for key, value in context.items() if value})
+    token = _audit_context.set(current)
+    try:
+        yield
+    finally:
+        _audit_context.reset(token)
+
+
+def _redact_audit_string(value: str) -> str:
+    value = re.sub(
+        r"(?i)(authorization[\"']?\s*[:=]\s*[\"']?bearer\s+)[^\s\"']+",
+        r"\1[REDACTED]",
+        value,
+    )
+    return re.sub(r"\bsk-[A-Za-z0-9_-]{20,}\b", "[REDACTED_API_KEY]", value)
+
+
+def _audit_value(value: Any) -> Any:
+    """Convert an external event payload to JSON-safe data while redacting secrets."""
+    if value is None or type(value) in {bool, int, float}:
+        return value
+    if type(value) is str:
+        return _redact_audit_string(value)
+    if type(value) in {list, tuple}:
+        return [_audit_value(item) for item in value]
+    if type(value) is dict:
+        redacted = {}
+        for key, item in value.items():
+            key_text = str(key)
+            normalized = key_text.lower().replace("-", "_")
+            if normalized in {
+                "api_key",
+                "authorization",
+                "password",
+                "secret",
+                "access_token",
+                "refresh_token",
+            }:
+                redacted[key_text] = "[REDACTED]"
+            else:
+                redacted[key_text] = _audit_value(item)
+        return redacted
+    return _redact_audit_string(str(value))
+
+
+def _write_audit(filename: str, event: str, **payload: Any) -> None:
+    if _audit_dir is None:
+        return
+    safe_payload = _audit_value(payload)
+    if type(safe_payload) is not dict:
+        raise TypeError("audit payload must serialize to an object")
+    record = {
+        "run_id": _audit_run_id,
+        "timestamp": time.time(),
+        "event": event,
+        **_audit_context.get(),
+        **safe_payload,
+    }
+    encoded = json.dumps(record, ensure_ascii=True, separators=(",", ":"))
+    with _audit_lock:
+        with (_audit_dir / filename).open("a", encoding="utf-8") as stream:
+            stream.write(encoded)
+            stream.write("\n")
 
 
 def reset_tool_call_counter() -> None:
@@ -202,7 +292,10 @@ def _record_invalid_input_role(tool_name: str, tool_args: dict | str) -> None:
     """Record model-supplied roles outside the BinQL tool contract."""
     if tool_name not in {
         "get_code_slice",
+        "get_address_references",
+        "read_memory",
         "get_function_types",
+        "get_microcode_slice",
         "get_function_context",
         "list_functions",
         "get_call_edges",
@@ -546,6 +639,13 @@ class _EventLogger:
             _record_invalid_input_role(tool_name, event.tool_args)
             origin = tool_origin(tool_name)
             args_str = _format_tool_args(event.tool_args)
+            _write_audit(
+                "tool-calls.jsonl",
+                "tool_request",
+                call_id=event.event_id,
+                tool_name=tool_name,
+                arguments=event.tool_args,
+            )
 
             _activity_log.add(ToolEntry(
                 icon="🔧",
@@ -584,6 +684,15 @@ class _EventLogger:
             _record_verified_direct_edges(tool_name, event.output)
             _record_value_flow_evidence(tool_name, event.output)
             elapsed = (event.finished_at - event.started_at).total_seconds()
+            _write_audit(
+                "tool-calls.jsonl",
+                "tool_response",
+                call_id=event.started_event_id,
+                tool_name=tool_name,
+                elapsed_seconds=elapsed,
+                from_cache=event.from_cache,
+                output=event.output,
+            )
             _step_tool_calls += 1
             _step_tool_time += elapsed
 
@@ -627,6 +736,13 @@ class _EventLogger:
             _step_tool_calls += 1
             tool_name = event.tool_name or "?"
             error_msg = textwrap.shorten(str(event.error), 200)
+            _write_audit(
+                "tool-calls.jsonl",
+                "tool_error",
+                call_id=event.started_event_id,
+                tool_name=tool_name,
+                error=event.error,
+            )
 
             _activity_log.update_event(
                 event.started_event_id,
@@ -656,6 +772,14 @@ def _log_call_started(llm_self: Any, messages: Any = None,
         if model:
             short = model.rsplit("/", 1)[-1] if "/" in model else model
             _activity_log.model_name = short
+        _write_audit(
+            "llm-calls.jsonl",
+            "llm_request",
+            call_id=call_key,
+            model=model,
+            messages=messages,
+            tools=tools,
+        )
 
         msg_count = len(messages) if isinstance(messages, list) else 0
         tool_count = len(tools) if isinstance(tools, list) else 0
@@ -691,6 +815,15 @@ def _log_call_completed(call_key: str | None, response: Any = None,
             else:
                 start = None
         elapsed = time.time() - start if start else 0.0
+        _write_audit(
+            "llm-calls.jsonl",
+            "llm_response",
+            call_id=call_key,
+            elapsed_seconds=elapsed,
+            call_type=call_type,
+            usage=usage,
+            response=response,
+        )
 
         _activity_log.thinking = False
         _activity_log.thinking_start = 0.0
@@ -798,6 +931,13 @@ def _log_call_failed(call_key: str | None, error: Any = None) -> None:
             else:
                 start = None
         elapsed = time.time() - start if start else 0.0
+        _write_audit(
+            "llm-calls.jsonl",
+            "llm_error",
+            call_id=call_key,
+            elapsed_seconds=elapsed,
+            error=error,
+        )
 
         _activity_log.thinking = False
         _activity_log.thinking_start = 0.0

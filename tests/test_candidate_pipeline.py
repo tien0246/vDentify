@@ -41,49 +41,51 @@ def _verified_with_flow_claim(
     return CandidateAssessment(
         candidate_id=candidate_id,
         analyses=[],
-        findings=[VulnerabilityFinding(
-            function_name="copy_field",
-            function_address="0x1000",
-            vulnerability_type="Buffer Overflow",
-            cwe_id="CWE-120",
-            root_cause="A caller-controlled length reaches a fixed-size copy.",
-            severity=SeverityLevel.MEDIUM,
-            cvss_estimate=6.2,
-            cvss_metrics=CVSS31Metrics(
-                attack_vector="local",
-                attack_complexity="low",
-                privileges_required="none",
-                user_interaction="none",
-                scope="unchanged",
-                confidentiality="none",
-                integrity="none",
-                availability="high",
-            ),
-            exploitability="A long argument terminates the process.",
-            attack_vectors=["Oversized command-line argument"],
-            confidence=0.9,
-            source_function="main",
-            sink_function="memcpy",
-            call_chain=["main", "copy_field", "memcpy"],
-            edge_evidence=[
-                CallEdgeEvidence(
-                    caller="main",
-                    callee="copy_field",
-                    kind="direct",
-                    evidence="CodeQL confirmed the direct caller edge.",
+        findings=[
+            VulnerabilityFinding(
+                function_name="copy_field",
+                function_address="0x1000",
+                vulnerability_type="Buffer Overflow",
+                cwe_id="CWE-120",
+                root_cause="A caller-controlled length reaches a fixed-size copy.",
+                severity=SeverityLevel.MEDIUM,
+                cvss_estimate=6.2,
+                cvss_metrics=CVSS31Metrics(
+                    attack_vector="local",
+                    attack_complexity="low",
+                    privileges_required="none",
+                    user_interaction="none",
+                    scope="unchanged",
+                    confidentiality="none",
+                    integrity="none",
+                    availability="high",
                 ),
-                CallEdgeEvidence(
-                    caller="copy_field",
-                    callee="memcpy",
-                    kind="direct",
-                    evidence="CodeQL confirmed the direct sink edge.",
+                exploitability="A long argument terminates the process.",
+                attack_vectors=["Oversized command-line argument"],
+                confidence=0.9,
+                source_function="main",
+                sink_function="memcpy",
+                call_chain=["main", "copy_field", "memcpy"],
+                edge_evidence=[
+                    CallEdgeEvidence(
+                        caller="main",
+                        callee="copy_field",
+                        kind="direct",
+                        evidence="CodeQL confirmed the direct caller edge.",
+                    ),
+                    CallEdgeEvidence(
+                        caller="copy_field",
+                        callee="memcpy",
+                        kind="direct",
+                        evidence="CodeQL confirmed the direct sink edge.",
+                    ),
+                ],
+                verified=True,
+                verification_evidence=(
+                    "Static code and ordered direct edges establish the vulnerable copy."
                 ),
-            ],
-            verified=True,
-            verification_evidence=(
-                "Static code and ordered direct edges establish the vulnerable copy."
-            ),
-        )],
+            )
+        ],
     )
 
 
@@ -148,16 +150,13 @@ def test_verified_claim_schedules_only_missing_provenance(tmp_path):
         else:
             assert requests == ()
             assert {
-                item.request.function_name_or_address
-                for item in _candidate.targeted_evidence
+                item.request.function_name_or_address for item in _candidate.targeted_evidence
             } == {"main", "memcpy"}
         return _verified_with_flow_claim(), CandidateRunMetrics(total_tokens=10)
 
     def execute(requests):
         assert len(requests) == 2
-        assert {
-            request.function_name_or_address for request in requests
-        } == {"main", "memcpy"}
+        assert {request.function_name_or_address for request in requests} == {"main", "memcpy"}
         return [
             TargetedEvidence(
                 request=request,
@@ -203,20 +202,25 @@ def test_resume_passes_saved_targeted_work_orders(tmp_path):
         reason="The parameter type is required to verify controllability.",
     )
     initial = CandidatePipeline([_candidate()], checkpoint)
-    checkpoint.write_text(json.dumps({
-        "version": 1,
-        "evidence_digest": initial.evidence_digest,
-        "states": {
-            "candidate-1": {
-                "candidate_id": "candidate-1",
-                "state": "investigating",
-                "evidence_requests": [request.model_dump(mode="json")],
-                "completed_work_orders": [],
-                "failure_reason": "",
+    checkpoint.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "evidence_digest": initial.evidence_digest,
+                "states": {
+                    "candidate-1": {
+                        "candidate_id": "candidate-1",
+                        "state": "investigating",
+                        "evidence_requests": [request.model_dump(mode="json")],
+                        "completed_work_orders": [],
+                        "failure_reason": "",
+                    }
+                },
+                "assessments": {},
             }
-        },
-        "assessments": {},
-    }), encoding="utf-8")
+        ),
+        encoding="utf-8",
+    )
 
     def analyze(candidate, requests):
         assert requests == ()
@@ -225,20 +229,18 @@ def test_resume_passes_saved_targeted_work_orders(tmp_path):
 
     def execute(requests):
         assert requests == (request,)
-        return [TargetedEvidence(
-            request=request,
-            payload={"status": "success", "entries": []},
-        )]
+        return [
+            TargetedEvidence(
+                request=request,
+                payload={"status": "success", "entries": []},
+            )
+        ]
 
-    pipeline = CandidatePipeline(
-        [_candidate()], checkpoint, work_order_executor=execute
-    )
+    pipeline = CandidatePipeline([_candidate()], checkpoint, work_order_executor=execute)
     pipeline.run(analyze)
     assert pipeline.states["candidate-1"].state is CandidateState.REJECTED
     assert pipeline.states["candidate-1"].metrics.tool_calls == 1
-    assert pipeline.states["candidate-1"].completed_work_orders == [
-        "type_context:before:0x1000"
-    ]
+    assert pipeline.states["candidate-1"].completed_work_orders == ["type_context:before:0x1000"]
 
 
 def test_resume_rejects_checkpoint_for_different_evidence(tmp_path):
@@ -325,6 +327,37 @@ def test_incomplete_candidate_blocks_finalization(tmp_path):
         raise AssertionError("incomplete candidate was accepted")
 
 
+def test_last_valid_assessment_survives_later_agent_output_error(tmp_path):
+    calls = 0
+    assessment = _verified_with_flow_claim()
+    assessment.findings[0].verified = False
+    assessment.evidence_requests = [
+        EvidenceRequest(
+            kind="code_slice",
+            role="before",
+            function_name_or_address="copy_field",
+            reason="Inspect the complete changed function.",
+        )
+    ]
+
+    def analyze(candidate, requests):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return assessment, CandidateRunMetrics(total_tokens=10)
+        raise ValueError("invalid structured output")
+
+    pipeline = CandidatePipeline(
+        [_candidate()],
+        tmp_path / "state.json",
+        work_order_executor=lambda requests: [],
+    )
+
+    assert pipeline.run(analyze) == [assessment]
+    assert pipeline.states["candidate-1"].state is CandidateState.AGENT_ERROR
+    pipeline.require_complete()
+
+
 def test_cvss31_known_critical_vector():
     metrics = CVSS31Metrics(
         attack_vector="network",
@@ -392,23 +425,25 @@ def test_evidence_builder_excludes_semantic_noops():
     from patchpoc.tools.codeql_builder import build_deterministic_evidence_bundle
 
     def run(**kwargs):
-        return json.dumps({
-            "status": "success",
-            "candidates": [
-                {
-                    "candidate_id": "same",
-                    "similarity": 0.99,
-                    "confidence": 1.0,
-                    "changed_evidence": [],
-                },
-                {
-                    "candidate_id": "changed",
-                    "similarity": 0.9,
-                    "confidence": 1.0,
-                    "changed_evidence": ["pseudocode"],
-                },
-            ],
-        })
+        return json.dumps(
+            {
+                "status": "success",
+                "candidates": [
+                    {
+                        "candidate_id": "same",
+                        "similarity": 0.99,
+                        "confidence": 1.0,
+                        "changed_evidence": [],
+                    },
+                    {
+                        "candidate_id": "changed",
+                        "similarity": 0.9,
+                        "confidence": 1.0,
+                        "changed_evidence": ["pseudocode"],
+                    },
+                ],
+            }
+        )
 
     tool = SimpleNamespace(name="compare_function_evidence_batch", run=run)
     candidates = [

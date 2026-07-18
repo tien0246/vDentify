@@ -177,7 +177,7 @@ class TestAppConfig:
     def test_defaults(self):
         cfg = make_app_config()
         assert cfg.llm.provider == LLMProvider.OPENCODE
-        assert cfg.agent_max_iterations == 15
+        assert cfg.agent_max_iterations == 0
         assert cfg.agent_verbose is True
         assert cfg.candidate_function_count == 10
         assert cfg.max_loop_iterations == 3

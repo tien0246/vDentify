@@ -26,7 +26,14 @@ def create_candidate_analyst(tools: list, max_iter: int, verbose: bool) -> "Agen
             "primary evidence. Full pseudocode remains outside the prompt. Use "
             "get_code_slice for omitted code, get_function_types for controllability, "
             "trace_value_flow for value propagation, and verify_call_chain for an "
-            "ordered direct chain. Never infer value flow from call adjacency. "
+            "ordered reachability chain. Treat only assembly_direct_xref provenance "
+            "as direct machine-level verification; preserve Hex-Rays-only edges as "
+            "weaker resolved evidence. Resolve address-like constants with read_memory "
+            "and get_address_references. Request get_assembly_diff only when the "
+            "pseudocode delta is absent or ambiguous. Prefer bounded microcode for "
+            "transformed operations when available, but use assembly when Hex-Rays "
+            "analysis failed or exact machine semantics matter. Never infer value flow from "
+            "call adjacency. "
             "All conclusions must be derived from static binary evidence."
         ),
         llm=get_llm("candidate_analyst"),

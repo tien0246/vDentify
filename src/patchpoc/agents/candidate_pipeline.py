@@ -92,20 +92,15 @@ class CandidatePipeline:
                     except Exception as error:
                         state.state = CandidateState.INSUFFICIENT
                         state.failure_category = "pipeline_limitation"
-                        state.failure_reason = (
-                            f"{type(error).__name__}: {error}"
-                        )[:1000]
+                        state.failure_reason = (f"{type(error).__name__}: {error}")[:1000]
                         break
                     finally:
-                        state.metrics.elapsed_seconds += (
-                            time.monotonic() - work_started
-                        )
+                        state.metrics.elapsed_seconds += time.monotonic() - work_started
                     state.metrics.tool_calls += len(targeted_evidence)
                     candidate.targeted_evidence.extend(targeted_evidence)
                     self._record_targeted_provenance(state, targeted_evidence)
                     state.completed_work_orders.extend(
-                        f"{request.kind}:{request.role}:"
-                        f"{request.function_name_or_address}"
+                        f"{request.kind}:{request.role}:{request.function_name_or_address}"
                         for request in requests
                     )
                     state.evidence_requests = []
@@ -127,9 +122,7 @@ class CandidatePipeline:
                     assessment, token_metrics = analyzer(candidate, requests)
                 except Exception as error:
                     state.failure_category = "agent_error"
-                    state.failure_reason = (
-                        f"{type(error).__name__}: {error}"
-                    )[:1000]
+                    state.failure_reason = (f"{type(error).__name__}: {error}")[:1000]
                     if round_index + 1 < self.max_evidence_rounds:
                         state.state = CandidateState.CONTEXT_READY
                         continue
@@ -138,9 +131,7 @@ class CandidatePipeline:
                 finally:
                     state.metrics.rounds += 1
                     state.metrics.elapsed_seconds += time.monotonic() - started
-                    state.metrics.tool_calls += max(
-                        0, get_tool_call_count() - tool_calls_before
-                    )
+                    state.metrics.tool_calls += max(0, get_tool_call_count() - tool_calls_before)
                     self._capture_hook_provenance(
                         state,
                         direct_edges_before,
@@ -234,11 +225,12 @@ class CandidatePipeline:
         return agent_errors + limitations
 
     def require_complete(self) -> None:
-        """Reject finalization while any scheduled candidate is unresolved."""
+        """Reject finalization only when a candidate has no usable assessment."""
         incomplete = [
             state
             for state in self.states.values()
             if state.state not in {CandidateState.VERIFIED, CandidateState.REJECTED}
+            and state.candidate_id not in self.assessments
         ]
         if not incomplete:
             return
@@ -247,8 +239,7 @@ class CandidatePipeline:
             for state in incomplete
         )
         raise RuntimeError(
-            "Candidate analysis is incomplete; refusing to produce a clean final "
-            f"report. {details}"
+            f"Candidate analysis is incomplete; refusing to produce a clean final report. {details}"
         )
 
     @staticmethod
@@ -264,12 +255,10 @@ class CandidatePipeline:
         )
 
         state.verified_direct_edges = sorted(
-            set(state.verified_direct_edges)
-            | (get_verified_direct_edges() - direct_edges_before)
+            set(state.verified_direct_edges) | (get_verified_direct_edges() - direct_edges_before)
         )
         state.value_flow_functions = sorted(
-            set(state.value_flow_functions)
-            | (get_value_flow_functions() - value_flows_before)
+            set(state.value_flow_functions) | (get_value_flow_functions() - value_flows_before)
         )
 
     @staticmethod
@@ -285,14 +274,11 @@ class CandidatePipeline:
         for finding in assessment.findings:
             if not finding.verified or finding.call_chain:
                 continue
-            referenced = {
-                step.evidence_id for step in finding.ordered_evidence
-            }
+            referenced = {step.evidence_id for step in finding.ordered_evidence}
             unknown = sorted(referenced - available)
             if unknown:
-                return (
-                    "Verified ordered_evidence references unknown evidence IDs: "
-                    + ", ".join(unknown)
+                return "Verified ordered_evidence references unknown evidence IDs: " + ", ".join(
+                    unknown
                 )
         return ""
 
@@ -307,34 +293,34 @@ class CandidatePipeline:
                 for edge in payload.get("edges", []):
                     if not edge.get("verified"):
                         continue
-                    state.verified_direct_edges.append((
-                        evidence.request.role,
-                        edge["caller"],
-                        edge["caller_address"],
-                        edge["callee"],
-                        edge["callee_address"],
-                    ))
+                    state.verified_direct_edges.append(
+                        (
+                            evidence.request.role,
+                            edge["caller"],
+                            edge["caller_address"],
+                            edge["callee"],
+                            edge["callee_address"],
+                        )
+                    )
             if evidence.request.kind == "value_flow" and payload.get("edges"):
-                state.value_flow_functions.append((
-                    evidence.request.role,
-                    payload["function_name"],
-                    payload["function_address"],
-                ))
+                state.value_flow_functions.append(
+                    (
+                        evidence.request.role,
+                        payload["function_name"],
+                        payload["function_address"],
+                    )
+                )
 
     def verified_direct_edges(self) -> frozenset[tuple[str, str, str, str, str]]:
         """Return persisted direct-edge provenance across all candidates."""
         return frozenset(
-            edge
-            for state in self.states.values()
-            for edge in state.verified_direct_edges
+            edge for state in self.states.values() for edge in state.verified_direct_edges
         )
 
     def value_flow_functions(self) -> frozenset[tuple[str, str, str]]:
         """Return persisted value-flow provenance across all candidates."""
         return frozenset(
-            evidence
-            for state in self.states.values()
-            for evidence in state.value_flow_functions
+            evidence for state in self.states.values() for evidence in state.value_flow_functions
         )
 
     def metrics_summary(self) -> dict[str, object]:
@@ -349,21 +335,13 @@ class CandidatePipeline:
         aggregate = {
             "candidates": len(per_candidate),
             "rounds": sum(state.metrics.rounds for state in self.states.values()),
-            "elapsed_seconds": sum(
-                state.metrics.elapsed_seconds for state in self.states.values()
-            ),
-            "tool_calls": sum(
-                state.metrics.tool_calls for state in self.states.values()
-            ),
-            "prompt_tokens": sum(
-                state.metrics.prompt_tokens for state in self.states.values()
-            ),
+            "elapsed_seconds": sum(state.metrics.elapsed_seconds for state in self.states.values()),
+            "tool_calls": sum(state.metrics.tool_calls for state in self.states.values()),
+            "prompt_tokens": sum(state.metrics.prompt_tokens for state in self.states.values()),
             "completion_tokens": sum(
                 state.metrics.completion_tokens for state in self.states.values()
             ),
-            "total_tokens": sum(
-                state.metrics.total_tokens for state in self.states.values()
-            ),
+            "total_tokens": sum(state.metrics.total_tokens for state in self.states.values()),
         }
         return {"aggregate": aggregate, "candidates": per_candidate}
 
@@ -385,9 +363,7 @@ class CandidatePipeline:
         for candidate_id in self.states:
             saved_state = saved_states.get(candidate_id)
             if saved_state is not None:
-                self.states[candidate_id] = CandidateWorkState.model_validate(
-                    saved_state
-                )
+                self.states[candidate_id] = CandidateWorkState.model_validate(saved_state)
             saved_assessment = saved_assessments.get(candidate_id)
             if saved_assessment is not None:
                 self.assessments[candidate_id] = CandidateAssessment.model_validate(
@@ -412,9 +388,7 @@ class CandidatePipeline:
             if role == "before"
         }
         observed_flow_names = {
-            name
-            for role, name, _ in state.value_flow_functions
-            if role == "before"
+            name for role, name, _ in state.value_flow_functions if role == "before"
         }
         requests: list[EvidenceRequest] = []
         for finding in assessment.findings:
@@ -424,34 +398,36 @@ class CandidatePipeline:
                 if edge.kind == "direct"
             }
             for caller, callee in sorted(claimed_direct_edges - observed_edges):
-                requests.append(EvidenceRequest(
-                    kind="call_chain",
-                    role="before",
-                    function_name_or_address=finding.function_address,
-                    related_functions=[caller, callee],
-                    reason=(
-                        "The verified finding contains a direct transition absent "
-                        "from the recorded static provenance."
-                    ),
-                ))
+                requests.append(
+                    EvidenceRequest(
+                        kind="call_chain",
+                        role="before",
+                        function_name_or_address=finding.function_address,
+                        related_functions=[caller, callee],
+                        reason=(
+                            "The verified finding contains a direct transition absent "
+                            "from the recorded static provenance."
+                        ),
+                    )
+                )
             if finding.source_function or finding.sink_function:
                 required_flow_names = {finding.function_name}
                 if finding.source_function:
                     required_flow_names.add(finding.source_function)
                 if finding.sink_function:
                     required_flow_names.add(finding.sink_function)
-                for function_name in sorted(
-                    required_flow_names - observed_flow_names
-                ):
-                    requests.append(EvidenceRequest(
-                        kind="value_flow",
-                        role="before",
-                        function_name_or_address=function_name,
-                        reason=(
-                            "The source/sink claim requires value-flow evidence for "
-                            f"{function_name}."
-                        ),
-                    ))
+                for function_name in sorted(required_flow_names - observed_flow_names):
+                    requests.append(
+                        EvidenceRequest(
+                            kind="value_flow",
+                            role="before",
+                            function_name_or_address=function_name,
+                            reason=(
+                                "The source/sink claim requires value-flow evidence for "
+                                f"{function_name}."
+                            ),
+                        )
+                    )
         return CandidatePipeline._dedupe_requests(requests)
 
     @staticmethod
@@ -459,56 +435,84 @@ class CandidatePipeline:
         candidate: FunctionEvidencePair,
         assessment: CandidateAssessment,
     ) -> list[EvidenceRequest]:
-        before_selector = (
-            candidate.before.function_address if candidate.before is not None else ""
-        )
+        before_selector = candidate.before.function_address if candidate.before is not None else ""
         requests: list[EvidenceRequest] = []
         if before_selector and (
-            candidate.has_more_diff_hunks
-            or any(hunk.truncated for hunk in candidate.diff_hunks)
+            candidate.has_more_diff_hunks or any(hunk.truncated for hunk in candidate.diff_hunks)
         ):
-            requests.append(EvidenceRequest(
-                kind="code_slice",
-                role="before",
-                function_name_or_address=before_selector,
-                reason="The compact diff omits code needed to verify the proposed root cause.",
-            ))
-        if before_selector:
-            requests.append(EvidenceRequest(
-                kind="type_context",
-                role="before",
-                function_name_or_address=before_selector,
-                reason="Parameter and local-variable types are required to assess controllability.",
-            ))
-        for finding in assessment.findings:
-            if finding.source_function and finding.sink_function:
-                requests.append(EvidenceRequest(
-                    kind="value_flow",
+            requests.append(
+                EvidenceRequest(
+                    kind="code_slice",
                     role="before",
                     function_name_or_address=before_selector,
-                    reason="The claimed source-to-sink path requires typed value-flow evidence.",
-                ))
+                    reason="The compact diff omits code needed to verify the proposed root cause.",
+                )
+            )
+        if (
+            before_selector
+            and candidate.after is not None
+            and "assembly" in candidate.changed_evidence
+            and "pseudocode" not in candidate.changed_evidence
+        ):
+            requests.append(
+                EvidenceRequest(
+                    kind="assembly_diff",
+                    role="before",
+                    function_name_or_address=before_selector,
+                    paired_function_name_or_address=candidate.after.function_address,
+                    reason=(
+                        "An assembly-only delta requires instruction-level evidence "
+                        "before it can support a semantic root cause."
+                    ),
+                )
+            )
+        if before_selector:
+            requests.append(
+                EvidenceRequest(
+                    kind="type_context",
+                    role="before",
+                    function_name_or_address=before_selector,
+                    reason="Parameter and local-variable types are required to assess controllability.",
+                )
+            )
+        for finding in assessment.findings:
+            if finding.source_function and finding.sink_function:
+                requests.append(
+                    EvidenceRequest(
+                        kind="value_flow",
+                        role="before",
+                        function_name_or_address=before_selector,
+                        reason="The claimed source-to-sink path requires typed value-flow evidence.",
+                    )
+                )
             for edge in finding.edge_evidence:
                 if edge.kind != "direct":
                     continue
-                requests.append(EvidenceRequest(
-                    kind="call_chain",
-                    role="before",
-                    function_name_or_address=before_selector,
-                    related_functions=[edge.caller, edge.callee],
-                    reason="The proposed direct transition must be verified.",
-                ))
+                requests.append(
+                    EvidenceRequest(
+                        kind="call_chain",
+                        role="before",
+                        function_name_or_address=before_selector,
+                        related_functions=[edge.caller, edge.callee],
+                        reason="The proposed direct transition must be verified.",
+                    )
+                )
         return CandidatePipeline._dedupe_requests(requests)
 
     @staticmethod
     def _dedupe_requests(requests: list[EvidenceRequest]) -> list[EvidenceRequest]:
-        unique: dict[tuple[str, str, str, tuple[str, ...]], EvidenceRequest] = {}
+        unique: dict[
+            tuple[str, str, str, tuple[str, ...], str, int | None],
+            EvidenceRequest,
+        ] = {}
         for request in requests:
             key = (
                 request.kind,
                 request.role,
                 request.function_name_or_address,
                 tuple(request.related_functions),
+                request.paired_function_name_or_address,
+                request.length,
             )
             unique[key] = request
         return list(unique.values())
@@ -527,8 +531,6 @@ class CandidatePipeline:
                 for candidate_id, assessment in self.assessments.items()
             },
         }
-        temporary = self.checkpoint_path.with_suffix(
-            self.checkpoint_path.suffix + ".tmp"
-        )
+        temporary = self.checkpoint_path.with_suffix(self.checkpoint_path.suffix + ".tmp")
         temporary.write_text(json.dumps(payload, indent=2), encoding="utf-8")
         temporary.replace(self.checkpoint_path)

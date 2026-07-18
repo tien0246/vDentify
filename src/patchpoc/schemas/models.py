@@ -204,9 +204,20 @@ class EvidenceBundle(BaseModel):
 class EvidenceRequest(BaseModel):
     """One targeted request emitted by an analyst for missing evidence."""
 
-    kind: Literal["code_slice", "type_context", "value_flow", "call_chain"]
+    kind: Literal[
+        "code_slice",
+        "type_context",
+        "value_flow",
+        "call_chain",
+        "assembly_diff",
+        "microcode_slice",
+        "memory",
+        "address_references",
+    ]
     role: Literal["before", "after"]
     function_name_or_address: str
+    paired_function_name_or_address: str = ""
+    length: int | None = Field(default=None, ge=1, le=4096)
     reason: str = Field(min_length=10)
     related_functions: list[str] = Field(default_factory=list)
 

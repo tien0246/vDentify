@@ -5,6 +5,29 @@ from __future__ import annotations
 from unittest.mock import MagicMock, patch
 
 
+def test_persistent_audit_redacts_credentials(tmp_path):
+    import json
+
+    from patchpoc.agents import llm_hooks
+
+    llm_hooks.configure_audit(tmp_path)
+    with llm_hooks.audit_scope(stage="candidate", candidate_id="candidate-1"):
+        llm_hooks._write_audit(
+            "llm-calls.jsonl",
+            "llm_request",
+            headers={"Authorization": "Bearer secret-token"},
+            api_key="sk-abcdefghijklmnopqrstuvwxyz123456",
+            prompt_tokens=42,
+        )
+
+    record = json.loads((tmp_path / "audit" / "llm-calls.jsonl").read_text())
+    assert record["stage"] == "candidate"
+    assert record["candidate_id"] == "candidate-1"
+    assert record["headers"]["Authorization"] == "[REDACTED]"
+    assert record["api_key"] == "[REDACTED]"
+    assert record["prompt_tokens"] == 42
+
+
 def test_llm_hook_registration_is_idempotent(monkeypatch):
     from patchpoc.agents import llm_hooks
 

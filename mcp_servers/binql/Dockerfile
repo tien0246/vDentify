@@ -22,6 +22,7 @@ ENV PATH="/opt/codeql:${PATH}"
 
 RUN pip install --no-cache-dir \
     "fastmcp>=2.0.0" \
+    "lief>=0.17.0,<0.18" \
     "starlette>=0.41.0" \
     "pydantic>=2.9.0"
 

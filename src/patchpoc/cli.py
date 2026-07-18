@@ -155,12 +155,14 @@ def run_analysis(
     """
     from patchpoc.config.llm_config import load_llm_config, get_config_value
     from patchpoc.agents.llm_hooks import (
+        configure_audit,
         register_llm_logging_hooks,
         reset_tool_call_counter,
     )
     from patchpoc.tools.mcp import create_mcp_connection
 
     load_llm_config(env_file)
+    configure_audit(output_dir)
     register_llm_logging_hooks()
     reset_tool_call_counter()
 
@@ -298,11 +300,40 @@ def run_analysis(
                         offset=0,
                         limit=200,
                     )
-                else:
+                elif work_order.kind == "call_chain":
                     raw = call_tool(
                         binql_tools_by_name["verify_call_chain"],
                         role=work_order.role,
                         function_names=work_order.related_functions,
+                    )
+                elif work_order.kind == "assembly_diff":
+                    raw = call_tool(
+                        binql_tools_by_name["get_assembly_diff"],
+                        before_function=selector,
+                        after_function=work_order.paired_function_name_or_address,
+                    )
+                elif work_order.kind == "microcode_slice":
+                    raw = call_tool(
+                        binql_tools_by_name["get_microcode_slice"],
+                        role=work_order.role,
+                        function_name_or_address=selector,
+                        offset=0,
+                        limit=200,
+                    )
+                elif work_order.kind == "memory":
+                    raw = call_tool(
+                        binql_tools_by_name["read_memory"],
+                        role=work_order.role,
+                        address=selector,
+                        length=work_order.length or 64,
+                    )
+                else:
+                    raw = call_tool(
+                        binql_tools_by_name["get_address_references"],
+                        role=work_order.role,
+                        address=selector,
+                        offset=0,
+                        limit=200,
                     )
                 payload = parse_json_payload(raw)
                 if payload.get("status") != "success":
@@ -326,12 +357,15 @@ def run_analysis(
         )
 
         def analyze_candidate(candidate, work_orders):
+            from patchpoc.agents.llm_hooks import audit_scope
+
             crew, _task = create_candidate_analysis_crew(
                 candidate,
                 work_orders,
                 mcp.binql_tools,
             )
-            candidate_result = cast(Any, crew.kickoff(inputs={}))
+            with audit_scope(stage="candidate_analysis", candidate_id=candidate.candidate_id):
+                candidate_result = cast(Any, crew.kickoff(inputs={}))
             if candidate_result.pydantic is None:
                 raise RuntimeError(
                     f"Candidate {candidate.candidate_id} produced no typed assessment"
@@ -376,10 +410,13 @@ def run_analysis(
 
         finalization_started = time.monotonic()
         finalization_tool_calls_before = get_tool_call_count()
-        result = cast(Any, report_crew.kickoff(inputs={
-            "cve_id": cve_id or "",
-            "cve_context": cve_context,
-        }))
+        from patchpoc.agents.llm_hooks import audit_scope
+
+        with audit_scope(stage="finalization"):
+            result = cast(Any, report_crew.kickoff(inputs={
+                "cve_id": cve_id or "",
+                "cve_context": cve_context,
+            }))
         if result.pydantic is None:
             raise RuntimeError("Report writer produced no typed VulnerabilityReport")
         result.pydantic = VulnerabilityReport.model_validate(

@@ -29,6 +29,7 @@ MAX_BATCH_CANDIDATES = 100
 MAX_CONTEXT_ITEMS = 64
 MAX_CODE_SLICE_LINES = 200
 MAX_PAGE_SIZE = 200
+MAX_MEMORY_READ_BYTES = 4096
 
 
 def _resolve_ql_lib_dir() -> Path:
@@ -36,17 +37,13 @@ def _resolve_ql_lib_dir() -> Path:
     if configured := os.getenv("PATCHPOC_QL_DIR"):
         ql_dir = Path(configured).expanduser().resolve()
         if not (ql_dir / "Binary.qll").is_file():
-            raise RuntimeError(
-                f"PATCHPOC_QL_DIR does not contain Binary.qll: {ql_dir}"
-            )
+            raise RuntimeError(f"PATCHPOC_QL_DIR does not contain Binary.qll: {ql_dir}")
         return ql_dir
 
     server_path = Path(__file__).resolve()
     candidates = [server_path.parent / "ql", Path.cwd() / "ql"]
     candidates.extend(
-        parent / "ql"
-        for parent in server_path.parents
-        if (parent / "pyproject.toml").is_file()
+        parent / "ql" for parent in server_path.parents if (parent / "pyproject.toml").is_file()
     )
     for candidate in candidates:
         if (candidate / "Binary.qll").is_file():
@@ -60,11 +57,7 @@ def _resolve_codeql_executable() -> str:
     configured = os.getenv("CODEQL_BINARY_PATH")
     if configured:
         configured_path = Path(configured).expanduser()
-        executable = (
-            configured_path / "codeql"
-            if configured_path.is_dir()
-            else configured_path
-        )
+        executable = configured_path / "codeql" if configured_path.is_dir() else configured_path
         if executable.is_file() and os.access(executable, os.X_OK):
             return str(executable.resolve())
         if resolved := shutil.which(configured):
@@ -72,9 +65,7 @@ def _resolve_codeql_executable() -> str:
 
     if resolved := shutil.which("codeql"):
         return resolved
-    raise RuntimeError(
-        "CodeQL executable not found; set CODEQL_BINARY_PATH or add codeql to PATH"
-    )
+    raise RuntimeError("CodeQL executable not found; set CODEQL_BINARY_PATH or add codeql to PATH")
 
 
 # Temp query files live beside Binary.qll so `import Binary` resolves.
@@ -112,15 +103,11 @@ def _validate_database_path(database_path: str) -> str:
             f"context, got {database_path!r}"
         )
     resolved = path.resolve()
-    output_root = Path(
-        os.environ.get("PATCHPOC_OUTPUT_ROOT", "/data/output")
-    ).resolve()
+    output_root = Path(os.environ.get("PATCHPOC_OUTPUT_ROOT", "/data/output")).resolve()
     try:
         resolved.relative_to(output_root)
     except ValueError as error:
-        raise ValueError(
-            f"CodeQL database path escapes output root: {database_path!r}"
-        ) from error
+        raise ValueError(f"CodeQL database path escapes output root: {database_path!r}") from error
     if not resolved.is_dir():
         raise ValueError(f"CodeQL database directory does not exist: {resolved}")
 
@@ -215,8 +202,9 @@ def get_function_context(
         and direct callees. If a name is ambiguous, every matching function is
         returned; use its address for the next lookup.
     """
-    logger.info("Tool call: get_function_context(role=%s, function=%s)",
-                role, function_name_or_address)
+    logger.info(
+        "Tool call: get_function_context(role=%s, function=%s)", role, function_name_or_address
+    )
     try:
         database_path = _configured_database_path()
         functions = _query_function_context(database_path, role, function_name_or_address)
@@ -225,12 +213,14 @@ def get_function_context(
             function_name_or_address,
             len(functions),
         )
-        return json.dumps({
-            "status": "success",
-            "lookup": function_name_or_address,
-            "match_count": len(functions),
-            "functions": functions,
-        })
+        return json.dumps(
+            {
+                "status": "success",
+                "lookup": function_name_or_address,
+                "match_count": len(functions),
+                "functions": functions,
+            }
+        )
     except Exception as e:
         logger.error("get_function_context failed: %s", e)
         return json.dumps({"status": "failure", "error": str(e)})
@@ -251,10 +241,12 @@ def compare_function_context(
         after_function: After-change function name/address, or empty.
     """
     if not before_function and not after_function:
-        return json.dumps({
-            "status": "failure",
-            "error": "At least one function selector is required",
-        })
+        return json.dumps(
+            {
+                "status": "failure",
+                "error": "At least one function selector is required",
+            }
+        )
     logger.info(
         "Tool call: compare_function_context(before=%s, after=%s)",
         before_function,
@@ -270,25 +262,27 @@ def compare_function_context(
             ("after", after_function),
         )
         missing_roles = [
-            role
-            for role, selector in requested_roles
-            if selector and not contexts[role]
+            role for role, selector in requested_roles if selector and not contexts[role]
         ]
         if missing_roles:
-            return json.dumps({
-                "status": "failure",
-                "error": "No function matched one or more requested selectors",
-                "missing_roles": missing_roles,
+            return json.dumps(
+                {
+                    "status": "failure",
+                    "error": "No function matched one or more requested selectors",
+                    "missing_roles": missing_roles,
+                    "before_lookup": before_function,
+                    "after_lookup": after_function,
+                }
+            )
+        return json.dumps(
+            {
+                "status": "success",
                 "before_lookup": before_function,
                 "after_lookup": after_function,
-            })
-        return json.dumps({
-            "status": "success",
-            "before_lookup": before_function,
-            "after_lookup": after_function,
-            "before": contexts["before"],
-            "after": contexts["after"],
-        })
+                "before": contexts["before"],
+                "after": contexts["after"],
+            }
+        )
     except Exception as e:
         logger.error("compare_function_context failed: %s", e)
         return json.dumps({"status": "failure", "error": str(e)})
@@ -298,9 +292,9 @@ def _evidence_reference(role: InputRole, context: dict) -> dict:
     code = context["decompiled_code"]
     address = context["address"]
     digest = hashlib.sha256(code.encode("utf-8")).hexdigest()
-    identity = hashlib.sha256(
-        f"{role}\0{address}\0decompiled_code".encode("utf-8")
-    ).hexdigest()[:24]
+    identity = hashlib.sha256(f"{role}\0{address}\0decompiled_code".encode("utf-8")).hexdigest()[
+        :24
+    ]
     return {
         "evidence_id": identity,
         "role": role,
@@ -321,17 +315,17 @@ def _diff_hunks(
     hunk_limit: int,
     hunk_line_limit: int,
 ) -> tuple[list[dict], bool]:
-    diff = list(difflib.unified_diff(
-        before_code.splitlines(),
-        after_code.splitlines(),
-        fromfile="before",
-        tofile="after",
-        n=context_lines,
-        lineterm="",
-    ))
-    header = re.compile(
-        r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@"
+    diff = list(
+        difflib.unified_diff(
+            before_code.splitlines(),
+            after_code.splitlines(),
+            fromfile="before",
+            tofile="after",
+            n=context_lines,
+            lineterm="",
+        )
     )
+    header = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
     raw_hunks: list[dict] = []
     current: dict | None = None
     for line in diff[2:]:
@@ -357,7 +351,7 @@ def _diff_hunks(
     if current is not None:
         raw_hunks.append(current)
 
-    selected = raw_hunks[hunk_offset:hunk_offset + hunk_limit]
+    selected = raw_hunks[hunk_offset : hunk_offset + hunk_limit]
     for hunk in selected:
         lines = hunk["lines"]
         if len(lines) > hunk_line_limit:
@@ -378,9 +372,7 @@ def _compact_side(
     strings = sorted({entry["value"] for entry in context["strings"]})
     statuses = sorted(
         context["analysis_status"],
-        key=lambda item: (
-            item["stage"], item["status"], item["error_kind"], item["message"]
-        ),
+        key=lambda item: (item["stage"], item["status"], item["error_kind"], item["message"]),
     )
     return {
         "role": role,
@@ -403,8 +395,7 @@ def _query_instruction_fingerprints(
     selectors: dict[InputRole, list[str]],
 ) -> dict[tuple[str, str, str], str]:
     filters = [
-        "(input.getRole() = " + json.dumps(role) + " and "
-        + _function_filter(selector) + ")"
+        "(input.getRole() = " + json.dumps(role) + " and " + _function_filter(selector) + ")"
         for role, role_selectors in selectors.items()
         for selector in sorted(set(role_selectors))
         if selector
@@ -413,7 +404,7 @@ def _query_instruction_fingerprints(
         import Binary
         from Binary::BinaryInput input, Binary::Function f,
           Binary::Instruction instruction, int operandIndex, string operand
-        where input.getFile() = f.getFile() and ({' or '.join(filters)}) and
+        where input.getFile() = f.getFile() and ({" or ".join(filters)}) and
           instruction.getFunction() = f and (
             operandIndex = -1 and operand = ""
             or exists(Binary::Operand op |
@@ -438,23 +429,20 @@ def _query_instruction_fingerprints(
           instruction.getAddress(), instruction.getMnemonic(), operandIndex, operand
     """
     grouped: dict[tuple[str, str, str], list[tuple[int, int, str, str]]] = {}
-    for role, name, function_address, address, mnemonic, index, operand in (
-        _run_json_query(query)
-    ):
+    for role, name, function_address, address, mnemonic, index, operand in _run_json_query(query):
         key = (role, name, function_address)
-        grouped.setdefault(key, []).append((
-            int(address, 16),
-            int(index),
-            mnemonic,
-            operand,
-        ))
+        grouped.setdefault(key, []).append(
+            (
+                int(address, 16),
+                int(index),
+                mnemonic,
+                operand,
+            )
+        )
     return {
         key: hashlib.sha256(
             json.dumps(
-                [
-                    (mnemonic, index, operand)
-                    for _, index, mnemonic, operand in sorted(entries)
-                ],
+                [(mnemonic, index, operand) for _, index, mnemonic, operand in sorted(entries)],
                 separators=(",", ":"),
             ).encode("utf-8")
         ).hexdigest()
@@ -479,10 +467,12 @@ def compare_function_evidence_batch(
     if not candidates:
         return json.dumps({"status": "failure", "error": "candidates is empty"})
     if len(candidates) > MAX_BATCH_CANDIDATES:
-        return json.dumps({
-            "status": "failure",
-            "error": f"candidates exceeds maximum {MAX_BATCH_CANDIDATES}",
-        })
+        return json.dumps(
+            {
+                "status": "failure",
+                "error": f"candidates exceeds maximum {MAX_BATCH_CANDIDATES}",
+            }
+        )
     hunk_offset = 0 if hunk_offset is None else hunk_offset
     hunk_limit = 20 if hunk_limit is None else hunk_limit
     context_lines = 3 if context_lines is None else context_lines
@@ -510,35 +500,45 @@ def compare_function_evidence_batch(
         before_selector = str(candidate.get("before_function", ""))
         after_selector = str(candidate.get("after_function", ""))
         if not before_selector and not after_selector:
-            return json.dumps({
-                "status": "failure",
-                "error": f"candidate {candidate_id!r} has no function selector",
-            })
+            return json.dumps(
+                {
+                    "status": "failure",
+                    "error": f"candidate {candidate_id!r} has no function selector",
+                }
+            )
         before_matches = _resolve_contexts(contexts["before"], before_selector)
         after_matches = _resolve_contexts(contexts["after"], after_selector)
         if len(before_matches) > 1 or len(after_matches) > 1:
-            return json.dumps({
-                "status": "failure",
-                "error": f"candidate {candidate_id!r} resolved ambiguously",
-            })
+            return json.dumps(
+                {
+                    "status": "failure",
+                    "error": f"candidate {candidate_id!r} resolved ambiguously",
+                }
+            )
         before_context = before_matches[0] if before_matches else None
         after_context = after_matches[0] if after_matches else None
         if before_selector and before_context is None:
-            return json.dumps({"status": "failure", "error": f"before selector not found: {before_selector}"})
+            return json.dumps(
+                {"status": "failure", "error": f"before selector not found: {before_selector}"}
+            )
         if after_selector and after_context is None:
-            return json.dumps({"status": "failure", "error": f"after selector not found: {after_selector}"})
+            return json.dumps(
+                {"status": "failure", "error": f"after selector not found: {after_selector}"}
+            )
 
         before_digest = (
-            instruction_fingerprints.get((
-                "before", before_context["name"], before_context["address"]
-            ), "")
-            if before_context else ""
+            instruction_fingerprints.get(
+                ("before", before_context["name"], before_context["address"]), ""
+            )
+            if before_context
+            else ""
         )
         after_digest = (
-            instruction_fingerprints.get((
-                "after", after_context["name"], after_context["address"]
-            ), "")
-            if after_context else ""
+            instruction_fingerprints.get(
+                ("after", after_context["name"], after_context["address"]), ""
+            )
+            if after_context
+            else ""
         )
         before_side = _compact_side("before", before_context, before_digest)
         after_side = _compact_side("after", after_context, after_digest)
@@ -552,24 +552,24 @@ def compare_function_evidence_batch(
             hunk_limit=hunk_limit,
             hunk_line_limit=hunk_line_limit,
         )
-        before_callers = {
-            entry["name"] for entry in before_context["callers"]
-        } if before_context else set()
-        after_callers = {
-            entry["name"] for entry in after_context["callers"]
-        } if after_context else set()
-        before_callees = {
-            entry["name"] for entry in before_context["callees"]
-        } if before_context else set()
-        after_callees = {
-            entry["name"] for entry in after_context["callees"]
-        } if after_context else set()
-        before_strings = {
-            entry["value"] for entry in before_context["strings"]
-        } if before_context else set()
-        after_strings = {
-            entry["value"] for entry in after_context["strings"]
-        } if after_context else set()
+        before_callers = (
+            {entry["name"] for entry in before_context["callers"]} if before_context else set()
+        )
+        after_callers = (
+            {entry["name"] for entry in after_context["callers"]} if after_context else set()
+        )
+        before_callees = (
+            {entry["name"] for entry in before_context["callees"]} if before_context else set()
+        )
+        after_callees = (
+            {entry["name"] for entry in after_context["callees"]} if after_context else set()
+        )
+        before_strings = (
+            {entry["value"] for entry in before_context["strings"]} if before_context else set()
+        )
+        after_strings = (
+            {entry["value"] for entry in after_context["strings"]} if after_context else set()
+        )
         changed: list[str] = []
         if before_context is None or after_context is None:
             changed.append("function")
@@ -586,22 +586,24 @@ def compare_function_evidence_batch(
         if before_status != after_status:
             changed.append("analysis_status")
 
-        evidence.append({
-            "candidate_id": candidate_id,
-            "similarity": float(candidate.get("similarity", 0.0)),
-            "confidence": float(candidate.get("confidence", 0.0)),
-            "before": before_side,
-            "after": after_side,
-            "diff_hunks": hunks,
-            "changed_evidence": changed,
-            "added_callers": sorted(after_callers - before_callers)[:MAX_CONTEXT_ITEMS],
-            "removed_callers": sorted(before_callers - after_callers)[:MAX_CONTEXT_ITEMS],
-            "added_callees": sorted(after_callees - before_callees)[:MAX_CONTEXT_ITEMS],
-            "removed_callees": sorted(before_callees - after_callees)[:MAX_CONTEXT_ITEMS],
-            "added_strings": sorted(after_strings - before_strings)[:MAX_CONTEXT_ITEMS],
-            "removed_strings": sorted(before_strings - after_strings)[:MAX_CONTEXT_ITEMS],
-            "has_more_diff_hunks": has_more,
-        })
+        evidence.append(
+            {
+                "candidate_id": candidate_id,
+                "similarity": float(candidate.get("similarity", 0.0)),
+                "confidence": float(candidate.get("confidence", 0.0)),
+                "before": before_side,
+                "after": after_side,
+                "diff_hunks": hunks,
+                "changed_evidence": changed,
+                "added_callers": sorted(after_callers - before_callers)[:MAX_CONTEXT_ITEMS],
+                "removed_callers": sorted(before_callers - after_callers)[:MAX_CONTEXT_ITEMS],
+                "added_callees": sorted(after_callees - before_callees)[:MAX_CONTEXT_ITEMS],
+                "removed_callees": sorted(before_callees - after_callees)[:MAX_CONTEXT_ITEMS],
+                "added_strings": sorted(after_strings - before_strings)[:MAX_CONTEXT_ITEMS],
+                "removed_strings": sorted(before_strings - after_strings)[:MAX_CONTEXT_ITEMS],
+                "has_more_diff_hunks": has_more,
+            }
+        )
     return json.dumps({"status": "success", "candidates": evidence})
 
 
@@ -618,8 +620,7 @@ def _function_filter(function_name_or_address: str) -> str:
 
 def _build_function_context_query(selectors: dict[InputRole, str]) -> str:
     filters = [
-        "(input.getRole() = " + json.dumps(role) + " and "
-        + _function_filter(selector) + ")"
+        "(input.getRole() = " + json.dumps(role) + " and " + _function_filter(selector) + ")"
         for role, selector in selectors.items()
         if selector
     ]
@@ -630,8 +631,7 @@ def _build_function_context_batch_query(
     selectors: dict[InputRole, list[str]],
 ) -> str:
     filters = [
-        "(input.getRole() = " + json.dumps(role) + " and "
-        + _function_filter(selector) + ")"
+        "(input.getRole() = " + json.dumps(role) + " and " + _function_filter(selector) + ")"
         for role, role_selectors in selectors.items()
         for selector in sorted(set(role_selectors))
         if selector
@@ -744,36 +744,50 @@ def _execute_function_context_query(
                 error_message,
             ) = row
             key = (role, name, address)
-            context = contexts.setdefault(key, {
-                "name": name,
-                "address": address,
-                "decompiled_code": "",
-                "callers": [],
-                "callees": [],
-                "strings": [],
-                "analysis_status": [],
-            })
+            context = contexts.setdefault(
+                key,
+                {
+                    "name": name,
+                    "address": address,
+                    "decompiled_code": "",
+                    "callers": [],
+                    "callees": [],
+                    "strings": [],
+                    "analysis_status": [],
+                },
+            )
             if kind == "decompiled_code":
                 context["decompiled_code"] = value
             elif kind == "caller":
-                context["callers"].append({
-                    "name": value, "address": related_address,
-                })
+                context["callers"].append(
+                    {
+                        "name": value,
+                        "address": related_address,
+                    }
+                )
             elif kind == "callee":
-                context["callees"].append({
-                    "name": value, "address": related_address,
-                })
+                context["callees"].append(
+                    {
+                        "name": value,
+                        "address": related_address,
+                    }
+                )
             elif kind == "string":
-                context["strings"].append({
-                    "value": value, "address": related_address,
-                })
+                context["strings"].append(
+                    {
+                        "value": value,
+                        "address": related_address,
+                    }
+                )
             elif kind == "analysis_status":
-                context["analysis_status"].append({
-                    "stage": value,
-                    "status": analysis_status,
-                    "error_kind": error_kind,
-                    "message": error_message,
-                })
+                context["analysis_status"].append(
+                    {
+                        "stage": value,
+                        "status": analysis_status,
+                        "error_kind": error_kind,
+                        "message": error_message,
+                    }
+                )
         return {
             role: [
                 context
@@ -792,11 +806,7 @@ def _resolve_contexts(contexts: list[dict], selector: str) -> list[dict]:
         return []
     if selector.startswith("0x"):
         expected = int(selector, 16)
-        return [
-            context
-            for context in contexts
-            if int(context["address"], 16) == expected
-        ]
+        return [context for context in contexts if int(context["address"], 16) == expected]
     return [context for context in contexts if context["name"] == selector]
 
 
@@ -817,6 +827,429 @@ def _run_json_query(query: str) -> list[list]:
             os.unlink(query_path)
 
 
+def _parse_address(address: str) -> int:
+    """Parse a canonical hexadecimal virtual address."""
+    if re.fullmatch(r"0x[0-9a-fA-F]+", address) is None:
+        raise ValueError(f"address must be hexadecimal, got {address!r}")
+    return int(address, 16)
+
+
+def _resolve_archived_binary(role: InputRole) -> tuple[Path, str]:
+    """Resolve the one archived input binary associated with a comparison role."""
+    query = f"""
+        import Binary
+        from Binary::BinaryInput input
+        where input.getRole() = {json.dumps(role)}
+        select input.getFile().getName()
+    """
+    rows = _run_json_query(query)
+    if len(rows) != 1:
+        raise RuntimeError(f"role {role!r} resolved to {len(rows)} binary inputs")
+    logical_name = str(rows[0][0])
+    relative = Path(logical_name)
+    if relative.is_absolute() or ".." in relative.parts:
+        raise RuntimeError(f"unsafe binary input path: {logical_name!r}")
+    role_relative = Path(*relative.parts[1:]) if relative.parts[:1] == (role,) else relative
+    output_root = Path(os.environ.get("PATCHPOC_OUTPUT_ROOT", "/data/output")).resolve()
+    archive_root = (output_root / "inputs" / role / "source-archive").resolve()
+    binary_path = (archive_root / role_relative).resolve()
+    try:
+        binary_path.relative_to(archive_root)
+    except ValueError as error:
+        raise RuntimeError(f"binary input path escapes archive: {logical_name!r}") from error
+    if not binary_path.is_file():
+        raise RuntimeError(f"archived binary does not exist: {binary_path}")
+    return binary_path, logical_name
+
+
+def _memory_ascii(content: bytes) -> str:
+    return "".join(chr(byte) if 32 <= byte < 127 else "." for byte in content)
+
+
+def _terminated_string(content: bytes) -> str:
+    prefix = content.split(b"\0", 1)[0]
+    if not prefix or any(byte < 32 or byte >= 127 for byte in prefix):
+        return ""
+    return prefix.decode("ascii")
+
+
+@mcp.tool()
+def read_memory(role: InputRole, address: str, length: int) -> str:
+    """Read a bounded virtual-memory range from the archived input binary.
+
+    This tool reads on demand and does not store raw segment bytes in CodeQL.
+    It supports the executable formats parsed by LIEF and returns hexadecimal,
+    ASCII, and NUL-terminated string interpretations.
+    """
+    if length < 1 or length > MAX_MEMORY_READ_BYTES:
+        return json.dumps(
+            {
+                "status": "failure",
+                "error": f"length must be between 1 and {MAX_MEMORY_READ_BYTES}",
+            }
+        )
+    try:
+        virtual_address = _parse_address(address)
+        binary_path, logical_name = _resolve_archived_binary(role)
+        import lief
+
+        binary = lief.parse(binary_path)
+        if binary is None:
+            raise RuntimeError(f"LIEF could not parse {logical_name}")
+        content = bytes(binary.get_content_from_virtual_address(virtual_address, length))
+        if len(content) != length:
+            raise RuntimeError(f"requested {length} bytes but only {len(content)} are mapped")
+        segment_rows = _run_json_query(f"""
+            import Binary
+            from Binary::BinaryInput input, Binary::Segment segment
+            where input.getRole() = {json.dumps(role)} and
+              input.getFile() = segment.getFile() and
+              segment.getAddressStart() <= {json.dumps(f"0x{virtual_address:016x}")} and
+              {json.dumps(f"0x{virtual_address:016x}")} < segment.getAddressEnd()
+            select segment.getName(), segment.getAddressStart(), segment.getAddressEnd(),
+              segment.getPermissions()
+        """)
+        segment = None
+        if segment_rows:
+            row = segment_rows[0]
+            segment = {
+                "name": row[0],
+                "start": row[1],
+                "end": row[2],
+                "permissions": row[3],
+            }
+        return json.dumps(
+            {
+                "status": "success",
+                "role": role,
+                "binary": logical_name,
+                "address": f"0x{virtual_address:016x}",
+                "length": length,
+                "segment": segment,
+                "hex": content.hex(),
+                "ascii": _memory_ascii(content),
+                "string": _terminated_string(content),
+            }
+        )
+    except Exception as error:
+        logger.error("read_memory failed: %s", error)
+        return json.dumps({"status": "failure", "error": str(error)})
+
+
+@mcp.tool()
+def get_address_references(
+    role: InputRole,
+    address: str,
+    offset: int | None = None,
+    limit: int | None = None,
+) -> str:
+    """Return bounded assembly, pseudocode, and microcode references to an address."""
+    offset = 0 if offset is None else offset
+    limit = 100 if limit is None else limit
+    if offset < 0 or limit < 1 or limit > MAX_PAGE_SIZE:
+        return json.dumps({"status": "failure", "error": "invalid pagination"})
+    try:
+        canonical = f"0x{_parse_address(address):016x}"
+        query = f"""
+            import Binary
+            from Binary::BinaryInput input, string kind, Binary::Function function,
+              string functionAddress, string siteAddress, int itemIndex, string text
+            where input.getRole() = {json.dumps(role)} and
+              input.getFile() = function.getFile() and
+              functionAddress = function.getAddressStart() and (
+                exists(Binary::Operand operand |
+                  operand.getInstruction().getFunction() = function and
+                  operand.getAddressOp() = {json.dumps(canonical)} and
+                  kind = "assembly_operand" and
+                  siteAddress = operand.getInstruction().getAddress() and
+                  itemIndex = operand.getIndex() and text = operand.getFormatted())
+                or
+                exists(Binary::ObjectExpression expression |
+                  expression.getFunction() = function and
+                  expression.getTargetAddress().getValue() = {json.dumps(canonical)} and
+                  kind = "pseudocode_object" and siteAddress = expression.getAddress() and
+                  itemIndex = expression.getIndex() and text = expression.getText())
+                or
+                exists(Binary::MicrocodeAddressOperand operand |
+                  operand.getInstruction().getFunction() = function and
+                  operand.getTargetAddress().getValue() = {json.dumps(canonical)} and
+                  kind = "microcode_address" and
+                  siteAddress = operand.getInstruction().getAddress() and
+                  itemIndex = operand.getInstruction().getIndex() and
+                  text = operand.getInstruction().getText())
+              )
+            select kind, function.getName(), functionAddress, siteAddress,
+              itemIndex, text
+            order by kind, functionAddress, siteAddress, itemIndex
+        """
+        rows = _run_json_query(query)
+        page = rows[offset : offset + limit]
+        return json.dumps(
+            {
+                "status": "success",
+                "role": role,
+                "address": canonical,
+                "offset": offset,
+                "total": len(rows),
+                "has_more": offset + len(page) < len(rows),
+                "references": [
+                    {
+                        "kind": row[0],
+                        "function_name": row[1],
+                        "function_address": row[2],
+                        "site_address": row[3],
+                        "item_index": row[4],
+                        "text": row[5],
+                    }
+                    for row in page
+                ],
+            }
+        )
+    except Exception as error:
+        logger.error("get_address_references failed: %s", error)
+        return json.dumps({"status": "failure", "error": str(error)})
+
+
+@mcp.tool()
+def get_microcode_slice(
+    role: InputRole,
+    function_name_or_address: str,
+    offset: int | None = None,
+    limit: int | None = None,
+    start_address: str | None = None,
+) -> str:
+    """Return bounded top-level Hex-Rays microcode instructions for one function."""
+    offset = 0 if offset is None else offset
+    limit = 100 if limit is None else limit
+    if offset < 0 or limit < 1 or limit > MAX_PAGE_SIZE:
+        return json.dumps({"status": "failure", "error": "invalid pagination"})
+    try:
+        address_filter = (
+            f"instruction.getAddress() >= "
+            f"{json.dumps(f'0x{_parse_address(start_address):016x}')} and"
+            if start_address
+            else ""
+        )
+    except ValueError as error:
+        return json.dumps({"status": "failure", "error": str(error)})
+    query = f"""
+        import Binary
+        from Binary::BinaryInput input, Binary::Function f,
+          Binary::MicrocodeInstruction instruction, int blockSerial,
+          int instructionIndex, string instructionAddress, string opcode, string text
+        where input.getRole() = {json.dumps(role)} and input.getFile() = f.getFile() and
+          {_function_filter(function_name_or_address)} and
+          instruction.getFunction() = f and
+          Binary::topLevelMicrocodeInstruction(instruction) and
+          {address_filter}
+          blockSerial = instruction.getBlock().getSerial() and
+          instructionIndex = instruction.getIndex() and
+          instructionAddress = instruction.getAddress() and
+          opcode = instruction.getOpcode() and text = instruction.getText()
+        select f.getName(), f.getAddressStart(), blockSerial, instructionIndex,
+          instructionAddress, opcode, text
+        order by blockSerial, instructionIndex
+    """
+    try:
+        rows = _run_json_query(query)
+        identities = {(str(row[0]), str(row[1])) for row in rows}
+        if len(identities) > 1:
+            raise RuntimeError(f"selector {function_name_or_address!r} resolved ambiguously")
+        page = rows[offset : offset + limit]
+        function_name, function_address = identities.pop() if identities else ("", "")
+        return json.dumps(
+            {
+                "status": "success",
+                "role": role,
+                "function_name": function_name,
+                "function_address": function_address,
+                "offset": offset,
+                "start_address": start_address,
+                "total": len(rows),
+                "has_more": offset + len(page) < len(rows),
+                "instructions": [
+                    {
+                        "block": row[2],
+                        "index": row[3],
+                        "address": row[4],
+                        "opcode": row[5],
+                        "text": row[6],
+                    }
+                    for row in page
+                ],
+            }
+        )
+    except Exception as error:
+        logger.error("get_microcode_slice failed: %s", error)
+        return json.dumps({"status": "failure", "error": str(error)})
+
+
+def _query_assembly(role: InputRole, selector: str) -> tuple[str, str, list[dict]]:
+    query = f"""
+        import Binary
+        from Binary::BinaryInput input, Binary::Function f,
+          Binary::Instruction instruction, string functionName, string functionAddress,
+          string instructionAddress, string mnemonic, int operandIndex, string operand
+        where input.getRole() = {json.dumps(role)} and
+          input.getFile() = f.getFile() and {_function_filter(selector)} and
+          functionName = f.getName() and functionAddress = f.getAddressStart() and
+          instructionAddress = instruction.getAddress() and mnemonic = instruction.getMnemonic() and
+          instruction.getFunction() = f and (
+            operandIndex = -1 and operand = ""
+            or exists(Binary::Operand op |
+              op.getInstruction() = instruction and operandIndex = op.getIndex() and (
+                exists(Binary::Function target |
+                  target = op.getTargetFunction() and
+                  operand = "function:" + target.getName())
+                or not exists(Binary::Function target |
+                    target = op.getTargetFunction()) and
+                  exists(Binary::String stringTarget |
+                    stringTarget.getStringAddress() = op.getOperandAddress() and
+                    operand = "string:" + stringTarget.getValue())
+                or not exists(Binary::Function target |
+                    target = op.getTargetFunction()) and
+                  not exists(Binary::String stringTarget |
+                    stringTarget.getStringAddress() = op.getOperandAddress()) and
+                  exists(Binary::Name namedTarget |
+                    namedTarget.getNameAddress() = op.getOperandAddress() and
+                    operand = "name:" + namedTarget.getValue())
+                or not exists(Binary::Function target |
+                    target = op.getTargetFunction()) and
+                  not exists(Binary::String stringTarget |
+                    stringTarget.getStringAddress() = op.getOperandAddress()) and
+                  not exists(Binary::Name namedTarget |
+                    namedTarget.getNameAddress() = op.getOperandAddress()) and
+                  operand = op.getFormatted()
+              ))
+          )
+        select functionName, functionAddress, instructionAddress, mnemonic,
+          operandIndex, operand
+        order by instructionAddress, operandIndex
+    """
+    rows = _run_json_query(query)
+    identities = {(str(row[0]), str(row[1])) for row in rows}
+    if len(identities) != 1:
+        raise RuntimeError(f"selector {selector!r} resolved to {len(identities)} functions")
+    function_name, function_address = identities.pop()
+    instructions: list[dict] = []
+    current_address = ""
+    for row in rows:
+        instruction_address = str(row[2])
+        if instruction_address != current_address:
+            instructions.append(
+                {
+                    "address": instruction_address,
+                    "mnemonic": row[3],
+                    "operands": [],
+                }
+            )
+            current_address = instruction_address
+        if int(row[4]) >= 0:
+            instructions[-1]["operands"].append(str(row[5]))
+    return function_name, function_address, instructions
+
+
+def _assembly_line(instruction: dict, include_address: bool) -> str:
+    operands = ", ".join(instruction["operands"])
+    body = instruction["mnemonic"] + (f" {operands}" if operands else "")
+    return f"{instruction['address']}: {body}" if include_address else body
+
+
+@mcp.tool()
+def get_assembly_diff(
+    before_function: str,
+    after_function: str,
+    context_lines: int | None = None,
+    hunk_limit: int | None = None,
+    hunk_offset: int | None = None,
+) -> str:
+    """Return paginated assembly hunks for one paired function on demand."""
+    context_lines = 3 if context_lines is None else context_lines
+    hunk_limit = 10 if hunk_limit is None else hunk_limit
+    hunk_offset = 0 if hunk_offset is None else hunk_offset
+    if context_lines < 0 or context_lines > 20:
+        return json.dumps({"status": "failure", "error": "invalid context_lines"})
+    if hunk_limit < 1:
+        return json.dumps({"status": "failure", "error": "invalid hunk_limit"})
+    if hunk_offset < 0:
+        return json.dumps({"status": "failure", "error": "invalid hunk_offset"})
+    try:
+        before_name, before_address, before_instructions = _query_assembly(
+            "before", before_function
+        )
+        after_name, after_address, after_instructions = _query_assembly("after", after_function)
+        before_normalized = [
+            _assembly_line(instruction, include_address=False)
+            for instruction in before_instructions
+        ]
+        after_normalized = [
+            _assembly_line(instruction, include_address=False) for instruction in after_instructions
+        ]
+        matcher = difflib.SequenceMatcher(None, before_normalized, after_normalized)
+        groups = list(matcher.get_grouped_opcodes(context_lines))
+        selected_groups = groups[hunk_offset : hunk_offset + hunk_limit]
+        hunks = []
+        for group in selected_groups:
+            before_indexes = sorted(
+                {
+                    index
+                    for _, before_start, before_end, _, _ in group
+                    for index in range(before_start, before_end)
+                }
+            )
+            after_indexes = sorted(
+                {
+                    index
+                    for _, _, _, after_start, after_end in group
+                    for index in range(after_start, after_end)
+                }
+            )
+            hunks.append(
+                {
+                    "operations": [
+                        {
+                            "tag": tag,
+                            "before_start": before_start,
+                            "before_end": before_end,
+                            "after_start": after_start,
+                            "after_end": after_end,
+                        }
+                        for tag, before_start, before_end, after_start, after_end in group
+                    ],
+                    "before": [
+                        {
+                            "index": index,
+                            **before_instructions[index],
+                        }
+                        for index in before_indexes
+                    ],
+                    "after": [
+                        {
+                            "index": index,
+                            **after_instructions[index],
+                        }
+                        for index in after_indexes
+                    ],
+                }
+            )
+        return json.dumps(
+            {
+                "status": "success",
+                "before": {"name": before_name, "address": before_address},
+                "after": {"name": after_name, "address": after_address},
+                "before_instruction_count": len(before_instructions),
+                "after_instruction_count": len(after_instructions),
+                "hunk_offset": hunk_offset,
+                "total_hunks": len(groups),
+                "hunks": hunks,
+                "has_more": hunk_offset + len(selected_groups) < len(groups),
+            }
+        )
+    except Exception as error:
+        logger.error("get_assembly_diff failed: %s", error)
+        return json.dumps({"status": "failure", "error": str(error)})
+
+
 @mcp.tool()
 def get_code_slice(
     role: InputRole,
@@ -826,15 +1259,19 @@ def get_code_slice(
 ) -> str:
     """Return a numbered pseudocode slice instead of a whole function."""
     if start_line < 1 or line_count < 1:
-        return json.dumps({
-            "status": "failure",
-            "error": "start_line and line_count must be positive",
-        })
+        return json.dumps(
+            {
+                "status": "failure",
+                "error": "start_line and line_count must be positive",
+            }
+        )
     if line_count > MAX_CODE_SLICE_LINES:
-        return json.dumps({
-            "status": "failure",
-            "error": f"line_count exceeds maximum {MAX_CODE_SLICE_LINES}",
-        })
+        return json.dumps(
+            {
+                "status": "failure",
+                "error": f"line_count exceeds maximum {MAX_CODE_SLICE_LINES}",
+            }
+        )
     query = f"""
         import Binary
         from Binary::BinaryInput input, Binary::Function f, Binary::DecompiledCode d
@@ -846,29 +1283,32 @@ def get_code_slice(
     try:
         rows = _run_json_query(query)
         if len(rows) != 1:
-            return json.dumps({
-                "status": "failure",
-                "error": f"selector resolved to {len(rows)} functions",
-            })
+            return json.dumps(
+                {
+                    "status": "failure",
+                    "error": f"selector resolved to {len(rows)} functions",
+                }
+            )
         name, address, code = rows[0]
         lines = code.splitlines()
         start_index = min(start_line - 1, len(lines))
-        selected = lines[start_index:start_index + line_count]
+        selected = lines[start_index : start_index + line_count]
         numbered = [
-            {"line": start_index + index + 1, "text": text}
-            for index, text in enumerate(selected)
+            {"line": start_index + index + 1, "text": text} for index, text in enumerate(selected)
         ]
-        return json.dumps({
-            "status": "success",
-            "role": role,
-            "function_name": name,
-            "function_address": address,
-            "start_line": start_index + 1,
-            "end_line": start_index + len(selected),
-            "total_lines": len(lines),
-            "has_more": start_index + len(selected) < len(lines),
-            "lines": numbered,
-        })
+        return json.dumps(
+            {
+                "status": "success",
+                "role": role,
+                "function_name": name,
+                "function_address": address,
+                "start_line": start_index + 1,
+                "end_line": start_index + len(selected),
+                "total_lines": len(lines),
+                "has_more": start_index + len(selected) < len(lines),
+                "lines": numbered,
+            }
+        )
     except Exception as error:
         logger.error("get_code_slice failed: %s", error)
         return json.dumps({"status": "failure", "error": str(error)})
@@ -914,7 +1354,7 @@ def get_function_types(
     """
     try:
         rows = _run_json_query(query)
-        page = rows[offset:offset + limit]
+        page = rows[offset : offset + limit]
         entries = [
             {
                 "kind": row[2],
@@ -927,16 +1367,18 @@ def get_function_types(
             }
             for row in page
         ]
-        return json.dumps({
-            "status": "success",
-            "role": role,
-            "function_name": rows[0][0] if rows else "",
-            "function_address": rows[0][1] if rows else "",
-            "offset": offset,
-            "total": len(rows),
-            "has_more": offset + len(page) < len(rows),
-            "entries": entries,
-        })
+        return json.dumps(
+            {
+                "status": "success",
+                "role": role,
+                "function_name": rows[0][0] if rows else "",
+                "function_address": rows[0][1] if rows else "",
+                "offset": offset,
+                "total": len(rows),
+                "has_more": offset + len(page) < len(rows),
+                "entries": entries,
+            }
+        )
     except Exception as error:
         logger.error("get_function_types failed: %s", error)
         return json.dumps({"status": "failure", "error": str(error)})
@@ -977,30 +1419,36 @@ def trace_value_flow(
     """
     try:
         rows = _run_json_query(query)
-        page = rows[offset:offset + limit]
+        page = rows[offset : offset + limit]
         edges = [
             {
                 "source": {
-                    "node_index": row[2], "text": row[3],
-                    "address": row[4], "type": row[5],
+                    "node_index": row[2],
+                    "text": row[3],
+                    "address": row[4],
+                    "type": row[5],
                 },
                 "sink": {
-                    "node_index": row[6], "text": row[7],
-                    "address": row[8], "type": row[9],
+                    "node_index": row[6],
+                    "text": row[7],
+                    "address": row[8],
+                    "type": row[9],
                 },
             }
             for row in page
         ]
-        return json.dumps({
-            "status": "success",
-            "role": role,
-            "function_name": rows[0][0] if rows else "",
-            "function_address": rows[0][1] if rows else "",
-            "offset": offset,
-            "total": len(rows),
-            "has_more": offset + len(page) < len(rows),
-            "edges": edges,
-        })
+        return json.dumps(
+            {
+                "status": "success",
+                "role": role,
+                "function_name": rows[0][0] if rows else "",
+                "function_address": rows[0][1] if rows else "",
+                "offset": offset,
+                "total": len(rows),
+                "has_more": offset + len(page) < len(rows),
+                "edges": edges,
+            }
+        )
     except Exception as error:
         logger.error("trace_value_flow failed: %s", error)
         return json.dumps({"status": "failure", "error": str(error)})
@@ -1008,12 +1456,14 @@ def trace_value_flow(
 
 @mcp.tool()
 def verify_call_chain(role: InputRole, function_names: list[str]) -> str:
-    """Verify every adjacent direct edge in an ordered function chain."""
+    """Resolve every adjacent edge and report source-specific provenance."""
     if len(function_names) < 2:
-        return json.dumps({
-            "status": "failure",
-            "error": "function_names must contain at least two names",
-        })
+        return json.dumps(
+            {
+                "status": "failure",
+                "error": "function_names must contain at least two names",
+            }
+        )
     branches = []
     for index, (caller, callee) in enumerate(zip(function_names, function_names[1:])):
         branches.append(
@@ -1022,46 +1472,102 @@ def verify_call_chain(role: InputRole, function_names: list[str]) -> str:
         )
     query = f"""
         import Binary
-        from Binary::BinaryInput input, Binary::Call call,
-          Binary::Function caller, Binary::Function callee, int edgeIndex
+        from Binary::BinaryInput input, Binary::Function caller,
+          Binary::Function callee, int edgeIndex, string provenance,
+          string siteAddress, int strength
         where input.getFile() = caller.getFile() and
           input.getRole() = {json.dumps(role)} and
-          call.getCaller() = caller and call.getCallee() = callee and call.isDirect() and
-          ({' or '.join(branches)})
+          caller.getFile() = callee.getFile() and
+          ({" or ".join(branches)}) and (
+            exists(Binary::Call call |
+              call.getCaller() = caller and call.getCallee() = callee and
+              call.isDirect() and provenance = "assembly_direct_xref" and
+              siteAddress = call.getInstruction().getAddress() and strength = 4
+            )
+            or
+            exists(Binary::Call call |
+              call.getCaller() = caller and call.getCallee() = callee and
+              call.isIndirect() and provenance = "assembly_indirect_xref" and
+              siteAddress = call.getInstruction().getAddress() and strength = 3
+            )
+            or
+            exists(Binary::CallExpression call |
+              call.getFunction() = caller and call.getCallee() = callee and
+              provenance = "hexrays_pseudocode" and
+              siteAddress = call.getAddress() and strength = 2
+            )
+            or
+            exists(Binary::MicrocodeCallInfoOperand callInfo |
+              callInfo.getInstruction().getFunction() = caller and
+              callInfo.getCalleeAddress() = callee.getStartAddress() and
+              provenance = "hexrays_microcode" and
+              siteAddress = callInfo.getInstruction().getAddress() and strength = 3
+            )
+          )
         select edgeIndex, caller.getName(), caller.getAddressStart(),
-          callee.getName(), callee.getAddressStart()
-        order by edgeIndex
+          callee.getName(), callee.getAddressStart(), provenance, siteAddress, strength
+        order by edgeIndex, strength desc, provenance, siteAddress
     """
     try:
         rows = _run_json_query(query)
         rows_by_index: dict[int, list[list]] = {}
         for row in rows:
             rows_by_index.setdefault(int(row[0]), []).append(row)
-        ambiguous = [index for index, matches in rows_by_index.items() if len(matches) > 1]
+        ambiguous = [
+            index
+            for index, matches in rows_by_index.items()
+            if len({(row[2], row[4]) for row in matches}) > 1
+        ]
         if ambiguous:
-            return json.dumps({
-                "status": "failure",
-                "error": "function names resolved to ambiguous direct edges",
-                "ambiguous_edge_indexes": ambiguous,
-            })
-        found = {index: matches[0] for index, matches in rows_by_index.items()}
+            return json.dumps(
+                {
+                    "status": "failure",
+                    "error": "function names resolved to ambiguous direct edges",
+                    "ambiguous_edge_indexes": ambiguous,
+                }
+            )
         edges = []
         for index, (caller, callee) in enumerate(zip(function_names, function_names[1:])):
-            match_row = found.get(index)
-            edges.append({
-                "index": index,
-                "caller": caller,
-                "callee": callee,
-                "verified": match_row is not None,
-                "caller_address": match_row[2] if match_row else "",
-                "callee_address": match_row[4] if match_row else "",
-            })
-        return json.dumps({
-            "status": "success",
-            "role": role,
-            "complete": all(edge["verified"] for edge in edges),
-            "edges": edges,
-        })
+            matches = rows_by_index.get(index, [])
+            match_row = matches[0] if matches else None
+            sources = [
+                {
+                    "provenance": row[5],
+                    "site_address": row[6],
+                    "strength": int(row[7]),
+                }
+                for row in matches
+            ]
+            provenance = str(match_row[5]) if match_row else "unresolved"
+            edges.append(
+                {
+                    "index": index,
+                    "caller": caller,
+                    "callee": callee,
+                    "resolved": match_row is not None,
+                    "verified": provenance == "assembly_direct_xref",
+                    "provenance": provenance,
+                    "confidence": (
+                        "high"
+                        if provenance == "assembly_direct_xref"
+                        else "medium"
+                        if match_row
+                        else "none"
+                    ),
+                    "caller_address": match_row[2] if match_row else "",
+                    "callee_address": match_row[4] if match_row else "",
+                    "sources": sources,
+                }
+            )
+        return json.dumps(
+            {
+                "status": "success",
+                "role": role,
+                "complete": all(edge["resolved"] for edge in edges),
+                "direct_complete": all(edge["verified"] for edge in edges),
+                "edges": edges,
+            }
+        )
     except Exception as error:
         logger.error("verify_call_chain failed: %s", error)
         return json.dumps({"status": "failure", "error": str(error)})
@@ -1120,10 +1626,12 @@ def get_call_edges(role: InputRole, function_names: list[str]) -> str:
     """
     unique_names = list(dict.fromkeys(function_names))
     if len(unique_names) < 2 or len(unique_names) > 50:
-        return json.dumps({
-            "status": "failure",
-            "error": "function_names must contain between 2 and 50 names",
-        })
+        return json.dumps(
+            {
+                "status": "failure",
+                "error": "function_names must contain between 2 and 50 names",
+            }
+        )
 
     names = ", ".join(json.dumps(name) for name in unique_names)
     query = f"""
@@ -1163,13 +1671,15 @@ def get_call_edges(role: InputRole, function_names: list[str]) -> str:
             }
             for row in result["tuples"]
         ]
-        return json.dumps({
-            "status": "success",
-            "role": role,
-            "requested_functions": unique_names,
-            "edge_count": len(edges),
-            "edges": edges,
-        })
+        return json.dumps(
+            {
+                "status": "success",
+                "role": role,
+                "requested_functions": unique_names,
+                "edge_count": len(edges),
+                "edges": edges,
+            }
+        )
     except Exception as e:
         logger.error("get_call_edges failed: %s", e)
         return json.dumps({"status": "failure", "error": str(e)})
@@ -1184,11 +1694,11 @@ def _compile_query(database_path: str, query_path: str) -> str | None:
         database_path = _validate_database_path(database_path)
     except ValueError as error:
         return str(error)
-    dbscheme_path = os.path.join(
-        database_path, "db-binary", "binary.dbscheme"
-    )
+    dbscheme_path = os.path.join(database_path, "db-binary", "binary.dbscheme")
     compile_cmd = [
-        _resolve_codeql_executable(), "query", "compile",
+        _resolve_codeql_executable(),
+        "query",
+        "compile",
         "--check-only",
         f"--dbscheme={dbscheme_path}",
         f"--search-path={_QL_LIB_DIR.parent}",
@@ -1210,11 +1720,12 @@ def _execute_query_file(database_path: str, query_path: str) -> dict:
     database_path = _validate_database_path(database_path)
     bqrs_path = tempfile.mkstemp(suffix=".bqrs")[1]
     try:
-        dbscheme_path = os.path.join(
-            database_path, "db-binary", "binary.dbscheme"
-        )
+        dbscheme_path = os.path.join(database_path, "db-binary", "binary.dbscheme")
         run_cmd = [
-            _resolve_codeql_executable(), "query", "run", query_path,
+            _resolve_codeql_executable(),
+            "query",
+            "run",
+            query_path,
             f"--database={database_path}",
             f"--dbscheme={dbscheme_path}",
             f"--search-path={_QL_LIB_DIR.parent}",
@@ -1259,11 +1770,12 @@ def _execute_query_json(database_path: str, query_path: str) -> dict:
     database_path = _validate_database_path(database_path)
     bqrs_path = tempfile.mkstemp(suffix=".bqrs")[1]
     try:
-        dbscheme_path = os.path.join(
-            database_path, "db-binary", "binary.dbscheme"
-        )
+        dbscheme_path = os.path.join(database_path, "db-binary", "binary.dbscheme")
         run_cmd = [
-            _resolve_codeql_executable(), "query", "run", query_path,
+            _resolve_codeql_executable(),
+            "query",
+            "run",
+            query_path,
             f"--database={database_path}",
             f"--dbscheme={dbscheme_path}",
             f"--search-path={_QL_LIB_DIR.parent}",
@@ -1328,8 +1840,12 @@ def trace_callers(
         JSON string with caller graph and enumerated chains.
     """
     max_depth = max(1, min(max_depth, 5))
-    logger.info("Tool call: trace_callers(role=%s, func=%s, depth=%d)",
-                role, function_name_or_address, max_depth)
+    logger.info(
+        "Tool call: trace_callers(role=%s, func=%s, depth=%d)",
+        role,
+        function_name_or_address,
+        max_depth,
+    )
 
     database_path = _configured_database_path()
     filter_pred = _function_filter(function_name_or_address)
@@ -1358,8 +1874,12 @@ def trace_callees(
         JSON string with callee graph and enumerated chains.
     """
     max_depth = max(1, min(max_depth, 5))
-    logger.info("Tool call: trace_callees(role=%s, func=%s, depth=%d)",
-                role, function_name_or_address, max_depth)
+    logger.info(
+        "Tool call: trace_callees(role=%s, func=%s, depth=%d)",
+        role,
+        function_name_or_address,
+        max_depth,
+    )
 
     database_path = _configured_database_path()
     filter_pred = _function_filter(function_name_or_address)
@@ -1387,13 +1907,14 @@ def _build_trace_query(
                 source = "f" if index == 1 else f"c{index - 1}.getCallee()"
                 constraints.append(f"c{index}.getCaller() = {source}")
 
-        constraints.extend([
-            f"caller = c{depth}.getCaller()",
-            f"callee = c{depth}.getCallee()",
-        ])
+        constraints.extend(
+            [
+                f"caller = c{depth}.getCaller()",
+                f"callee = c{depth}.getCallee()",
+            ]
+        )
         branches.append(
-            f'(depth = {depth} and exists({", ".join(calls)} | '
-            f'{" and ".join(constraints)}))'
+            f"(depth = {depth} and exists({', '.join(calls)} | {' and '.join(constraints)}))"
         )
 
     return (
@@ -1433,15 +1954,17 @@ def _run_trace_query(
         # Build adjacency graph and enumerate chains
         graph, chains = _build_call_graph(edges, target_function, direction)
 
-        return json.dumps({
-            "status": "success",
-            "target": target_function,
-            "direction": direction,
-            "edge_count": len(edges),
-            "chain_count": len(chains),
-            "graph": graph,
-            "chains": chains,
-        })
+        return json.dumps(
+            {
+                "status": "success",
+                "target": target_function,
+                "direction": direction,
+                "edge_count": len(edges),
+                "chain_count": len(chains),
+                "graph": graph,
+                "chains": chains,
+            }
+        )
     except Exception as e:
         logger.error("trace_%s failed: %s", direction, e)
         return json.dumps({"status": "failure", "error": str(e)})
