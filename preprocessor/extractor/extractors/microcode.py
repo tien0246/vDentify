@@ -1,7 +1,7 @@
 import logging
 
 from ida_domain.functions import DecompilerError
-from ida_domain.microcode import MicroOperandType
+from ida_domain.microcode import MicroOperand, MicroOperandType
 
 from .base import BaseExtractor
 
@@ -154,6 +154,7 @@ class MicrocodeExtractor(BaseExtractor):
                     block_serial,
                     instruction_index,
                     block_ids,
+                    instruction,
                     operand,
                     role,
                     operand_counter,
@@ -170,6 +171,7 @@ class MicrocodeExtractor(BaseExtractor):
         block_serial,
         instruction_index,
         block_ids,
+        instruction,
         operand,
         role,
         operand_counter,
@@ -264,6 +266,7 @@ class MicrocodeExtractor(BaseExtractor):
                     callee_address,
                 )
             for argument_index, argument in enumerate(call_info.args):
+                argument_operand = MicroOperand(argument.raw_arg, instruction)
                 argument_id = self._write_operand(
                     func,
                     instruction_id,
@@ -271,7 +274,8 @@ class MicrocodeExtractor(BaseExtractor):
                     block_serial,
                     instruction_index,
                     block_ids,
-                    argument.operand,
+                    instruction,
+                    argument_operand,
                     "argument",
                     operand_counter,
                     instruction_counter,
@@ -293,12 +297,15 @@ class MicrocodeExtractor(BaseExtractor):
                         source_address,
                     )
         elif operand.type == MicroOperandType.SUB_INSN:
+            child_instruction = operand.sub_instruction
+            if child_instruction is None:
+                raise RuntimeError("SUB_INSN operand has no nested instruction")
             child_instruction_id = self._write_instruction(
                 func,
                 block_id,
                 block_serial,
                 block_ids,
-                operand.sub_instruction,
+                child_instruction,
                 instruction_counter,
                 top_level=False,
             )
@@ -315,6 +322,7 @@ class MicrocodeExtractor(BaseExtractor):
                 block_serial,
                 instruction_index,
                 block_ids,
+                instruction,
                 operand_id,
                 operand.address_target,
                 "target",
@@ -331,6 +339,7 @@ class MicrocodeExtractor(BaseExtractor):
                 block_serial,
                 instruction_index,
                 block_ids,
+                instruction,
                 operand_id,
                 low,
                 "low",
@@ -345,6 +354,7 @@ class MicrocodeExtractor(BaseExtractor):
                 block_serial,
                 instruction_index,
                 block_ids,
+                instruction,
                 operand_id,
                 high,
                 "high",
@@ -363,6 +373,7 @@ class MicrocodeExtractor(BaseExtractor):
         block_serial,
         instruction_index,
         block_ids,
+        instruction,
         parent_id,
         child,
         role,
@@ -377,6 +388,7 @@ class MicrocodeExtractor(BaseExtractor):
             block_serial,
             instruction_index,
             block_ids,
+            instruction,
             child,
             role,
             operand_counter,
