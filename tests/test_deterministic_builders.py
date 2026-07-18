@@ -1198,14 +1198,22 @@ class TestBoundedBinaryEvidenceTools:
     ):
         import sys
 
+        binql_server._clear_memory_image_cache()
         binary_path = tmp_path / "binary"
         binary_path.write_bytes(b"binary")
+        parse_calls = 0
+
+        def parse(path):
+            nonlocal parse_calls
+            parse_calls += 1
+            return parsed
+
         parsed = SimpleNamespace(
             get_content_from_virtual_address=lambda address, length: memoryview(
                 b"time\0Returns "[:length]
             )
         )
-        monkeypatch.setitem(sys.modules, "lief", SimpleNamespace(parse=lambda path: parsed))
+        monkeypatch.setitem(sys.modules, "lief", SimpleNamespace(parse=parse))
         monkeypatch.setattr(
             binql_server,
             "_resolve_archived_binary",
@@ -1214,15 +1222,20 @@ class TestBoundedBinaryEvidenceTools:
         monkeypatch.setattr(
             binql_server,
             "_run_json_query",
-            lambda query: [[".rodata", "0x2000", "0x3000", 4]],
+            lambda query: [[".rodata", "0x2b0000", "0x2c0000", 4]],
         )
 
         result = json.loads(binql_server.read_memory("after", "0x2b4000", 12))
+        repeated = json.loads(binql_server.read_memory("after", "0x2b4000", 12))
 
         assert result["status"] == "success"
         assert result["hex"].startswith("74696d6500")
         assert result["string"] == "time"
         assert result["segment"]["name"] == ".rodata"
+        assert result["cached"] is False
+        assert repeated["cached"] is True
+        assert repeated["hex"] == result["hex"]
+        assert parse_calls == 1
 
     def test_read_memory_rejects_unbounded_request(self, binql_server):
         result = json.loads(binql_server.read_memory("before", "0x1000", 4097))

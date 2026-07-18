@@ -223,6 +223,7 @@ class AppConfig(BaseModel):
 
     # Analysis
     candidate_function_count: int = Field(default=10, gt=0)
+    candidate_concurrency: int = Field(default=1, gt=0)
     deterministic_seed_min_confidence: float = Field(default=0.2, ge=0.0, le=1.0)
     max_refinement_iterations: int = Field(default=2, ge=0)
     max_loop_iterations: int = Field(default=3, gt=0)
@@ -265,6 +266,7 @@ class AppConfig(BaseModel):
             "PATCHPOC_AGENT_MAX_ITERATIONS": "agent_max_iterations",
             "PATCHPOC_AGENT_VERBOSE": "agent_verbose",
             "PATCHPOC_CANDIDATE_FUNCTION_COUNT": "candidate_function_count",
+            "PATCHPOC_CANDIDATE_CONCURRENCY": "candidate_concurrency",
             "PATCHPOC_DETERMINISTIC_SEED_MIN_CONFIDENCE": "deterministic_seed_min_confidence",
             "PATCHPOC_MAX_REFINEMENT_ITERATIONS": "max_refinement_iterations",
             "PATCHPOC_MAX_LOOP_ITERATIONS": "max_loop_iterations",

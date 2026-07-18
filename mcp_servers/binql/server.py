@@ -14,8 +14,10 @@ import shutil
 import subprocess
 import tempfile
 import threading
+from collections import OrderedDict
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal, cast
+from typing import Literal, Protocol, cast
 
 from fastmcp import FastMCP
 from starlette.requests import Request
@@ -30,6 +32,7 @@ MAX_CONTEXT_ITEMS = 64
 MAX_CODE_SLICE_LINES = 200
 MAX_PAGE_SIZE = 200
 MAX_MEMORY_READ_BYTES = 4096
+MAX_MEMORY_READ_CACHE_ENTRIES = 1024
 
 
 def _resolve_ql_lib_dir() -> Path:
@@ -76,6 +79,36 @@ _QL_LIB_DIR = _resolve_ql_lib_dir()
 _CODEQL_LOCK = threading.RLock()
 
 InputRole = Literal["before", "after"]
+
+
+class _LiefBinary(Protocol):
+    def get_content_from_virtual_address(
+        self, virtual_address: int, size: int
+    ) -> bytes | memoryview: ...
+
+
+@dataclass(frozen=True)
+class _MemorySegment:
+    name: str
+    start: int
+    end: int
+    permissions: object
+
+
+@dataclass
+class _BinaryMemoryImage:
+    path: Path
+    logical_name: str
+    file_identity: tuple[int, int, int]
+    database_identity: tuple[str, int, int]
+    binary: _LiefBinary
+    segments: tuple[_MemorySegment, ...]
+    reads: OrderedDict[tuple[int, int], bytes] = field(default_factory=OrderedDict)
+    lock: threading.Lock = field(default_factory=threading.Lock)
+
+
+_BINARY_IMAGE_CACHE: dict[InputRole, _BinaryMemoryImage] = {}
+_BINARY_IMAGE_CACHE_LOCK = threading.Lock()
 
 
 def _configured_database_path() -> str:
@@ -873,6 +906,96 @@ def _terminated_string(content: bytes) -> str:
     return prefix.decode("ascii")
 
 
+def _database_identity() -> tuple[str, int, int]:
+    root = Path(os.environ.get("PATCHPOC_OUTPUT_ROOT", "/data/output")).resolve()
+    marker = root / "codeql-db" / "codeql-database.yml"
+    if not marker.is_file():
+        return str(root), 0, 0
+    stat = marker.stat()
+    return str(root), stat.st_mtime_ns, stat.st_size
+
+
+def _file_identity(path: Path) -> tuple[int, int, int]:
+    stat = path.stat()
+    return stat.st_ino, stat.st_mtime_ns, stat.st_size
+
+
+def _load_memory_segments(role: InputRole) -> tuple[_MemorySegment, ...]:
+    rows = _run_json_query(f"""
+        import Binary
+        from Binary::BinaryInput input, Binary::Segment segment, string segmentStart
+        where input.getRole() = {json.dumps(role)} and
+          input.getFile() = segment.getFile() and
+          segmentStart = segment.getAddressStart()
+        select segment.getName(), segmentStart, segment.getAddressEnd(),
+          segment.getPermissions()
+        order by segmentStart
+    """)
+    return tuple(
+        _MemorySegment(
+            name=str(row[0]),
+            start=int(str(row[1]), 16),
+            end=int(str(row[2]), 16),
+            permissions=row[3],
+        )
+        for row in rows
+    )
+
+
+def _memory_image(role: InputRole) -> _BinaryMemoryImage:
+    database_identity = _database_identity()
+    with _BINARY_IMAGE_CACHE_LOCK:
+        cached = _BINARY_IMAGE_CACHE.get(role)
+        if (
+            cached is not None
+            and cached.database_identity == database_identity
+            and cached.path.is_file()
+            and cached.file_identity == _file_identity(cached.path)
+        ):
+            return cached
+
+        binary_path, logical_name = _resolve_archived_binary(role)
+        import lief  # type: ignore[import-not-found]
+
+        parsed_binary = lief.parse(binary_path)
+        if parsed_binary is None:
+            raise RuntimeError(f"LIEF could not parse {logical_name}")
+        binary = cast(_LiefBinary, parsed_binary)
+        image = _BinaryMemoryImage(
+            path=binary_path,
+            logical_name=logical_name,
+            file_identity=_file_identity(binary_path),
+            database_identity=database_identity,
+            binary=binary,
+            segments=_load_memory_segments(role),
+        )
+        _BINARY_IMAGE_CACHE[role] = image
+        return image
+
+
+def _read_image(
+    image: _BinaryMemoryImage, address: int, length: int
+) -> tuple[bytes, bool]:
+    key = (address, length)
+    with image.lock:
+        if content := image.reads.get(key):
+            image.reads.move_to_end(key)
+            return content, True
+        content = bytes(image.binary.get_content_from_virtual_address(address, length))
+        if len(content) != length:
+            raise RuntimeError(f"requested {length} bytes but only {len(content)} are mapped")
+        image.reads[key] = content
+        if len(image.reads) > MAX_MEMORY_READ_CACHE_ENTRIES:
+            image.reads.popitem(last=False)
+        return content, False
+
+
+def _clear_memory_image_cache() -> None:
+    """Clear process-local binary images; used by tests and database rotation."""
+    with _BINARY_IMAGE_CACHE_LOCK:
+        _BINARY_IMAGE_CACHE.clear()
+
+
 @mcp.tool()
 def read_memory(role: InputRole, address: str, length: int) -> str:
     """Read a bounded virtual-memory range from the archived input binary.
@@ -890,41 +1013,34 @@ def read_memory(role: InputRole, address: str, length: int) -> str:
         )
     try:
         virtual_address = _parse_address(address)
-        binary_path, logical_name = _resolve_archived_binary(role)
-        import lief
-
-        binary = lief.parse(binary_path)
-        if binary is None:
-            raise RuntimeError(f"LIEF could not parse {logical_name}")
-        content = bytes(binary.get_content_from_virtual_address(virtual_address, length))
-        if len(content) != length:
-            raise RuntimeError(f"requested {length} bytes but only {len(content)} are mapped")
-        segment_rows = _run_json_query(f"""
-            import Binary
-            from Binary::BinaryInput input, Binary::Segment segment
-            where input.getRole() = {json.dumps(role)} and
-              input.getFile() = segment.getFile() and
-              segment.getAddressStart() <= {json.dumps(f"0x{virtual_address:016x}")} and
-              {json.dumps(f"0x{virtual_address:016x}")} < segment.getAddressEnd()
-            select segment.getName(), segment.getAddressStart(), segment.getAddressEnd(),
-              segment.getPermissions()
-        """)
-        segment = None
-        if segment_rows:
-            row = segment_rows[0]
-            segment = {
-                "name": row[0],
-                "start": row[1],
-                "end": row[2],
-                "permissions": row[3],
+        image = _memory_image(role)
+        content, cached = _read_image(image, virtual_address, length)
+        segment_info = next(
+            (
+                segment
+                for segment in image.segments
+                if segment.start <= virtual_address < segment.end
+            ),
+            None,
+        )
+        segment = (
+            {
+                "name": segment_info.name,
+                "start": f"0x{segment_info.start:016x}",
+                "end": f"0x{segment_info.end:016x}",
+                "permissions": segment_info.permissions,
             }
+            if segment_info is not None
+            else None
+        )
         return json.dumps(
             {
                 "status": "success",
                 "role": role,
-                "binary": logical_name,
+                "binary": image.logical_name,
                 "address": f"0x{virtual_address:016x}",
                 "length": length,
+                "cached": cached,
                 "segment": segment,
                 "hex": content.hex(),
                 "ascii": _memory_ascii(content),

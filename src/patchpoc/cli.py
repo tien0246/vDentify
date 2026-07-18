@@ -177,6 +177,7 @@ def run_analysis(
     seed_min_conf = max(0.0, min(1.0, seed_min_conf))
 
     max_refinements = get_config_value("max_refinement_iterations", 2)
+    candidate_concurrency = int(get_config_value("candidate_concurrency", 1))
 
     # Connect to MCP servers and run crew with tools
     with create_mcp_connection() as mcp:
@@ -270,9 +271,20 @@ def run_analysis(
                 "All selected functions are semantic no-ops in the extracted "
                 "pseudocode, graph, strings, and analysis status"
             )
-        binql_tools_by_name = {tool.name: tool for tool in mcp.binql_tools}
+        from patchpoc.tools.mcp import MCPWorkerPool
+
+        worker_pool = MCPWorkerPool(
+            lambda: create_mcp_connection(enabled_servers=("binql",))
+        )
+
+        def worker_binql_tools() -> list:
+            return worker_pool.binql_tools()
+
+        def worker_binql_tools_by_name() -> dict:
+            return {tool.name: tool for tool in worker_binql_tools()}
 
         def execute_work_orders(work_orders):
+            binql_tools_by_name = worker_binql_tools_by_name()
             results = []
             for work_order in work_orders:
                 selector = work_order.function_name_or_address
@@ -350,6 +362,7 @@ def run_analysis(
             evidence.candidates,
             output_dir / "analysis-state.json",
             max_evidence_rounds=max(1, max_refinements),
+            concurrency=candidate_concurrency,
             work_order_executor=execute_work_orders,
             compatible_evidence_digests=frozenset({
                 evidence.source_candidate_digest
@@ -362,7 +375,7 @@ def run_analysis(
             crew, _task = create_candidate_analysis_crew(
                 candidate,
                 work_orders,
-                mcp.binql_tools,
+                worker_binql_tools(),
             )
             with audit_scope(stage="candidate_analysis", candidate_id=candidate.candidate_id):
                 candidate_result = cast(Any, crew.kickoff(inputs={}))
@@ -381,7 +394,18 @@ def run_analysis(
                 ),
             )
 
-        assessments = pipeline.run(analyze_candidate)
+        logger.info(
+            "Candidate analysis worker pool: concurrency=%d",
+            candidate_concurrency,
+        )
+        from patchpoc.agents.llm_hooks import set_concurrent_agent_mode
+
+        set_concurrent_agent_mode(candidate_concurrency > 1)
+        try:
+            assessments = pipeline.run(analyze_candidate)
+        finally:
+            set_concurrent_agent_mode(False)
+            worker_pool.close()
         metrics_path = output_dir / "analysis-metrics.json"
         execution_metrics = pipeline.metrics_summary()
         metrics_path.write_text(

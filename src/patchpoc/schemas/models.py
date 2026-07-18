@@ -256,6 +256,7 @@ class CandidateWorkState(BaseModel):
     candidate_id: str
     state: CandidateState = CandidateState.PENDING
     evidence_requests: list[EvidenceRequest] = Field(default_factory=list)
+    targeted_evidence: list[TargetedEvidence] = Field(default_factory=list)
     completed_work_orders: list[str] = Field(default_factory=list)
     failure_reason: str = ""
     metrics: CandidateRunMetrics = Field(default_factory=CandidateRunMetrics)

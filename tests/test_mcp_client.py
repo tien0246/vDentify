@@ -1,6 +1,8 @@
 """Tests for the MCP client module."""
 
 import os
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -11,6 +13,7 @@ from patchpoc.tools.mcp import (
     DEFAULT_DIFF_URL,
     MCP_ENDPOINT,
     MCPConnection,
+    MCPWorkerPool,
     _build_server_params,
     _check_health,
     create_mcp_connection,
@@ -119,6 +122,32 @@ class TestMCPConnection:
         assert conn._diff_adapter is None
         assert conn._binql_adapter is None
         assert failed_adapter.stop.call_count == 2
+
+
+def test_worker_pool_uses_one_connection_per_thread():
+    barrier = threading.Barrier(2)
+    created = []
+
+    def factory():
+        connection = MagicMock()
+        connection.binql_tools = [object()]
+        created.append(connection)
+        return connection
+
+    def get_tools(pool):
+        tools = pool.binql_tools()
+        barrier.wait()
+        assert pool.binql_tools() == tools
+        return tools
+
+    with MCPWorkerPool(factory) as pool:
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            first, second = executor.map(get_tools, (pool, pool))
+
+    assert first != second
+    assert len(created) == 2
+    assert all(connection.connect.call_count == 1 for connection in created)
+    assert all(connection.close.call_count == 1 for connection in created)
 
 
 class TestCreateMCPConnection:

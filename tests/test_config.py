@@ -180,6 +180,7 @@ class TestAppConfig:
         assert cfg.agent_max_iterations == 0
         assert cfg.agent_verbose is True
         assert cfg.candidate_function_count == 10
+        assert cfg.candidate_concurrency == 1
         assert cfg.max_loop_iterations == 3
         assert cfg.loop_accept_threshold == 0.7
 
@@ -192,6 +193,7 @@ class TestAppConfig:
             "PATCHPOC_LLM_TEMPERATURE": "0.5",
             "PATCHPOC_AGENT_MAX_ITERATIONS": "20",
             "PATCHPOC_CANDIDATE_FUNCTION_COUNT": "5",
+            "PATCHPOC_CANDIDATE_CONCURRENCY": "3",
             "PATCHPOC_MAX_LOOP_ITERATIONS": "4",
             "PATCHPOC_LOOP_ACCEPT_THRESHOLD": "0.8",
         }
@@ -202,6 +204,7 @@ class TestAppConfig:
         assert cfg.llm.temperature == 0.5
         assert cfg.agent_max_iterations == 20
         assert cfg.candidate_function_count == 5
+        assert cfg.candidate_concurrency == 3
         assert cfg.max_loop_iterations == 4
         assert cfg.loop_accept_threshold == 0.8
 

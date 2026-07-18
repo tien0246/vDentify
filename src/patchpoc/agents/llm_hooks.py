@@ -31,6 +31,7 @@ import time
 import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TypedDict
 
@@ -157,6 +158,20 @@ _agent_tool_call_count: int = 0
 _verified_direct_edges: set[tuple[str, str, str, str, str]] = set()
 _value_flow_functions: set[tuple[str, str, str]] = set()
 _tool_diagnostics: list[tuple[str, str, str]] = []
+_tool_state_lock = threading.Lock()
+
+
+@dataclass
+class ToolTrace:
+    """Evidence and usage emitted by one candidate execution context."""
+
+    tool_calls: int = 0
+    verified_direct_edges: set[tuple[str, str, str, str, str]] = field(
+        default_factory=set
+    )
+    value_flow_functions: set[tuple[str, str, str]] = field(default_factory=set)
+    diagnostics: list[tuple[str, str, str]] = field(default_factory=list)
+    lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
 # Pipeline step tracking
 _current_step: int = 0
@@ -168,6 +183,7 @@ _step_tool_time: float = 0.0
 # Live panel state
 _activity_log: ActivityLog = ActivityLog()
 _live: Any = None  # rich.live.Live | None
+_concurrent_agent_mode = False
 
 # Module-level singleton — keeps bus subscriptions alive for the process lifetime
 _event_logger: _EventLogger | None = None
@@ -179,6 +195,10 @@ _audit_lock = threading.Lock()
 _audit_context: ContextVar[dict[str, str]] = ContextVar(
     "patchpoc_audit_context",
     default={},
+)
+_tool_trace_context: ContextVar[ToolTrace | None] = ContextVar(
+    "patchpoc_tool_trace_context",
+    default=None,
 )
 
 
@@ -200,6 +220,17 @@ def audit_scope(**context: str):
         yield
     finally:
         _audit_context.reset(token)
+
+
+@contextmanager
+def capture_tool_trace():
+    """Capture tool usage and provenance without sharing it across workers."""
+    trace = ToolTrace()
+    token = _tool_trace_context.set(trace)
+    try:
+        yield trace
+    finally:
+        _tool_trace_context.reset(token)
 
 
 def _redact_audit_string(value: str) -> str:
@@ -262,30 +293,61 @@ def _write_audit(filename: str, event: str, **payload: Any) -> None:
 def reset_tool_call_counter() -> None:
     """Reset the tool-call counter to 0 (call before crew.kickoff)."""
     global _agent_tool_call_count
-    _agent_tool_call_count = 0
-    _verified_direct_edges.clear()
-    _value_flow_functions.clear()
-    _tool_diagnostics.clear()
+    with _tool_state_lock:
+        _agent_tool_call_count = 0
+        _verified_direct_edges.clear()
+        _value_flow_functions.clear()
+        _tool_diagnostics.clear()
 
 
 def get_tool_call_count() -> int:
     """Return the number of tool calls agents made since the last reset."""
-    return _agent_tool_call_count
+    with _tool_state_lock:
+        return _agent_tool_call_count
 
 
 def get_verified_direct_edges() -> frozenset[tuple[str, str, str, str, str]]:
     """Return direct call edges observed from bounded verification tools."""
-    return frozenset(_verified_direct_edges)
+    with _tool_state_lock:
+        return frozenset(_verified_direct_edges)
 
 
 def get_value_flow_functions() -> frozenset[tuple[str, str, str]]:
     """Return role/function pairs with successful value-flow evidence."""
-    return frozenset(_value_flow_functions)
+    with _tool_state_lock:
+        return frozenset(_value_flow_functions)
 
 
 def get_tool_diagnostics() -> tuple[tuple[str, str, str], ...]:
     """Return deterministic diagnostics collected from invalid tool arguments."""
-    return tuple(_tool_diagnostics)
+    with _tool_state_lock:
+        return tuple(_tool_diagnostics)
+
+
+def _record_diagnostic(diagnostic: tuple[str, str, str]) -> None:
+    with _tool_state_lock:
+        if diagnostic not in _tool_diagnostics:
+            _tool_diagnostics.append(diagnostic)
+    if trace := _tool_trace_context.get():
+        with trace.lock:
+            if diagnostic not in trace.diagnostics:
+                trace.diagnostics.append(diagnostic)
+
+
+def _record_direct_edge(edge: tuple[str, str, str, str, str]) -> None:
+    with _tool_state_lock:
+        _verified_direct_edges.add(edge)
+    if trace := _tool_trace_context.get():
+        with trace.lock:
+            trace.verified_direct_edges.add(edge)
+
+
+def _record_value_flow(value_flow: tuple[str, str, str]) -> None:
+    with _tool_state_lock:
+        _value_flow_functions.add(value_flow)
+    if trace := _tool_trace_context.get():
+        with trace.lock:
+            trace.value_flow_functions.add(value_flow)
 
 
 def _record_invalid_input_role(tool_name: str, tool_args: dict | str) -> None:
@@ -327,8 +389,7 @@ def _record_invalid_input_role(tool_name: str, tool_args: dict | str) -> None:
             "the allowed values are 'before' and 'after'."
         ),
     )
-    if diagnostic not in _tool_diagnostics:
-        _tool_diagnostics.append(diagnostic)
+    _record_diagnostic(diagnostic)
 
 
 def _record_verified_direct_edges(tool_name: str, output: Any) -> None:
@@ -364,7 +425,7 @@ def _record_verified_direct_edges(tool_name: str, output: Any) -> None:
                 "callee_address": str() as callee_address,
                 "verified": True,
             }:
-                _verified_direct_edges.add(
+                _record_direct_edge(
                     (role, caller, caller_address, callee, callee_address)
                 )
             case name, {
@@ -373,7 +434,7 @@ def _record_verified_direct_edges(tool_name: str, output: Any) -> None:
                 "callee": str() as callee,
                 "callee_address": str() as callee_address,
             } if name.endswith("get_call_edges"):
-                _verified_direct_edges.add(
+                _record_direct_edge(
                     (role, caller, caller_address, callee, callee_address)
                 )
 
@@ -399,7 +460,7 @@ def _record_value_flow_evidence(tool_name: str, output: Any) -> None:
             "function_address": str() as function_address,
             "edges": [_, *_],
         }:
-            _value_flow_functions.add((role, function_name, function_address))
+            _record_value_flow((role, function_name, function_address))
 
 
 def get_current_step() -> int:
@@ -411,6 +472,14 @@ def set_total_steps(total: int) -> None:
     """Set the total number of pipeline steps."""
     global _total_steps
     _total_steps = total
+
+
+def set_concurrent_agent_mode(enabled: bool) -> None:
+    """Suppress single-agent live rendering while candidate workers overlap."""
+    global _concurrent_agent_mode
+    if enabled:
+        stop_live_panel()
+    _concurrent_agent_mode = enabled
 
 
 # ── Live panel management ───────────────────────────────────────────────────
@@ -513,6 +582,8 @@ class _EventLogger:
             agent_role = getattr(event.agent, "role", None)
             if not agent_role:
                 return
+            if _concurrent_agent_mode:
+                return
 
             if agent_role != _prev_agent:
                 # Stop previous Live panel (clears the old floating panel)
@@ -582,6 +653,8 @@ class _EventLogger:
                 pass  # streaming chunks are best-effort
 
         def _on_stream_chunk(event: LLMStreamChunkEvent) -> None:
+            if _concurrent_agent_mode:
+                return
             chunk = getattr(event, "chunk", "") or ""
             _stream_state["chars"] += len(chunk)
 
@@ -610,6 +683,8 @@ class _EventLogger:
                 pass  # thinking chunks are best-effort
 
         def _on_thinking_chunk(event: LLMThinkingChunkEvent) -> None:
+            if _concurrent_agent_mode:
+                return
             chunk = getattr(event, "chunk", "") or ""
             _stream_state["thinking"] += chunk
             # Update the running entry with a preview of reasoning
@@ -633,7 +708,11 @@ class _EventLogger:
 
         def _on_tool_started(event: ToolUsageStartedEvent) -> None:
             global _agent_tool_call_count
-            _agent_tool_call_count += 1
+            with _tool_state_lock:
+                _agent_tool_call_count += 1
+            if trace := _tool_trace_context.get():
+                with trace.lock:
+                    trace.tool_calls += 1
 
             tool_name = event.tool_name or "?"
             _record_invalid_input_role(tool_name, event.tool_args)
@@ -646,6 +725,8 @@ class _EventLogger:
                 tool_name=tool_name,
                 arguments=event.tool_args,
             )
+            if _concurrent_agent_mode:
+                return
 
             _activity_log.add(ToolEntry(
                 icon="🔧",
@@ -693,6 +774,8 @@ class _EventLogger:
                 from_cache=event.from_cache,
                 output=event.output,
             )
+            if _concurrent_agent_mode:
+                return
             _step_tool_calls += 1
             _step_tool_time += elapsed
 
@@ -743,6 +826,8 @@ class _EventLogger:
                 tool_name=tool_name,
                 error=event.error,
             )
+            if _concurrent_agent_mode:
+                return
 
             _activity_log.update_event(
                 event.started_event_id,
@@ -765,13 +850,7 @@ def _log_call_started(llm_self: Any, messages: Any = None,
     call_key = str(id(llm_self)) + str(time.monotonic())
     try:
         _call_starts[call_key] = time.time()
-        _activity_log.thinking = True
-        _activity_log.thinking_start = time.time()
-
         model = getattr(llm_self, "model", "") or ""
-        if model:
-            short = model.rsplit("/", 1)[-1] if "/" in model else model
-            _activity_log.model_name = short
         _write_audit(
             "llm-calls.jsonl",
             "llm_request",
@@ -780,6 +859,14 @@ def _log_call_started(llm_self: Any, messages: Any = None,
             messages=messages,
             tools=tools,
         )
+        if _concurrent_agent_mode:
+            return call_key
+
+        _activity_log.thinking = True
+        _activity_log.thinking_start = time.time()
+        if model:
+            short = model.rsplit("/", 1)[-1] if "/" in model else model
+            _activity_log.model_name = short
 
         msg_count = len(messages) if isinstance(messages, list) else 0
         tool_count = len(tools) if isinstance(tools, list) else 0
@@ -824,6 +911,8 @@ def _log_call_completed(call_key: str | None, response: Any = None,
             usage=usage,
             response=response,
         )
+        if _concurrent_agent_mode:
+            return
 
         _activity_log.thinking = False
         _activity_log.thinking_start = 0.0
@@ -938,6 +1027,8 @@ def _log_call_failed(call_key: str | None, error: Any = None) -> None:
             elapsed_seconds=elapsed,
             error=error,
         )
+        if _concurrent_agent_mode:
+            return
 
         _activity_log.thinking = False
         _activity_log.thinking_start = 0.0

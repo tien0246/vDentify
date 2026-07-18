@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 from patchpoc.cvss import calculate_cvss31, severity_for_score
@@ -37,14 +39,18 @@ class CandidatePipeline:
         candidates: list[FunctionEvidencePair],
         checkpoint_path: Path,
         max_evidence_rounds: int = 2,
+        concurrency: int = 1,
         work_order_executor: WorkOrderExecutor | None = None,
         compatible_evidence_digests: frozenset[str] = frozenset(),
     ):
         if max_evidence_rounds < 1:
             raise ValueError("max_evidence_rounds must be positive")
+        if concurrency < 1:
+            raise ValueError("concurrency must be positive")
         self.candidates = candidates
         self.checkpoint_path = checkpoint_path
         self.max_evidence_rounds = max_evidence_rounds
+        self.concurrency = concurrency
         self.work_order_executor = work_order_executor
         self.compatible_evidence_digests = compatible_evidence_digests
         self.evidence_digest = hashlib.sha256(
@@ -62,82 +68,141 @@ class CandidatePipeline:
             for candidate in candidates
         }
         self.assessments: dict[str, CandidateAssessment] = {}
+        self._state_lock = threading.RLock()
+        self.wall_elapsed_seconds = 0.0
         self._restore_checkpoint()
 
     def run(self, analyzer: CandidateAnalyzer) -> list[CandidateAssessment]:
         """Analyze each candidate and persist progress after every transition."""
-        for candidate in self.candidates:
-            state = self.states[candidate.candidate_id]
-            if state.state in {
+        wall_started = time.monotonic()
+        scheduled = [
+            candidate
+            for candidate in self.candidates
+            if self.states[candidate.candidate_id].state
+            not in {
                 CandidateState.VERIFIED,
                 CandidateState.REJECTED,
                 CandidateState.INSUFFICIENT,
-            }:
-                continue
+            }
+        ]
+        try:
+            if self.concurrency == 1:
+                for candidate in scheduled:
+                    self._run_candidate(candidate, analyzer)
+            elif scheduled:
+                with ThreadPoolExecutor(
+                    max_workers=min(self.concurrency, len(scheduled)),
+                    thread_name_prefix="patchpoc-candidate",
+                ) as executor:
+                    futures = {
+                        executor.submit(self._run_candidate, candidate, analyzer): candidate
+                        for candidate in scheduled
+                    }
+                    for future in as_completed(futures):
+                        candidate = futures[future]
+                        try:
+                            future.result()
+                        except Exception as error:
+                            with self._state_lock:
+                                state = self.states[candidate.candidate_id]
+                                state.state = CandidateState.AGENT_ERROR
+                                state.failure_category = "agent_error"
+                                state.failure_reason = (
+                                    f"{type(error).__name__}: {error}"
+                                )[:1000]
+                                self._checkpoint_unlocked()
+        finally:
+            self.wall_elapsed_seconds = time.monotonic() - wall_started
+        return [
+            self.assessments[candidate.candidate_id]
+            for candidate in self.candidates
+            if candidate.candidate_id in self.assessments
+        ]
+
+    def _run_candidate(
+        self,
+        candidate: FunctionEvidencePair,
+        analyzer: CandidateAnalyzer,
+    ) -> None:
+        """Advance one candidate; one worker owns the candidate for this run."""
+        with self._state_lock:
+            state = self.states[candidate.candidate_id]
             if state.state is CandidateState.AGENT_ERROR:
                 state.state = CandidateState.CONTEXT_READY
                 state.failure_category = ""
                 state.failure_reason = ""
+            candidate.targeted_evidence = list(state.targeted_evidence)
             requests = tuple(state.evidence_requests)
-            for round_index in range(self.max_evidence_rounds):
-                if requests:
-                    if self.work_order_executor is None:
+            self._checkpoint_unlocked()
+        for round_index in range(self.max_evidence_rounds):
+            if requests:
+                if self.work_order_executor is None:
+                    with self._state_lock:
                         state.state = CandidateState.INSUFFICIENT
                         state.failure_category = "pipeline_limitation"
                         state.failure_reason = "No targeted work-order executor is configured"
-                        break
-                    work_started = time.monotonic()
-                    try:
-                        targeted_evidence = self.work_order_executor(requests)
-                    except Exception as error:
+                        self._checkpoint_unlocked()
+                    break
+                work_started = time.monotonic()
+                try:
+                    targeted_evidence = self.work_order_executor(requests)
+                except Exception as error:
+                    with self._state_lock:
                         state.state = CandidateState.INSUFFICIENT
                         state.failure_category = "pipeline_limitation"
                         state.failure_reason = (f"{type(error).__name__}: {error}")[:1000]
-                        break
-                    finally:
                         state.metrics.elapsed_seconds += time.monotonic() - work_started
-                    state.metrics.tool_calls += len(targeted_evidence)
-                    candidate.targeted_evidence.extend(targeted_evidence)
-                    self._record_targeted_provenance(state, targeted_evidence)
-                    state.completed_work_orders.extend(
-                        f"{request.kind}:{request.role}:{request.function_name_or_address}"
-                        for request in requests
-                    )
-                    state.evidence_requests = []
-                    requests = ()
-                    self._checkpoint()
+                        self._checkpoint_unlocked()
+                    break
+                else:
+                    with self._state_lock:
+                        state.metrics.elapsed_seconds += time.monotonic() - work_started
+                        state.metrics.tool_calls += len(targeted_evidence)
+                        candidate.targeted_evidence.extend(targeted_evidence)
+                        state.targeted_evidence.extend(targeted_evidence)
+                        self._record_targeted_provenance(state, targeted_evidence)
+                        state.completed_work_orders.extend(
+                            f"{request.kind}:{request.role}:{request.function_name_or_address}"
+                            for request in requests
+                        )
+                        state.evidence_requests = []
+                        requests = ()
+                        self._checkpoint_unlocked()
+            with self._state_lock:
                 state.state = CandidateState.INVESTIGATING
-                self._checkpoint()
-                from patchpoc.agents.llm_hooks import (
-                    get_tool_call_count,
-                    get_value_flow_functions,
-                    get_verified_direct_edges,
-                )
+                self._checkpoint_unlocked()
+            from patchpoc.agents.llm_hooks import capture_tool_trace
 
-                started = time.monotonic()
-                tool_calls_before = get_tool_call_count()
-                direct_edges_before = get_verified_direct_edges()
-                value_flows_before = get_value_flow_functions()
+            started = time.monotonic()
+            assessment = None
+            token_metrics = None
+            with capture_tool_trace() as trace:
                 try:
                     assessment, token_metrics = analyzer(candidate, requests)
                 except Exception as error:
+                    with self._state_lock:
+                        state.metrics.rounds += 1
+                        state.metrics.elapsed_seconds += time.monotonic() - started
+                        state.metrics.tool_calls += trace.tool_calls
+                        self._capture_hook_provenance(state, trace)
+                        state.failure_category = "agent_error"
+                        state.failure_reason = (f"{type(error).__name__}: {error}")[:1000]
+                        if round_index + 1 < self.max_evidence_rounds:
+                            state.state = CandidateState.CONTEXT_READY
+                            self._checkpoint_unlocked()
+                            continue
+                        state.state = CandidateState.AGENT_ERROR
+                        self._checkpoint_unlocked()
+                    break
+            with self._state_lock:
+                state.metrics.rounds += 1
+                state.metrics.elapsed_seconds += time.monotonic() - started
+                state.metrics.tool_calls += trace.tool_calls
+                self._capture_hook_provenance(state, trace)
+                if assessment is None or token_metrics is None:
                     state.failure_category = "agent_error"
-                    state.failure_reason = (f"{type(error).__name__}: {error}")[:1000]
-                    if round_index + 1 < self.max_evidence_rounds:
-                        state.state = CandidateState.CONTEXT_READY
-                        continue
                     state.state = CandidateState.AGENT_ERROR
                     break
-                finally:
-                    state.metrics.rounds += 1
-                    state.metrics.elapsed_seconds += time.monotonic() - started
-                    state.metrics.tool_calls += max(0, get_tool_call_count() - tool_calls_before)
-                    self._capture_hook_provenance(
-                        state,
-                        direct_edges_before,
-                        value_flows_before,
-                    )
-                    self._checkpoint()
                 state.metrics.prompt_tokens += token_metrics.prompt_tokens
                 state.metrics.completion_tokens += token_metrics.completion_tokens
                 state.metrics.total_tokens += token_metrics.total_tokens
@@ -147,6 +212,7 @@ class CandidatePipeline:
                     state.failure_reason = (
                         "Candidate assessment ID does not match the scheduled candidate"
                     )
+                    self._checkpoint_unlocked()
                     break
                 invalid_reference = self._invalid_static_evidence_reference(
                     candidate,
@@ -156,6 +222,7 @@ class CandidatePipeline:
                     state.state = CandidateState.AGENT_ERROR
                     state.failure_category = "agent_error"
                     state.failure_reason = invalid_reference
+                    self._checkpoint_unlocked()
                     break
                 state.failure_category = ""
                 state.failure_reason = ""
@@ -165,6 +232,7 @@ class CandidatePipeline:
                 if not assessment.findings:
                     state.state = CandidateState.REJECTED
                     state.evidence_requests = []
+                    self._checkpoint_unlocked()
                     break
                 provenance_requests = self._derive_provenance_work_orders(
                     assessment,
@@ -177,6 +245,7 @@ class CandidatePipeline:
                 ):
                     state.state = CandidateState.VERIFIED
                     state.evidence_requests = []
+                    self._checkpoint_unlocked()
                     break
 
                 pending = self._dedupe_requests(
@@ -189,18 +258,16 @@ class CandidatePipeline:
                     state.state = CandidateState.INSUFFICIENT
                     state.failure_category = "pipeline_limitation"
                     state.failure_reason = "No targeted evidence request can close the gap"
+                    self._checkpoint_unlocked()
                     break
                 requests = tuple(pending)
-            else:
+                self._checkpoint_unlocked()
+        else:
+            with self._state_lock:
                 state.state = CandidateState.INSUFFICIENT
                 state.failure_category = "pipeline_limitation"
                 state.failure_reason = "Evidence rounds exhausted without verification"
-            self._checkpoint()
-        return [
-            self.assessments[candidate.candidate_id]
-            for candidate in self.candidates
-            if candidate.candidate_id in self.assessments
-        ]
+                self._checkpoint_unlocked()
 
     def diagnostics(self) -> tuple[tuple[str, str, str], ...]:
         """Return deterministic diagnostics for candidate execution failures."""
@@ -245,20 +312,14 @@ class CandidatePipeline:
     @staticmethod
     def _capture_hook_provenance(
         state: CandidateWorkState,
-        direct_edges_before: frozenset[tuple[str, str, str, str, str]],
-        value_flows_before: frozenset[tuple[str, str, str]],
+        trace,
     ) -> None:
         """Persist tool provenance even when structured output conversion fails."""
-        from patchpoc.agents.llm_hooks import (
-            get_value_flow_functions,
-            get_verified_direct_edges,
-        )
-
         state.verified_direct_edges = sorted(
-            set(state.verified_direct_edges) | (get_verified_direct_edges() - direct_edges_before)
+            set(state.verified_direct_edges) | trace.verified_direct_edges
         )
         state.value_flow_functions = sorted(
-            set(state.value_flow_functions) | (get_value_flow_functions() - value_flows_before)
+            set(state.value_flow_functions) | trace.value_flow_functions
         )
 
     @staticmethod
@@ -334,6 +395,7 @@ class CandidatePipeline:
         }
         aggregate = {
             "candidates": len(per_candidate),
+            "wall_elapsed_seconds": self.wall_elapsed_seconds,
             "rounds": sum(state.metrics.rounds for state in self.states.values()),
             "elapsed_seconds": sum(state.metrics.elapsed_seconds for state in self.states.values()),
             "tool_calls": sum(state.metrics.tool_calls for state in self.states.values()),
@@ -518,6 +580,11 @@ class CandidatePipeline:
         return list(unique.values())
 
     def _checkpoint(self) -> None:
+        with self._state_lock:
+            self._checkpoint_unlocked()
+
+    def _checkpoint_unlocked(self) -> None:
+        """Write one state snapshot while ``_state_lock`` is held."""
         self.checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
         payload = {
             "version": 1,

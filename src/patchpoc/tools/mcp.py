@@ -12,6 +12,8 @@ Uses CrewAI's MCPServerAdapter with streamable-http transport.
 from __future__ import annotations
 
 import logging
+import threading
+from collections.abc import Callable
 from typing import Any
 
 import httpx
@@ -71,10 +73,15 @@ class MCPConnection:
         diff_url: str = DEFAULT_DIFF_URL,
         binql_url: str = DEFAULT_BINQL_URL,
         connect_timeout: int = 30,
+        enabled_servers: tuple[str, ...] = ("diff", "binql"),
     ):
         self._diff_url = diff_url
         self._binql_url = binql_url
         self._connect_timeout = connect_timeout
+        invalid_servers = set(enabled_servers) - {"diff", "binql"}
+        if invalid_servers:
+            raise ValueError(f"Unknown MCP servers: {sorted(invalid_servers)}")
+        self._enabled_servers = enabled_servers
 
         self._diff_adapter = None
         self._binql_adapter = None
@@ -110,7 +117,8 @@ class MCPConnection:
             "binql": self._binql_url,
         }
 
-        for name, url in servers.items():
+        for name in self._enabled_servers:
+            url = servers[name]
             adapter = None
             try:
                 logger.info("Connecting to %s MCP server at %s ...", name, url)
@@ -187,10 +195,47 @@ class MCPConnection:
         return "\n".join(lines)
 
 
+class MCPWorkerPool:
+    """Provide one isolated MCP connection per candidate worker thread."""
+
+    def __init__(self, connection_factory: Callable[[], MCPConnection]):
+        self._connection_factory = connection_factory
+        self._local = threading.local()
+        self._connections: list[MCPConnection] = []
+        self._lock = threading.Lock()
+
+    def binql_tools(self) -> list:
+        connection = getattr(self._local, "connection", None)
+        if connection is None:
+            connection = self._connection_factory()
+            connection.connect()
+            if not connection.binql_tools:
+                connection.close()
+                raise RuntimeError("Candidate worker could not connect to BinQL MCP")
+            self._local.connection = connection
+            with self._lock:
+                self._connections.append(connection)
+        return connection.binql_tools
+
+    def close(self) -> None:
+        with self._lock:
+            connections = self._connections
+            self._connections = []
+        for connection in connections:
+            connection.close()
+
+    def __enter__(self) -> MCPWorkerPool:
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+        self.close()
+
+
 def create_mcp_connection(
     diff_url: str | None = None,
     binql_url: str | None = None,
     connect_timeout: int = 30,
+    enabled_servers: tuple[str, ...] = ("diff", "binql"),
 ) -> MCPConnection:
     """Create an MCPConnection using config values with explicit overrides.
 
@@ -203,4 +248,5 @@ def create_mcp_connection(
         diff_url=diff_url or get_config_value("mcp_diff_server_url", DEFAULT_DIFF_URL),
         binql_url=binql_url or get_config_value("mcp_binql_server_url", DEFAULT_BINQL_URL),
         connect_timeout=connect_timeout,
+        enabled_servers=enabled_servers,
     )

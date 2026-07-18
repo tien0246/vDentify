@@ -1,6 +1,8 @@
 """Tests for isolated candidate scheduling, scoring, and resume behavior."""
 
 import json
+import threading
+import time
 from types import SimpleNamespace
 
 from patchpoc.agents.candidate_pipeline import CandidatePipeline
@@ -293,6 +295,47 @@ def test_agent_output_error_is_isolated_and_checkpointed(tmp_path):
         "agent_error",
         "candidate_output_error",
     )
+
+
+def test_candidates_run_concurrently_with_deterministic_checkpoint(tmp_path):
+    candidates = [_candidate(f"candidate-{index}") for index in range(10)]
+    checkpoint = tmp_path / "state.json"
+    lock = threading.Lock()
+    active = 0
+    max_active = 0
+
+    def analyze(candidate, requests):
+        nonlocal active, max_active
+        assert requests == ()
+        with lock:
+            active += 1
+            max_active = max(max_active, active)
+        time.sleep(0.05)
+        with lock:
+            active -= 1
+        return _rejected(candidate.candidate_id), CandidateRunMetrics(total_tokens=10)
+
+    pipeline = CandidatePipeline(candidates, checkpoint, concurrency=5)
+    assessments = pipeline.run(analyze)
+
+    assert max_active == 5
+    assert [item.candidate_id for item in assessments] == [
+        item.candidate_id for item in candidates
+    ]
+    payload = json.loads(checkpoint.read_text(encoding="utf-8"))
+    assert set(payload["states"]) == {item.candidate_id for item in candidates}
+    assert {state["state"] for state in payload["states"].values()} == {"rejected"}
+
+    resumed_calls = 0
+
+    def resumed_analyze(candidate, requests):
+        nonlocal resumed_calls
+        resumed_calls += 1
+        return _rejected(candidate.candidate_id), CandidateRunMetrics()
+
+    resumed = CandidatePipeline(candidates, checkpoint, concurrency=5)
+    assert resumed.run(resumed_analyze) == assessments
+    assert resumed_calls == 0
 
 
 def test_transient_structured_output_error_is_retried(tmp_path):
