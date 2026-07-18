@@ -162,6 +162,22 @@ _tool_state_lock = threading.Lock()
 
 
 @dataclass
+class LLMUsageSummary:
+    """Process-local usage recorded from every completed LLM call."""
+
+    calls: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int = 0
+    cached_prompt_tokens: int = 0
+    reasoning_tokens: int = 0
+
+
+_llm_usage = LLMUsageSummary()
+_llm_usage_lock = threading.Lock()
+
+
+@dataclass
 class ToolTrace:
     """Evidence and usage emitted by one candidate execution context."""
 
@@ -208,6 +224,7 @@ def configure_audit(output_dir: Path) -> None:
     _audit_dir = output_dir.resolve() / "audit"
     _audit_dir.mkdir(parents=True, exist_ok=True)
     _audit_run_id = uuid.uuid4().hex
+    reset_llm_usage_summary()
 
 
 @contextmanager
@@ -298,6 +315,46 @@ def reset_tool_call_counter() -> None:
         _verified_direct_edges.clear()
         _value_flow_functions.clear()
         _tool_diagnostics.clear()
+
+
+def reset_llm_usage_summary() -> None:
+    """Reset LLM usage before starting a new top-level analysis run."""
+    global _llm_usage
+    with _llm_usage_lock:
+        _llm_usage = LLMUsageSummary()
+
+
+def get_llm_usage_summary() -> dict[str, int]:
+    """Return usage for all completed calls, including failed conversion retries."""
+    with _llm_usage_lock:
+        return {
+            "calls": _llm_usage.calls,
+            "prompt_tokens": _llm_usage.prompt_tokens,
+            "completion_tokens": _llm_usage.completion_tokens,
+            "total_tokens": _llm_usage.total_tokens,
+            "cached_prompt_tokens": _llm_usage.cached_prompt_tokens,
+            "reasoning_tokens": _llm_usage.reasoning_tokens,
+        }
+
+
+def _record_llm_usage(usage: Any) -> None:
+    if type(usage) is not dict:
+        return
+    prompt_tokens = usage.get("prompt_tokens", 0) or usage.get("input_tokens", 0) or 0
+    completion_tokens = (
+        usage.get("completion_tokens", 0) or usage.get("output_tokens", 0) or 0
+    )
+    with _llm_usage_lock:
+        _llm_usage.calls += 1
+        _llm_usage.prompt_tokens += int(prompt_tokens)
+        _llm_usage.completion_tokens += int(completion_tokens)
+        _llm_usage.total_tokens += int(
+            usage.get("total_tokens", 0) or prompt_tokens + completion_tokens
+        )
+        _llm_usage.cached_prompt_tokens += int(
+            usage.get("cached_prompt_tokens", 0) or 0
+        )
+        _llm_usage.reasoning_tokens += int(usage.get("reasoning_tokens", 0) or 0)
 
 
 def get_tool_call_count() -> int:
@@ -893,6 +950,7 @@ def _log_call_completed(call_key: str | None, response: Any = None,
                         call_type: Any = None, usage: Any = None) -> None:
     """Shared logic: record LLM call completion in activity log."""
     try:
+        _record_llm_usage(usage)
         if call_key and call_key in _call_starts:
             start = _call_starts.pop(call_key)
         else:

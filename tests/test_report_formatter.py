@@ -230,6 +230,33 @@ class TestFormatReportEdgeCases:
         # Should not crash
         assert "PatchPOC Analysis Report" in output
 
+    def test_llm_usage_summary_is_rendered_at_end(self):
+        data = _make_report_data()
+        metrics = {
+            "llm_usage": {
+                "calls": 67,
+                "prompt_tokens": 1_230_126,
+                "cached_prompt_tokens": 994_688,
+                "completion_tokens": 180_139,
+                "reasoning_tokens": 12_345,
+                "total_tokens": 1_410_265,
+            }
+        }
+
+        output = _capture_report(data, elapsed=42.5, execution_metrics=metrics)
+
+        assert "LLM Usage" in output
+        assert "1,410,265" in output
+        assert "994,688 (80.9%)" in output
+        assert output.index("LLM Usage") < output.index("completed in")
+
+    def test_llm_usage_summary_is_hidden_without_completed_calls(self):
+        data = _make_report_data()
+
+        output = _capture_report(data, execution_metrics={"llm_usage": {"calls": 0}})
+
+        assert "LLM Usage" not in output
+
     def test_empty_result_fallback(self):
         result = SimpleNamespace(pydantic=None, json_dict=None, raw="not json")
         output = _capture_report(result)

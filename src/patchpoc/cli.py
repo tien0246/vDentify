@@ -457,6 +457,9 @@ def run_analysis(
             "total_tokens": result.token_usage.total_tokens,
         }
         execution_metrics["finalization"] = finalization_metrics
+        from patchpoc.agents.llm_hooks import get_llm_usage_summary
+
+        execution_metrics["llm_usage"] = get_llm_usage_summary()
         metrics_path.write_text(
             json.dumps(execution_metrics, indent=2, sort_keys=True),
             encoding="utf-8",
@@ -841,7 +844,18 @@ Examples:
     logger.info("=" * 60)
 
     from patchpoc.report_formatter import format_report
-    format_report(result, elapsed=total_elapsed)
+    execution_metrics = None
+    metrics_path = args.output / "analysis-metrics.json"
+    if metrics_path.is_file():
+        try:
+            execution_metrics = json.loads(metrics_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as error:
+            logger.warning("Could not read execution metrics from %s: %s", metrics_path, error)
+    format_report(
+        result,
+        elapsed=total_elapsed,
+        execution_metrics=execution_metrics,
+    )
 
     if args.output_json:
         try:

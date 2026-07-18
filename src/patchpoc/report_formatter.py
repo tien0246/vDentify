@@ -377,6 +377,39 @@ def _render_recommendations(console: Console, data: dict) -> None:
     ))
 
 
+def _render_usage(console: Console, execution_metrics: dict | None) -> None:
+    if not execution_metrics:
+        return
+    usage = execution_metrics.get("llm_usage")
+    if type(usage) is not dict or not usage.get("calls"):
+        return
+
+    prompt_tokens = int(usage.get("prompt_tokens", 0))
+    cached_tokens = int(usage.get("cached_prompt_tokens", 0))
+    cache_ratio = cached_tokens / prompt_tokens if prompt_tokens else 0.0
+    rows = [
+        ("LLM calls", f"{int(usage.get('calls', 0)):,}"),
+        ("Prompt", f"{prompt_tokens:,}"),
+        ("Cached prompt", f"{cached_tokens:,} ({cache_ratio:.1%})"),
+        ("Completion", f"{int(usage.get('completion_tokens', 0)):,}"),
+        ("Reasoning", f"{int(usage.get('reasoning_tokens', 0)):,}"),
+        ("Total", f"{int(usage.get('total_tokens', 0)):,}"),
+    ]
+    table = Table(show_header=False, box=None, expand=True, padding=(0, 1))
+    table.add_column(style="dim")
+    table.add_column(justify="right", style="bright_white")
+    for label, value in rows:
+        table.add_row(label, value)
+    console.print()
+    console.print(Panel(
+        table,
+        title="[bold]LLM Usage[/bold]",
+        title_align="left",
+        border_style="bright_blue",
+        padding=(0, 1),
+    ))
+
+
 def _render_footer(console: Console, elapsed: float | None) -> None:
     if elapsed:
         mins, secs = divmod(elapsed, 60)
@@ -391,7 +424,11 @@ def _render_footer(console: Console, elapsed: float | None) -> None:
 
 # ── Public API ──────────────────────────────────────────────────────────
 
-def format_report(result: Any, elapsed: float | None = None) -> None:
+def format_report(
+    result: Any,
+    elapsed: float | None = None,
+    execution_metrics: dict | None = None,
+) -> None:
     """Render a VulnerabilityReport (or raw crew output) to the terminal."""
     console = Console()
     data = _extract_data(result)
@@ -412,4 +449,5 @@ def format_report(result: Any, elapsed: float | None = None) -> None:
     _render_risk(console, data)
     _render_cve_correlation(console, data)
     _render_recommendations(console, data)
+    _render_usage(console, execution_metrics)
     _render_footer(console, elapsed)

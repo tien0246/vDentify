@@ -84,6 +84,35 @@ def test_tool_provenance_is_isolated_per_concurrent_candidate():
     }
 
 
+def test_llm_usage_includes_every_completed_call():
+    from patchpoc.agents import llm_hooks
+
+    llm_hooks.reset_llm_usage_summary()
+    llm_hooks._record_llm_usage({
+        "prompt_tokens": 100,
+        "completion_tokens": 20,
+        "total_tokens": 120,
+        "cached_prompt_tokens": 60,
+        "reasoning_tokens": 5,
+    })
+    llm_hooks._record_llm_usage({
+        "prompt_tokens": 80,
+        "completion_tokens": 10,
+        "total_tokens": 90,
+        "cached_prompt_tokens": 40,
+        "reasoning_tokens": 2,
+    })
+
+    assert llm_hooks.get_llm_usage_summary() == {
+        "calls": 2,
+        "prompt_tokens": 180,
+        "completion_tokens": 30,
+        "total_tokens": 210,
+        "cached_prompt_tokens": 100,
+        "reasoning_tokens": 7,
+    }
+
+
 class _FakeAgent:
     """Fake Agent that accepts any kwargs without Pydantic validation."""
     def __init__(self, **kwargs):
