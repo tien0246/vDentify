@@ -111,12 +111,17 @@ def _render_header(console: Console, data: dict, elapsed: float | None) -> None:
     findings = data.get("findings", [])
     total = data.get("total_findings", len(findings))
     if total:
-        sevs = [_sev(f.get("severity", "info")) for f in findings]
+        confirmed = [finding for finding in findings if finding.get("verified", False)]
+        suspected = [finding for finding in findings if not finding.get("verified", False)]
+        meta_cols.append(
+            f"[bold green]{len(confirmed)} confirmed[/bold green] · "
+            f"[bold yellow]{len(suspected)} suspected[/bold yellow]"
+        )
+        sevs = [_sev(f.get("severity", "info")) for f in confirmed]
         crit = sevs.count("critical")
         high = sevs.count("high")
         med = sevs.count("medium")
         low = sevs.count("low") + sevs.count("info")
-        meta_cols.append(f"[bold]{total}[/bold] finding{'s' if total != 1 else ''}")
         parts = []
         if crit:
             parts.append(f"[bold bright_red]{crit} critical[/bold bright_red]")
@@ -172,18 +177,13 @@ def _render_binary_info(console: Console, data: dict) -> None:
     ))
 
 
-def _render_findings_table(console: Console, findings: list[dict]) -> None:
+def _render_findings_table(console: Console, findings: list[dict], title: str) -> None:
     console.print()
     if not findings:
-        console.print(Panel(
-            "[bold green]✅ No vulnerabilities found.[/bold green]",
-            border_style="green",
-            padding=(1, 2),
-        ))
         return
 
     table = Table(
-        title=f"[bold]🔬 Vulnerability Findings ({len(findings)})[/bold]",
+        title=f"[bold]{title} ({len(findings)})[/bold]",
         border_style="bright_cyan",
         show_lines=True,
         expand=True,
@@ -439,11 +439,23 @@ def format_report(
         return
 
     findings = data.get("findings", [])
+    confirmed = [finding for finding in findings if finding.get("verified", False)]
+    suspected = [finding for finding in findings if not finding.get("verified", False)]
 
     _render_header(console, data, elapsed)
     _render_summary(console, data)
     _render_binary_info(console, data)
-    _render_findings_table(console, findings)
+    if not confirmed:
+        message = (
+            "[bold yellow]No confirmed vulnerabilities; suspected findings require "
+            "additional static evidence.[/bold yellow]"
+            if suspected
+            else "[bold green]✅ No vulnerabilities found.[/bold green]"
+        )
+        console.print()
+        console.print(Panel(message, border_style="yellow" if suspected else "green"))
+    _render_findings_table(console, confirmed, "Confirmed Vulnerabilities")
+    _render_findings_table(console, suspected, "Suspected Vulnerabilities")
     for i, f in enumerate(findings, 1):
         _render_finding_detail(console, i, f)
     _render_risk(console, data)

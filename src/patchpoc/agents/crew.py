@@ -40,11 +40,15 @@ logger = logging.getLogger(__name__)
 
 _CODEQL_AGENT_TOOLS = {
     "get_code_slice",
+    "get_callers",
+    "get_callees",
 }
 _DEEP_ANALYSIS_TOOLS = {
     "get_address_references",
     "get_assembly_diff",
     "get_code_slice",
+    "get_callers",
+    "get_callees",
     "get_function_types",
     "get_microcode_slice",
     "read_memory",
@@ -54,6 +58,8 @@ _DEEP_ANALYSIS_TOOLS = {
 _VULNERABILITY_TOOLS = {
     "get_address_references",
     "get_assembly_diff",
+    "get_callers",
+    "get_callees",
     "get_code_slice",
     "get_function_types",
     "get_microcode_slice",
@@ -882,7 +888,10 @@ def create_candidate_analysis_crew(
 
 Use the supplied compact FunctionEvidencePair. Changed hunks are evidence; unchanged
 or omitted code is not. Full code must be requested with get_code_slice. Use typed
-and value-flow tools only for a concrete unresolved question. Use verify_call_chain
+and value-flow tools only for a concrete unresolved question. Use get_callers or
+get_callees to discover all one-hop neighbors of a function. Expand only a relevant
+neighbor in the next step; do not infer a chain from the returned adjacency alone.
+Use verify_call_chain
 for every chain claim. Its resolved edges may come from assembly, pseudocode, or
 microcode; only verified=true with assembly_direct_xref is a direct machine-level
 edge. Preserve weaker provenance instead of presenting it as direct verification.
@@ -909,6 +918,8 @@ use ordered_evidence with the exact before/after EvidenceReference IDs instead o
 inventing a source-to-sink chain. Static evidence may support an
 exploitation_primitive and trigger_analysis when the derivation is explicit.
 If evidence is still missing, add a precise EvidenceRequest instead of guessing.
+Use kind=callers or kind=callees for graph discovery from one function. Use
+kind=call_chain only after an ordered sequence of at least two functions is known.
 """,
         expected_output="CandidateAssessment with analysis, findings, and evidence requests.",
         agent=analyst,
@@ -974,7 +985,9 @@ from adjacency or similar names. Preserve CVSS31Metrics so code can calculate th
 score. Preserve ordered_evidence, call_chain, and edge_evidence exactly; correlation
 must not replace a local temporal sequence with a source-to-sink narrative. Associate
 {cve_id} only when code evidence agrees with the advisory. An empty finding list is
-valid.
+valid. Preserve verified exactly. Findings with verified=false are suspected
+vulnerabilities whose evidence is incomplete; retain them, but do not describe them
+as confirmed or aggregate them into confirmed risk.
 """,
         expected_output="A correlated VulnAnalysisResult grounded in candidate evidence.",
         agent=correlation_agent,

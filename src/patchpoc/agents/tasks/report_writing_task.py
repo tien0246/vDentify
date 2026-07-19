@@ -32,6 +32,9 @@ CONSTRAINTS:
 • Preserve cvss_metrics exactly; application code computes cvss_estimate and severity.
 • Preserve upstream factual values unless explicitly absent.
 • If uncertainty exists, phrase it explicitly in assessment/correlation text.
+• Treat verified=true findings as confirmed vulnerabilities. Treat verified=false
+  findings as suspected vulnerabilities that require more static evidence. Never
+  describe or count a suspected finding as confirmed.
 • Do not upgrade a crash/UAF PoC into demonstrated RCE. Without a concrete
   arbitrary-read, arbitrary-write, or control-flow primitive, describe RCE only
   as advisory-reported potential impact and record the evidence gap.
@@ -104,7 +107,8 @@ REPORT STRUCTURE:
 
 4. RISK ASSESSMENT (overall_risk_assessment):
    Provide a holistic risk evaluation:
-   • Aggregate severity across all findings
+   • Aggregate confirmed severity from verified findings only
+   • Discuss suspected findings separately and state their missing evidence
    • Assess whether vulnerabilities can be chained for greater impact
    • Consider the attack surface (remote vs local, authenticated vs unauth)
    • Note any mitigating factors

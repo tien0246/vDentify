@@ -1193,6 +1193,75 @@ class TestCompactEvidenceBatch:
 
 
 class TestBoundedBinaryEvidenceTools:
+    def test_callers_return_every_one_hop_edge_with_provenance(
+        self, binql_server, monkeypatch
+    ):
+        monkeypatch.setattr(
+            binql_server,
+            "_run_json_query",
+            lambda query: [
+                [
+                    "target",
+                    "0x2000",
+                    "entry_a",
+                    "0x1000",
+                    "target",
+                    "0x2000",
+                    "assembly_direct_xref",
+                    "0x1010",
+                    4,
+                ],
+                [
+                    "target",
+                    "0x2000",
+                    "entry_a",
+                    "0x1000",
+                    "target",
+                    "0x2000",
+                    "hexrays_pseudocode",
+                    "0x1010",
+                    2,
+                ],
+                [
+                    "target",
+                    "0x2000",
+                    "entry_b",
+                    "0x1100",
+                    "target",
+                    "0x2000",
+                    "hexrays_microcode",
+                    "0x1110",
+                    3,
+                ],
+            ],
+        )
+
+        result = json.loads(binql_server.get_callers("before", "0x2000"))
+
+        assert result["status"] == "success"
+        assert result["root"] == {
+            "name": "target",
+            "address": "0x2000",
+            "selector": "0x2000",
+        }
+        assert result["edge_count"] == 2
+        assert result["edges"][0]["verified"] is True
+        assert len(result["edges"][0]["sources"]) == 2
+        assert result["edges"][1]["provenance"] == "hexrays_microcode"
+
+    def test_callees_report_existing_root_with_no_edges(
+        self, binql_server, monkeypatch
+    ):
+        results = iter([[], [["leaf", "0x3000"]]])
+        monkeypatch.setattr(binql_server, "_run_json_query", lambda query: next(results))
+
+        result = json.loads(binql_server.get_callees("after", "leaf"))
+
+        assert result["status"] == "success"
+        assert result["found"] is True
+        assert result["root"]["address"] == "0x3000"
+        assert result["edges"] == []
+
     def test_read_memory_uses_archived_binary_without_storing_bytes(
         self, binql_server, monkeypatch, tmp_path
     ):
@@ -1382,6 +1451,47 @@ class TestBoundedBinaryEvidenceTools:
         assert result["edges"][1]["resolved"] is True
         assert result["edges"][1]["verified"] is False
         assert result["edges"][1]["provenance"] == "hexrays_microcode"
+
+    def test_call_chain_accepts_addresses(self, binql_server, monkeypatch):
+        captured = {}
+
+        def query(ql):
+            captured["query"] = ql
+            return []
+
+        monkeypatch.setattr(binql_server, "_run_json_query", query)
+
+        result = json.loads(
+            binql_server.verify_call_chain("before", ["0x1000", "0x2000"])
+        )
+
+        assert result["status"] == "success"
+        assert 'caller.getAddressStart().regexpMatch("^0x0*1000$")' in captured["query"]
+        assert 'callee.getAddressStart().regexpMatch("^0x0*2000$")' in captured["query"]
+
+    def test_call_chain_canonicalizes_address_selectors(self, binql_server, monkeypatch):
+        monkeypatch.setattr(
+            binql_server,
+            "_run_json_query",
+            lambda query: [[
+                0,
+                "sub_1000",
+                "0x1000",
+                "sub_2000",
+                "0x2000",
+                "assembly_direct_xref",
+                "0x1010",
+                4,
+            ]],
+        )
+
+        result = json.loads(
+            binql_server.verify_call_chain("before", ["0x1000", "0x2000"])
+        )
+
+        assert result["edges"][0]["caller"] == "sub_1000"
+        assert result["edges"][0]["callee"] == "sub_2000"
+        assert result["edges"][0]["requested_caller"] == "0x1000"
 
 
 class TestFunctionFilter:
@@ -2302,6 +2412,8 @@ class TestPreflightCheck:
             binql_tools=[
                 SimpleNamespace(name="compare_function_evidence_batch"),
                 SimpleNamespace(name="get_code_slice"),
+                SimpleNamespace(name="get_callers"),
+                SimpleNamespace(name="get_callees"),
                 SimpleNamespace(name="get_function_types"),
                 SimpleNamespace(name="trace_value_flow"),
                 SimpleNamespace(name="verify_call_chain"),

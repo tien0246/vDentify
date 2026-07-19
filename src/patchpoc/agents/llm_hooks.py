@@ -416,6 +416,8 @@ def _record_invalid_input_role(tool_name: str, tool_args: dict | str) -> None:
         "get_function_types",
         "get_microcode_slice",
         "get_function_context",
+        "get_callers",
+        "get_callees",
         "list_functions",
         "get_call_edges",
         "trace_value_flow",

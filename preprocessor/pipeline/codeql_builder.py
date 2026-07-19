@@ -20,6 +20,20 @@ logger = logging.getLogger(__name__)
 # CodeQL extractor pack: contains codeql-extractor.yml + binary.dbscheme
 # Structure: codeql-pack/binary/{codeql-extractor.yml, binary.dbscheme, tools/}
 CODEQL_PACK_DIR = Path(__file__).parent.parent / "codeql-pack"
+CODEQL_MEMORY_FRACTION = 0.75
+CODEQL_DISK_CACHE_FRACTION = 0.50
+
+
+def _codeql_resource_args(output_db_path: Path) -> list[str]:
+    """Size CodeQL below the container's memory and filesystem limits."""
+    page_size = os.sysconf("SC_PAGE_SIZE")
+    physical_pages = os.sysconf("SC_PHYS_PAGES")
+    ram_mb = int(
+        page_size * physical_pages * CODEQL_MEMORY_FRACTION / (1024 * 1024)
+    )
+    free_disk_mb = shutil.disk_usage(output_db_path.parent).free // (1024 * 1024)
+    disk_cache_mb = int(free_disk_mb * CODEQL_DISK_CACHE_FRACTION)
+    return [f"--ram={ram_mb}", f"--max-disk-cache={disk_cache_mb}"]
 
 
 @dataclass(frozen=True)
@@ -126,8 +140,7 @@ def build_codeql_database(
             logger.info("Importing datasets for roles %s...", ", ".join(roles))
             _run_codeql_cmd([
                 "codeql", "database", "finalize",
-                "--ram=8000",
-                "--max-disk-cache=100000",
+                *_codeql_resource_args(output_db_path),
                 f"--dbscheme={dbscheme_path}",
                 str(output_db_path),
             ])

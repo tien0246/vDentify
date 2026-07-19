@@ -27,6 +27,8 @@ def test_stage_tool_sets_prevent_unbounded_query_expansion():
     focused_tools = {
         "get_address_references",
         "get_assembly_diff",
+        "get_callers",
+        "get_callees",
         "get_code_slice",
         "get_function_types",
         "get_microcode_slice",
@@ -34,7 +36,7 @@ def test_stage_tool_sets_prevent_unbounded_query_expansion():
         "trace_value_flow",
         "verify_call_chain",
     }
-    assert _CODEQL_AGENT_TOOLS == {"get_code_slice"}
+    assert _CODEQL_AGENT_TOOLS == {"get_code_slice", "get_callers", "get_callees"}
     assert _DEEP_ANALYSIS_TOOLS == focused_tools
     assert _VULNERABILITY_TOOLS == focused_tools
 

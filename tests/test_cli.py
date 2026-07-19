@@ -483,6 +483,7 @@ class TestFinalFindingGate:
             function_address="0x1000",
             vulnerability_type="Use-After-Free",
             cwe_id="CWE-416",
+            verified=True,
         )
 
     def test_accepts_preserved_candidate_findings(self):

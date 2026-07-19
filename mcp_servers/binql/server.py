@@ -640,15 +640,19 @@ def compare_function_evidence_batch(
     return json.dumps({"status": "success", "candidates": evidence})
 
 
-def _function_filter(function_name_or_address: str) -> str:
+def _function_selector(variable: str, function_name_or_address: str) -> str:
     """Build a QL predicate from a validated address or escaped name."""
     if function_name_or_address.startswith("0x"):
         if re.fullmatch(r"0x[0-9a-fA-F]+", function_name_or_address) is None:
             raise ValueError("Invalid hexadecimal function address")
         significant_digits = function_name_or_address[2:].lstrip("0") or "0"
         address_pattern = f"^0x0*{significant_digits.lower()}$"
-        return f"f.getAddressStart().regexpMatch({json.dumps(address_pattern)})"
-    return f"f.getName() = {json.dumps(function_name_or_address)}"
+        return f"{variable}.getAddressStart().regexpMatch({json.dumps(address_pattern)})"
+    return f"{variable}.getName() = {json.dumps(function_name_or_address)}"
+
+
+def _function_filter(function_name_or_address: str) -> str:
+    return _function_selector("f", function_name_or_address)
 
 
 def _build_function_context_query(selectors: dict[InputRole, str]) -> str:
@@ -1570,9 +1574,146 @@ def trace_value_flow(
         return json.dumps({"status": "failure", "error": str(error)})
 
 
+def _build_call_neighbors_query(
+    role: InputRole,
+    function_name_or_address: str,
+    direction: Literal["callers", "callees"],
+) -> str:
+    root_constraint = (
+        "callee = root" if direction == "callers" else "caller = root"
+    )
+    return f"""
+        import Binary
+        from Binary::BinaryInput input, Binary::Function root,
+          Binary::Function caller, Binary::Function callee, string provenance,
+          string siteAddress, string callerAddress, string calleeAddress, int strength
+        where input.getFile() = root.getFile() and
+          input.getRole() = {json.dumps(role)} and
+          {_function_selector("root", function_name_or_address)} and
+          caller.getFile() = root.getFile() and callee.getFile() = root.getFile() and
+          callerAddress = caller.getAddressStart() and
+          calleeAddress = callee.getAddressStart() and
+          {root_constraint} and (
+            exists(Binary::Call call |
+              call.getCaller() = caller and call.getCallee() = callee and
+              call.isDirect() and provenance = "assembly_direct_xref" and
+              siteAddress = call.getInstruction().getAddress() and strength = 4
+            )
+            or
+            exists(Binary::Call call |
+              call.getCaller() = caller and call.getCallee() = callee and
+              call.isIndirect() and provenance = "assembly_indirect_xref" and
+              siteAddress = call.getInstruction().getAddress() and strength = 3
+            )
+            or
+            exists(Binary::CallExpression call |
+              call.getFunction() = caller and call.getCallee() = callee and
+              provenance = "hexrays_pseudocode" and
+              siteAddress = call.getAddress() and strength = 2
+            )
+            or
+            exists(Binary::MicrocodeCallInfoOperand callInfo |
+              callInfo.getInstruction().getFunction() = caller and
+              callInfo.getCalleeAddress() = callee.getStartAddress() and
+              provenance = "hexrays_microcode" and
+              siteAddress = callInfo.getInstruction().getAddress() and strength = 3
+            )
+          )
+        select root.getName(), root.getAddressStart(), caller.getName(),
+          callerAddress, callee.getName(), calleeAddress,
+          provenance, siteAddress, strength
+        order by callerAddress, calleeAddress, strength desc,
+          provenance, siteAddress
+    """
+
+
+def _get_call_neighbors(
+    role: InputRole,
+    function_name_or_address: str,
+    direction: Literal["callers", "callees"],
+) -> str:
+    try:
+        rows = _run_json_query(
+            _build_call_neighbors_query(role, function_name_or_address, direction)
+        )
+        root_rows = rows or _run_json_query(
+            f"""
+                import Binary
+                from Binary::BinaryInput input, Binary::Function f
+                where input.getFile() = f.getFile() and
+                  input.getRole() = {json.dumps(role)} and
+                  {_function_filter(function_name_or_address)}
+                select f.getName(), f.getAddressStart()
+            """
+        )
+        grouped: dict[tuple[str, str, str, str], list[list]] = {}
+        for row in rows:
+            key = (str(row[2]), str(row[3]), str(row[4]), str(row[5]))
+            grouped.setdefault(key, []).append(row)
+
+        edges = []
+        for (caller, caller_address, callee, callee_address), matches in grouped.items():
+            sources = [
+                {
+                    "provenance": str(row[6]),
+                    "site_address": str(row[7]),
+                    "strength": int(row[8]),
+                }
+                for row in matches
+            ]
+            primary = sources[0]
+            edges.append(
+                {
+                    "caller": caller,
+                    "caller_address": caller_address,
+                    "callee": callee,
+                    "callee_address": callee_address,
+                    "verified": primary["provenance"] == "assembly_direct_xref",
+                    "provenance": primary["provenance"],
+                    "confidence": (
+                        "high"
+                        if primary["provenance"] == "assembly_direct_xref"
+                        else "medium"
+                    ),
+                    "sources": sources,
+                }
+            )
+
+        return json.dumps(
+            {
+                "status": "success",
+                "role": role,
+                "direction": direction,
+                "root": {
+                    "name": str(root_rows[0][0]) if root_rows else "",
+                    "address": str(root_rows[0][1]) if root_rows else "",
+                    "selector": function_name_or_address,
+                },
+                "found": bool(root_rows),
+                "edge_count": len(edges),
+                "edges": edges,
+            }
+        )
+    except Exception as error:
+        logger.error("get_%s failed: %s", direction, error)
+        return json.dumps({"status": "failure", "error": str(error)})
+
+
+@mcp.tool()
+def get_callers(role: InputRole, function_name_or_address: str) -> str:
+    """Return every resolved one-hop caller with source-specific provenance."""
+    return _get_call_neighbors(role, function_name_or_address, "callers")
+
+
+@mcp.tool()
+def get_callees(role: InputRole, function_name_or_address: str) -> str:
+    """Return every resolved one-hop callee with source-specific provenance."""
+    return _get_call_neighbors(role, function_name_or_address, "callees")
+
+
 @mcp.tool()
 def verify_call_chain(role: InputRole, function_names: list[str]) -> str:
-    """Resolve every adjacent edge and report source-specific provenance."""
+    """Resolve an ordered name/address chain and report source provenance."""
     if len(function_names) < 2:
         return json.dumps(
             {
@@ -1583,8 +1724,8 @@ def verify_call_chain(role: InputRole, function_names: list[str]) -> str:
     branches = []
     for index, (caller, callee) in enumerate(zip(function_names, function_names[1:])):
         branches.append(
-            f"(edgeIndex = {index} and caller.getName() = {json.dumps(caller)} and "
-            f"callee.getName() = {json.dumps(callee)})"
+            f"(edgeIndex = {index} and {_function_selector('caller', caller)} and "
+            f"{_function_selector('callee', callee)})"
         )
     query = f"""
         import Binary
@@ -1643,7 +1784,9 @@ def verify_call_chain(role: InputRole, function_names: list[str]) -> str:
                 }
             )
         edges = []
-        for index, (caller, callee) in enumerate(zip(function_names, function_names[1:])):
+        for index, (requested_caller, requested_callee) in enumerate(
+            zip(function_names, function_names[1:])
+        ):
             matches = rows_by_index.get(index, [])
             match_row = matches[0] if matches else None
             sources = [
@@ -1655,11 +1798,15 @@ def verify_call_chain(role: InputRole, function_names: list[str]) -> str:
                 for row in matches
             ]
             provenance = str(match_row[5]) if match_row else "unresolved"
+            caller = str(match_row[1]) if match_row else requested_caller
+            callee = str(match_row[3]) if match_row else requested_callee
             edges.append(
                 {
                     "index": index,
                     "caller": caller,
                     "callee": callee,
+                    "requested_caller": requested_caller,
+                    "requested_callee": requested_callee,
                     "resolved": match_row is not None,
                     "verified": provenance == "assembly_direct_xref",
                     "provenance": provenance,

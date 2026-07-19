@@ -19,9 +19,13 @@ def _input(tmp_path: Path, role: str) -> CodeQLInput:
     return CodeQLInput(role, binary, trap_dir, source_dir)
 
 
+@patch(
+    "preprocessor.pipeline.codeql_builder._codeql_resource_args",
+    return_value=["--ram=48000", "--max-disk-cache=40000"],
+)
 @patch("preprocessor.pipeline.codeql_builder._run_codeql_cmd")
 def test_imports_all_roles_once_into_shared_dataset(
-    run_codeql, monkeypatch, tmp_path
+    run_codeql, resource_args, monkeypatch, tmp_path
 ):
     inputs = (_input(tmp_path, "before"), _input(tmp_path, "after"))
     output = tmp_path / "codeql-db"
@@ -40,8 +44,9 @@ def test_imports_all_roles_once_into_shared_dataset(
     assert len(finalize_commands) == 1
     command = finalize_commands[0]
     assert "--no-linkage-aware-import" not in command
-    assert "--ram=8000" in command
-    assert "--max-disk-cache=100000" in command
+    assert "--ram=48000" in command
+    assert "--max-disk-cache=40000" in command
+    resource_args.assert_called_once_with(output)
     assert command[-1] == str(output)
     assert (output / "trap" / "binary" / "before").resolve() == inputs[0].trap_dir
     assert (output / "trap" / "binary" / "after").resolve() == inputs[1].trap_dir

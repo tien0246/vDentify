@@ -26,6 +26,7 @@ def _make_finding(**overrides) -> dict:
         "cvss_estimate": 9.8,
         "exploitability": "Remote Code Execution",
         "attack_vectors": ["Crafted input exceeding buffer size"],
+        "verified": True,
         "source_function": "readInput",
         "sink_function": "memcpy",
         "call_chain": ["readInput", "processCommand", "memcpy"],
@@ -195,6 +196,16 @@ class TestFormatReportEdgeCases:
         data = _make_report_data(findings=[], total_findings=0)
         output = _capture_report(data)
         assert "No vulnerabilities found" in output
+
+    def test_suspected_finding_is_not_presented_as_confirmed(self):
+        data = _make_report_data(findings=[_make_finding(verified=False)])
+
+        output = _capture_report(data)
+
+        assert "0 confirmed" in output
+        assert "1 suspected" in output
+        assert "No confirmed vulnerabilities" in output
+        assert "Suspected Vulnerabilities" in output
 
     def test_severity_as_dict(self):
         finding = _make_finding(severity={"value": "high"})

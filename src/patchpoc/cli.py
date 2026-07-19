@@ -102,13 +102,14 @@ def _to_mcp_path(host_path: Path, output_dir: Path) -> str:
     return str(Path("/data/output") / rel)
 
 
-def _finding_identity(finding: Any) -> tuple[str, str, str, str]:
+def _finding_identity(finding: Any) -> tuple[str, str, str, str, bool]:
     """Return fields that a report stage must preserve from candidate analysis."""
     return (
         finding.function_name,
         finding.function_address,
         finding.vulnerability_type,
         finding.cwe_id,
+        finding.verified,
     )
 
 
@@ -312,6 +313,18 @@ def run_analysis(
                         offset=0,
                         limit=200,
                     )
+                elif work_order.kind == "callers":
+                    raw = call_tool(
+                        binql_tools_by_name["get_callers"],
+                        role=work_order.role,
+                        function_name_or_address=selector,
+                    )
+                elif work_order.kind == "callees":
+                    raw = call_tool(
+                        binql_tools_by_name["get_callees"],
+                        role=work_order.role,
+                        function_name_or_address=selector,
+                    )
                 elif work_order.kind == "call_chain":
                     raw = call_tool(
                         binql_tools_by_name["verify_call_chain"],
@@ -402,7 +415,7 @@ def run_analysis(
 
         set_concurrent_agent_mode(candidate_concurrency > 1)
         try:
-            assessments = pipeline.run(analyze_candidate)
+            pipeline.run(analyze_candidate)
         finally:
             set_concurrent_agent_mode(False)
             worker_pool.close()
@@ -414,6 +427,7 @@ def run_analysis(
         )
         logger.info("Candidate execution metrics written to %s", metrics_path)
         pipeline.require_complete()
+        assessments = pipeline.reportable_assessments()
 
         cve_context = "(No CVE ID provided.)"
         if cve_id:
@@ -506,6 +520,8 @@ def _preflight_check(mcp: "MCPConnection") -> None:
     required_binql = {
         "compare_function_evidence_batch",
         "get_code_slice",
+        "get_callers",
+        "get_callees",
         "get_function_types",
         "trace_value_flow",
         "verify_call_chain",

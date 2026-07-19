@@ -208,6 +208,8 @@ class EvidenceRequest(BaseModel):
         "code_slice",
         "type_context",
         "value_flow",
+        "callers",
+        "callees",
         "call_chain",
         "assembly_diff",
         "microcode_slice",

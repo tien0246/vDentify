@@ -107,9 +107,7 @@ class CandidatePipeline:
                                 state = self.states[candidate.candidate_id]
                                 state.state = CandidateState.AGENT_ERROR
                                 state.failure_category = "agent_error"
-                                state.failure_reason = (
-                                    f"{type(error).__name__}: {error}"
-                                )[:1000]
+                                state.failure_reason = (f"{type(error).__name__}: {error}")[:1000]
                                 self._checkpoint_unlocked()
         finally:
             self.wall_elapsed_seconds = time.monotonic() - wall_started
@@ -132,7 +130,8 @@ class CandidatePipeline:
                 state.failure_category = ""
                 state.failure_reason = ""
             candidate.targeted_evidence = list(state.targeted_evidence)
-            requests = tuple(state.evidence_requests)
+            requests = tuple(self._normalize_requests(state.evidence_requests))
+            state.evidence_requests = list(requests)
             self._checkpoint_unlocked()
         for round_index in range(self.max_evidence_rounds):
             if requests:
@@ -291,13 +290,42 @@ class CandidatePipeline:
         )
         return agent_errors + limitations
 
+    def reportable_assessments(self) -> list[CandidateAssessment]:
+        """Return terminal assessments that may contribute to the final report.
+
+        Insufficient assessments retain concrete hypotheses, but they can only be
+        published as suspected findings. Agent-output failures never contribute a
+        stale assessment to the vulnerability report.
+        """
+        reportable = []
+        for candidate in self.candidates:
+            state = self.states[candidate.candidate_id]
+            assessment = self.assessments.get(candidate.candidate_id)
+            if assessment is None or state.state not in {
+                CandidateState.VERIFIED,
+                CandidateState.REJECTED,
+                CandidateState.INSUFFICIENT,
+            }:
+                continue
+            if state.state is CandidateState.INSUFFICIENT:
+                assessment = assessment.model_copy(deep=True)
+                for finding in assessment.findings:
+                    finding.verified = False
+                    finding.verification_evidence = ""
+            reportable.append(assessment)
+        return reportable
+
     def require_complete(self) -> None:
-        """Reject finalization only when a candidate has no usable assessment."""
+        """Reject finalization while a candidate remains in a non-terminal state."""
         incomplete = [
             state
             for state in self.states.values()
-            if state.state not in {CandidateState.VERIFIED, CandidateState.REJECTED}
-            and state.candidate_id not in self.assessments
+            if state.state
+            in {
+                CandidateState.PENDING,
+                CandidateState.CONTEXT_READY,
+                CandidateState.INVESTIGATING,
+            }
         ]
         if not incomplete:
             return
@@ -562,7 +590,41 @@ class CandidatePipeline:
         return CandidatePipeline._dedupe_requests(requests)
 
     @staticmethod
+    def _normalize_requests(requests: list[EvidenceRequest]) -> list[EvidenceRequest]:
+        """Convert incomplete chain requests into explicit graph discovery."""
+        normalized: list[EvidenceRequest] = []
+        for request in requests:
+            if request.kind == "call_chain" and len(request.related_functions) < 2:
+                selector = (
+                    request.related_functions[0]
+                    if request.related_functions
+                    else request.function_name_or_address
+                )
+                normalized.extend(
+                    (
+                        EvidenceRequest(
+                            kind="callers",
+                            role=request.role,
+                            function_name_or_address=selector,
+                            reason=request.reason,
+                        ),
+                        EvidenceRequest(
+                            kind="callees",
+                            role=request.role,
+                            function_name_or_address=selector,
+                            reason=request.reason,
+                        ),
+                    )
+                )
+                continue
+            if request.kind in {"callers", "callees"} and request.related_functions:
+                request = request.model_copy(update={"related_functions": []})
+            normalized.append(request)
+        return normalized
+
+    @staticmethod
     def _dedupe_requests(requests: list[EvidenceRequest]) -> list[EvidenceRequest]:
+        requests = CandidatePipeline._normalize_requests(requests)
         unique: dict[
             tuple[str, str, str, tuple[str, ...], str, int | None],
             EvidenceRequest,

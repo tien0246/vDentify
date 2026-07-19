@@ -319,9 +319,7 @@ def test_candidates_run_concurrently_with_deterministic_checkpoint(tmp_path):
     assessments = pipeline.run(analyze)
 
     assert max_active == 5
-    assert [item.candidate_id for item in assessments] == [
-        item.candidate_id for item in candidates
-    ]
+    assert [item.candidate_id for item in assessments] == [item.candidate_id for item in candidates]
     payload = json.loads(checkpoint.read_text(encoding="utf-8"))
     assert set(payload["states"]) == {item.candidate_id for item in candidates}
     assert {state["state"] for state in payload["states"].values()} == {"rejected"}
@@ -355,19 +353,56 @@ def test_transient_structured_output_error_is_retried(tmp_path):
     assert pipeline.states["candidate-1"].state is CandidateState.REJECTED
 
 
-def test_incomplete_candidate_blocks_finalization(tmp_path):
+def test_agent_error_is_terminal_but_not_reportable(tmp_path):
     def analyze(candidate, requests):
         raise ValueError("invalid structured output")
 
     pipeline = CandidatePipeline([_candidate()], tmp_path / "state.json")
     pipeline.run(analyze)
 
-    try:
-        pipeline.require_complete()
-    except RuntimeError as error:
-        assert "refusing to produce a clean final report" in str(error)
-    else:
-        raise AssertionError("incomplete candidate was accepted")
+    pipeline.require_complete()
+
+    assert pipeline.reportable_assessments() == []
+    assert pipeline.states["candidate-1"].state is CandidateState.AGENT_ERROR
+
+
+def test_single_function_call_chain_becomes_bidirectional_discovery():
+    request = EvidenceRequest(
+        kind="call_chain",
+        role="before",
+        function_name_or_address="target",
+        related_functions=["target"],
+        reason="Verify the proposed reachability path.",
+    )
+
+    normalized = CandidatePipeline._normalize_requests([request])
+
+    assert [item.kind for item in normalized] == ["callers", "callees"]
+    assert {item.function_name_or_address for item in normalized} == {"target"}
+    assert all(item.related_functions == [] for item in normalized)
+
+
+def test_insufficient_assessment_is_reported_as_suspected(tmp_path):
+    assessment = _verified_with_flow_claim()
+    assessment.findings[0].verified = False
+
+    pipeline = CandidatePipeline([_candidate()], tmp_path / "state.json")
+    pipeline.assessments["candidate-1"] = assessment
+    pipeline.states["candidate-1"].state = CandidateState.INSUFFICIENT
+
+    reportable = pipeline.reportable_assessments()
+
+    assert len(reportable) == 1
+    assert reportable[0].findings[0].verified is False
+
+
+def test_agent_error_assessment_is_not_reportable(tmp_path):
+    pipeline = CandidatePipeline([_candidate()], tmp_path / "state.json")
+    pipeline.assessments["candidate-1"] = _verified_with_flow_claim()
+    pipeline.states["candidate-1"].state = CandidateState.AGENT_ERROR
+
+    assert pipeline.reportable_assessments() == []
+    pipeline.require_complete()
 
 
 def test_last_valid_assessment_survives_later_agent_output_error(tmp_path):
