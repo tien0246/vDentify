@@ -44,8 +44,7 @@ cp .env.example .env
 Set the required model connection in `.env`:
 
 ```dotenv
-PATCHPOC_LLM_PROVIDER=opencode
-PATCHPOC_LLM_MODEL=opencode/deepseek-v4-pro
+PATCHPOC_LLM_MODEL=deepseek-v4-pro
 PATCHPOC_LLM_BASE_URL=https://opencode.ai/zen/go/v1
 PATCHPOC_LLM_API_KEY=replace-with-your-key
 ```
@@ -173,8 +172,7 @@ python mcp_servers/binql/server.py     # Port 8892
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `PATCHPOC_LLM_PROVIDER` | required | LLM provider name |
-| `PATCHPOC_LLM_MODEL` | required | Model identifier |
+| `PATCHPOC_LLM_MODEL` | required | Model name; optional `provider/` prefix |
 | `PATCHPOC_LLM_BASE_URL` | required | OpenAI-compatible API endpoint |
 | `PATCHPOC_LLM_API_KEY` | required | API credential |
 | `PATCHPOC_GITHUB_TOKEN` | empty | Optional GitHub API credential |

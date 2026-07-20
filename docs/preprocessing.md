@@ -59,6 +59,7 @@ Place in `preprocessor/assets/`:
 docker run --rm --platform linux/amd64 \
     -v /path/to/binaries:/data/input:ro \
     -v /path/to/output:/data/output \
+    -v "$PWD/third_party/sig-database:/data/flirt-signatures:ro" \
     patchpoc-preprocessor \
     --before /data/input/before_binary \
     --after /data/input/after_binary
@@ -76,8 +77,16 @@ produces both TRAP data and BinExport2 data:
 **Key details:**
 - Uses `ida-domain` Python API
 - Runs the two isolated database lifecycles concurrently
+- Applies deterministically selected custom FLIRT signatures after standard
+  auto-analysis
 - Calls the bundled BinExport plugin in the active IDA session
+- Generates BinExport and TRAP only after accepted signatures are applied
 - Does not invoke `idat` or perform a separate IDA analysis pass
+
+The FLIRT catalog is the required `third_party/sig-database` submodule. Initialize
+it with `git submodule update --init --recursive`. The host mounts it read-only;
+its content hash participates in the preprocessing cache contract. FLIRT cannot be
+disabled and there is no environment or CLI setting for an alternate catalog.
 
 #### Step 2: BinDiff and CodeQL Build
 
@@ -141,6 +150,7 @@ The TRAP extractor uses specialized extractors ported from the `binary2codeql` s
 | Extractor | Table | Description |
 |-----------|-------|-------------|
 | `FunctionExtractor` | `functions` | Function names, addresses, sizes |
+| `FlirtProvenanceExtractor` | `flirt_*` | Applied signatures and per-function name provenance |
 | `InstructionExtractor` | `instructions` | Disassembled instructions |
 | `BasicBlockExtractor` | `basic_blocks` | Control flow basic blocks |
 | `CallGraphExtractor` | `calls` | Function call relationships |

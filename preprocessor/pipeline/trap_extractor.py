@@ -22,12 +22,18 @@ def extract_trap_isolated(
     comparison_key: str,
     role: str,
     ordinal: int,
+    flirt_signature_root: Path,
 ) -> Path:
     """Run one ida-domain database lifecycle in a dedicated Python process."""
+    binary_path = binary_path.resolve()
+    output_dir = output_dir.resolve()
+    source_archive_dir = source_archive_dir.resolve()
+    binexport_path = binexport_path.resolve()
+    flirt_signature_root = flirt_signature_root.resolve()
+    output_dir.mkdir(parents=True, exist_ok=True)
     command = [
         sys.executable,
-        "-m",
-        "pipeline.trap_extractor",
+        str(Path(__file__).resolve()),
         "--binary",
         str(binary_path),
         "--trap-dir",
@@ -43,7 +49,8 @@ def extract_trap_isolated(
         "--ordinal",
         str(ordinal),
     ]
-    result = subprocess.run(command, text=True)
+    command.extend(["--flirt-signatures", str(flirt_signature_root)])
+    result = subprocess.run(command, cwd=output_dir, text=True)
     if result.returncode != 0:
         raise RuntimeError(
             f"ida-domain extraction worker failed for {binary_path} "
@@ -60,6 +67,7 @@ def extract_trap(
     comparison_key: str,
     role: str,
     ordinal: int,
+    flirt_signature_root: Path,
 ) -> Path:
     """Extract TRAP files from a binary using IDA and the extractor pipeline.
 
@@ -99,6 +107,7 @@ def extract_trap(
             comparison_key,
             role,
             ordinal,
+            flirt_signature_root,
         )
         extractor.extract()
     except Exception as e:
@@ -124,6 +133,7 @@ def main() -> None:
     parser.add_argument("--comparison-key", required=True)
     parser.add_argument("--role", choices=("before", "after"), required=True)
     parser.add_argument("--ordinal", type=int, required=True)
+    parser.add_argument("--flirt-signatures", type=Path, required=True)
     args = parser.parse_args()
     extract_trap(
         args.binary,
@@ -133,6 +143,7 @@ def main() -> None:
         args.comparison_key,
         args.role,
         args.ordinal,
+        args.flirt_signatures,
     )
 
 

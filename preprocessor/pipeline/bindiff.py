@@ -36,12 +36,14 @@ def run_bindiff(
     start_time = time.time()
 
     try:
-        BinDiff.from_binexport_files(
+        result = BinDiff.from_binexport_files(
             str(primary_export),
             str(secondary_export),
             str(output_path),
             True,
         )
+        if result is None or not output_path.is_file():
+            raise RuntimeError("python-bindiff did not produce the requested output file")
     except Exception as e:
         raise RuntimeError(
             f"BinDiff failed: {primary_export} vs {secondary_export}: {e}"

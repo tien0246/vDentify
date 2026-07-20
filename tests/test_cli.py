@@ -236,7 +236,6 @@ class TestConfigWiring:
 
         env_path = tmp_path / ".env"
         env_path.write_text(
-            "PATCHPOC_LLM_PROVIDER=opencode\n"
             "PATCHPOC_LLM_MODEL=opencode/deepseek-v4-pro\n"
             "PATCHPOC_LLM_BASE_URL=https://opencode.ai/zen/go/v1\n"
             "PATCHPOC_LLM_API_KEY=test-key\n",
@@ -252,6 +251,19 @@ class TestConfigWiring:
 
 class TestRunPreprocessing:
     """Test Docker preprocessing command construction."""
+
+    @pytest.fixture(autouse=True)
+    def required_flirt_catalog(self, monkeypatch, tmp_path):
+        signatures = tmp_path / "flirt-signatures"
+        signatures.mkdir()
+        (signatures / "library_1.0_amd64.sig").write_bytes(b"signature")
+        monkeypatch.setattr(
+            "patchpoc.preprocessing.docker.FLIRT_SIGNATURE_ROOT", signatures
+        )
+        monkeypatch.setattr(
+            "patchpoc.preprocessing.docker._signature_catalog_hash",
+            lambda root: "sha256:test-flirt-catalog",
+        )
 
     @patch("patchpoc.preprocessing.docker.subprocess.run")
     def test_skip_docker(self, mock_run):
@@ -280,7 +292,7 @@ class TestRunPreprocessing:
         # Single input mount (both in same dir)
         assert "-v" in cmd
         volume_args = [cmd[i + 1] for i in range(len(cmd)) if cmd[i] == "-v"]
-        assert len(volume_args) == 2  # input + output
+        assert len(volume_args) == 3  # input + output + FLIRT catalog
         assert "/data/input/vuln_bin" in " ".join(cmd)
         assert "/data/input/patched_bin" in " ".join(cmd)
 
@@ -305,7 +317,7 @@ class TestRunPreprocessing:
 
         cmd = mock_run.call_args[0][0]
         volume_args = [cmd[i + 1] for i in range(len(cmd)) if cmd[i] == "-v"]
-        assert len(volume_args) == 3  # vuln:ro + patched:ro + output
+        assert len(volume_args) == 4  # before:ro + after:ro + output + FLIRT catalog
         assert "/data/input_before/vuln_bin" in " ".join(cmd)
         assert "/data/input_after/patched_bin" in " ".join(cmd)
 

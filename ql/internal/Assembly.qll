@@ -16,7 +16,60 @@ class Function extends @function {
   DecompiledCode getDecompiledCode() { result.getFunction() = this }
   string getDecompiledCodeString() { result = this.getDecompiledCode().getCode() }
   BasicBlock getEntryBlock() { function_entry_blocks(this, result) }
+  FlirtFunctionMatch getFlirtMatch() { result.getFunction() = this }
+  predicate hasCustomFlirtName() { exists(this.getFlirtMatch()) }
   FunctionChunk getAChunk() { result.getFunction() = this }
+  string toString() { result = this.getName() }
+}
+
+class FlirtSignatureApplication extends @flirt_signature_application {
+  FlirtSignatureApplication() {
+    flirt_signature_applications(this, _, _, _, _, _, _, _, _, _, _, _)
+  }
+  Files::BinaryInput getInput() {
+    flirt_signature_applications(this, result, _, _, _, _, _, _, _, _, _, _)
+  }
+  string getRepositoryCommit() {
+    flirt_signature_applications(this, _, result, _, _, _, _, _, _, _, _, _)
+  }
+  string getSignaturePath() {
+    flirt_signature_applications(this, _, _, result, _, _, _, _, _, _, _, _)
+  }
+  string getSignatureSha256() {
+    flirt_signature_applications(this, _, _, _, result, _, _, _, _, _, _, _)
+  }
+  string getLibraryFamily() {
+    flirt_signature_applications(this, _, _, _, _, result, _, _, _, _, _, _)
+  }
+  string getArtifact() {
+    flirt_signature_applications(this, _, _, _, _, _, result, _, _, _, _, _)
+  }
+  string getPackageVersion() {
+    flirt_signature_applications(this, _, _, _, _, _, _, result, _, _, _, _)
+  }
+  int getProbeMatchCount() {
+    flirt_signature_applications(this, _, _, _, _, _, _, _, result, _, _, _)
+  }
+  int getApplyMatchCount() {
+    flirt_signature_applications(this, _, _, _, _, _, _, _, _, result, _, _)
+  }
+  string getSelectionReason() {
+    flirt_signature_applications(this, _, _, _, _, _, _, _, _, _, result, _)
+  }
+  int getConfidence() {
+    flirt_signature_applications(this, _, _, _, _, _, _, _, _, _, _, result)
+  }
+  string toString() { result = this.getSignaturePath() }
+}
+
+class FlirtFunctionMatch extends @flirt_function_match {
+  FlirtFunctionMatch() { flirt_function_matches(this, _, _, _, _) }
+  FlirtSignatureApplication getApplication() {
+    flirt_function_matches(this, result, _, _, _)
+  }
+  Function getFunction() { flirt_function_matches(this, _, result, _, _) }
+  string getName() { flirt_function_matches(this, _, _, result, _) }
+  string getLibraryName() { flirt_function_matches(this, _, _, _, result) }
   string toString() { result = this.getName() }
 }
 

@@ -154,13 +154,13 @@ make analyze OUTPUT=./output CVE=CVE-2024-1234
 Copy `.env.example` to `.env` and set all required LLM values:
 
 ```dotenv
-PATCHPOC_LLM_PROVIDER=opencode
-PATCHPOC_LLM_MODEL=opencode/deepseek-v4-pro
+PATCHPOC_LLM_MODEL=deepseek-v4-pro
 PATCHPOC_LLM_BASE_URL=https://opencode.ai/zen/go/v1
 PATCHPOC_LLM_API_KEY=replace-with-your-key
 ```
 
-Supported providers: OpenAI, Anthropic Claude, Google Gemini, DeepSeek.
+The endpoint must implement OpenAI-compatible chat completions. Model identifiers
+are passed through unchanged, including identifiers containing `/`.
 
 ### Docker Services
 

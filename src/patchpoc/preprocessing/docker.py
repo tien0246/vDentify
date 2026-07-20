@@ -5,6 +5,7 @@ and starts MCP servers via docker-compose.
 """
 
 import logging
+import hashlib
 import os
 import shutil
 import subprocess
@@ -16,6 +17,10 @@ from patchpoc.preprocessing.cache import is_cached, write_cache_manifest
 
 logger = logging.getLogger("patchpoc")
 PREPROCESSOR_PLATFORM = "linux/amd64"
+CONTAINER_FLIRT_SIGNATURE_ROOT = Path("/data/flirt-signatures")
+FLIRT_SIGNATURE_ROOT = (
+    Path(__file__).resolve().parents[3] / "third_party" / "sig-database"
+)
 
 
 def _output_excerpt(output: str, limit: int = 4000) -> str:
@@ -32,6 +37,25 @@ def _remove_stale_artifacts(output_dir: Path) -> None:
         shutil.rmtree(output_dir / directory, ignore_errors=True)
     for artifact in (output_dir / "diff.BinDiff", output_dir / ".cache_manifest.json"):
         artifact.unlink(missing_ok=True)
+
+
+def _signature_catalog_hash(root: Path) -> str:
+    digest = hashlib.sha256()
+    files = sorted(
+        path
+        for path in root.rglob("*")
+        if path.is_file() and (path.suffix.casefold() == ".sig" or path.name == "REVISION")
+    )
+    if not any(path.suffix.casefold() == ".sig" for path in files):
+        raise ValueError(f"FLIRT signature root contains no .sig files: {root}")
+    for path in files:
+        digest.update(path.relative_to(root).as_posix().encode("utf-8"))
+        digest.update(b"\0")
+        with path.open("rb") as source:
+            for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                digest.update(chunk)
+        digest.update(b"\0")
+    return f"sha256:{digest.hexdigest()}"
 
 
 def run_preprocessing(
@@ -59,10 +83,17 @@ def run_preprocessing(
     before_path = before_path.resolve()
     after_path = after_path.resolve()
     output_dir = output_dir.resolve()
+    flirt_signature_root = FLIRT_SIGNATURE_ROOT.resolve()
+    if not flirt_signature_root.is_dir():
+        raise FileNotFoundError(
+            "FLIRT signature submodule is not initialized. Run: "
+            "git submodule update --init --recursive"
+        )
     output_dir.mkdir(parents=True, exist_ok=True)
     cache_config = {
         "docker_image": docker_image,
         "docker_platform": PREPROCESSOR_PLATFORM,
+        "flirt_catalog": _signature_catalog_hash(flirt_signature_root),
     }
 
     # Check cache unless forced
@@ -99,21 +130,26 @@ def run_preprocessing(
         cmd.extend([
             "-v", f"{input_dir}:/data/input:ro",
             "-v", f"{output_dir}:/data/output",
-            docker_image,
+        ])
+        input_args = [
             "--before", f"/data/input/{before_path.name}",
             "--after", f"/data/input/{after_path.name}",
-            "--output", "/data/output",
-        ])
+        ]
     else:
         cmd.extend([
             "-v", f"{before_path.parent}:/data/input_before:ro",
             "-v", f"{after_path.parent}:/data/input_after:ro",
             "-v", f"{output_dir}:/data/output",
-            docker_image,
+        ])
+        input_args = [
             "--before", f"/data/input_before/{before_path.name}",
             "--after", f"/data/input_after/{after_path.name}",
-            "--output", "/data/output",
-        ])
+        ]
+    cmd.extend([
+        "-v",
+        f"{flirt_signature_root}:{CONTAINER_FLIRT_SIGNATURE_ROOT}:ro",
+    ])
+    cmd.extend([docker_image, *input_args, "--output", "/data/output"])
 
     logger.info("Running preprocessing: %s", " ".join(cmd))
     try:

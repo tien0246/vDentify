@@ -95,6 +95,27 @@ select caller
         )
     )
 
+    from mcp_servers.binql.server import _build_function_context_query_from_filter
+
+    context_query = pack_root / "FunctionContextSmoke.ql"
+    context_query.write_text(
+        _build_function_context_query_from_filter(
+            'input.getRole() = "before" and f.getName() = "function"'
+        ),
+        encoding="utf-8",
+    )
+    _assert_codeql_succeeded(
+        _run_codeql(
+            codeql,
+            "query",
+            "compile",
+            "--check-only",
+            f"--dbscheme={schema}",
+            f"--search-path={workspace}",
+            str(context_query),
+        )
+    )
+
 
 def test_shared_tail_relations_allow_multiple_owners() -> None:
     schema = DBSCHEME.read_text(encoding="utf-8")

@@ -115,6 +115,7 @@ COUNT ?= 10
 preprocess:
 	@test -n "$(VULN)" || { echo "Usage: make preprocess VULN=<path> PATCHED=<path>"; exit 1; }
 	@test -n "$(PATCHED)" || { echo "Usage: make preprocess VULN=<path> PATCHED=<path>"; exit 1; }
+	@test -d third_party/sig-database || { echo "Run: git submodule update --init --recursive"; exit 1; }
 	@set -e; \
 		vuln="$$(realpath "$(VULN)")"; \
 		patched="$$(realpath "$(PATCHED)")"; \
@@ -126,6 +127,7 @@ preprocess:
 		-v "$$vuln_dir:/data/input_vuln:ro" \
 		-v "$$patched_dir:/data/input_patched:ro" \
 		-v "$$output:/data/output" \
+		-v "$$(pwd)/third_party/sig-database:/data/flirt-signatures:ro" \
 		patchpoc-preprocessor \
 		--vuln "/data/input_vuln/$$(basename "$$vuln")" \
 		--patched "/data/input_patched/$$(basename "$$patched")" \

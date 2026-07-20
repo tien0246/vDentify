@@ -419,6 +419,7 @@ def _compact_side(
         "string_reference_count": len(strings),
         "context_truncated": max(len(callers), len(callees), len(strings)) > MAX_CONTEXT_ITEMS,
         "analysis_status": statuses,
+        "name_provenance": context.get("name_provenance", {"source": "ida"}),
         "code_reference": _evidence_reference(role, context),
         "assembly_digest": assembly_digest,
     }
@@ -683,39 +684,67 @@ def _build_function_context_query_from_filter(input_filter: str) -> str:
         import Binary
         from Binary::BinaryInput input, Binary::Function f, string inputRole,
           string functionAddress, string kind, string value, string relatedAddress,
-          string analysisStatus, string errorKind, string errorMessage
+          string analysisStatus, string errorKind, string errorMessage,
+          string provenanceName, string provenanceFamily, string provenanceVersion,
+          string provenanceReason, string provenancePath, string provenanceSha256,
+          string provenanceCommit, int provenanceConfidence
         where input.getFile() = f.getFile() and inputRole = input.getRole() and
           functionAddress = f.getAddressStart() and ({input_filter}) and (
-          kind = "function" and value = "" and relatedAddress = "" and
-            analysisStatus = "" and errorKind = "" and errorMessage = ""
-          or exists(Binary::DecompiledCode d |
-            d.getFunction() = f and kind = "decompiled_code" and
-            value = d.getCode() and relatedAddress = "" and
-            analysisStatus = "" and errorKind = "" and errorMessage = "")
-          or exists(Binary::Call c |
-            c.getCallee() = f and kind = "caller" and
-            value = c.getCaller().getName() and
-            relatedAddress = c.getCaller().getAddressStart() and
-            analysisStatus = "" and errorKind = "" and errorMessage = "")
-          or exists(Binary::Call c |
-            c.getCaller() = f and kind = "callee" and
-            value = c.getCallee().getName() and
-            relatedAddress = c.getCallee().getAddressStart() and
-            analysisStatus = "" and errorKind = "" and errorMessage = "")
-          or exists(Binary::Instruction i, Binary::Operand o, Binary::String s |
-            i.getFunction() = f and o.getInstruction() = i and
-            o.getOperandAddress() = s.getStringAddress() and
-            kind = "string" and value = s.getValue() and
-            relatedAddress = s.getAddress() and analysisStatus = "" and
-            errorKind = "" and errorMessage = "")
-          or exists(Binary::FunctionAnalysisStatus s |
-            s.getFunction() = f and kind = "analysis_status" and
-            value = s.getStage() and relatedAddress = "" and
-            analysisStatus = s.getStatus() and errorKind = s.getErrorKind() and
-            errorMessage = s.getMessage())
+          (
+            (
+              kind = "function" and value = "" and relatedAddress = "" and
+                analysisStatus = "" and errorKind = "" and errorMessage = ""
+              or exists(Binary::DecompiledCode d |
+                d.getFunction() = f and kind = "decompiled_code" and
+                value = d.getCode() and relatedAddress = "" and
+                analysisStatus = "" and errorKind = "" and errorMessage = "")
+              or exists(Binary::Call c |
+                c.getCallee() = f and kind = "caller" and
+                value = c.getCaller().getName() and
+                relatedAddress = c.getCaller().getAddressStart() and
+                analysisStatus = "" and errorKind = "" and errorMessage = "")
+              or exists(Binary::Call c |
+                c.getCaller() = f and kind = "callee" and
+                value = c.getCallee().getName() and
+                relatedAddress = c.getCallee().getAddressStart() and
+                analysisStatus = "" and errorKind = "" and errorMessage = "")
+              or exists(Binary::Instruction i, Binary::Operand o, Binary::String s |
+                i.getFunction() = f and o.getInstruction() = i and
+                o.getOperandAddress() = s.getStringAddress() and
+                kind = "string" and value = s.getValue() and
+                relatedAddress = s.getAddress() and analysisStatus = "" and
+                errorKind = "" and errorMessage = "")
+              or exists(Binary::FunctionAnalysisStatus s |
+                s.getFunction() = f and kind = "analysis_status" and
+                value = s.getStage() and relatedAddress = "" and
+                analysisStatus = s.getStatus() and errorKind = s.getErrorKind() and
+                errorMessage = s.getMessage())
+            ) and provenanceName = "" and provenanceFamily = "" and
+              provenanceVersion = "" and provenanceReason = "" and
+              provenancePath = "" and provenanceSha256 = "" and
+              provenanceCommit = "" and provenanceConfidence = -1
+          )
+          or exists(
+            Binary::FlirtFunctionMatch match,
+            Binary::FlirtSignatureApplication application
+          |
+            match.getFunction() = f and match.getApplication() = application and
+            kind = "flirt_name" and value = "" and relatedAddress = "" and
+            analysisStatus = "" and errorKind = "" and errorMessage = "" and
+            provenanceName = match.getName() and
+            provenanceFamily = application.getLibraryFamily() and
+            provenanceVersion = application.getPackageVersion() and
+            provenanceReason = application.getSelectionReason() and
+            provenancePath = application.getSignaturePath() and
+            provenanceSha256 = application.getSignatureSha256() and
+            provenanceCommit = application.getRepositoryCommit() and
+            provenanceConfidence = application.getConfidence()
+          )
         )
         select inputRole, kind, f.getName(), functionAddress, value,
-          relatedAddress, analysisStatus, errorKind, errorMessage
+          relatedAddress, analysisStatus, errorKind, errorMessage,
+          provenanceName, provenanceFamily, provenanceVersion, provenanceReason,
+          provenancePath, provenanceSha256, provenanceCommit, provenanceConfidence
         order by inputRole, functionAddress, kind, relatedAddress, value
     """
 
@@ -779,6 +808,14 @@ def _execute_function_context_query(
                 analysis_status,
                 error_kind,
                 error_message,
+                provenance_name,
+                provenance_family,
+                provenance_version,
+                provenance_reason,
+                provenance_path,
+                provenance_sha256,
+                provenance_commit,
+                provenance_confidence,
             ) = row
             key = (role, name, address)
             context = contexts.setdefault(
@@ -791,6 +828,7 @@ def _execute_function_context_query(
                     "callees": [],
                     "strings": [],
                     "analysis_status": [],
+                    "name_provenance": {"source": "ida"},
                 },
             )
             if kind == "decompiled_code":
@@ -825,6 +863,18 @@ def _execute_function_context_query(
                         "message": error_message,
                     }
                 )
+            elif kind == "flirt_name":
+                context["name_provenance"] = {
+                    "source": "custom_flirt",
+                    "name": provenance_name,
+                    "library_family": provenance_family,
+                    "package_version": provenance_version,
+                    "selection_reason": provenance_reason,
+                    "confidence": provenance_confidence,
+                    "signature_path": provenance_path,
+                    "signature_sha256": provenance_sha256,
+                    "repository_commit": provenance_commit,
+                }
         return {
             role: [
                 context

@@ -16,8 +16,10 @@ from .extractors import (
     ImportExtractor,
     MicrocodeExtractor,
     DecompiledCodeExtractor,
+    FlirtProvenanceExtractor,
 )
 from pipeline.binexport import generate_binexport
+from flirt import prepare_database_artifacts
 
 class BinaryExtractor:
     """
@@ -34,6 +36,7 @@ class BinaryExtractor:
         comparison_key,
         role,
         ordinal,
+        flirt_signature_root,
     ):
         self.source_file = pathlib.Path(source_file)
         self.source_root = pathlib.Path(source_root).resolve()
@@ -43,6 +46,7 @@ class BinaryExtractor:
         self.comparison_key = comparison_key
         self.role = role
         self.ordinal = ordinal
+        self.flirt_signature_root = pathlib.Path(flirt_signature_root)
         self.db = None
         self.context = {
             'function_addresses': set(),
@@ -95,7 +99,11 @@ class BinaryExtractor:
                     ) as db:
                         self.db = db
 
-                        generate_binexport(self.binexport_path)
+                        flirt_applications = prepare_database_artifacts(
+                            db,
+                            self.flirt_signature_root,
+                            lambda: generate_binexport(self.binexport_path),
+                        )
 
                         file_id_str = f"file:{rel_path.as_posix()}"
                         file_id = trap.define_label(file_id_str)
@@ -112,6 +120,8 @@ class BinaryExtractor:
                             self.role,
                             self.ordinal,
                         )
+                        self.context['input_id'] = input_id
+                        self.context['flirt_applications'] = flirt_applications
 
                         listing_rel_path = pathlib.Path(f"{rel_path}.asm")
                         listing_file_id = trap.define_label(
@@ -141,6 +151,7 @@ class BinaryExtractor:
                             SegmentExtractor(db, trap, rel_path, self.context),
                             ImportExtractor(db, trap, rel_path, self.context),
                             FunctionExtractor(db, trap, rel_path, self.context),
+                            FlirtProvenanceExtractor(db, trap, rel_path, self.context),
                             InstructionExtractor(db, trap, rel_path, self.context),
                             DecompiledCodeExtractor(db, trap, rel_path, self.context),
                             BasicBlockExtractor(db, trap, rel_path, self.context),

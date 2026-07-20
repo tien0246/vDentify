@@ -810,7 +810,7 @@ Examples:
             docker_image=args.docker_image,
             skip_docker=args.skip_preprocessing,
         )
-    except (subprocess.CalledProcessError, RuntimeError) as e:
+    except (OSError, ValueError, subprocess.CalledProcessError, RuntimeError) as e:
         logger.error("Preprocessing failed: %s", e)
         sys.exit(1)
 

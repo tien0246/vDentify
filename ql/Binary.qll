@@ -28,6 +28,8 @@ module Binary {
   class ImportSymbol = Assembly::ImportSymbol;
   class DecompiledCode = Assembly::DecompiledCode;
   class FunctionAnalysisStatus = Assembly::FunctionAnalysisStatus;
+  class FlirtSignatureApplication = Assembly::FlirtSignatureApplication;
+  class FlirtFunctionMatch = Assembly::FlirtFunctionMatch;
 
   class Type = Pseudocode::Type;
   class VoidType = Pseudocode::VoidType;

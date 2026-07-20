@@ -5,10 +5,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from pydantic import BaseModel
 
+from patchpoc.config.compatible_llm import StructuredOutputMode
 from patchpoc.config.llm_config import (
     AppConfig,
     LLMConfig,
-    LLMProvider,
     get_config_value,
     load_llm_config,
     model_supports_tool_calling,
@@ -17,8 +17,7 @@ from patchpoc.config.llm_config import (
 
 def make_llm_config(**overrides):
     values = {
-        "provider": LLMProvider.OPENCODE,
-        "model": "opencode/deepseek-v4-pro",
+        "model": "deepseek-v4-pro",
         "base_url": "https://opencode.ai/zen/go/v1",
         "api_key": "test-key",
     }
@@ -34,8 +33,7 @@ def make_app_config(**overrides):
 
 def write_env(path, **overrides):
     values = {
-        "PATCHPOC_LLM_PROVIDER": "opencode",
-        "PATCHPOC_LLM_MODEL": "opencode/deepseek-v4-pro",
+        "PATCHPOC_LLM_MODEL": "deepseek-v4-pro",
         "PATCHPOC_LLM_BASE_URL": "https://opencode.ai/zen/go/v1",
         "PATCHPOC_LLM_API_KEY": "file-key",
     }
@@ -69,7 +67,7 @@ class TestToolCallingProbe:
         assert model_supports_tool_calling("opencode/deepseek-v4-pro") is True
 
         kwargs = mock_openai.return_value.chat.completions.create.call_args.kwargs
-        assert kwargs["model"] == "deepseek-v4-pro"
+        assert kwargs["model"] == "opencode/deepseek-v4-pro"
         assert kwargs["tool_choice"] == "auto"
 
     @patch("openai.OpenAI")
@@ -82,27 +80,18 @@ class TestToolCallingProbe:
         assert model_supports_tool_calling("opencode/deepseek-v4-pro") is True
 
 
-class TestLLMProvider:
-    def test_values(self):
-        assert LLMProvider.OPENAI == "openai"
-        assert LLMProvider.OPENCODE == "opencode"
-        assert LLMProvider.GOOGLE == "google"
-        assert LLMProvider.ANTHROPIC == "anthropic"
-        assert LLMProvider.DEEPSEEK == "deepseek"
-
-
 class TestLLMConfig:
     def test_non_model_defaults(self):
         cfg = make_llm_config()
         assert cfg.temperature == 0.1
         assert cfg.max_tokens is None
+        assert cfg.reasoning_effort is None
         assert cfg.agent_models == {}
 
-    @pytest.mark.parametrize("missing", ["provider", "model", "base_url", "api_key"])
+    @pytest.mark.parametrize("missing", ["model", "base_url", "api_key"])
     def test_model_settings_are_required(self, missing):
         values = {
-            "provider": LLMProvider.OPENCODE,
-            "model": "opencode/deepseek-v4-pro",
+            "model": "deepseek-v4-pro",
             "base_url": "https://opencode.ai/zen/go/v1",
             "api_key": "test-key",
         }
@@ -111,8 +100,12 @@ class TestLLMConfig:
             LLMConfig(**values)
 
     def test_explicit_model(self):
-        cfg = make_llm_config(provider=LLMProvider.OPENAI, model="gpt-5")
-        assert cfg.model == "gpt-5"
+        cfg = make_llm_config(model="openai/gpt-5")
+        assert cfg.model == "openai/gpt-5"
+
+    def test_model_identifier_with_slash_is_preserved(self):
+        cfg = make_llm_config(model="deepseek/deepseek-r1")
+        assert cfg.resolve_model() == "deepseek/deepseek-r1"
 
     def test_temperature_validation(self):
         with pytest.raises(Exception):
@@ -129,46 +122,40 @@ class TestLLMConfig:
 
 class TestResolveModel:
     def test_global_model(self):
-        cfg = make_llm_config(provider=LLMProvider.OPENAI, model="gpt-4o")
+        cfg = make_llm_config(model="openai/gpt-4o")
         assert cfg.resolve_model() == "openai/gpt-4o"
+
+    def test_bare_global_model_is_unchanged(self):
+        cfg = make_llm_config(model="deepseek-v4-pro")
+        assert cfg.resolve_model() == "deepseek-v4-pro"
 
     def test_agent_override(self):
         cfg = make_llm_config(
-            provider=LLMProvider.OPENAI,
-            model="gpt-4o",
-            agent_models={"code_analysis": "gpt-5"},
+            model="openai/gpt-4o",
+            agent_models={"code_analysis": "openai/gpt-5"},
         )
         assert cfg.resolve_model("code_analysis") == "openai/gpt-5"
         assert cfg.resolve_model("vuln_analysis") == "openai/gpt-4o"
 
-    def test_bare_model_with_base_url_gets_prefix(self):
+    def test_model_with_slash_is_unchanged_with_base_url(self):
         cfg = make_llm_config(
-            provider=LLMProvider.OPENAI, model="spex", base_url="https://custom/v1"
-        )
-        assert cfg.resolve_model() == "openai/spex"
-
-    def test_prefixed_model_unchanged_with_base_url(self):
-        cfg = make_llm_config(
-            provider=LLMProvider.ANTHROPIC,
             model="anthropic/claude-sonnet-4",
             base_url="https://custom/v1",
         )
         assert cfg.resolve_model() == "anthropic/claude-sonnet-4"
 
-    def test_opencode_model_uses_provider_model_identifier(self):
+    def test_opencode_style_model_identifier_is_unchanged(self):
         cfg = make_llm_config(
-            provider=LLMProvider.OPENCODE,
             model="opencode/deepseek-v4-pro",
             base_url="https://opencode.ai/zen/go/v1",
         )
         assert cfg.resolve_model() == "opencode/deepseek-v4-pro"
 
-    def test_agent_override_gets_prefix_with_base_url(self):
+    def test_agent_override_is_unchanged_with_base_url(self):
         cfg = make_llm_config(
-            provider=LLMProvider.OPENAI,
-            model="default",
+            model="openai/default",
             base_url="https://custom/v1",
-            agent_models={"code_analysis": "special"},
+            agent_models={"code_analysis": "openai/special"},
         )
         assert cfg.resolve_model("code_analysis") == "openai/special"
 
@@ -176,7 +163,6 @@ class TestResolveModel:
 class TestAppConfig:
     def test_defaults(self):
         cfg = make_app_config()
-        assert cfg.llm.provider == LLMProvider.OPENCODE
         assert cfg.agent_max_iterations == 0
         assert cfg.agent_verbose is True
         assert cfg.candidate_function_count == 10
@@ -186,11 +172,12 @@ class TestAppConfig:
 
     def test_from_env(self):
         raw = {
-            "PATCHPOC_LLM_PROVIDER": "anthropic",
             "PATCHPOC_LLM_MODEL": "anthropic/claude-sonnet-4",
             "PATCHPOC_LLM_API_KEY": "sk-test",
             "PATCHPOC_LLM_BASE_URL": "https://llm.example/v1",
             "PATCHPOC_LLM_TEMPERATURE": "0.5",
+            "PATCHPOC_LLM_REASONING_EFFORT": "high",
+            "PATCHPOC_LLM_STRUCTURED_OUTPUT_MODE": "json_object",
             "PATCHPOC_AGENT_MAX_ITERATIONS": "20",
             "PATCHPOC_CANDIDATE_FUNCTION_COUNT": "5",
             "PATCHPOC_CANDIDATE_CONCURRENCY": "3",
@@ -198,10 +185,11 @@ class TestAppConfig:
             "PATCHPOC_LOOP_ACCEPT_THRESHOLD": "0.8",
         }
         cfg = AppConfig.from_env(raw)
-        assert cfg.llm.provider == LLMProvider.ANTHROPIC
         assert cfg.llm.model == "anthropic/claude-sonnet-4"
         assert cfg.llm.api_key == "sk-test"
         assert cfg.llm.temperature == 0.5
+        assert cfg.llm.reasoning_effort == "high"
+        assert cfg.llm.structured_output_mode == StructuredOutputMode.JSON_OBJECT
         assert cfg.agent_max_iterations == 20
         assert cfg.candidate_function_count == 5
         assert cfg.candidate_concurrency == 3
@@ -210,75 +198,89 @@ class TestAppConfig:
 
 
 class TestBuildLlm:
+    def test_bare_model_builds_with_compatible_adapter(self):
+        cfg = make_llm_config(model="deepseek-v4-pro")
+        with patch("patchpoc.config.compatible_llm.CompatibleCompletion") as MockLLM:
+            cfg.build_llm()
+
+        kwargs = MockLLM.call_args.kwargs
+        assert kwargs["model"] == "deepseek-v4-pro"
+        assert "provider" not in kwargs
+
+    def test_reasoning_effort_is_forwarded_to_compatible_api(self):
+        cfg = make_llm_config(
+            model="deepseek-v4-pro",
+            reasoning_effort="high",
+        )
+        with patch("patchpoc.config.compatible_llm.CompatibleCompletion") as MockLLM:
+            cfg.build_llm()
+
+        assert MockLLM.call_args.kwargs["additional_params"] == {
+            "reasoning_effort": "high",
+        }
+
     def test_builds_with_custom_base_url(self):
         cfg = make_llm_config(
-            provider=LLMProvider.OPENAI,
-            model="spex",
+            model="openai/spex",
             base_url="https://custom.api/v1",
             api_key="sk-test",
         )
-        with patch("crewai.LLM") as MockLLM:
+        with patch("patchpoc.config.compatible_llm.CompatibleCompletion") as MockLLM:
             cfg.build_llm()
-            kwargs = MockLLM.call_args[1]
-            # resolve_model adds "openai/" prefix, build_llm strips it
-            # and passes provider="openai" for native SDK routing
-            assert kwargs["model"] == "spex"
-            assert kwargs["base_url"] == "https://custom.api/v1"
-            assert kwargs["api_key"] == "sk-test"
-            assert kwargs["provider"] == "openai"
-            assert kwargs["timeout"] is None
+        kwargs = MockLLM.call_args.kwargs
+        assert kwargs["model"] == "openai/spex"
+        assert kwargs["base_url"] == "https://custom.api/v1"
+        assert kwargs["api_key"] == "sk-test"
+        assert "provider" not in kwargs
+        assert kwargs["timeout"] is None
 
-    def test_builds_with_explicit_crewai_provider(self):
+    def test_builds_model_identifier_containing_slash(self):
         cfg = make_llm_config(
-            provider=LLMProvider.OPENAI,
-            model="my-model",
-            base_url="https://custom.api/v1",
-            api_key="sk-test",
-            crewai_provider="anthropic",
-        )
-        with patch("crewai.LLM") as MockLLM:
-            cfg.build_llm()
-            kwargs = MockLLM.call_args[1]
-            assert kwargs["provider"] == "anthropic"
-
-    def test_builds_opencode_model_for_compatible_api(self):
-        cfg = make_llm_config(
-            provider=LLMProvider.OPENCODE,
             model="opencode/deepseek-v4-pro",
             base_url="https://opencode.ai/zen/go/v1",
             api_key="sk-test",
         )
-        with patch("patchpoc.config.opencode_llm.OpenCodeCompletion") as MockLLM:
+        with patch("patchpoc.config.compatible_llm.CompatibleCompletion") as MockLLM:
             cfg.build_llm()
             kwargs = MockLLM.call_args.kwargs
-            assert kwargs["model"] == "deepseek-v4-pro"
+            assert kwargs["model"] == "opencode/deepseek-v4-pro"
             assert "provider" not in kwargs
 
-    def test_builds_standard_provider(self):
+    def test_agent_model_override_uses_compatible_adapter(self):
         cfg = make_llm_config(
-            provider=LLMProvider.OPENAI,
-            model="gpt-4o",
+            model="openai/gpt-5",
+            agent_models={"code_analysis": "opencode/deepseek-v4-pro"},
+        )
+        with patch("patchpoc.config.compatible_llm.CompatibleCompletion") as MockLLM:
+            cfg.build_llm("code_analysis")
+
+        assert MockLLM.call_args.kwargs["model"] == "opencode/deepseek-v4-pro"
+
+    def test_model_identifier_is_passed_through_to_compatible_adapter(self):
+        cfg = make_llm_config(
+            model="openai/gpt-4o",
             api_key="sk-test",
         )
-        with patch("crewai.LLM") as MockLLM:
+        with patch("patchpoc.config.compatible_llm.CompatibleCompletion") as MockLLM:
             cfg.build_llm()
-            kwargs = MockLLM.call_args[1]
-            assert kwargs["model"] == "gpt-4o"
+            kwargs = MockLLM.call_args.kwargs
+            assert kwargs["model"] == "openai/gpt-4o"
             assert kwargs["base_url"] == "https://opencode.ai/zen/go/v1"
 
 
-class TestOpenCodeCompletion:
+class TestCompatibleCompletion:
     class Result(BaseModel):
         status: str
 
     def test_drops_native_response_model_but_keeps_tools(self):
         from crewai.llms.providers.openai.completion import OpenAICompletion
-        from patchpoc.config.opencode_llm import OpenCodeCompletion
+        from patchpoc.config.compatible_llm import CompatibleCompletion
 
-        completion = OpenCodeCompletion(
+        completion = CompatibleCompletion(
             model="deepseek-v4-flash",
             api_key="sk-test",
             base_url="https://opencode.ai/zen/go/v1",
+            structured_output_mode=StructuredOutputMode.JSON_SCHEMA,
         )
         tools = [{"type": "function", "function": {"name": "ping"}}]
         with patch.object(OpenAICompletion, "call", return_value="ok") as call:
@@ -293,14 +295,15 @@ class TestOpenCodeCompletion:
         assert call.call_args.kwargs["response_model"] is None
 
     @pytest.mark.asyncio
-    async def test_async_drops_native_response_model(self):
+    async def test_async_keeps_native_response_model_without_tools(self):
         from crewai.llms.providers.openai.completion import OpenAICompletion
-        from patchpoc.config.opencode_llm import OpenCodeCompletion
+        from patchpoc.config.compatible_llm import CompatibleCompletion
 
-        completion = OpenCodeCompletion(
+        completion = CompatibleCompletion(
             model="deepseek-v4-flash",
             api_key="sk-test",
             base_url="https://opencode.ai/zen/go/v1",
+            structured_output_mode=StructuredOutputMode.JSON_SCHEMA,
         )
         with patch.object(
             OpenAICompletion, "acall", new_callable=AsyncMock, return_value="ok"
@@ -311,7 +314,50 @@ class TestOpenCodeCompletion:
             )
 
         assert result == "ok"
+        assert call.call_args.kwargs["response_model"] is self.Result
+
+    def test_json_object_response_is_validated_locally(self):
+        from crewai.llms.providers.openai.completion import OpenAICompletion
+        from patchpoc.config.compatible_llm import CompatibleCompletion
+
+        completion = CompatibleCompletion(
+            model="deepseek-v4-flash",
+            api_key="sk-test",
+            base_url="https://opencode.ai/zen/go/v1",
+            structured_output_mode=StructuredOutputMode.JSON_OBJECT,
+        )
+        with patch.object(
+            OpenAICompletion,
+            "call",
+            return_value='{"status":"ok"}',
+        ) as call:
+            result = completion.call(messages="Return JSON", response_model=self.Result)
+
+        assert result == self.Result(status="ok")
         assert call.call_args.kwargs["response_model"] is None
+
+    def test_auto_mode_probes_in_order_and_caches_result(self):
+        from patchpoc.config.compatible_llm import CompatibleCompletion
+
+        completion = CompatibleCompletion(
+            model="capability-probe-test-model",
+            api_key="sk-test",
+            base_url="https://capability-probe.invalid/v1",
+        )
+        with patch.object(
+            completion,
+            "_probe_structured_output",
+            side_effect=lambda mode: mode == StructuredOutputMode.JSON_OBJECT,
+        ) as probe:
+            first = completion._resolve_structured_output_mode()
+            second = completion._resolve_structured_output_mode()
+
+        assert first == StructuredOutputMode.JSON_OBJECT
+        assert second == StructuredOutputMode.JSON_OBJECT
+        assert [call.args[0] for call in probe.call_args_list] == [
+            StructuredOutputMode.JSON_SCHEMA,
+            StructuredOutputMode.JSON_OBJECT,
+        ]
 
 
 class TestLoadLlmConfig:
@@ -323,7 +369,7 @@ class TestLoadLlmConfig:
 
         config = load_llm_config(env_path)
 
-        assert config.llm.model == "opencode/deepseek-v4-pro"
+        assert config.llm.model == "deepseek-v4-pro"
         assert get_config_value("max_loop_iterations") == 5
 
     def test_default_path_is_project_env(self, tmp_path, monkeypatch):
@@ -340,7 +386,7 @@ class TestLoadLlmConfig:
 
         config = load_llm_config(env_path)
 
-        assert config.llm.model == "opencode/deepseek-v4-pro"
+        assert config.llm.model == "deepseek-v4-pro"
         assert config.llm.api_key == "file-key"
 
     def test_missing_env_file_fails(self, tmp_path):
@@ -350,7 +396,6 @@ class TestLoadLlmConfig:
     @pytest.mark.parametrize(
         "missing",
         [
-            "PATCHPOC_LLM_PROVIDER",
             "PATCHPOC_LLM_MODEL",
             "PATCHPOC_LLM_BASE_URL",
             "PATCHPOC_LLM_API_KEY",

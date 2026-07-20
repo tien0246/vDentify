@@ -1,23 +1,18 @@
-"""Multi-backend LLM configuration for CrewAI agents.
+"""OpenAI-compatible LLM configuration for CrewAI agents.
 
-All user configuration is loaded from a project-local ``.env`` file.
-Supported backends:
-- OpenAI: gpt-4o, o1-preview
-- Google Gemini: gemini-2.5-pro
-- Anthropic: claude-sonnet-4
-- DeepSeek: deepseek-v3
-
-Different agents CAN use different models if configured per-agent.
+All user configuration is loaded from a project-local ``.env`` file. Different
+agents can use different model identifiers on the same configured endpoint.
 """
 
 import json
 import logging
-from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional
 
 from dotenv import dotenv_values
 from pydantic import BaseModel, Field
+
+from patchpoc.config.compatible_llm import StructuredOutputMode
 
 if TYPE_CHECKING:
     from crewai.llms.base_llm import BaseLLM
@@ -25,16 +20,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-class LLMProvider(str, Enum):
-    OPENAI = "openai"
-    OPENCODE = "opencode"
-    GOOGLE = "google"
-    ANTHROPIC = "anthropic"
-    DEEPSEEK = "deepseek"
-
-
 _REQUIRED_LLM_KEYS = (
-    "PATCHPOC_LLM_PROVIDER",
     "PATCHPOC_LLM_MODEL",
     "PATCHPOC_LLM_BASE_URL",
     "PATCHPOC_LLM_API_KEY",
@@ -58,13 +44,6 @@ def model_supports_tool_calling(model_name: str | None = None) -> bool:
     model = model_name or cfg.resolve_model()
     api_key = cfg.api_key
 
-    # OpenCode config uses provider/model while its Go API receives model only.
-    bare_model = model
-    for prefix in ("openai/", "opencode/"):
-        if bare_model.startswith(prefix):
-            bare_model = bare_model[len(prefix) :]
-            break
-
     client = OpenAI(
         api_key=api_key,
         base_url=cfg.base_url,
@@ -84,7 +63,7 @@ def model_supports_tool_calling(model_name: str | None = None) -> bool:
     }
     try:
         resp = client.chat.completions.create(
-            model=bare_model,
+            model=model,
             messages=messages,
             tools=[dummy_tool],
             tool_choice="auto",
@@ -106,19 +85,16 @@ def model_supports_tool_calling(model_name: str | None = None) -> bool:
 class LLMConfig(BaseModel):
     """Pydantic model for LLM configuration with validation."""
 
-    provider: LLMProvider
     model: str = Field(min_length=1)
     api_key: str = Field(min_length=1)
     base_url: str = Field(min_length=1)
     temperature: float = Field(default=0.1, ge=0.0, le=2.0)
     max_tokens: Optional[int] = Field(default=None, gt=0)
+    reasoning_effort: Optional[str] = Field(default=None, min_length=1)
+    structured_output_mode: StructuredOutputMode = StructuredOutputMode.AUTO
     agent_models: dict[str, str] = Field(default_factory=dict)
     # Per-agent temperature overrides.
     agent_temperatures: dict[str, float] = Field(default_factory=dict)
-    # CrewAI native provider to use (e.g. "openai", "anthropic", "gemini").
-    # When set, CrewAI uses the native SDK instead of LiteLLM.
-    # Auto-detected from base_url when not explicitly configured.
-    crewai_provider: Optional[str] = None
     # Enable streaming responses from the LLM.
     stream: bool = False
 
@@ -126,18 +102,13 @@ class LLMConfig(BaseModel):
         """Resolve the final model string for a given agent.
 
         Uses agent-specific override if configured, otherwise the global model.
-        Prepends provider prefix for LiteLLM when base_url is set.
+        Bare model names use the OpenAI-compatible adapter.
         """
         if agent_name and agent_name in self.agent_models:
             model = self.agent_models[agent_name]
             logger.info("Using agent-specific model for %s: %s", agent_name, model)
         else:
             model = self.model
-
-        # LiteLLM needs "provider/model" to route correctly with custom base_url
-        if "/" not in model:
-            model = f"{self.provider.value}/{model}"
-            logger.info("Custom base_url set; using LiteLLM model string: %s", model)
 
         return model
 
@@ -150,61 +121,49 @@ class LLMConfig(BaseModel):
     def build_llm(self, agent_name: Optional[str] = None) -> "BaseLLM":
         """Build a CrewAI LLM instance for the specified agent.
 
-        When crewai_provider is set (or auto-detected from base_url),
-        forces CrewAI's native SDK provider instead of LiteLLM fallback.
+        The configured endpoint must implement OpenAI-compatible chat
+        completions. The model identifier is passed through unchanged.
         """
-        from crewai import LLM
-
         model = self.resolve_model(agent_name)
         api_key = self.api_key
         temperature = self.resolve_temperature(agent_name)
 
-        # OpenAI-compatible transports receive the API model without the
-        # configuration-level provider prefix.
-        bare_model = model
-        for prefix in ("openai/", "opencode/"):
-            if bare_model.startswith(prefix):
-                bare_model = bare_model[len(prefix) :]
-                break
-
         kwargs: dict[str, Any] = {
-            "model": bare_model,
+            "model": model,
             "temperature": temperature,
             "timeout": None,
         }
         kwargs["api_key"] = api_key
         if self.max_tokens:
             kwargs["max_tokens"] = self.max_tokens
+        if self.reasoning_effort:
+            # CrewAI only forwards its reasoning_effort field for selected
+            # OpenAI model names. additional_params preserves the compatible
+            # API contract for other reasoning models such as DeepSeek.
+            kwargs["additional_params"] = {
+                "reasoning_effort": self.reasoning_effort,
+            }
         kwargs["base_url"] = self.base_url
-
-        # Determine CrewAI native provider:
-        # 1. Explicit crewai_provider from config
-        # 2. Auto-detect "openai" when base_url is set (OpenAI-compatible API)
-        native_provider = self.crewai_provider
-        if native_provider is None:
-            native_provider = "openai"
-        if native_provider:
-            kwargs["provider"] = native_provider
         if self.stream:
             kwargs["stream"] = True
 
+        from patchpoc.config.compatible_llm import CompatibleCompletion
+
+        kwargs["structured_output_mode"] = self.structured_output_mode
+        llm = CompatibleCompletion(**kwargs)
+
         logger.info(
-            "Building LLM: model=%s, provider=%s, base_url=%s, credential=%s, temperature=%.2f%s",
-            bare_model,
-            native_provider or "(auto)",
+            "Building LLM: model=%s, adapter=%s, base_url=%s, credential=%s, "
+            "temperature=%.2f, structured_output=%s%s",
+            model,
+            "openai-compatible",
             self.base_url,
             "configured",
             temperature,
+            self.structured_output_mode.value,
             f" (agent={agent_name})" if agent_name else "",
         )
-
-        if self.provider == LLMProvider.OPENCODE:
-            from patchpoc.config.opencode_llm import OpenCodeCompletion
-
-            kwargs.pop("provider", None)
-            return OpenCodeCompletion(**kwargs)
-
-        return LLM(**kwargs)
+        return llm
 
 
 class AppConfig(BaseModel):
@@ -236,7 +195,6 @@ class AppConfig(BaseModel):
     def from_env(cls, raw: dict[str, str]) -> "AppConfig":
         """Build validated application configuration from parsed ``.env`` values."""
         llm_fields = {
-            "provider": raw["PATCHPOC_LLM_PROVIDER"],
             "model": raw["PATCHPOC_LLM_MODEL"],
             "api_key": raw["PATCHPOC_LLM_API_KEY"],
             "base_url": raw["PATCHPOC_LLM_BASE_URL"],
@@ -244,7 +202,8 @@ class AppConfig(BaseModel):
         optional_llm_fields = {
             "PATCHPOC_LLM_TEMPERATURE": "temperature",
             "PATCHPOC_LLM_MAX_TOKENS": "max_tokens",
-            "PATCHPOC_LLM_CREWAI_PROVIDER": "crewai_provider",
+            "PATCHPOC_LLM_REASONING_EFFORT": "reasoning_effort",
+            "PATCHPOC_LLM_STRUCTURED_OUTPUT_MODE": "structured_output_mode",
             "PATCHPOC_LLM_STREAM": "stream",
         }
         for env_key, field_name in optional_llm_fields.items():
@@ -304,8 +263,7 @@ def load_llm_config(env_path: Path | None = None) -> AppConfig:
     _config = AppConfig.from_env(raw)
     logger.info("Loaded configuration from %s", path)
     logger.info(
-        "Config loaded: provider=%s, model=%s, base_url=%s",
-        _config.llm.provider.value,
+        "Config loaded: model=%s, base_url=%s",
         _config.llm.model,
         _config.llm.base_url,
     )

@@ -10,6 +10,7 @@ from .metadata import MetadataExtractor
 from .import_symbol import ImportExtractor
 from .microcode import MicrocodeExtractor
 from .decompiled_code import DecompiledCodeExtractor
+from .flirt import FlirtProvenanceExtractor
 
 
 __all__ = [
@@ -25,4 +26,5 @@ __all__ = [
     "ImportExtractor",
     "MicrocodeExtractor",
     "DecompiledCodeExtractor",
+    "FlirtProvenanceExtractor",
 ]

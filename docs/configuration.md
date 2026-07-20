@@ -14,8 +14,7 @@ cp .env.example .env
 The following values are required and must be non-empty:
 
 ```dotenv
-PATCHPOC_LLM_PROVIDER=opencode
-PATCHPOC_LLM_MODEL=opencode/deepseek-v4-pro
+PATCHPOC_LLM_MODEL=deepseek-v4-pro
 PATCHPOC_LLM_BASE_URL=https://opencode.ai/zen/go/v1
 PATCHPOC_LLM_API_KEY=replace-with-your-key
 ```
@@ -28,18 +27,27 @@ lines, Compose files, or committed documentation.
 ```dotenv
 PATCHPOC_LLM_TEMPERATURE=0.1
 PATCHPOC_LLM_MAX_TOKENS=
-PATCHPOC_LLM_CREWAI_PROVIDER=
+PATCHPOC_LLM_REASONING_EFFORT=
+PATCHPOC_LLM_STRUCTURED_OUTPUT_MODE=auto
 PATCHPOC_LLM_STREAM=false
 PATCHPOC_LLM_AGENT_MODELS={}
 PATCHPOC_LLM_AGENT_TEMPERATURES={}
 ```
 
-Per-agent maps use JSON objects. For example:
+The endpoint must implement OpenAI-compatible chat completions. Model identifiers
+are passed through unchanged, including identifiers containing `/`. Per-agent maps
+use JSON objects. For example:
 
 ```dotenv
-PATCHPOC_LLM_AGENT_MODELS={"deep_analysis":"anthropic/claude-sonnet-4-20250514","report_writer":"gpt-4o"}
+PATCHPOC_LLM_AGENT_MODELS={"deep_analysis":"anthropic/claude-sonnet-4-20250514","report_writer":"openai/gpt-4o"}
 PATCHPOC_LLM_AGENT_TEMPERATURES={"deep_analysis":0.1}
 ```
+
+`PATCHPOC_LLM_STRUCTURED_OUTPUT_MODE=auto` probes and caches endpoint support in
+this order: `json_schema`, then `json_object`, then prompt-constrained JSON. Calls
+that expose MCP tools do not use a response format; their final result is still
+validated against the task's Pydantic model. Set an explicit mode only to work
+around an endpoint that advertises a capability incorrectly.
 
 ## Analysis Settings
 

@@ -9,8 +9,10 @@ Runs the full binary preprocessing pipeline:
 import argparse
 import hashlib
 import logging
+import os
 import shutil
 import sys
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor, wait
 from pathlib import Path
@@ -22,6 +24,7 @@ logging.basicConfig(
     datefmt="%Y-%m-%d %H:%M:%S",
 )
 logger = logging.getLogger("preprocess")
+FLIRT_SIGNATURE_ROOT = Path("/data/flirt-signatures")
 
 # Add pipeline module to path
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -79,6 +82,9 @@ def main():
     if not after_binary.exists():
         logger.error(f"After binary not found: {after_binary}")
         sys.exit(1)
+    if not FLIRT_SIGNATURE_ROOT.is_dir():
+        logger.error(f"Required FLIRT signature catalog not found: {FLIRT_SIGNATURE_ROOT}")
+        sys.exit(1)
 
     output_dir.mkdir(parents=True, exist_ok=True)
     inputs_dir = output_dir / "inputs"
@@ -88,6 +94,11 @@ def main():
     for owned_directory in (inputs_dir, work_dir, codeql_db):
         shutil.rmtree(owned_directory, ignore_errors=True)
     diff_path.unlink(missing_ok=True)
+
+    temporary_root = (work_dir / "tmp").resolve()
+    temporary_root.mkdir(parents=True)
+    os.environ["TMPDIR"] = str(temporary_root)
+    tempfile.tempdir = str(temporary_root)
 
     total_start = time.time()
     logger.info("=" * 60)
@@ -123,6 +134,7 @@ def main():
                 comparison_key,
                 "before",
                 0,
+                FLIRT_SIGNATURE_ROOT,
             ),
             executor.submit(
                 extract_trap_isolated,
@@ -133,6 +145,7 @@ def main():
                 comparison_key,
                 "after",
                 1,
+                FLIRT_SIGNATURE_ROOT,
             ),
         )
         done, _ = wait(extraction_futures)

@@ -320,8 +320,28 @@ class TestCacheRoundTrip:
         assert not is_cached(tmp_path, v, p)
 
 
+def test_flirt_catalog_uses_repository_submodule():
+    from patchpoc.preprocessing.docker import FLIRT_SIGNATURE_ROOT
+
+    repository_root = Path(__file__).resolve().parents[1]
+    assert FLIRT_SIGNATURE_ROOT == repository_root / "third_party" / "sig-database"
+
+
 class TestRunPreprocessingWithCache:
     """Test that run_preprocessing respects caching."""
+
+    @pytest.fixture(autouse=True)
+    def required_flirt_catalog(self, monkeypatch, tmp_path):
+        signatures = tmp_path / "flirt-signatures"
+        signatures.mkdir()
+        (signatures / "library_1.0_amd64.sig").write_bytes(b"signature")
+        monkeypatch.setattr(
+            "patchpoc.preprocessing.docker.FLIRT_SIGNATURE_ROOT", signatures
+        )
+        monkeypatch.setattr(
+            "patchpoc.preprocessing.docker._signature_catalog_hash",
+            lambda root: "sha256:test-flirt-catalog",
+        )
 
     @patch("patchpoc.preprocessing.docker.subprocess.run")
     def test_skip_docker_flag(self, mock_run):
@@ -351,6 +371,7 @@ class TestRunPreprocessingWithCache:
             config={
                 "docker_image": "patchpoc-preprocessor",
                 "docker_platform": "linux/amd64",
+                "flirt_catalog": "sha256:test-flirt-catalog",
             },
         )
         before_dir = out / "inputs" / "before"
@@ -383,6 +404,7 @@ class TestRunPreprocessingWithCache:
             config={
                 "docker_image": "patchpoc-preprocessor",
                 "docker_platform": "linux/amd64",
+                "flirt_catalog": "sha256:test-flirt-catalog",
             },
         )
         before_dir = out / "inputs" / "before"
@@ -447,6 +469,47 @@ class TestRunPreprocessingWithCache:
         ]
         assert f"{tmp_path.resolve()}:/data/input:ro" in command
         assert f"{(tmp_path / 'output').resolve()}:/data/output" in command
+
+    @patch("patchpoc.preprocessing.docker.subprocess.run")
+    def test_flirt_catalog_is_mounted_read_only(
+        self, mock_run, tmp_path, monkeypatch
+    ):
+        from patchpoc.preprocessing import run_preprocessing
+
+        mock_run.return_value = subprocess.CompletedProcess(
+            args=[], returncode=0, stdout="", stderr=""
+        )
+        before = tmp_path / "before"
+        after = tmp_path / "after"
+        before.write_bytes(b"before")
+        after.write_bytes(b"after")
+        signatures = tmp_path / "signatures"
+        signatures.mkdir()
+        (signatures / "library_1.0_amd64.sig").write_bytes(b"signature")
+        monkeypatch.setattr(
+            "patchpoc.preprocessing.docker.FLIRT_SIGNATURE_ROOT", signatures
+        )
+
+        run_preprocessing(before, after, tmp_path / "output")
+
+        command = mock_run.call_args.args[0]
+        assert f"{signatures.resolve()}:/data/flirt-signatures:ro" in command
+        assert "--flirt-signatures" not in command
+
+    def test_missing_required_flirt_catalog_fails_fast(self, tmp_path, monkeypatch):
+        from patchpoc.preprocessing import run_preprocessing
+
+        monkeypatch.setattr(
+            "patchpoc.preprocessing.docker.FLIRT_SIGNATURE_ROOT",
+            tmp_path / "missing-signatures",
+        )
+        before = tmp_path / "before"
+        after = tmp_path / "after"
+        before.write_bytes(b"before")
+        after.write_bytes(b"after")
+
+        with pytest.raises(FileNotFoundError, match="git submodule update"):
+            run_preprocessing(before, after, tmp_path / "output")
 
     @patch("patchpoc.preprocessing.docker.subprocess.run")
     def test_different_directories_with_spaces_create_output(self, mock_run, tmp_path):

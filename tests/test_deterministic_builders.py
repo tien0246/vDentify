@@ -1069,6 +1069,55 @@ def binql_server():
     return server
 
 
+def test_function_context_exposes_custom_flirt_provenance(binql_server, monkeypatch):
+    monkeypatch.setattr(
+        binql_server,
+        "_execute_query_json",
+        lambda database_path, query_path: {
+            "status": "success",
+            "tuples": [
+                [
+                    "before",
+                    "flirt_name",
+                    "recognized",
+                    "0x0000000000001000",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "recognized",
+                    "library",
+                    "1.2.3",
+                    "exact_version",
+                    "ubuntu/library.sig",
+                    "a" * 64,
+                    "b" * 40,
+                    100,
+                ]
+            ],
+        },
+    )
+
+    contexts = binql_server._execute_function_context_query(
+        "/data/db",
+        "select 1",
+        ("before",),
+    )
+
+    assert contexts["before"][0]["name_provenance"] == {
+        "source": "custom_flirt",
+        "name": "recognized",
+        "library_family": "library",
+        "package_version": "1.2.3",
+        "selection_reason": "exact_version",
+        "confidence": 100,
+        "signature_path": "ubuntu/library.sig",
+        "signature_sha256": "a" * 64,
+        "repository_commit": "b" * 40,
+    }
+
+
 class TestCompactEvidenceBatch:
     def test_uses_one_query_and_returns_only_bounded_hunks(self, binql_server, monkeypatch):
         calls = 0
