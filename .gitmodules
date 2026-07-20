@@ -1,0 +1,3 @@
+[submodule "third_party/sig-database"]
+	path = third_party/sig-database
+	url = https://github.com/push0ebp/sig-database.git
