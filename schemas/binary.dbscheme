@@ -759,6 +759,35 @@ function_pseudocode_entries(
   int entry: @pseudocode_instruction ref
 );
 
+#keyset[function]
+function_microcode_summaries(
+  unique int id: @function_microcode_summary,
+  int function: @function ref,
+  string digest: string ref,
+  string maturity: string ref,
+  int block_count: int ref,
+  int instruction_count: int ref,
+  int has_details: int ref
+);
+
+#keyset[function, block_serial, instruction_index]
+microcode_key_instructions(
+  unique int id: @microcode_key_instruction,
+  int function: @function ref,
+  int block_serial: int ref,
+  int instruction_index: int ref,
+  int address: @address ref,
+  string opcode: string ref,
+  string text: string ref,
+  string kind: string ref
+);
+
+#keyset[instruction]
+microcode_key_instruction_targets(
+  int instruction: @microcode_key_instruction ref,
+  int target_address: @address ref
+);
+
 #keyset[function, serial]
 microcode_blocks(
   unique int id: @microcode_block,

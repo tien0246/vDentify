@@ -76,6 +76,8 @@ module Binary {
 
   class MicrocodeBlock = Microcode::MicrocodeBlock;
   class MicrocodeBlockSuccessor = Microcode::MicrocodeBlockSuccessor;
+  class FunctionMicrocodeSummary = Microcode::FunctionMicrocodeSummary;
+  class MicrocodeKeyInstruction = Microcode::MicrocodeKeyInstruction;
   class MicrocodeInstruction = Microcode::MicrocodeInstruction;
   class MicrocodeOperand = Microcode::MicrocodeOperand;
   class MicrocodeRegisterOperand = Microcode::MicrocodeRegisterOperand;

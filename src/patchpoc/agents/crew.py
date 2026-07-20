@@ -902,7 +902,9 @@ is intentionally omitted from the initial evidence pack to conserve context. Pre
 bounded get_microcode_slice for transformed control/data operations when Hex-Rays
 analysis succeeded; use assembly for exact machine semantics or decompiler failures.
 Call chains describe reachability, not value flow. Set source_function or sink_function
-only when trace_value_flow supports that role; they do not have to be the endpoints of
+only when trace_value_flow returns structured microcode def-use evidence supporting that
+role; unsupported or unavailable does not mean that no flow exists. Source and sink do
+not have to be the endpoints of
 the reachability chain. Sequential sibling calls from the same function are ordered
 events, not caller-to-callee edges, and must not be joined into a call_chain.
 

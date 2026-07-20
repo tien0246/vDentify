@@ -2,8 +2,9 @@
 """Main preprocessing entrypoint for the Docker container.
 
 Runs the full binary preprocessing pipeline:
-1. Analyze each binary once through ida-domain and extract BinExport + TRAP data
-2. Run BinDiff and build one multi-binary CodeQL database in parallel
+1. Start one full ida-domain extraction worker per binary
+2. Run BinDiff as soon as both workers publish BinExport
+3. Build one multi-binary CodeQL database after extraction completes
 """
 
 import argparse
@@ -14,7 +15,6 @@ import shutil
 import sys
 import tempfile
 import time
-from concurrent.futures import ThreadPoolExecutor, wait
 from pathlib import Path
 
 # Configure logging
@@ -30,7 +30,7 @@ FLIRT_SIGNATURE_ROOT = Path("/data/flirt-signatures")
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from pipeline.bindiff import run_bindiff  # noqa: E402
-from pipeline.trap_extractor import extract_trap_isolated  # noqa: E402
+from pipeline.trap_extractor import start_trap_extraction  # noqa: E402
 from pipeline.codeql_builder import CodeQLInput, build_codeql_database  # noqa: E402
 
 
@@ -42,6 +42,48 @@ def _comparison_key(before_binary: Path, after_binary: Path) -> str:
             for chunk in iter(lambda: binary_file.read(1024 * 1024), b""):
                 digest.update(chunk)
     return f"sha256:{digest.hexdigest()}"
+
+
+def _wait_for_binexports(workers) -> None:
+    """Wait until both live workers atomically publish their ready markers."""
+    while True:
+        for role, process, marker in workers:
+            return_code = process.poll()
+            if return_code is not None:
+                raise RuntimeError(
+                    f"ida-domain extraction worker for {role} exited before BinExport "
+                    f"readiness with code {return_code}"
+                )
+        if all(marker.is_file() for _, _, marker in workers):
+            return
+        time.sleep(0.1)
+
+
+def _wait_for_workers(workers) -> None:
+    pending = {role for role, _, _ in workers}
+    while pending:
+        for role, process, _ in workers:
+            if role not in pending:
+                continue
+            return_code = process.poll()
+            if return_code is None:
+                continue
+            if return_code != 0:
+                raise RuntimeError(
+                    f"ida-domain extraction worker for {role} failed with code {return_code}"
+                )
+            pending.remove(role)
+        if pending:
+            time.sleep(0.1)
+
+
+def _terminate_workers(workers) -> None:
+    for _, process, _ in workers:
+        if process.poll() is None:
+            process.terminate()
+    for _, process, _ in workers:
+        if process.poll() is None:
+            process.wait()
 
 
 def main():
@@ -108,8 +150,8 @@ def main():
     logger.info(f"  Output:     {output_dir}")
     logger.info("=" * 60)
 
-    # Analyze each binary once and derive both artifacts from the same database.
-    logger.info("[Step 1/2] Extracting BinExport and TRAP data through ida-domain...")
+    # Each worker extracts one complete binary in its own IDA database session.
+    logger.info("[Step 1/3] Starting parallel ida-domain extraction workers...")
     step1_start = time.time()
 
     before_dir = inputs_dir / "before"
@@ -122,11 +164,13 @@ def main():
     before_archive = before_dir / "source-archive"
     after_archive = after_dir / "source-archive"
     comparison_key = _comparison_key(before_binary, after_binary)
-
-    with ThreadPoolExecutor(max_workers=2) as executor:
-        extraction_futures = (
-            executor.submit(
-                extract_trap_isolated,
+    signal_dir = work_dir / "signals"
+    before_marker = signal_dir / "before.ready"
+    after_marker = signal_dir / "after.ready"
+    workers = (
+        (
+            "before",
+            start_trap_extraction(
                 before_binary,
                 before_trap_dir,
                 before_archive,
@@ -135,9 +179,13 @@ def main():
                 "before",
                 0,
                 FLIRT_SIGNATURE_ROOT,
+                before_marker,
             ),
-            executor.submit(
-                extract_trap_isolated,
+            before_marker,
+        ),
+        (
+            "after",
+            start_trap_extraction(
                 after_binary,
                 after_trap_dir,
                 after_archive,
@@ -146,17 +194,27 @@ def main():
                 "after",
                 1,
                 FLIRT_SIGNATURE_ROOT,
+                after_marker,
             ),
-        )
-        done, _ = wait(extraction_futures)
-        for future in done:
-            if exception := future.exception():
-                raise exception
+            after_marker,
+        ),
+    )
+
+    try:
+        _wait_for_binexports(workers)
+        logger.info("[Step 1/3] Both BinExport artifacts are ready")
+
+        logger.info("[Step 2/3] Running BinDiff while full extraction continues...")
+        run_bindiff(before_export, after_export, diff_path)
+        _wait_for_workers(workers)
+    except Exception:
+        _terminate_workers(workers)
+        raise
 
     step1_elapsed = time.time() - step1_start
-    logger.info(f"[Step 1/2] IDA extraction complete ({step1_elapsed:.2f}s)")
+    logger.info(f"[Step 1/3] IDA extraction complete ({step1_elapsed:.2f}s)")
 
-    logger.info("[Step 2/2] Running BinDiff + CodeQL DB build (parallel)...")
+    logger.info("[Step 3/3] Building shared CodeQL database...")
     step2_start = time.time()
 
     codeql_inputs = (
@@ -164,21 +222,12 @@ def main():
         CodeQLInput("after", after_binary, after_trap_dir, after_archive),
     )
 
-    with ThreadPoolExecutor(max_workers=2) as executor:
-        future_diff = executor.submit(run_bindiff, before_export, after_export, diff_path)
-        future_database = executor.submit(build_codeql_database, codeql_inputs, codeql_db)
-        done, _ = wait([future_diff, future_database])
-
-        for future in done:
-            exc = future.exception()
-            if exc:
-                logger.error(f"Pipeline step failed: {exc}")
-                raise exc
+    build_codeql_database(codeql_inputs, codeql_db)
 
     shutil.rmtree(work_dir)
 
     step2_elapsed = time.time() - step2_start
-    logger.info(f"[Step 2/2] BinDiff + CodeQL complete ({step2_elapsed:.2f}s)")
+    logger.info(f"[Step 3/3] CodeQL build complete ({step2_elapsed:.2f}s)")
 
     total_elapsed = time.time() - total_start
     logger.info("=" * 60)

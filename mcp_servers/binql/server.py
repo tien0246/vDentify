@@ -1027,9 +1027,7 @@ def _memory_image(role: InputRole) -> _BinaryMemoryImage:
         return image
 
 
-def _read_image(
-    image: _BinaryMemoryImage, address: int, length: int
-) -> tuple[bytes, bool]:
+def _read_image(image: _BinaryMemoryImage, address: int, length: int) -> tuple[bytes, bool]:
     key = (address, length)
     with image.lock:
         if content := image.reads.get(key):
@@ -1147,6 +1145,14 @@ def get_address_references(
                   siteAddress = operand.getInstruction().getAddress() and
                   itemIndex = operand.getInstruction().getIndex() and
                   text = operand.getInstruction().getText())
+                or
+                exists(Binary::MicrocodeKeyInstruction instruction |
+                  instruction.getFunction() = function and instruction.isCall() and
+                  instruction.getTargetAddress().getValue() = {json.dumps(canonical)} and
+                  kind = "microcode_call_target" and
+                  siteAddress = instruction.getAddress() and
+                  itemIndex = instruction.getInstructionIndex() and
+                  text = instruction.getText())
               )
             select kind, function.getName(), functionAddress, siteAddress,
               itemIndex, text
@@ -1202,7 +1208,33 @@ def get_microcode_slice(
         )
     except ValueError as error:
         return json.dumps({"status": "failure", "error": str(error)})
-    query = f"""
+    summary_query = f"""
+        import Binary
+        from Binary::BinaryInput input, Binary::Function f,
+          Binary::FunctionAnalysisStatus status, string digest, string maturity,
+          int blockCount, int instructionCount, string detail
+        where input.getRole() = {json.dumps(role)} and input.getFile() = f.getFile() and
+          {_function_filter(function_name_or_address)} and
+          status.getFunction() = f and status.getStage() = "microcode" and (
+            exists(Binary::FunctionMicrocodeSummary summary |
+              summary.getFunction() = f and digest = summary.getDigest() and
+              maturity = summary.getMaturity() and
+              blockCount = summary.getBlockCount() and
+              instructionCount = summary.getInstructionCount() and (
+                summary.hasDetails() and detail = "full"
+                or
+                not summary.hasDetails() and detail = "top_level"
+              )
+            )
+            or
+            status.failed() and digest = "" and maturity = "" and
+              blockCount = 0 and instructionCount = 0 and detail = "unavailable"
+          )
+        select f.getName(), f.getAddressStart(), status.getStatus(),
+          status.getErrorKind(), status.getMessage(), digest, maturity,
+          blockCount, instructionCount, detail
+    """
+    detail_query = f"""
         import Binary
         from Binary::BinaryInput input, Binary::Function f,
           Binary::MicrocodeInstruction instruction, int blockSerial,
@@ -1221,8 +1253,13 @@ def get_microcode_slice(
         order by blockSerial, instructionIndex
     """
     try:
-        rows = _run_json_query(query)
-        identities = {(str(row[0]), str(row[1])) for row in rows}
+        summary_rows = _run_json_query(summary_query)
+        rows = (
+            _run_json_query(detail_query)
+            if summary_rows and summary_rows[0][9] != "unavailable"
+            else []
+        )
+        identities = {(str(row[0]), str(row[1])) for row in [*summary_rows, *rows]}
         if len(identities) > 1:
             raise RuntimeError(f"selector {function_name_or_address!r} resolved ambiguously")
         page = rows[offset : offset + limit]
@@ -1237,6 +1274,20 @@ def get_microcode_slice(
                 "start_address": start_address,
                 "total": len(rows),
                 "has_more": offset + len(page) < len(rows),
+                "microcode": (
+                    {
+                        "status": summary_rows[0][2],
+                        "error_kind": summary_rows[0][3],
+                        "message": summary_rows[0][4],
+                        "digest": summary_rows[0][5],
+                        "maturity": summary_rows[0][6],
+                        "block_count": summary_rows[0][7],
+                        "instruction_count": summary_rows[0][8],
+                        "detail": summary_rows[0][9],
+                    }
+                    if summary_rows
+                    else None
+                ),
                 "instructions": [
                     {
                         "block": row[2],
@@ -1561,49 +1612,153 @@ def trace_value_flow(
     offset: int | None = None,
     limit: int | None = None,
 ) -> str:
-    """Return primitive typed pseudocode value-flow edges for one function.
+    """Return typed microcode def-use edges for one function.
 
-    The response contains only evidence-backed steps. Consumers may compose
-    paths from these edges but must not treat call adjacency as value flow.
+    Full operand trees are required. The response never substitutes pseudocode
+    or call adjacency when detailed microcode is unavailable.
     """
     offset = 0 if offset is None else offset
     limit = 100 if limit is None else limit
     if offset < 0 or limit < 1 or limit > MAX_PAGE_SIZE:
         return json.dumps({"status": "failure", "error": "invalid pagination"})
-    query = f"""
+    status_query = f"""
         import Binary
         from Binary::BinaryInput input, Binary::Function f,
-          Binary::PseudocodeExpression source, Binary::PseudocodeExpression sink,
-          int sourceIndex, int sinkIndex
+          Binary::FunctionAnalysisStatus status, string detail
+        where input.getFile() = f.getFile() and
+          input.getRole() = {json.dumps(role)} and
+          {_function_filter(function_name_or_address)} and
+          status.getFunction() = f and status.getStage() = "microcode" and (
+            exists(Binary::FunctionMicrocodeSummary summary |
+              summary.getFunction() = f and (
+                summary.hasDetails() and detail = "full"
+                or
+                not summary.hasDetails() and detail = "top_level"
+              )
+            )
+            or
+            status.failed() and detail = "unavailable"
+          )
+        select f.getName(), f.getAddressStart(), status.getStatus(),
+          status.getErrorKind(), status.getMessage(), detail
+    """
+    flow_query = f"""
+        import Binary
+        from Binary::BinaryInput input, Binary::Function f,
+          Binary::MicrocodeOperand source, Binary::MicrocodeOperand sink,
+          int sourceOperandIndex, string sourceRole, string sourceType,
+          int sourceSize, string sourceText, int sourceBlock, int sourceInstructionIndex,
+          string sourceAddress, string sourceOpcode, string sourceInstructionText,
+          int sinkOperandIndex, string sinkRole, string sinkType,
+          int sinkSize, string sinkText, int sinkBlock, int sinkInstructionIndex,
+          string sinkAddress, string sinkOpcode, string sinkInstructionText,
+          string storageKind, string storageKey, string provenance
         where input.getFile() = f.getFile() and
           input.getRole() = {json.dumps(role)} and
           {_function_filter(function_name_or_address)} and
           source.getFunction() = f and sink.getFunction() = f and
-          sourceIndex = source.getIndex() and sinkIndex = sink.getIndex() and
-          Binary::DecompileFlow::valueFlowStep(source, sink)
+          sourceOperandIndex = source.getIndex() and sourceRole = source.getRole() and
+          sourceType = source.getType() and sourceSize = source.getSize() and
+          sourceText = source.getOperand() and
+          sourceBlock = source.getInstruction().getBlock().getSerial() and
+          sourceInstructionIndex = source.getInstruction().getIndex() and
+          sourceAddress = source.getInstruction().getAddress() and
+          sourceOpcode = source.getInstruction().getOpcode() and
+          sourceInstructionText = source.getInstruction().getText() and
+          sinkOperandIndex = sink.getIndex() and sinkRole = sink.getRole() and
+          sinkType = sink.getType() and sinkSize = sink.getSize() and
+          sinkText = sink.getOperand() and
+          sinkBlock = sink.getInstruction().getBlock().getSerial() and
+          sinkInstructionIndex = sink.getInstruction().getIndex() and
+          sinkAddress = sink.getInstruction().getAddress() and
+          sinkOpcode = sink.getInstruction().getOpcode() and
+          sinkInstructionText = sink.getInstruction().getText() and
+          storageKind = Binary::LocalFlow::storageKind(source) and
+          storageKey = Binary::LocalFlow::storageKey(source) and
+          provenance = Binary::LocalFlow::definitionReachesUseProvenance(source, sink)
         select f.getName(), f.getAddressStart(),
-          sourceIndex, source.getText(), source.getAddress(),
-          source.getType().getSpelling(), sinkIndex, sink.getText(),
-          sink.getAddress(), sink.getType().getSpelling()
-        order by sourceIndex, sinkIndex
+          sourceOperandIndex, sourceRole, sourceType, sourceSize, sourceText,
+          sourceBlock, sourceInstructionIndex, sourceAddress, sourceOpcode,
+          sourceInstructionText, sinkOperandIndex, sinkRole, sinkType, sinkSize,
+          sinkText, sinkBlock, sinkInstructionIndex, sinkAddress, sinkOpcode,
+          sinkInstructionText, storageKind, storageKey, provenance
+        order by sourceBlock, sourceInstructionIndex, sourceOperandIndex,
+          sinkInstructionIndex, sinkOperandIndex
     """
     try:
-        rows = _run_json_query(query)
+        status_rows = _run_json_query(status_query)
+        if not status_rows:
+            return json.dumps(
+                {
+                    "status": "unavailable",
+                    "role": role,
+                    "function_name": "",
+                    "function_address": "",
+                    "reason": "microcode status is missing for the selected function",
+                    "edges": [],
+                }
+            )
+        identities = {(str(row[0]), str(row[1])) for row in status_rows}
+        if len(identities) != 1:
+            raise RuntimeError(f"selector {function_name_or_address!r} resolved ambiguously")
+        function_name, function_address = identities.pop()
+        status = status_rows[0]
+        if status[5] == "unavailable":
+            return json.dumps(
+                {
+                    "status": "unavailable",
+                    "role": role,
+                    "function_name": function_name,
+                    "function_address": function_address,
+                    "reason": status[4] or status[3] or "microcode generation failed",
+                    "edges": [],
+                }
+            )
+        if status[5] != "full":
+            return json.dumps(
+                {
+                    "status": "unsupported",
+                    "role": role,
+                    "function_name": function_name,
+                    "function_address": function_address,
+                    "reason": "full microcode operand details were not extracted",
+                    "edges": [],
+                }
+            )
+        rows = _run_json_query(flow_query)
         page = rows[offset : offset + limit]
         edges = [
             {
                 "source": {
-                    "node_index": row[2],
-                    "text": row[3],
-                    "address": row[4],
-                    "type": row[5],
+                    "operand_index": row[2],
+                    "operand_role": row[3],
+                    "operand_type": row[4],
+                    "size": row[5],
+                    "text": row[6],
+                    "instruction": {
+                        "block": row[7],
+                        "index": row[8],
+                        "address": row[9],
+                        "opcode": row[10],
+                        "text": row[11],
+                    },
                 },
                 "sink": {
-                    "node_index": row[6],
-                    "text": row[7],
-                    "address": row[8],
-                    "type": row[9],
+                    "operand_index": row[12],
+                    "operand_role": row[13],
+                    "operand_type": row[14],
+                    "size": row[15],
+                    "text": row[16],
+                    "instruction": {
+                        "block": row[17],
+                        "index": row[18],
+                        "address": row[19],
+                        "opcode": row[20],
+                        "text": row[21],
+                    },
                 },
+                "storage": {"kind": row[22], "key": row[23]},
+                "provenance": row[24],
             }
             for row in page
         ]
@@ -1611,8 +1766,8 @@ def trace_value_flow(
             {
                 "status": "success",
                 "role": role,
-                "function_name": rows[0][0] if rows else "",
-                "function_address": rows[0][1] if rows else "",
+                "function_name": function_name,
+                "function_address": function_address,
                 "offset": offset,
                 "total": len(rows),
                 "has_more": offset + len(page) < len(rows),
@@ -1629,9 +1784,7 @@ def _build_call_neighbors_query(
     function_name_or_address: str,
     direction: Literal["callers", "callees"],
 ) -> str:
-    root_constraint = (
-        "callee = root" if direction == "callers" else "caller = root"
-    )
+    root_constraint = "callee = root" if direction == "callers" else "caller = root"
     return f"""
         import Binary
         from Binary::BinaryInput input, Binary::Function root,
@@ -1662,11 +1815,10 @@ def _build_call_neighbors_query(
               siteAddress = call.getAddress() and strength = 2
             )
             or
-            exists(Binary::MicrocodeCallInfoOperand callInfo |
-              callInfo.getInstruction().getFunction() = caller and
-              callInfo.getCalleeAddress() = callee.getStartAddress() and
+            exists(Binary::MicrocodeKeyInstruction instruction |
+              instruction.getFunction() = caller and instruction.getCallee() = callee and
               provenance = "hexrays_microcode" and
-              siteAddress = callInfo.getInstruction().getAddress() and strength = 3
+              siteAddress = instruction.getAddress() and strength = 3
             )
           )
         select root.getName(), root.getAddressStart(), caller.getName(),
@@ -1721,9 +1873,7 @@ def _get_call_neighbors(
                     "verified": primary["provenance"] == "assembly_direct_xref",
                     "provenance": primary["provenance"],
                     "confidence": (
-                        "high"
-                        if primary["provenance"] == "assembly_direct_xref"
-                        else "medium"
+                        "high" if primary["provenance"] == "assembly_direct_xref" else "medium"
                     ),
                     "sources": sources,
                 }
@@ -1804,11 +1954,10 @@ def verify_call_chain(role: InputRole, function_names: list[str]) -> str:
               siteAddress = call.getAddress() and strength = 2
             )
             or
-            exists(Binary::MicrocodeCallInfoOperand callInfo |
-              callInfo.getInstruction().getFunction() = caller and
-              callInfo.getCalleeAddress() = callee.getStartAddress() and
+            exists(Binary::MicrocodeKeyInstruction instruction |
+              instruction.getFunction() = caller and instruction.getCallee() = callee and
               provenance = "hexrays_microcode" and
-              siteAddress = callInfo.getInstruction().getAddress() and strength = 3
+              siteAddress = instruction.getAddress() and strength = 3
             )
           )
         select edgeIndex, caller.getName(), caller.getAddressStart(),

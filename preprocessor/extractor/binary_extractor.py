@@ -21,11 +21,13 @@ from .extractors import (
 from pipeline.binexport import generate_binexport
 from flirt import prepare_database_artifacts
 
+
 class BinaryExtractor:
     """
     Extracts information from a binary file using ida-domain
     and writes it to a TRAP file.
     """
+
     def __init__(
         self,
         source_file,
@@ -37,6 +39,7 @@ class BinaryExtractor:
         role,
         ordinal,
         flirt_signature_root,
+        ready_marker=None,
     ):
         self.source_file = pathlib.Path(source_file)
         self.source_root = pathlib.Path(source_root).resolve()
@@ -47,12 +50,13 @@ class BinaryExtractor:
         self.role = role
         self.ordinal = ordinal
         self.flirt_signature_root = pathlib.Path(flirt_signature_root)
+        self.ready_marker = pathlib.Path(ready_marker) if ready_marker is not None else None
         self.db = None
         self.context = {
-            'function_addresses': set(),
-            'executable_segments': [],
-            'instruction_addresses': set(),
-            'call_instruction_addresses': set(),
+            "function_addresses": set(),
+            "executable_segments": [],
+            "instruction_addresses": set(),
+            "call_instruction_addresses": set(),
         }
 
     def extract(self):
@@ -76,9 +80,7 @@ class BinaryExtractor:
         logging.info(f"Outputting TRAP to: {trap_path}")
 
         listing_archive_rel_path = pathlib.Path(f"{archive_rel_path}.asm")
-        pseudocode_archive_rel_path = pathlib.Path(
-            f"{archive_rel_path}.pseudocode.c"
-        )
+        pseudocode_archive_rel_path = pathlib.Path(f"{archive_rel_path}.pseudocode.c")
         listing_path = self.source_archive_dir / listing_archive_rel_path
         pseudocode_path = self.source_archive_dir / pseudocode_archive_rel_path
 
@@ -104,14 +106,13 @@ class BinaryExtractor:
                             self.flirt_signature_root,
                             lambda: generate_binexport(self.binexport_path),
                         )
+                        self._signal_binexport_ready()
 
                         file_id_str = f"file:{rel_path.as_posix()}"
                         file_id = trap.define_label(file_id_str)
                         trap.write_tuple("files", file_id, rel_path.as_posix())
-                        self.context['file_id'] = file_id
-                        input_id = trap.define_label(
-                            f"input:{self.comparison_key}:{self.role}"
-                        )
+                        self.context["file_id"] = file_id
+                        input_id = trap.define_label(f"input:{self.comparison_key}:{self.role}")
                         trap.write_tuple(
                             "binary_inputs",
                             input_id,
@@ -120,33 +121,28 @@ class BinaryExtractor:
                             self.role,
                             self.ordinal,
                         )
-                        self.context['input_id'] = input_id
-                        self.context['flirt_applications'] = flirt_applications
+                        self.context["input_id"] = input_id
+                        self.context["flirt_applications"] = flirt_applications
 
                         listing_rel_path = pathlib.Path(f"{rel_path}.asm")
-                        listing_file_id = trap.define_label(
-                            f"{file_id_str}:listing"
-                        )
+                        listing_file_id = trap.define_label(f"{file_id_str}:listing")
                         trap.write_tuple("files", listing_file_id, str(listing_rel_path))
-                        self.context['listing_file_id'] = listing_file_id
-                        self.context['listing_rel_path'] = listing_rel_path
-                        self.context['listing_writer'] = listing_writer
+                        self.context["listing_file_id"] = listing_file_id
+                        self.context["listing_rel_path"] = listing_rel_path
+                        self.context["listing_writer"] = listing_writer
 
-                        pseudocode_rel_path = pathlib.Path(
-                            f"{rel_path}.pseudocode.c"
-                        )
-                        pseudocode_file_id = trap.define_label(
-                            f"{file_id_str}:pseudocode"
-                        )
+                        pseudocode_rel_path = pathlib.Path(f"{rel_path}.pseudocode.c")
+                        pseudocode_file_id = trap.define_label(f"{file_id_str}:pseudocode")
                         trap.write_tuple(
-                            "files", pseudocode_file_id,
+                            "files",
+                            pseudocode_file_id,
                             str(pseudocode_rel_path),
                         )
-                        self.context['pseudocode_file_id'] = pseudocode_file_id
-                        self.context['pseudocode_rel_path'] = pseudocode_rel_path
-                        self.context['pseudocode_writer'] = pseudocode_writer
+                        self.context["pseudocode_file_id"] = pseudocode_file_id
+                        self.context["pseudocode_rel_path"] = pseudocode_rel_path
+                        self.context["pseudocode_writer"] = pseudocode_writer
 
-                        extractors = [
+                        baseline_extractors = [
                             MetadataExtractor(db, trap, rel_path, self.context),
                             SegmentExtractor(db, trap, rel_path, self.context),
                             ImportExtractor(db, trap, rel_path, self.context),
@@ -158,14 +154,17 @@ class BinaryExtractor:
                             CallGraphExtractor(db, trap, rel_path, self.context),
                             StringExtractor(db, trap, rel_path, self.context),
                             NameExtractor(db, trap, rel_path, self.context),
-                            MicrocodeExtractor(db, trap, rel_path, self.context),
                         ]
 
-                        for extractor in extractors:
+                        for extractor in baseline_extractors:
                             extractor.extract()
 
+                        MicrocodeExtractor(db, trap, rel_path, self.context).extract()
+
             except Exception as e:
-                logging.error(f"An error occurred while processing {self.source_file} (TRAP: {trap_path}): {e}")
+                logging.error(
+                    f"An error occurred while processing {self.source_file} (TRAP: {trap_path}): {e}"
+                )
                 raise
 
     def _archive_source_file(self, rel_path):
@@ -173,3 +172,11 @@ class BinaryExtractor:
         archived_path = self.source_archive_dir / rel_path
         archived_path.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(self.source_file, archived_path)
+
+    def _signal_binexport_ready(self):
+        if self.ready_marker is None:
+            return
+        self.ready_marker.parent.mkdir(parents=True, exist_ok=True)
+        temporary_marker = self.ready_marker.with_suffix(f"{self.ready_marker.suffix}.tmp")
+        temporary_marker.write_text("ready\n", encoding="utf-8")
+        temporary_marker.replace(self.ready_marker)

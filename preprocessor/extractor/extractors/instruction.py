@@ -103,7 +103,11 @@ class InstructionExtractor(BaseExtractor):
 
                         case OperandType.MEMORY | OperandType.PHRASE | OperandType.DISPLACEMENT:
                             memory = cast(MemoryOperand, op)
-                            op_formatted_str = memory.get_formatted_string() or ""
+                            op_formatted_str = self._format_memory_operand(
+                                memory,
+                                insn.ea,
+                                i,
+                            )
                             if memory.is_direct_memory():
                                 addr = memory.get_address()
                                 op_address_id = self.address_id(addr)
@@ -167,3 +171,21 @@ class InstructionExtractor(BaseExtractor):
                     len(line) + 1,
                 )
                 self.trap.write_tuple("instruction_locations", insn_id, location_id)
+
+    @staticmethod
+    def _format_memory_operand(memory, instruction_address, operand_index):
+        """Render optional operand text without losing the structured operand."""
+        if not memory.is_shown:
+            return ""
+        try:
+            return memory.get_formatted_string() or ""
+        except ValueError as error:
+            # ida-domain exposes optional text, but a null IDA renderer result can
+            # currently reach tag_remove() and raise instead of returning None.
+            logging.warning(
+                "Could not format operand %d at %#x: %s",
+                operand_index,
+                instruction_address,
+                error,
+            )
+            return ""

@@ -3,6 +3,50 @@
 private import internal.Files as Files
 private import internal.Assembly as Assembly
 
+class FunctionMicrocodeSummary extends @function_microcode_summary {
+  FunctionMicrocodeSummary() { function_microcode_summaries(this, _, _, _, _, _, _) }
+  Assembly::Function getFunction() {
+    function_microcode_summaries(this, result, _, _, _, _, _)
+  }
+  string getDigest() { function_microcode_summaries(this, _, result, _, _, _, _) }
+  string getMaturity() { function_microcode_summaries(this, _, _, result, _, _, _) }
+  int getBlockCount() { function_microcode_summaries(this, _, _, _, result, _, _) }
+  int getInstructionCount() {
+    function_microcode_summaries(this, _, _, _, _, result, _)
+  }
+  predicate hasDetails() { function_microcode_summaries(this, _, _, _, _, _, 1) }
+  string toString() { result = this.getDigest() }
+}
+
+class MicrocodeKeyInstruction extends @microcode_key_instruction {
+  MicrocodeKeyInstruction() { microcode_key_instructions(this, _, _, _, _, _, _, _) }
+  Assembly::Function getFunction() {
+    microcode_key_instructions(this, result, _, _, _, _, _, _)
+  }
+  int getBlockSerial() { microcode_key_instructions(this, _, result, _, _, _, _, _) }
+  int getInstructionIndex() {
+    microcode_key_instructions(this, _, _, result, _, _, _, _)
+  }
+  Files::Address getInstructionAddress() {
+    microcode_key_instructions(this, _, _, _, result, _, _, _)
+  }
+  string getAddress() { result = this.getInstructionAddress().getValue() }
+  string getOpcode() { microcode_key_instructions(this, _, _, _, _, result, _, _) }
+  string getText() { microcode_key_instructions(this, _, _, _, _, _, result, _) }
+  string getKind() { microcode_key_instructions(this, _, _, _, _, _, _, result) }
+  predicate isCall() { this.getKind() = "call" }
+  predicate isJump() { this.getKind() = "jump" }
+  Files::Address getTargetAddress() {
+    microcode_key_instruction_targets(this, result)
+  }
+  Assembly::Function getCallee() {
+    this.isCall() and
+    result.getFile() = this.getFunction().getFile() and
+    result.getStartAddress() = this.getTargetAddress()
+  }
+  string toString() { result = this.getText() }
+}
+
 class MicrocodeBlock extends @microcode_block {
   MicrocodeBlock() { microcode_blocks(this, _, _, _, _, _, _) }
   Assembly::Function getFunction() { microcode_blocks(this, result, _, _, _, _, _) }
@@ -48,6 +92,7 @@ class MicrocodeInstruction extends @microcode_instruction {
 class MicrocodeOperand extends @microcode_operand {
   MicrocodeOperand() { microcode_operands(this, _, _, _, _, _, _) }
   MicrocodeInstruction getInstruction() { microcode_operands(this, result, _, _, _, _, _) }
+  Assembly::Function getFunction() { result = this.getInstruction().getFunction() }
   int getIndex() { microcode_operands(this, _, result, _, _, _, _) }
   string getRole() { microcode_operands(this, _, _, result, _, _, _) }
   string getType() { microcode_operands(this, _, _, _, result, _, _) }

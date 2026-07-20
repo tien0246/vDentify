@@ -1230,21 +1230,132 @@ class TestCompactEvidenceBatch:
         }
 
     def test_paginated_tools_normalize_null_adapter_defaults(self, binql_server, monkeypatch):
-        monkeypatch.setattr(binql_server, "_run_json_query", lambda query: [])
+        results = iter([[], []])
+        monkeypatch.setattr(binql_server, "_run_json_query", lambda query: next(results))
 
         types = json.loads(binql_server.get_function_types("before", "copy_field", None, None))
         flow = json.loads(binql_server.trace_value_flow("before", "copy_field", None, None))
 
         assert types["status"] == "success"
         assert types["offset"] == 0
+        assert flow["status"] == "unavailable"
+
+    def test_trace_value_flow_returns_structured_microcode_edges(self, binql_server, monkeypatch):
+        results = iter(
+            [
+                [["copy_field", "0x1000", "success", "", "", "full"]],
+                [
+                    [
+                        "copy_field",
+                        "0x1000",
+                        2,
+                        "dest",
+                        "REGISTER",
+                        8,
+                        "r0.8",
+                        1,
+                        4,
+                        "0x1010",
+                        "MOV",
+                        "mov x1.8, r0.8",
+                        0,
+                        "left",
+                        "REGISTER",
+                        8,
+                        "r0.8",
+                        1,
+                        7,
+                        "0x1018",
+                        "STX",
+                        "stx r0.8, cs.2, x2.8",
+                        "register",
+                        "0",
+                        "microcode_same_block_def_use",
+                    ]
+                ],
+            ]
+        )
+        monkeypatch.setattr(binql_server, "_run_json_query", lambda query: next(results))
+
+        flow = json.loads(binql_server.trace_value_flow("before", "copy_field"))
+
         assert flow["status"] == "success"
-        assert flow["offset"] == 0
+        assert flow["function_name"] == "copy_field"
+        assert flow["edges"] == [
+            {
+                "source": {
+                    "operand_index": 2,
+                    "operand_role": "dest",
+                    "operand_type": "REGISTER",
+                    "size": 8,
+                    "text": "r0.8",
+                    "instruction": {
+                        "block": 1,
+                        "index": 4,
+                        "address": "0x1010",
+                        "opcode": "MOV",
+                        "text": "mov x1.8, r0.8",
+                    },
+                },
+                "sink": {
+                    "operand_index": 0,
+                    "operand_role": "left",
+                    "operand_type": "REGISTER",
+                    "size": 8,
+                    "text": "r0.8",
+                    "instruction": {
+                        "block": 1,
+                        "index": 7,
+                        "address": "0x1018",
+                        "opcode": "STX",
+                        "text": "stx r0.8, cs.2, x2.8",
+                    },
+                },
+                "storage": {"kind": "register", "key": "0"},
+                "provenance": "microcode_same_block_def_use",
+            }
+        ]
+
+    def test_trace_value_flow_reports_top_level_microcode_as_unsupported(
+        self, binql_server, monkeypatch
+    ):
+        monkeypatch.setattr(
+            binql_server,
+            "_run_json_query",
+            lambda query: [["helper", "0x2000", "success", "", "", "top_level"]],
+        )
+
+        flow = json.loads(binql_server.trace_value_flow("after", "helper"))
+
+        assert flow["status"] == "unsupported"
+        assert flow["edges"] == []
+
+    def test_trace_value_flow_reports_microcode_failure_as_unavailable(
+        self, binql_server, monkeypatch
+    ):
+        monkeypatch.setattr(
+            binql_server,
+            "_run_json_query",
+            lambda query: [
+                [
+                    "broken",
+                    "0x3000",
+                    "failure",
+                    "decompiler_error",
+                    "microcode generation failed",
+                    "unavailable",
+                ]
+            ],
+        )
+
+        flow = json.loads(binql_server.trace_value_flow("before", "broken"))
+
+        assert flow["status"] == "unavailable"
+        assert flow["reason"] == "microcode generation failed"
 
 
 class TestBoundedBinaryEvidenceTools:
-    def test_callers_return_every_one_hop_edge_with_provenance(
-        self, binql_server, monkeypatch
-    ):
+    def test_callers_return_every_one_hop_edge_with_provenance(self, binql_server, monkeypatch):
         monkeypatch.setattr(
             binql_server,
             "_run_json_query",
@@ -1298,9 +1409,7 @@ class TestBoundedBinaryEvidenceTools:
         assert len(result["edges"][0]["sources"]) == 2
         assert result["edges"][1]["provenance"] == "hexrays_microcode"
 
-    def test_callees_report_existing_root_with_no_edges(
-        self, binql_server, monkeypatch
-    ):
+    def test_callees_report_existing_root_with_no_edges(self, binql_server, monkeypatch):
         results = iter([[], [["leaf", "0x3000"]]])
         monkeypatch.setattr(binql_server, "_run_json_query", lambda query: next(results))
 
@@ -1427,14 +1536,28 @@ class TestBoundedBinaryEvidenceTools:
         assert "hunks_truncated" not in result
 
     def test_microcode_slice_is_paginated(self, binql_server, monkeypatch):
-        monkeypatch.setattr(
-            binql_server,
-            "_run_json_query",
-            lambda query: [
+        def run_query(query):
+            if "FunctionAnalysisStatus" in query:
+                return [
+                    [
+                        "f",
+                        "0x1000",
+                        "success",
+                        "",
+                        "",
+                        "digest",
+                        "MMAT_GLBOPT3",
+                        1,
+                        2,
+                        "full",
+                    ]
+                ]
+            return [
                 ["f", "0x1000", 0, 0, "0x1000", "mov", "mov #1, r0"],
                 ["f", "0x1000", 0, 1, "0x1004", "ret", "ret"],
-            ],
-        )
+            ]
+
+        monkeypatch.setattr(binql_server, "_run_json_query", run_query)
 
         result = json.loads(binql_server.get_microcode_slice("before", "f", 1, 1))
 
@@ -1442,6 +1565,7 @@ class TestBoundedBinaryEvidenceTools:
         assert result["total"] == 2
         assert result["has_more"] is False
         assert result["instructions"][0]["opcode"] == "ret"
+        assert result["microcode"]["detail"] == "full"
 
     def test_microcode_slice_accepts_null_start_address(self, binql_server, monkeypatch):
         monkeypatch.setattr(binql_server, "_run_json_query", lambda query: [])
@@ -1449,6 +1573,67 @@ class TestBoundedBinaryEvidenceTools:
         result = json.loads(binql_server.get_microcode_slice("before", "f", start_address=None))
 
         assert result["status"] == "success"
+
+    def test_microcode_slice_reports_top_level_scope(self, binql_server, monkeypatch):
+        queries = []
+
+        def run_query(query):
+            queries.append(query)
+            if "FunctionAnalysisStatus" in query:
+                return [
+                    [
+                        "f",
+                        "0x1000",
+                        "success",
+                        "",
+                        "",
+                        "digest",
+                        "MMAT_GLBOPT3",
+                        3,
+                        20,
+                        "top_level",
+                    ]
+                ]
+            return [["f", "0x1000", 0, 0, "0x1000", "mov", "mov #1, r0"]]
+
+        monkeypatch.setattr(binql_server, "_run_json_query", run_query)
+
+        result = json.loads(binql_server.get_microcode_slice("before", "f"))
+
+        assert result["status"] == "success"
+        assert result["total"] == 1
+        assert result["function_name"] == "f"
+        assert result["function_address"] == "0x1000"
+        assert result["microcode"]["instruction_count"] == 20
+        assert result["microcode"]["detail"] == "top_level"
+        assert len(queries) == 2
+
+    def test_microcode_slice_reports_lifting_failure(self, binql_server, monkeypatch):
+        monkeypatch.setattr(
+            binql_server,
+            "_run_json_query",
+            lambda query: [
+                [
+                    "f",
+                    "0x1000",
+                    "failure",
+                    "DecompilerError",
+                    "lift failed",
+                    "",
+                    "",
+                    0,
+                    0,
+                    "unavailable",
+                ]
+            ],
+        )
+
+        result = json.loads(binql_server.get_microcode_slice("before", "f"))
+
+        assert result["status"] == "success"
+        assert result["microcode"]["status"] == "failure"
+        assert result["microcode"]["error_kind"] == "DecompilerError"
+        assert result["microcode"]["detail"] == "unavailable"
 
     def test_call_chain_reports_multi_source_provenance(self, binql_server, monkeypatch):
         monkeypatch.setattr(
@@ -1510,9 +1695,7 @@ class TestBoundedBinaryEvidenceTools:
 
         monkeypatch.setattr(binql_server, "_run_json_query", query)
 
-        result = json.loads(
-            binql_server.verify_call_chain("before", ["0x1000", "0x2000"])
-        )
+        result = json.loads(binql_server.verify_call_chain("before", ["0x1000", "0x2000"]))
 
         assert result["status"] == "success"
         assert 'caller.getAddressStart().regexpMatch("^0x0*1000$")' in captured["query"]
@@ -1522,21 +1705,21 @@ class TestBoundedBinaryEvidenceTools:
         monkeypatch.setattr(
             binql_server,
             "_run_json_query",
-            lambda query: [[
-                0,
-                "sub_1000",
-                "0x1000",
-                "sub_2000",
-                "0x2000",
-                "assembly_direct_xref",
-                "0x1010",
-                4,
-            ]],
+            lambda query: [
+                [
+                    0,
+                    "sub_1000",
+                    "0x1000",
+                    "sub_2000",
+                    "0x2000",
+                    "assembly_direct_xref",
+                    "0x1010",
+                    4,
+                ]
+            ],
         )
 
-        result = json.loads(
-            binql_server.verify_call_chain("before", ["0x1000", "0x2000"])
-        )
+        result = json.loads(binql_server.verify_call_chain("before", ["0x1000", "0x2000"]))
 
         assert result["edges"][0]["caller"] == "sub_1000"
         assert result["edges"][0]["callee"] == "sub_2000"

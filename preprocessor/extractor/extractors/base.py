@@ -86,7 +86,7 @@ class BaseExtractor:
         )
         if details is not None:
             self._write_type_details(
-                entity_id, type_key, type_info, kind, details.attributes
+                entity_id, type_key, type_info, kind, details
             )
         return entity_id
 
@@ -107,7 +107,8 @@ class BaseExtractor:
             digest.update(b'\0')
         return digest.hexdigest()
 
-    def _write_type_details(self, entity_id, type_key, type_info, kind, attributes):
+    def _write_type_details(self, entity_id, type_key, type_info, kind, details):
+        attributes = details.attributes
         self.trap.write_tuple(
             "type_qualifiers",
             entity_id,
@@ -115,20 +116,19 @@ class BaseExtractor:
             1 if TypeAttr.VOLATILE in attributes else 0,
         )
 
-        if kind == TypeKind.POINTER:
+        if kind == TypeKind.POINTER and details.ptr is not None:
             target = self.db.types.get_pointed_type(type_info)
             if target is not None and not target.empty():
                 self.trap.write_tuple(
                     "pointer_type_targets", entity_id, self.type_id(target)
                 )
-        elif kind == TypeKind.ARRAY:
-            element = type_info.get_array_element()
-            length = type_info.get_array_nelems()
+        elif kind == TypeKind.ARRAY and details.array is not None:
+            element_type = type_info.get_array_element()
             self.trap.write_tuple(
                 "array_type_elements", entity_id,
-                self.type_id(element), length,
+                self.type_id(element_type), type_info.get_array_nelems(),
             )
-        elif kind == TypeKind.FUNCTION:
+        elif kind == TypeKind.FUNCTION and details.func is not None:
             return_type = self.db.types.get_return_type(type_info)
             if return_type is not None:
                 self.trap.write_tuple(
@@ -145,7 +145,7 @@ class BaseExtractor:
                     "function_type_parameters", parameter_id, entity_id,
                     argument.index, argument.name, self.type_id(argument.type),
                 )
-        elif kind in (TypeKind.STRUCT, TypeKind.UNION):
+        elif kind in (TypeKind.STRUCT, TypeKind.UNION) and details.udt is not None:
             for index, member in enumerate(self.db.types.get_udt_members(type_info)):
                 member_id = self.trap.define_label(
                     self.eid('type_member', type_key, index)
@@ -160,7 +160,7 @@ class BaseExtractor:
                         "bitfield_members", member_id,
                         member.bit_offset, member.bit_size,
                     )
-        elif kind == TypeKind.ENUM:
+        elif kind == TypeKind.ENUM and details.enum is not None:
             for index, member in enumerate(self.db.types.get_enum_members(type_info)):
                 member_id = self.trap.define_label(
                     self.eid('enum_member', type_key, index)

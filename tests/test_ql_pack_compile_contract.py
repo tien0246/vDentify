@@ -66,15 +66,21 @@ def test_public_facade_compiles_from_pack_root(tmp_path: Path) -> None:
 from
   Binary::Function caller, Binary::Function callee,
   Binary::MicrocodeOperand definition, Binary::MicrocodeOperand use,
+  Binary::FunctionMicrocodeSummary microcodeSummary,
+  Binary::MicrocodeKeyInstruction keyInstruction,
   Binary::PseudocodeExpression source, Binary::PseudocodeExpression sink
 where
   Binary::ControlFlow::callGraphEdge(caller, callee)
   or Binary::LocalFlow::definitionReachesUse(definition, use)
+  or Binary::LocalFlow::definitionReachesUseProvenance(definition, use) =
+    "microcode_same_block_def_use"
   or Binary::DecompileFlow::flowsTo(source, sink)
   or exists(Binary::FunctionAnalysisStatus status |
     status.getFunction() = caller and (status.succeeded() or status.failed()))
   or exists(Binary::MicrocodeCallInfoOperand callInfo |
     callInfo.getArgument(0) = definition)
+  or microcodeSummary.getFunction() = caller
+  or keyInstruction.getFunction() = caller and keyInstruction.isCall()
   or exists(Binary::Instruction instruction, Binary::Function other |
     instruction.getFunction() = caller and
     instruction.getFunction() = other and other != caller)

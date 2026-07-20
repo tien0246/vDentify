@@ -5,10 +5,9 @@ The preprocessing phase runs all computationally heavy binary analysis inside a 
 ## Overview
 
 ```
-Input Binaries → IDA Analysis → Parallel Branches → Output Artifacts
-                                   │          │
-                               Branch A   Branch B
-                               BinDiff    CodeQL DB
+Input Binaries → Parallel IDA Sessions → Full TRAP + BinExport → CodeQL DB
+                       │                         │
+                       └──── concurrent BinDiff ─┘
 ```
 
 ## Dockerfile Architecture
@@ -67,7 +66,7 @@ docker run --rm --platform linux/amd64 \
 
 ### Pipeline Steps
 
-#### Step 1: ida-domain Extraction
+#### Step 1: Persistent ida-domain Workers
 
 Each binary is opened once through `ida-domain`; the same database session
 produces both TRAP data and BinExport2 data:
@@ -80,7 +79,7 @@ produces both TRAP data and BinExport2 data:
 - Applies deterministically selected custom FLIRT signatures after standard
   auto-analysis
 - Calls the bundled BinExport plugin in the active IDA session
-- Generates BinExport and TRAP only after accepted signatures are applied
+- Publishes each BinExport atomically, then continues baseline TRAP extraction
 - Does not invoke `idat` or perform a separate IDA analysis pass
 
 The FLIRT catalog is the required `third_party/sig-database` submodule. Initialize
@@ -88,15 +87,26 @@ it with `git submodule update --init --recursive`. The host mounts it read-only;
 its content hash participates in the preprocessing cache contract. FLIRT cannot be
 disabled and there is no environment or CLI setting for an alternate catalog.
 
-#### Step 2: BinDiff and CodeQL Build
+#### Step 2: Concurrent BinDiff
 
-BinDiff and the shared CodeQL database build execute concurrently after extraction.
+As soon as both BinExport files are ready, BinDiff runs while the persistent IDA
+workers continue extracting the remaining TRAP data.
 
-```python
-with ThreadPoolExecutor(max_workers=2) as executor:
-    executor.submit(run_bindiff, before_export, after_export, diff_path)
-    executor.submit(build_codeql_database, codeql_inputs, codeql_db)
-```
+Each worker then traverses microcode once. It stores a status, digest, block CFG,
+top-level instructions, call/jump evidence, and the complete recursive operand and
+sub-instruction tree for every successfully lifted function.
+
+`trace_value_flow()` consumes those operand trees. It returns typed,
+same-block microcode def-use edges with instruction and storage provenance. A function
+from a legacy scoped database may return `unsupported`; failed or missing microcode
+returns `unavailable`. Neither state is interpreted as evidence that no value flow
+exists, and the tool does not substitute pseudocode or call adjacency.
+
+#### Step 3: Shared CodeQL Database
+
+After both IDA workers finish, all role-specific TRAP roots are imported into one
+multi-binary CodeQL database. Temporary extraction artifacts are removed only after
+a successful build.
 
 ##### BinExport and BinDiff
 
@@ -118,7 +128,7 @@ with ThreadPoolExecutor(max_workers=2) as executor:
    - Streams listing and pseudocode output instead of retaining whole files in memory
    - Writes gzip-compressed TRAP files in the temporary work directory
 
-2. **CodeQL Database** - Build one queryable multi-binary dataset
+2. **CodeQL Database** - Build one queryable multi-binary dataset in Step 3
    - Module: `preprocessor/pipeline/codeql_builder.py`
    - Imports all role-specific TRAP roots in one dataset operation
    - Reads the work-directory TRAP files directly, without copying them into the database
@@ -157,7 +167,7 @@ The TRAP extractor uses specialized extractors ported from the `binary2codeql` s
 | `StringExtractor` | `strings` | String literal references |
 | `NameExtractor` | `names` | Symbol names |
 | `MetadataExtractor` | `metadata` | Binary metadata |
-| `MicrocodeExtractor` | `microcode` | IDA microcode IR |
+| `MicrocodeExtractor` | `function_microcode_summaries`, `microcode_*` | Status/digest, CFG, call/jump evidence, and full operand IR |
 | `DecompiledCodeExtractor` | `decompiled` | Hex-Rays decompiled C code |
 | `SegmentExtractor` | `segments` | Binary segments/sections |
 
@@ -182,7 +192,7 @@ Example CodeQL query:
 import Binary
 
 from Function f
-where f.getName() = "vulnerable_func"
+where f.getName() = "target_function"
 select f.getDecompiledCode()
 ```
 
@@ -215,8 +225,10 @@ def extract_trap(
     comparison_key: str,
     role: str,
     ordinal: int,
+    flirt_signature_root: Path,
+    ready_marker: Path | None = None,
 ) -> Path:
-    """Extract BinExport and TRAP artifacts in one IDA session."""
+    """Extract BinExport and complete TRAP data in one IDA session."""
 ```
 
 ### `codeql_builder.py`
@@ -236,13 +248,11 @@ def build_codeql_database(
 The preprocessing script logs timestamps for each phase:
 
 ```
-[2024-01-15 10:30:00] Starting preprocessing...
-[2024-01-15 10:30:00] IDA analysis (vuln): starting
-[2024-01-15 10:30:42] IDA analysis (vuln): complete (42.3s)
-[2024-01-15 10:30:42] IDA analysis (patched): starting
-[2024-01-15 10:31:20] IDA analysis (patched): complete (38.1s)
-[2024-01-15 10:31:20] Starting parallel branches...
-[2024-01-15 10:31:39] Branch A (BinDiff): complete (18.7s)
-[2024-01-15 10:31:51] Branch B (CodeQL): complete (31.2s)
-[2024-01-15 10:31:51] Preprocessing complete (111.3s total)
+[Step 1/3] Starting parallel ida-domain extraction workers...
+[Step 1/3] Both BinExport artifacts are ready
+[Step 2/3] Running BinDiff while full extraction continues...
+[Step 1/3] IDA extraction complete (42.30s)
+[Step 3/3] Building shared CodeQL database...
+[Step 3/3] CodeQL build complete (31.20s)
+Preprocessing complete in 73.50s
 ```

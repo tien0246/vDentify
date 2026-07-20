@@ -1,3 +1,4 @@
+import hashlib
 import logging
 
 from ida_domain.functions import DecompilerError
@@ -7,7 +8,7 @@ from .base import BaseExtractor
 
 
 class MicrocodeExtractor(BaseExtractor):
-    """Extracts microcode CFGs and normalized operand trees."""
+    """Extract microcode CFGs and full normalized operand trees."""
 
     def extract(self):
         logging.info(f"Extracting microcode from {self.source_file}")
@@ -29,6 +30,8 @@ class MicrocodeExtractor(BaseExtractor):
                 continue
 
             blocks = list(microcode.blocks(skip_sentinels=True))
+            digest = hashlib.sha256()
+            instruction_count = 0
             block_ids = {
                 block.serial: self.trap.define_label(
                     self.eid("microcode_block", func.start_ea, block.serial)
@@ -50,13 +53,29 @@ class MicrocodeExtractor(BaseExtractor):
                 )
 
                 instruction_counter = [0]
-                for instruction in block.instructions():
+                for top_level_index, instruction in enumerate(block.instructions()):
+                    instruction_count += 1
+                    instruction_text = instruction.to_text()
+                    digest.update(block.serial.to_bytes(8, "little", signed=True))
+                    digest.update(instruction.opcode.name.encode("utf-8"))
+                    digest.update(b"\0")
+                    digest.update(instruction_text.encode("utf-8"))
+                    digest.update(b"\0")
+                    self._write_key_instruction(
+                        func,
+                        func_id,
+                        block.serial,
+                        top_level_index,
+                        instruction,
+                        instruction_text,
+                    )
                     self._write_instruction(
                         func,
                         block_id,
                         block.serial,
                         block_ids,
                         instruction,
+                        instruction_text,
                         instruction_counter,
                         top_level=True,
                     )
@@ -88,9 +107,86 @@ class MicrocodeExtractor(BaseExtractor):
                 error_kind="",
                 message="",
             )
+            summary_id = self.trap.define_label(self.eid("microcode_summary", func.start_ea))
+            self.trap.write_tuple(
+                "function_microcode_summaries",
+                summary_id,
+                func_id,
+                digest.hexdigest(),
+                microcode.maturity.name,
+                len(blocks),
+                instruction_count,
+                1,
+            )
             blocks.clear()
             block_ids.clear()
             del microcode
+
+    def _write_key_instruction(
+        self,
+        func,
+        func_id,
+        block_serial,
+        instruction_index,
+        instruction,
+        instruction_text,
+    ):
+        call_instruction = instruction.find_call() if instruction.contains_call() else None
+        if call_instruction is not None:
+            kind = "call"
+            key_instruction = call_instruction
+        elif instruction.is_jump():
+            kind = "jump"
+            key_instruction = instruction
+        else:
+            return
+
+        key_id = self.trap.define_label(
+            self.eid(
+                "microcode_key_instruction",
+                func.start_ea,
+                block_serial,
+                instruction_index,
+            )
+        )
+        self.trap.write_tuple(
+            "microcode_key_instructions",
+            key_id,
+            func_id,
+            block_serial,
+            instruction_index,
+            self.address_id(key_instruction.ea),
+            key_instruction.opcode.name,
+            key_instruction.to_text() if kind == "call" else instruction_text,
+            kind,
+        )
+        if kind != "call":
+            return
+
+        target_address = None
+        if call_instruction.left.type == MicroOperandType.GLOBAL_ADDR:
+            target_address = call_instruction.left.global_address
+        for operand in (
+            call_instruction.left,
+            call_instruction.right,
+            call_instruction.dest,
+        ):
+            if target_address is not None:
+                break
+            if operand.is_empty or operand.type != MicroOperandType.CALL_INFO:
+                continue
+            call_info = operand.call_info
+            if call_info is None:
+                raise RuntimeError("CALL_INFO operand has no call information")
+            target_address = call_info.callee
+        if target_address is not None:
+            target_id = self.address_id(target_address)
+            if target_id != 0:
+                self.trap.write_tuple(
+                    "microcode_key_instruction_targets",
+                    key_id,
+                    target_id,
+                )
 
     def _write_analysis_status(self, func, func_id, *, status, error_kind, message):
         status_id = self.trap.define_label(self.eid("analysis_status", func.start_ea, "microcode"))
@@ -111,6 +207,7 @@ class MicrocodeExtractor(BaseExtractor):
         block_serial,
         block_ids,
         instruction,
+        instruction_text,
         instruction_counter,
         top_level,
     ):
@@ -131,7 +228,7 @@ class MicrocodeExtractor(BaseExtractor):
             instruction_index,
             self.address_id(instruction.ea),
             instruction.opcode.name,
-            instruction.to_text(),
+            instruction_text,
         )
         if instruction.is_call():
             self.trap.write_tuple("microcode_call_instructions", instruction_id)
@@ -306,6 +403,7 @@ class MicrocodeExtractor(BaseExtractor):
                 block_serial,
                 block_ids,
                 child_instruction,
+                child_instruction.to_text(),
                 instruction_counter,
                 top_level=False,
             )
