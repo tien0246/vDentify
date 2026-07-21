@@ -185,8 +185,9 @@ class AppConfig(BaseModel):
     candidate_concurrency: int = Field(default=1, gt=0)
     deterministic_seed_min_confidence: float = Field(default=0.2, ge=0.0, le=1.0)
     max_refinement_iterations: int = Field(default=2, ge=0)
-    max_loop_iterations: int = Field(default=3, gt=0)
     loop_accept_threshold: float = Field(default=0.7, ge=0.0, le=1.0)
+    expand_frontier_depth: int = Field(default=1, ge=0)
+    expand_max_new_functions: int = Field(default=15, gt=0)
 
     # Logging
     log_level: str = "INFO"
@@ -228,8 +229,9 @@ class AppConfig(BaseModel):
             "PATCHPOC_CANDIDATE_CONCURRENCY": "candidate_concurrency",
             "PATCHPOC_DETERMINISTIC_SEED_MIN_CONFIDENCE": "deterministic_seed_min_confidence",
             "PATCHPOC_MAX_REFINEMENT_ITERATIONS": "max_refinement_iterations",
-            "PATCHPOC_MAX_LOOP_ITERATIONS": "max_loop_iterations",
             "PATCHPOC_LOOP_ACCEPT_THRESHOLD": "loop_accept_threshold",
+            "PATCHPOC_EXPAND_FRONTIER_DEPTH": "expand_frontier_depth",
+            "PATCHPOC_EXPAND_MAX_NEW_FUNCTIONS": "expand_max_new_functions",
             "PATCHPOC_LOG_LEVEL": "log_level",
         }
         for env_key, field_name in optional_app_fields.items():

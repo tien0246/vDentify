@@ -18,11 +18,7 @@ def test_select_tools_uses_stage_allowlist():
 
 
 def test_stage_tool_sets_prevent_unbounded_query_expansion():
-    from patchpoc.agents.crew import (
-        _CODEQL_AGENT_TOOLS,
-        _DEEP_ANALYSIS_TOOLS,
-        _VULNERABILITY_TOOLS,
-    )
+    from patchpoc.agents.crew import _DEEP_ANALYSIS_TOOLS
 
     focused_tools = {
         "get_address_references",
@@ -36,14 +32,10 @@ def test_stage_tool_sets_prevent_unbounded_query_expansion():
         "trace_value_flow",
         "verify_call_chain",
     }
-    assert _CODEQL_AGENT_TOOLS == {"get_code_slice", "get_callers", "get_callees"}
     assert _DEEP_ANALYSIS_TOOLS == focused_tools
-    assert _VULNERABILITY_TOOLS == focused_tools
 
     unbounded_tools = {"trace_callers", "trace_callees", "run_query", "validate_query"}
-    assert not unbounded_tools & _CODEQL_AGENT_TOOLS
     assert not unbounded_tools & _DEEP_ANALYSIS_TOOLS
-    assert not unbounded_tools & _VULNERABILITY_TOOLS
 
 
 def test_zero_agent_iterations_means_unbounded(monkeypatch):

@@ -1,9 +1,16 @@
-"""CrewAI crew assembly for the PatchPOC multi-agent pipeline.
+"""CrewAI crew assembly for the PatchPOC per-candidate analysis pipeline.
 
-Assembles the 4 agents and 4 tasks into a sequential crew
-with proper context dependencies. The diff check step is handled
-deterministically (no LLM) before the crew runs. Supports iterative
-refinement when code analysis identifies gaps needing more context.
+Assembles the three LLM stages of the evidence-first pipeline:
+
+- :func:`create_candidate_investigation_crew` — one candidate → evidence analysis
+  plus weakness hypotheses (no final CWE),
+- :func:`create_candidate_classification_crew` — investigated candidate → findings
+  classified against a scoped CWE taxonomy,
+- :func:`create_evidence_report_crew` — correlate candidate assessments and write
+  the final ``VulnerabilityReport``.
+
+Candidate selection and evidence gathering are deterministic (no LLM) and happen
+in ``patchpoc.cli`` / ``patchpoc.tools`` before these crews run.
 """
 
 from __future__ import annotations
@@ -12,58 +19,27 @@ import json
 import logging
 import sys
 import textwrap
-from typing import TYPE_CHECKING, Any, Protocol, cast
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from crewai import BaseAgent, Crew, Task
+    from crewai import Crew, Task
 
 from patchpoc.agents.console import console
 from patchpoc.agents.llm_hooks import _emit_tool_summary, stop_live_panel
-from patchpoc.agents.codeql_query import create_codeql_query_agent
-from patchpoc.agents.deep_code_analyst import create_deep_code_analyst_agent
-from patchpoc.agents.vuln_analysis import (
-    create_finding_correlation_agent,
-    create_vuln_analysis_agent,
-)
+from patchpoc.agents.vuln_analysis import create_finding_correlation_agent
 from patchpoc.agents.report_writer import create_report_writer_agent
-from patchpoc.agents.tasks import (
-    create_codeql_query_task,
-    create_deep_analysis_task,
-    create_report_writing_task,
-    create_vuln_analysis_task,
-)
+from patchpoc.agents.tasks import create_report_writing_task
 from patchpoc.config.llm_config import get_config_value
-
-
-class _SupportsFunctionCalling(Protocol):
-    def supports_function_calling(self) -> bool: ...
 
 
 logger = logging.getLogger(__name__)
 
-_CODEQL_AGENT_TOOLS = {
-    "get_code_slice",
-    "get_callers",
-    "get_callees",
-}
 _DEEP_ANALYSIS_TOOLS = {
     "get_address_references",
     "get_assembly_diff",
     "get_code_slice",
     "get_callers",
     "get_callees",
-    "get_function_types",
-    "get_microcode_slice",
-    "read_memory",
-    "trace_value_flow",
-    "verify_call_chain",
-}
-_VULNERABILITY_TOOLS = {
-    "get_address_references",
-    "get_assembly_diff",
-    "get_callers",
-    "get_callees",
-    "get_code_slice",
     "get_function_types",
     "get_microcode_slice",
     "read_memory",
@@ -547,312 +523,6 @@ def _format_data_summary(data: dict, model_name: str) -> str:
     return "\n".join(lines)
 
 
-def create_crew(
-    binql_mcp_tools: list | None = None,
-    prebuilt_diff_result: Any | None = None,
-    prebuilt_codeql_result: Any | None = None,
-    prebuilt_deep_analysis: Any | None = None,
-    prebuilt_vuln_analysis: Any | None = None,
-    can_call_tools: bool = True,
-) -> Crew:
-    """Create and configure the PatchPOC analysis crew.
-
-    The diff check step is handled deterministically before the crew runs.
-    The prebuilt_diff_result is injected as context so downstream tasks
-    (CodeQL query, report writer) can reference candidate functions.
-
-    CVE intelligence is pre-fetched deterministically by the analysis loop
-    and injected into task descriptions via the {cve_context} template
-    variable — no CVE tools are passed to agents.
-
-    Args:
-        binql_mcp_tools: MCP tools for the CodeQL Query Agent.
-        prebuilt_diff_result: Pre-built DiffCheckResult from deterministic
-            BinDiff analysis. Injected as context for downstream tasks.
-        prebuilt_codeql_result: Pre-built CodeQLQueryResult from deterministic
-            CodeQL queries. When provided, the CodeQL Query task is bypassed.
-        prebuilt_deep_analysis: Pre-built DeepAnalysisResult from deterministic
-            analysis. When provided, the Deep Analysis task is bypassed.
-        prebuilt_vuln_analysis: Pre-built VulnAnalysisResult from deterministic
-            classification. When provided, the Vuln Analysis task is bypassed.
-        can_call_tools: Whether the configured model accepts tool definitions.
-            When false, all context must already be pre-fetched and agents are
-            created without tools or delegation.
-
-    Returns:
-        Configured CrewAI Crew ready for kickoff.
-    """
-    logger.info("Creating PatchPOC analysis crew...")
-
-    # Suppress CrewAI's built-in console output (prints full task descriptions)
-    from crewai.events.utils.console_formatter import set_suppress_console_output
-
-    set_suppress_console_output(True)
-
-    binql_tools = list(binql_mcp_tools or []) if can_call_tools else []
-    from crewai import Crew, Process, Task
-    from crewai.tasks.task_output import TaskOutput
-
-    # Load config values
-    max_iter = _agent_max_iterations()
-    agent_verbose = get_config_value("agent_verbose", True)
-    # verbose=False prevents CrewAI from printing full task descriptions/prompts
-    # Our llm_hooks and task_callback handle all user-facing output
-    verbose = False
-
-    codeql_tools = _select_tools(binql_tools, _CODEQL_AGENT_TOOLS)
-    deep_tools = _select_tools(binql_tools, _DEEP_ANALYSIS_TOOLS)
-    vulnerability_tools = _select_tools(binql_tools, _VULNERABILITY_TOOLS)
-
-    # Typed task outputs are the only cross-stage context. Workspace access
-    # would allow stale reports from previous runs to contaminate analysis.
-    codeql_query_agent = create_codeql_query_agent(
-        codeql_tools,
-        max_iter=max_iter,
-        verbose=agent_verbose,
-    )
-    deep_analyst_agent = create_deep_code_analyst_agent(
-        deep_tools,
-        max_iter=max_iter,
-        verbose=agent_verbose,
-    )
-    vuln_analysis_agent = create_vuln_analysis_agent(
-        binql_tools=vulnerability_tools,
-        max_iter=max_iter,
-        verbose=agent_verbose,
-    )
-    report_writer_agent = create_report_writer_agent(
-        max_iter=max_iter,
-        verbose=agent_verbose,
-    )
-
-    for agent in (
-        codeql_query_agent,
-        deep_analyst_agent,
-        vuln_analysis_agent,
-        report_writer_agent,
-    ):
-        agent.allow_delegation = False
-
-    # Display agent configuration
-    from rich.table import Table
-
-    agent_display = [
-        ("codeql_query", codeql_query_agent),
-        ("deep_analyst", deep_analyst_agent),
-        ("vuln_analysis", vuln_analysis_agent),
-        ("report_writer", report_writer_agent),
-    ]
-
-    agent_table = Table(
-        title="[bold bright_white]🤖 Agent Configuration[/bold bright_white]",
-        border_style="dim",
-        show_lines=False,
-        expand=True,
-        title_justify="left",
-        padding=(0, 1),
-    )
-    agent_table.add_column("Agent", style="bold bright_magenta", min_width=16)
-    agent_table.add_column("Model", style="bright_cyan", min_width=20)
-    agent_table.add_column("Tools", justify="center", width=6)
-    agent_table.add_column("Deleg.", justify="center", width=7)
-    agent_table.add_column("Max Iter", justify="center", width=9)
-
-    for name, agent in agent_display:
-        agent_tools = getattr(agent, "tools", []) or []
-        tool_count = len(agent_tools)
-        model_name = getattr(agent.llm, "model", "unknown")
-        can_delegate = getattr(agent, "allow_delegation", False)
-
-        tool_style = "green" if tool_count > 0 else "dim"
-        deleg_style = "green" if can_delegate else "dim"
-        deleg_label = "✓" if can_delegate else "—"
-        agent_table.add_row(
-            name,
-            str(model_name),
-            f"[{tool_style}]{tool_count}[/{tool_style}]",
-            f"[{deleg_style}]{deleg_label}[/{deleg_style}]",
-            str(agent.max_iter),
-        )
-
-        if tool_count > 0:
-            # Check actual function calling support via CrewAI's LLM method
-            llm = cast(_SupportsFunctionCalling, agent.llm)
-            supports_fc = llm.supports_function_calling()
-            if not supports_fc:
-                logger.warning(
-                    "Agent %s has %d tools but model '%s' may not support tool calling "
-                    "— agent will rely on context injection instead",
-                    name,
-                    tool_count,
-                    model_name,
-                )
-
-    console.print()
-    console.print(agent_table)
-
-    # Create a synthetic diff context task to hold the pre-built result.
-    # This task is never executed — it only serves as a context container
-    # so downstream tasks can reference the DiffCheckResult via task.output.
-    diff_context_task = None
-    if prebuilt_diff_result is not None:
-        diff_context_task = Task(
-            description="Deterministic BinDiff candidate selection (pre-computed).",
-            expected_output="DiffCheckResult with candidate functions.",
-            agent=codeql_query_agent,  # dummy agent, task won't execute
-        )
-        diff_context_task.output = TaskOutput(
-            description=diff_context_task.description,
-            raw=prebuilt_diff_result.model_dump_json(),
-            pydantic=prebuilt_diff_result,
-            agent="Deterministic BinDiff Builder (pre-LLM)",
-        )
-        logger.info(
-            "Diff context injected: %d candidates (deterministic, no LLM)",
-            len(prebuilt_diff_result.candidate_functions),
-        )
-
-    # If prebuilt CodeQL result is available, create a synthetic context task
-    # and bypass the CodeQL Query agent entirely.
-    codeql_context_task = None
-    if prebuilt_codeql_result is not None:
-        codeql_context_task = Task(
-            description="Deterministic CodeQL context extraction (pre-computed).",
-            expected_output="CodeQLQueryResult with function contexts.",
-            agent=codeql_query_agent,  # dummy agent, task won't execute
-        )
-        codeql_context_task.output = TaskOutput(
-            description=codeql_context_task.description,
-            raw=prebuilt_codeql_result.model_dump_json(),
-            pydantic=prebuilt_codeql_result,
-            agent="Deterministic CodeQL Builder (pre-LLM)",
-        )
-        logger.info(
-            "CodeQL context injected: %d functions (deterministic, no LLM)",
-            len(prebuilt_codeql_result.function_contexts),
-        )
-
-    # Create tasks with context dependencies
-    # If we have a prebuilt CodeQL result, the deep_analysis_task uses it
-    # directly instead of the LLM-executed codeql_query_task.
-    if codeql_context_task is not None:
-        # CodeQL query agent is bypassed — use prebuilt result
-        effective_codeql_task = codeql_context_task
-    else:
-        # Fall through to LLM-based CodeQL query
-        codeql_query_task = create_codeql_query_task(codeql_query_agent, diff_context_task)
-        effective_codeql_task = codeql_query_task
-
-    # If prebuilt deep analysis is available, create a synthetic context task
-    # and bypass the Deep Code Analyst entirely.
-    deep_analysis_context_task = None
-    if prebuilt_deep_analysis is not None:
-        deep_analysis_context_task = Task(
-            description="Deterministic deep analysis (pre-computed diffs + call chains).",
-            expected_output="DeepAnalysisResult with deep analysis entries.",
-            agent=deep_analyst_agent,
-        )
-        deep_analysis_context_task.output = TaskOutput(
-            description=deep_analysis_context_task.description,
-            raw=prebuilt_deep_analysis.model_dump_json(),
-            pydantic=prebuilt_deep_analysis,
-            agent="Deterministic Deep Analysis Builder (pre-LLM)",
-        )
-        logger.info(
-            "Deep analysis injected: %d analyses (deterministic, no LLM)",
-            len(prebuilt_deep_analysis.analyses),
-        )
-
-    if deep_analysis_context_task is not None:
-        effective_deep_analysis_task = deep_analysis_context_task
-    else:
-        deep_analysis_task = create_deep_analysis_task(
-            deep_analyst_agent,
-            effective_codeql_task,
-        )
-        effective_deep_analysis_task = deep_analysis_task
-
-    # If prebuilt vuln analysis is available, create a synthetic context task
-    # and bypass the Vuln Analysis agent entirely.
-    vuln_analysis_context_task = None
-    if prebuilt_vuln_analysis is not None:
-        vuln_analysis_context_task = Task(
-            description="Deterministic vulnerability classification (pre-computed).",
-            expected_output="VulnAnalysisResult with vulnerability findings.",
-            agent=vuln_analysis_agent,
-        )
-        vuln_analysis_context_task.output = TaskOutput(
-            description=vuln_analysis_context_task.description,
-            raw=prebuilt_vuln_analysis.model_dump_json(),
-            pydantic=prebuilt_vuln_analysis,
-            agent="Deterministic Vuln Analysis Builder (pre-LLM)",
-        )
-        logger.info(
-            "Vuln analysis injected: %d findings (deterministic, no LLM)",
-            len(prebuilt_vuln_analysis.findings),
-        )
-
-    if vuln_analysis_context_task is not None:
-        effective_vuln_analysis_task = vuln_analysis_context_task
-    else:
-        vuln_analysis_task = create_vuln_analysis_task(
-            vuln_analysis_agent,
-            effective_deep_analysis_task,
-            effective_codeql_task,
-        )
-        effective_vuln_analysis_task = vuln_analysis_task
-
-    report_writing_task = create_report_writing_task(
-        report_writer_agent,
-        effective_vuln_analysis_task,
-        effective_deep_analysis_task,
-        diff_context_task,
-    )
-
-    # Reset task counter for this crew run
-    global _TASK_COUNTER
-    _TASK_COUNTER = 0
-
-    # All agents must be in the crew for delegation to work — even if their
-    # task is bypassed by prebuilt context, downstream agents may delegate
-    # work back to them.
-    all_agents: list["BaseAgent"] = [
-        codeql_query_agent,
-        deep_analyst_agent,
-        vuln_analysis_agent,
-        report_writer_agent,
-    ]
-
-    tasks_list = []
-
-    if codeql_context_task is None:
-        tasks_list.append(effective_codeql_task)
-
-    if deep_analysis_context_task is None:
-        tasks_list.append(effective_deep_analysis_task)
-
-    if vuln_analysis_context_task is None:
-        tasks_list.append(effective_vuln_analysis_task)
-
-    tasks_list.append(report_writing_task)
-
-    crew = Crew(
-        agents=all_agents,
-        tasks=tasks_list,
-        process=Process.sequential,
-        verbose=verbose,
-        task_callback=_task_completion_callback,
-    )
-
-    logger.info(
-        "Crew created with %d agents (%d delegatable) and %d tasks",
-        len(all_agents),
-        sum(1 for a in all_agents if getattr(a, "allow_delegation", False)),
-        len(tasks_list),
-    )
-    return crew
-
-
 def create_candidate_investigation_crew(
     evidence: Any,
     work_orders: tuple[Any, ...],
@@ -1061,18 +731,39 @@ def create_evidence_report_crew(
 CVE context is optional and is introduced only in this stage:
 {cve_context}
 
-Merge findings only when their existing evidence references establish a shared
-object, state, or verified transition. Do not manufacture a cross-function story
-from adjacency or similar names. Preserve CVSS31Metrics so code can calculate the
-score. Preserve ordered_evidence, call_chain, and edge_evidence exactly; correlation
-must not replace a local temporal sequence with a source-to-sink narrative. Associate
-{cve_id} only when code evidence agrees with the advisory. An empty finding list is
-valid. Preserve vulnerability_type, cwe_id, root_cause, function identity, verified,
-CVSS31Metrics, and all evidence exactly. Advisory disagreement belongs in correlation
-text and must not rewrite the code-derived classification. Findings with
-verified=false are suspected
-vulnerabilities whose evidence is incomplete; retain them, but do not describe them
-as confirmed or aggregate them into confirmed risk.
+Every candidate finding must appear in your output exactly once, in one of two forms:
+
+1. STANDALONE — copied through unchanged. Preserve vulnerability_type, cwe_id,
+   root_cause, function identity, verified, CVSS31Metrics, ordered_evidence,
+   call_chain, and edge_evidence exactly. Leave correlated_from empty. This is the
+   default; most findings stay standalone.
+
+2. CORRELATED — a single cross-function finding that subsumes two or more candidate
+   findings whose evidence establishes ONE shared vulnerability spanning functions
+   (for example a source in one function reaching a sink in another). To emit one:
+   set correlated_from to the list of subsumed candidate findings, each identified by
+   its exact function_name, function_address, vulnerability_type, cwe_id, and verified
+   state, and DO NOT also emit those candidates standalone. Rules that a correlated
+   finding MUST satisfy or it will be rejected:
+     - at least two components, each matching a real candidate finding exactly
+       (function name, address, vulnerability_type, cwe_id, and verified);
+     - its own cwe_id AND vulnerability_type must each be one carried by a subsumed
+       component (do not invent a new classification);
+     - the component functions must be connected by verified direct call edges in the
+       supplied evidence. Local value-flow evidence does not establish a cross-function
+       link and will not satisfy this requirement.
+   Its own function identity should name the function where the effect occurs.
+
+Do not manufacture a cross-function story from adjacency, similar names, or a shared
+CWE alone — merge only on connected verified call-edge evidence. A merge whose
+component functions are not connected by verified direct call edges will be rejected.
+Preserve CVSS31Metrics so code can calculate the score; correlation must not
+replace a local temporal sequence with a source-to-sink narrative. Associate {cve_id}
+only when code evidence agrees with the advisory; advisory disagreement belongs in
+correlation text and must not rewrite the code-derived classification. An empty finding
+list is valid. Findings with verified=false are suspected vulnerabilities whose evidence
+is incomplete; retain them, but do not describe them as confirmed or aggregate them into
+confirmed risk.
 """,
         expected_output="A correlated VulnAnalysisResult grounded in candidate evidence.",
         agent=correlation_agent,
@@ -1121,185 +812,3 @@ as confirmed or aggregate them into confirmed risk.
         verbose=False,
         task_callback=_task_completion_callback,
     )
-
-
-# ── Refinement crew ─────────────────────────────────────────────────
-
-_REFINEMENT_CODEQL_DESC = """\
-Extract additional semantic context for specific functions that were flagged \
-as needing more context during the previous analysis iteration.
-
-TARGET FUNCTIONS (query these specifically):
-{target_functions}
-
-INPUT:
-• BinQL input roles are exactly "before" and "after".
-
-For EACH target function listed above:
-
-Step 1 - Query the before-change input:
-  Call get_function_context(role="before", \
-function_name_or_address="<function_name>") to retrieve:
-  • Decompiled C pseudo-code (vuln version)
-  • Caller functions (who calls this function)
-  • Callee functions (what this function calls)
-  • String references
-
-Step 2 - Query the after-change input:
-  Call get_function_context(role="after", \
-function_name_or_address="<function_name>") to retrieve \
-  the same data from the patched version.
-
-Step 3 - Trace call chains (1-2 levels):
-  For each target function, trace callers upward and callees downward to \
-  understand the data flow context that the previous analysis was missing.
-
-Combine results into a CodeQLQueryResult with a FunctionContext per target.
-"""
-
-_REFINEMENT_ANALYSIS_DESC = """\
-Perform differential analysis on the ADDITIONAL functions that were retrieved \
-to fill context gaps from the previous analysis iteration.
-
-CVE ID (if provided): {cve_id}
-
-CVE INTELLIGENCE (pre-fetched):
-{cve_context}
-
-PREVIOUS CONTEXT:
-The previous Code Analysis iteration flagged certain changes as needing more \
-context about specific callees or callers. This iteration provides that context. \
-Your job is to:
-1. Analyze each newly-retrieved function for security-relevant changes
-2. Determine if the additional context reveals new vulnerabilities
-3. Re-evaluate any previously uncertain findings with the new information
-
-Apply the same analysis procedure as the main Code Analysis task: structural \
-comparison, change classification, source-sink data flow, and context gaps. \
-Be thorough — these functions were specifically requested because they may \
-hold the key to understanding a vulnerability.
-"""
-
-_REFINEMENT_VULN_DESC = """\
-Classify any NEW security-relevant code changes found during the refinement \
-iteration. These are additional functions that were analyzed because the \
-previous iteration needed more context.
-
-CVE ID (if provided): {cve_id}
-
-CVE INTELLIGENCE (pre-fetched):
-{cve_context}
-
-Apply the SAME classification procedure as the main Vulnerability Analysis \
-task: CWE assignment, root cause, source-sink chain, CVSS, exploitability, \
-attack vectors, and confidence scoring.
-
-Additionally, consider how these new findings RELATE to the findings from \
-the previous iteration — they may complete a source→sink chain, reveal that \
-a previously low-confidence finding is actually exploitable, or uncover \
-entirely new vulnerabilities.
-
-When a CVE ID is provided, check if any new finding better matches the CVE \
-description than the previous primary finding.
-"""
-
-
-def create_refinement_crew(
-    target_functions: list[str],
-    binql_mcp_tools: list | None = None,
-) -> Crew:
-    """Create a lightweight crew for iterative refinement.
-
-    Runs CodeQL Query → Code Analysis → Vuln Analysis on specific
-    functions that were flagged as needing more context.
-
-    Args:
-        target_functions: Function names to query and analyze.
-        binql_mcp_tools: MCP tools for CodeQL queries.
-
-    Returns:
-        Configured CrewAI Crew for the refinement iteration.
-    """
-    from crewai import Crew, Process, Task
-
-    from patchpoc.schemas.models import (
-        DeepAnalysisResult,
-        CodeQLQueryResult,
-        VulnAnalysisResult,
-    )
-
-    logger.info(
-        "Creating refinement crew for %d functions: %s",
-        len(target_functions),
-        ", ".join(target_functions[:10]),
-    )
-
-    max_iter = get_config_value("agent_max_iterations", 15)
-    agent_verbose = get_config_value("agent_verbose", True)
-
-    binql_tools = list(binql_mcp_tools or [])
-    codeql_tools = _select_tools(binql_tools, _CODEQL_AGENT_TOOLS)
-    analysis_tools = _select_tools(binql_tools, _DEEP_ANALYSIS_TOOLS)
-    vulnerability_tools = _select_tools(binql_tools, _VULNERABILITY_TOOLS)
-
-    codeql_agent = create_codeql_query_agent(
-        codeql_tools,
-        max_iter=max_iter,
-        verbose=agent_verbose,
-    )
-    analysis_agent = create_deep_code_analyst_agent(
-        binql_mcp_tools=analysis_tools,
-        max_iter=max_iter,
-        verbose=agent_verbose,
-    )
-    vuln_agent = create_vuln_analysis_agent(
-        binql_tools=vulnerability_tools,
-        max_iter=max_iter,
-        verbose=agent_verbose,
-    )
-
-    target_str = "\n".join(f"  • {fn}" for fn in target_functions)
-
-    from patchpoc.agents.tasks import JSON_OUTPUT_CONSTRAINT
-
-    codeql_task = Task(
-        description=_REFINEMENT_CODEQL_DESC.replace("{target_functions}", target_str)
-        + JSON_OUTPUT_CONSTRAINT,
-        expected_output=("A CodeQLQueryResult with FunctionContext for each target function."),
-        agent=codeql_agent,
-        output_json=CodeQLQueryResult,
-    )
-
-    analysis_task = Task(
-        description=_REFINEMENT_ANALYSIS_DESC + JSON_OUTPUT_CONSTRAINT,
-        expected_output=(
-            "A DeepAnalysisResult with DeepAnalysisEntry entries for each analyzed function."
-        ),
-        agent=analysis_agent,
-        context=[codeql_task],
-        output_json=DeepAnalysisResult,
-    )
-
-    vuln_task = Task(
-        description=_REFINEMENT_VULN_DESC + JSON_OUTPUT_CONSTRAINT,
-        expected_output=(
-            "A VulnAnalysisResult with VulnerabilityFinding entries for new findings."
-        ),
-        agent=vuln_agent,
-        context=[analysis_task],
-        output_json=VulnAnalysisResult,
-    )
-
-    global _TASK_COUNTER
-    _TASK_COUNTER = 0
-
-    crew = Crew(
-        agents=[codeql_agent, analysis_agent, vuln_agent],
-        tasks=[codeql_task, analysis_task, vuln_task],
-        process=Process.sequential,
-        verbose=False,
-        task_callback=_task_completion_callback,
-    )
-
-    logger.info("Refinement crew created with 3 agents and 3 tasks")
-    return crew

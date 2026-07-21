@@ -578,6 +578,33 @@ class CandidateInvestigation(BaseModel):
     evidence_requests: list[EvidenceRequest] = Field(default_factory=list)
 
 
+class CorrelatedComponent(BaseModel):
+    """One candidate finding subsumed by a cross-function correlated finding.
+
+    The fields together form the identity of the subsumed candidate finding
+    (function name, address, vulnerability type, CWE, and verification state) so
+    the report-provenance gate can match each component to exactly one candidate
+    finding and reject fabricated components.
+    """
+
+    function_name: str
+    function_address: str
+    vulnerability_type: str = Field(
+        min_length=3, description="Vulnerability type of the subsumed candidate finding"
+    )
+    cwe_id: str = Field(description="CWE of the subsumed candidate finding")
+    verified: bool = Field(
+        default=False, description="Verification state of the subsumed candidate finding"
+    )
+
+    @field_validator("cwe_id")
+    @classmethod
+    def validate_cwe_format(cls, v: str) -> str:
+        if not re.match(r"^CWE-\d{1,5}$", v):
+            raise ValueError(f"Invalid CWE format: {v!r} (expected CWE-NNN)")
+        return v
+
+
 class VulnerabilityFinding(BaseModel):
     """A classified vulnerability finding with full assessment."""
 
@@ -676,6 +703,16 @@ class VulnerabilityFinding(BaseModel):
             "How to trigger this vulnerability: entry point, prerequisite state, "
             "required authentication, and minimum input sequence to reach the "
             "vulnerable code path. Empty if trigger path is unknown."
+        ),
+    )
+    correlated_from: list[CorrelatedComponent] = Field(
+        default_factory=list,
+        description=(
+            "Candidate findings this cross-function finding subsumes. Empty for a "
+            "standalone single-function finding. When set, every component must be a "
+            "real candidate finding, its (vulnerability_type, cwe_id) pair is "
+            "carried by a component, and verified direct call edges connect the "
+            "component functions."
         ),
     )
 
@@ -816,6 +853,16 @@ class VulnerabilityReportEntry(BaseModel):
     trigger_analysis: str = Field(
         default="",
         description="How to trigger this vulnerability from external input.",
+    )
+    correlated_from: list[CorrelatedComponent] = Field(
+        default_factory=list,
+        description=(
+            "Candidate findings this cross-function finding subsumes. Empty for a "
+            "standalone single-function finding. When set, every component must be a "
+            "real candidate finding, its (vulnerability_type, cwe_id) pair is "
+            "carried by a component, and verified direct call edges connect the "
+            "component functions."
+        ),
     )
 
     @field_validator("cwe_id")

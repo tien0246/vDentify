@@ -8,7 +8,7 @@ Main entry point that orchestrates:
 """
 
 import argparse
-from collections import Counter
+from collections import Counter, deque
 import json
 import logging
 import subprocess
@@ -18,7 +18,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypedDict, cast
 
 if TYPE_CHECKING:
-    from patchpoc.schemas.models import VulnerabilityReportEntry
     from patchpoc.tools.mcp import MCPConnection
 
 logging.basicConfig(
@@ -42,52 +41,14 @@ class _AnalysisInputs(TypedDict):
 
 # ── Extracted tool modules ──────────────────────────────────────────
 # Deterministic builder functions live in patchpoc.tools.{diff_builder,codeql_builder}.
-# Import public names and provide underscore-prefixed aliases for backward compat.
 
 from patchpoc.tools.diff_builder import (  # noqa: E402
-    build_deterministic_candidate_seed_from_mcp,
     build_deterministic_diff_result_from_mcp,
 )
 from patchpoc.tools.codeql_builder import (  # noqa: E402
-    normalize_decompiled,
     call_tool,
     parse_json_payload,
-    extract_decompiled_code,
-    extract_names_from_table,
-    extract_strings_from_table,
-    query_single_function,
-    query_candidate_batch,
-    discover_related_functions,
-    build_deterministic_codeql_context,
-    resolve_feature_context,
-    resolve_feature_contexts_batch,
-    trace_call_chains,
-    rank_chains,
-    pick_best_chain,
-    build_deterministic_deep_analysis,
-    build_deterministic_vuln_analysis,
 )
-
-# Backward-compatible underscore-prefixed aliases
-_build_deterministic_candidate_seed_from_mcp = build_deterministic_candidate_seed_from_mcp
-_build_deterministic_diff_result_from_mcp = build_deterministic_diff_result_from_mcp
-_normalize_decompiled = normalize_decompiled
-_call_tool = call_tool
-_parse_json_payload = parse_json_payload
-_extract_decompiled_code = extract_decompiled_code
-_extract_names_from_table = extract_names_from_table
-_extract_strings_from_table = extract_strings_from_table
-_query_single_function = query_single_function
-_query_candidate_batch = query_candidate_batch
-_discover_related_functions = discover_related_functions
-_build_deterministic_codeql_context = build_deterministic_codeql_context
-_resolve_feature_context = resolve_feature_context
-_resolve_feature_contexts_batch = resolve_feature_contexts_batch
-_trace_call_chains = trace_call_chains
-_rank_chains = rank_chains
-_pick_best_chain = pick_best_chain
-_build_deterministic_deep_analysis = build_deterministic_deep_analysis
-_build_deterministic_vuln_analysis = build_deterministic_vuln_analysis
 
 
 def _to_mcp_path(host_path: Path, output_dir: Path) -> str:
@@ -126,22 +87,197 @@ def _evidence_request_identity(request: Any) -> tuple[str, str, str, tuple[str, 
     )
 
 
-def _validate_report_finding_set(report: Any, assessments: list[Any]) -> None:
-    """Prevent correlation/report stages from adding or dropping findings."""
+def _validate_report_provenance(
+    report: Any,
+    assessments: list[Any],
+    verified_direct_edges: frozenset[tuple[str, str, str, str, str]] = frozenset(),
+) -> None:
+    """Ensure every report finding traces back to verified candidate assessments.
+
+    A standalone report finding (``correlated_from`` empty) must correspond to a
+    candidate finding by identity — no fabricated finding, no silent change to
+    function identity, vulnerability type, CWE, or verification state. (Its evidence
+    fields are additionally pinned to the candidate's by
+    :func:`_reconcile_standalone_findings`, run before this gate.)
+
+    A correlated finding (``correlated_from`` set) is a cross-function finding that
+    subsumes two or more candidate findings. It is permitted only when every named
+    component is a real candidate finding, its own vulnerability type and CWE are
+    carried by a subsumed component (no invented classification), and the component
+    functions are connected by this run's **verified direct call edges**. Local
+    value-flow evidence is per-function and does not establish a cross-function link,
+    so it is not accepted here. This is the sole way the report may contain a finding
+    whose identity is not itself a candidate finding.
+
+    Every candidate finding must be represented exactly once, whether standalone or
+    as a component of one correlated finding.
+    """
     expected = Counter(
         _finding_identity(finding)
         for assessment in assessments
         for finding in assessment.findings
     )
-    actual = Counter(_finding_identity(finding) for finding in report.findings)
-    if actual == expected:
-        return
-    missing = sorted((expected - actual).elements())
-    unexpected = sorted((actual - expected).elements())
-    raise RuntimeError(
-        "Final report finding set diverged from verified candidate assessments: "
-        f"missing={missing}, unexpected={unexpected}"
+    consumed: Counter = Counter()
+
+    def consume(identity: tuple) -> bool:
+        if consumed[identity] < expected.get(identity, 0):
+            consumed[identity] += 1
+            return True
+        return False
+
+    # Edges are keyed by (name, address) on both ends so a function-name collision
+    # cannot fabricate a link. Only before-role (vulnerable-binary) edges are used, as
+    # findings are localized in the vulnerable binary.
+    before_edges = {
+        ((caller, caller_address), (callee, callee_address))
+        for role, caller, caller_address, callee, callee_address in verified_direct_edges
+        if role == "before"
+    }
+
+    def components_connected(nodes_list: list[tuple[str, str]]) -> bool:
+        """Whether the (name, address) nodes form one group connected by verified edges."""
+        nodes = set(nodes_list)
+        if len(nodes) <= 1:
+            return True
+        adjacency: dict[tuple[str, str], set[tuple[str, str]]] = {
+            node: set() for node in nodes
+        }
+        for caller_node, callee_node in before_edges:
+            if caller_node in adjacency and callee_node in adjacency:
+                adjacency[caller_node].add(callee_node)
+                adjacency[callee_node].add(caller_node)
+        start = next(iter(nodes))
+        seen = {start}
+        stack = [start]
+        while stack:
+            node = stack.pop()
+            for neighbour in adjacency[node]:
+                if neighbour not in seen:
+                    seen.add(neighbour)
+                    stack.append(neighbour)
+        return seen == nodes
+
+    problems: list[str] = []
+    for finding in report.findings:
+        components = list(getattr(finding, "correlated_from", []) or [])
+        if not components:
+            if not consume(_finding_identity(finding)):
+                problems.append(
+                    f"unexpected finding not traceable to any candidate: "
+                    f"{_finding_identity(finding)}"
+                )
+            continue
+        if len(components) < 2:
+            problems.append(
+                f"correlated finding {finding.function_name!r} must subsume at least "
+                "two candidate findings"
+            )
+            continue
+        for component in components:
+            identity = (
+                component.function_name,
+                component.function_address,
+                component.vulnerability_type,
+                component.cwe_id,
+                component.verified,
+            )
+            if not consume(identity):
+                problems.append(
+                    f"correlated component {component.function_name}@"
+                    f"{component.function_address}/{component.cwe_id} does not match "
+                    "any unconsumed candidate finding"
+                )
+        # The correlated finding must not invent a classification: its
+        # (vulnerability_type, CWE) pair must be carried by a single subsumed
+        # component — checked as a pair so a type from one component cannot be mixed
+        # with a CWE from another.
+        component_type_cwe = {
+            (component.vulnerability_type, component.cwe_id) for component in components
+        }
+        if (finding.vulnerability_type, finding.cwe_id) not in component_type_cwe:
+            problems.append(
+                f"correlated finding {finding.function_name!r} uses "
+                f"({finding.vulnerability_type!r}, {finding.cwe_id}) which is not a "
+                "(type, CWE) pair of any subsumed component"
+            )
+        # Components must be genuinely linked by this run's evidence: their functions
+        # must be connected via verified direct call edges. Local value-flow evidence
+        # is per-function and does not prove a cross-function link, so it is not used.
+        component_nodes = [
+            (component.function_name, component.function_address)
+            for component in components
+        ]
+        linked = components_connected(component_nodes)
+        if not linked:
+            problems.append(
+                f"correlated finding {finding.function_name!r} lacks connected verified "
+                "call-edge evidence linking its component functions"
+            )
+
+    missing = sorted(
+        identity for identity, count in expected.items() if consumed[identity] < count
     )
+    if missing:
+        problems.append(f"candidate findings not represented in report: missing={missing}")
+
+    if problems:
+        raise RuntimeError(
+            "Final report finding set diverged from verified candidate assessments: "
+            + "; ".join(problems)
+        )
+
+
+# Evidence fields a standalone report finding must inherit verbatim from its source
+# candidate finding. Excludes cve_id/severity/cvss_estimate (set deterministically in
+# finalize_result), patch_description (report-only narrative), and correlated_from.
+_PRESERVED_STANDALONE_FIELDS = (
+    "vulnerability_type",
+    "cwe_id",
+    "root_cause",
+    "cvss_metrics",
+    "exploitability",
+    "attack_vectors",
+    "source_function",
+    "sink_function",
+    "call_chain",
+    "edge_evidence",
+    "ordered_evidence",
+    "confidence",
+    "verified",
+    "verification_evidence",
+    "feature_context",
+    "exploitation_primitive",
+    "trigger_analysis",
+)
+
+
+def _reconcile_standalone_findings(report: Any, assessments: list[Any]) -> None:
+    """Pin each standalone report finding's evidence fields to its source candidate.
+
+    Standalone (non-correlated) findings must pass through unchanged. Rather than
+    trust the report writer to copy them, the code-derived fields are copied from the
+    matching candidate finding (matched by identity), so a standalone finding cannot
+    silently drift from the classification the pipeline produced. Findings whose
+    identity matches no candidate are left for :func:`_validate_report_provenance` to
+    reject; correlated findings are left untouched (they are synthesised, then gated).
+
+    When several candidate findings share one identity, each is consumed once (FIFO)
+    so distinct report findings receive distinct source evidence rather than all
+    collapsing onto the first candidate.
+    """
+    by_identity: dict[tuple, deque] = {}
+    for assessment in assessments:
+        for finding in assessment.findings:
+            by_identity.setdefault(_finding_identity(finding), deque()).append(finding)
+    for finding in report.findings:
+        if getattr(finding, "correlated_from", None):
+            continue
+        sources = by_identity.get(_finding_identity(finding))
+        if not sources:
+            continue
+        source = sources.popleft()
+        for field in _PRESERVED_STANDALONE_FIELDS:
+            setattr(finding, field, getattr(source, field))
 
 
 # Preprocessing and MCP server management are in the preprocessing module.
@@ -155,6 +291,7 @@ def run_analysis(
     cve_id: str | None = None,
     audit_all: bool = False,
     env_file: Path | None = None,
+    expand_depth: int | None = None,
 ) -> object:
     """Run evidence-first per-candidate analysis and final correlation.
 
@@ -163,6 +300,8 @@ def run_analysis(
         count: Number of candidate functions to analyze.
         cve_id: CVE identifier for vulnerability enrichment.
         audit_all: When True, audit ALL changed functions (overrides count).
+        expand_depth: Frontier-expansion rounds after the initial pass; None uses
+            the ``expand_frontier_depth`` config value (default 1). 0 disables it.
 
     Returns:
         Analysis result (CrewOutput or dict).
@@ -277,7 +416,13 @@ def run_analysis(
             TargetedEvidence,
             VulnerabilityReport,
         )
-        from patchpoc.tools.codeql_builder import build_deterministic_evidence_bundle
+        from patchpoc.tools.codeql_builder import (
+            _address_sort_key,
+            _canonical_address,
+            build_deterministic_evidence_bundle,
+            discover_frontier_functions,
+            resolve_unmatched_candidates,
+        )
 
         evidence = build_deterministic_evidence_bundle(
             mcp.binql_tools,
@@ -536,21 +681,168 @@ def run_analysis(
         )
         from patchpoc.agents.llm_hooks import set_concurrent_agent_mode
 
+        # Frontier expansion (below) reuses execute_work_orders / analyze_candidate,
+        # which draw BinQL connections from worker_pool. The pool must therefore stay
+        # open across the initial run AND every expansion round, and be closed exactly
+        # once at the end.
+        expand_rounds = (
+            int(get_config_value("expand_frontier_depth", 1))
+            if expand_depth is None
+            else int(expand_depth)
+        )
+        expand_max_new = int(get_config_value("expand_max_new_functions", 15))
+        all_assessments: list = []
+        all_evidence_candidates = list(evidence.candidates)
+        expansion_pipelines: list = []
+        expansion_diagnostics: tuple[tuple[str, str, str], ...] = ()
+
         set_concurrent_agent_mode(candidate_concurrency > 1)
         try:
             pipeline.run(analyze_candidate)
+            metrics_path = output_dir / "analysis-metrics.json"
+            execution_metrics = pipeline.metrics_summary()
+            metrics_path.write_text(
+                json.dumps(execution_metrics, indent=2, sort_keys=True),
+                encoding="utf-8",
+            )
+            logger.info("Candidate execution metrics written to %s", metrics_path)
+            pipeline.require_complete()
+            all_assessments = list(pipeline.reportable_assessments())
+
+            # ── Frontier expansion ──────────────────────────────────────
+            # Deterministically pull in changed functions adjacent to every
+            # analyzed candidate (plus patched-only functions) and analyze them in
+            # further rounds. Each round has its own checkpoint so a resumed run
+            # does not repeat completed work.
+            visited_addresses: set[str] = set()
+            for candidate_function in prebuilt_diff_result.candidate_functions:
+                visited_addresses.add(
+                    _canonical_address(candidate_function.primary_address)
+                )
+                visited_addresses.add(
+                    _canonical_address(candidate_function.secondary_address)
+                )
+            for evidence_candidate in evidence.candidates:
+                for side in (evidence_candidate.before, evidence_candidate.after):
+                    if side is not None and side.function_address:
+                        visited_addresses.add(_canonical_address(side.function_address))
+
+            frontier_unmatched: list = []
+            if expand_rounds > 0:
+                from patchpoc.tools.diff_builder import (
+                    build_unmatched_functions_from_mcp,
+                )
+
+                # Full patched-only set (count=None) — frontier coverage must not be
+                # bounded by --count the way the initial DiffCheckResult is.
+                frontier_unmatched = build_unmatched_functions_from_mcp(
+                    diff_tools=mcp.diff_tools,
+                    diff_path=inputs["diff_path"],
+                    vuln_export=inputs["vuln_export"],
+                    patched_export=inputs["patched_export"],
+                    count=None,
+                )
+
+            for depth in range(max(0, expand_rounds)):
+                # Seed from every analyzed candidate (before side), not only those
+                # that produced a finding, so wrappers still expand to their helpers.
+                # Seed only from before-binary (vulnerable) function addresses so the
+                # role="before" neighbour queries never receive an after-binary address.
+                seed_addresses = sorted(
+                    {
+                        candidate.before.function_address
+                        for candidate in all_evidence_candidates
+                        if candidate.before is not None
+                        and candidate.before.function_address
+                    },
+                    key=_address_sort_key,
+                )
+                # The whole round is best-effort for capability/infrastructure failures
+                # (MCP, CodeQL): frontier expansion enriches the analysis but must never
+                # discard the already-computed initial results. Programming errors
+                # (KeyError, validation regressions, ...) are NOT caught here — they must
+                # surface loudly rather than be mislabelled a pipeline limitation.
+                try:
+                    new_candidate_functions, new_unmatched = discover_frontier_functions(
+                        diff_tools=mcp.diff_tools,
+                        binql_tools=mcp.binql_tools,
+                        diff_path=inputs["diff_path"],
+                        vuln_export=inputs["vuln_export"],
+                        patched_export=inputs["patched_export"],
+                        min_confidence=float(seed_min_conf),
+                        seed_addresses=seed_addresses,
+                        unmatched_functions=frontier_unmatched,
+                        visited_addresses=visited_addresses,
+                        max_new=expand_max_new,
+                    )
+                    for candidate_function in new_candidate_functions:
+                        visited_addresses.add(
+                            _canonical_address(candidate_function.primary_address)
+                        )
+                        visited_addresses.add(
+                            _canonical_address(candidate_function.secondary_address)
+                        )
+                    for unmatched in new_unmatched:
+                        visited_addresses.add(_canonical_address(unmatched.address))
+                    # Matched neighbours resolve in one batch; patched-only functions are
+                    # probed individually so an unresolvable BinDiff address is skipped
+                    # (not fatal), reusing each probe's evidence directly.
+                    matched_bundle = build_deterministic_evidence_bundle(
+                        mcp.binql_tools, new_candidate_functions, []
+                    )
+                    round_candidates = list(matched_bundle.candidates) + (
+                        resolve_unmatched_candidates(mcp.binql_tools, new_unmatched)
+                    )
+                    if not round_candidates:
+                        logger.info(
+                            "Frontier expansion round %d found no new analyzable "
+                            "functions",
+                            depth + 1,
+                        )
+                        break
+                    round_pipeline = CandidatePipeline(
+                        round_candidates,
+                        output_dir / f"analysis-state-expand-{depth + 1}.json",
+                        max_evidence_rounds=max(1, max_refinements),
+                        concurrency=candidate_concurrency,
+                        work_order_executor=execute_work_orders,
+                    )
+                    logger.info(
+                        "Frontier expansion round %d: analyzing %d functions",
+                        depth + 1,
+                        len(round_candidates),
+                    )
+                    round_pipeline.run(analyze_candidate)
+                    round_pipeline.require_complete()
+                    all_assessments.extend(round_pipeline.reportable_assessments())
+                    all_evidence_candidates.extend(round_candidates)
+                    expansion_pipelines.append(round_pipeline)
+                except (RuntimeError, ConnectionError, OSError, TimeoutError) as error:
+                    logger.error(
+                        "Frontier expansion round %d aborted; keeping initial results: %s",
+                        depth + 1,
+                        error,
+                    )
+                    expansion_diagnostics += (
+                        (
+                            "pipeline_limitation",
+                            "frontier_expansion_failed",
+                            f"round {depth + 1}: {error}",
+                        ),
+                    )
+                    break
         finally:
             set_concurrent_agent_mode(False)
             worker_pool.close()
-        metrics_path = output_dir / "analysis-metrics.json"
-        execution_metrics = pipeline.metrics_summary()
-        metrics_path.write_text(
-            json.dumps(execution_metrics, indent=2, sort_keys=True),
-            encoding="utf-8",
-        )
-        logger.info("Candidate execution metrics written to %s", metrics_path)
-        pipeline.require_complete()
-        assessments = pipeline.reportable_assessments()
+
+        if expansion_pipelines:
+            execution_metrics["expansion"] = [
+                round_pipeline.metrics_summary() for round_pipeline in expansion_pipelines
+            ]
+            metrics_path.write_text(
+                json.dumps(execution_metrics, indent=2, sort_keys=True),
+                encoding="utf-8",
+            )
 
         cve_context = "(No CVE ID provided.)"
         if cve_id:
@@ -564,7 +856,7 @@ def run_analysis(
 
         report_crew = create_evidence_report_crew(
             prebuilt_diff_result,
-            assessments,
+            all_assessments,
         )
         from patchpoc.agents.llm_hooks import get_tool_call_count
 
@@ -582,7 +874,31 @@ def run_analysis(
         result.pydantic = VulnerabilityReport.model_validate(
             result.pydantic.model_dump()
         )
-        _validate_report_finding_set(result.pydantic, assessments)
+        from patchpoc.agents.llm_hooks import (
+            get_value_flow_functions,
+            get_verified_direct_edges,
+        )
+
+        run_verified_direct_edges = (
+            pipeline.verified_direct_edges() | get_verified_direct_edges()
+        )
+        run_value_flow_functions = (
+            pipeline.value_flow_functions() | get_value_flow_functions()
+        )
+        for round_pipeline in expansion_pipelines:
+            run_verified_direct_edges = (
+                run_verified_direct_edges | round_pipeline.verified_direct_edges()
+            )
+            run_value_flow_functions = (
+                run_value_flow_functions | round_pipeline.value_flow_functions()
+            )
+        # Pin standalone findings to their source candidates, then gate the set.
+        _reconcile_standalone_findings(result.pydantic, all_assessments)
+        _validate_report_provenance(
+            result.pydantic,
+            all_assessments,
+            verified_direct_edges=run_verified_direct_edges,
+        )
         finalization_metrics = {
             "elapsed_seconds": time.monotonic() - finalization_started,
             "tool_calls": max(
@@ -602,30 +918,29 @@ def run_analysis(
         )
 
         from patchpoc.agents.analysis_loop import finalize_result
-        from patchpoc.agents.llm_hooks import (
-            get_value_flow_functions,
-            get_tool_diagnostics,
-            get_verified_direct_edges,
-        )
+        from patchpoc.agents.llm_hooks import get_tool_diagnostics
 
         finalize_result(
             result,
             result.pydantic,
             expected_cve_id=cve_id or "",
-            verified_direct_edges=(
-                pipeline.verified_direct_edges() | get_verified_direct_edges()
-            ),
-            value_flow_functions=(
-                pipeline.value_flow_functions() | get_value_flow_functions()
-            ),
+            verified_direct_edges=run_verified_direct_edges,
+            value_flow_functions=run_value_flow_functions,
             static_evidence_ids=frozenset(
                 side.code_reference.evidence_id
-                for candidate in evidence.candidates
+                for candidate in all_evidence_candidates
                 for side in (candidate.before, candidate.after)
                 if side is not None and side.code_reference is not None
             ),
             tool_diagnostics=(
-                tuple(get_tool_diagnostics()) + pipeline.diagnostics()
+                tuple(get_tool_diagnostics())
+                + pipeline.diagnostics()
+                + tuple(
+                    diagnostic
+                    for round_pipeline in expansion_pipelines
+                    for diagnostic in round_pipeline.diagnostics()
+                )
+                + expansion_diagnostics
             ),
             acceptance_threshold=float(
                 get_config_value("loop_accept_threshold", 0.7)
@@ -669,158 +984,6 @@ def _preflight_check(mcp: "MCPConnection") -> None:
         "Pre-flight OK: binql_tools=%d",
         len(binql_tools),
     )
-
-
-def _extract_context_gaps(result: object, already_queried: set[str]) -> list[str]:
-    """Extract function names that need more context from a crew result."""
-    needed: list[str] = []
-
-    # Navigate through CrewOutput → task outputs → DeepAnalysisResult
-    tasks_output = getattr(result, "tasks_output", [])
-    for task_out in tasks_output:
-        pydantic_out = getattr(task_out, "pydantic", None)
-        if pydantic_out is None:
-            continue
-        # Check for DeepAnalysisResult with analyses (or legacy .changes)
-        changes = getattr(pydantic_out, "analyses", None)
-        if changes is None:
-            changes = getattr(pydantic_out, "changes", None)
-        if changes is None:
-            continue
-        for change in changes:
-            if getattr(change, "needs_more_context", False):
-                for fn in getattr(change, "additional_functions_needed", []):
-                    if fn and fn not in already_queried:
-                        needed.append(fn)
-
-    # Deduplicate while preserving order
-    seen: set[str] = set()
-    unique: list[str] = []
-    for fn in needed:
-        if fn not in seen:
-            seen.add(fn)
-            unique.append(fn)
-    return unique
-
-
-def _extract_findings(result: object) -> list[dict]:
-    """Extract VulnerabilityFinding dicts from a refinement crew result."""
-    findings: list[dict] = []
-
-    # Try pydantic output first (preferred path)
-    pydantic_out = getattr(result, "pydantic", None)
-    if pydantic_out is not None:
-        raw_findings = getattr(pydantic_out, "findings", [])
-        for f in raw_findings:
-            if hasattr(f, "model_dump"):
-                findings.append(f.model_dump())
-            elif isinstance(f, dict):
-                findings.append(f)
-        if findings:
-            logger.info("Extracted %d findings from structured Pydantic output", len(findings))
-        return findings
-
-    # Fallback: dig through individual task outputs
-    logger.debug("No top-level pydantic output — checking individual task outputs")
-    tasks_output = getattr(result, "tasks_output", [])
-    for task_out in tasks_output:
-        pydantic_out = getattr(task_out, "pydantic", None)
-        if pydantic_out is None:
-            continue
-        raw_findings = getattr(pydantic_out, "findings", None)
-        if raw_findings:
-            for f in raw_findings:
-                if hasattr(f, "model_dump"):
-                    findings.append(f.model_dump())
-                elif isinstance(f, dict):
-                    findings.append(f)
-
-    if findings:
-        logger.info(
-            "Extracted %d findings from task outputs (fallback path)", len(findings),
-        )
-    else:
-        logger.warning("No findings extracted from crew result — output may be malformed")
-    return findings
-
-
-def _finding_evidence_rank(finding: "VulnerabilityReportEntry") -> tuple:
-    """Order refinement candidates by independently inspectable evidence."""
-    verified = int(finding.verified)
-    return (
-        verified,
-        len(finding.edge_evidence) if verified else 0,
-        len(finding.verification_evidence) if verified else 0,
-        len(finding.exploitation_primitive),
-        len(finding.root_cause),
-        finding.confidence or 0.0,
-    )
-
-
-def _merge_findings(
-    result: Any,
-    extra_findings: list[dict],
-    verified_direct_edges: frozenset[
-        tuple[str, str, str, str, str]
-    ] = frozenset(),
-) -> object:
-    """Add new findings and replace duplicates only with stronger evidence."""
-    from patchpoc.schemas.models import VulnerabilityReportEntry
-
-    if not extra_findings:
-        return result
-
-    report = result.pydantic
-    if report is None:
-        raise RuntimeError(
-            "Refinement requires a validated VulnerabilityReport output"
-        )
-    positions = {
-        (finding.function_name, finding.vulnerability_type): index
-        for index, finding in enumerate(report.findings)
-    }
-    added = 0
-    updated = 0
-    rejected = 0
-    for payload in extra_findings:
-        try:
-            entry = VulnerabilityReportEntry.model_validate(payload)
-        except ValueError as error:
-            rejected += 1
-            logger.warning("Rejected invalid refinement finding: %s", error)
-            continue
-
-        from patchpoc.agents.analysis_loop import _has_corroborated_verification
-
-        if entry.verified and not _has_corroborated_verification(
-            entry, verified_direct_edges
-        ):
-            entry.verified = False
-            entry.verification_evidence = ""
-        key = (entry.function_name, entry.vulnerability_type)
-        position = positions.get(key)
-        if position is None:
-            positions[key] = len(report.findings)
-            report.findings.append(entry)
-            added += 1
-            continue
-
-        existing = report.findings[position]
-        if _finding_evidence_rank(entry) > _finding_evidence_rank(existing):
-            report.findings[position] = entry
-            updated += 1
-        else:
-            rejected += 1
-
-    report.total_findings = len(report.findings)
-    logger.info(
-        "Refinement merge complete: %d added, %d updated, %d rejected, %d total",
-        added,
-        updated,
-        rejected,
-        report.total_findings,
-    )
-    return result
 
 
 def main():
@@ -869,6 +1032,11 @@ Examples:
     parser.add_argument(
         "--audit-all", action="store_true",
         help="Audit ALL changed functions between binaries (overrides --count)",
+    )
+    parser.add_argument(
+        "--expand-depth", type=int, default=None,
+        help="Frontier-expansion rounds after the initial pass (default: config "
+             "expand_frontier_depth, normally 1; 0 disables expansion)",
     )
     parser.add_argument(
         "--skip-preprocessing", action="store_true",
@@ -964,6 +1132,7 @@ Examples:
             args.output, count=args.count, cve_id=args.cve,
             audit_all=args.audit_all,
             env_file=args.env_file,
+            expand_depth=args.expand_depth,
         )
     except KeyboardInterrupt:
         logger.info("Analysis interrupted by user")

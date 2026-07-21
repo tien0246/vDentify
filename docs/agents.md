@@ -1,242 +1,158 @@
 # Agent Pipeline
 
-PatchPOC uses a 4-agent sequential pipeline built on [CrewAI](https://github.com/joaomdmoura/crewAI). Each agent has a specialized role, access to specific tools, and produces a typed Pydantic output that flows to downstream agents.
-
-BinDiff candidate selection (previously handled by a Diff Check Agent) is now performed deterministically in the CLI before the crew runs. The result (`DiffCheckResult`) is injected as context into the first agent.
+PatchPOC analyzes each changed function on its own. Candidate selection and
+evidence gathering are **deterministic** (no LLM); the LLM is used only for three
+focused reasoning stages, all built on [CrewAI](https://github.com/crewAIInc/crewAI)
+and exchanging validated Pydantic models. Orchestration lives in
+`patchpoc.cli.run_analysis` and `patchpoc.agents.candidate_pipeline.CandidatePipeline`.
 
 ## Pipeline Overview
 
 ```
-[BinDiff Candidate Selection (deterministic, CLI preprocessing)]
-       │
-       ▼
-CodeQL Query → Code Analysis → Vulnerability Analysis → Report Writer
+Deterministic BinDiff candidate selection        (no LLM, patchpoc.tools.diff_builder)
+        │
+Deterministic compact evidence per candidate      (no LLM, patchpoc.tools.codeql_builder)
+        │
+for each candidate  (CandidatePipeline, isolated LLM context, resumable):
+   ① Investigation crew  → CandidateInvestigation   (evidence analysis + CWE hypotheses)
+        │  (targeted deterministic evidence work orders fill gaps, bounded rounds)
+   ② Classification crew → CandidateAssessment       (findings + CWE, scoped taxonomy)
+        │
+Frontier expansion (default 1 round)               (no LLM selection; new candidates)
+        │
+③ Evidence-report crew → VulnerabilityReport        (correlate assessments, write report)
+        │
+Deterministic finalization                          (recompute CVSS, gate verified claims)
 ```
 
-| # | Agent | Role | Tools | Output |
-|---|-------|------|-------|--------|
-| 1 | CodeQL Query | CodeQL Query Specialist | BinQL MCP | `CodeQLQueryResult` |
-| 2 | Code Analysis | Code Analysis Expert | BinQL MCP | `DeepAnalysisResult` |
-| 3 | Vulnerability Analysis | Vulnerability Classifier | BinQL MCP | `VulnAnalysisResult` |
-| 4 | Report Writer | Security Report Writer | None (synthesis) | `VulnerabilityReport` |
+| Stage | Crew factory (`agents/crew.py`) | Agent LLM key | Output |
+|-------|--------------------------------|---------------|--------|
+| ① Investigation | `create_candidate_investigation_crew` | `candidate_analyst` | `CandidateInvestigation` |
+| ② Classification | `create_candidate_classification_crew` | `candidate_analyst` | `CandidateAssessment` |
+| ③ Report | `create_evidence_report_crew` | `vuln_analysis` (correlation) + `report_writer` | `VulnerabilityReport` |
 
 ---
 
-## BinDiff Candidate Selection (Preprocessing)
+## Deterministic Candidate Selection (Preprocessing)
 
-BinDiff candidate selection runs deterministically in the CLI before the agent crew starts. It analyzes BinDiff results to find functions where confidence ≥ 0.6 and similarity < 0.95 - high-confidence matches with meaningful code changes that are the most likely security patches. No LLM is involved.
+BinDiff candidate selection runs deterministically in the CLI before any agent
+starts (`build_deterministic_diff_result_from_mcp`). Matched functions are filtered
+to `confidence >= min_confidence` and `similarity < 1.0`, then ordered by a fixed
+contract (similarity ascending, confidence descending, address ascending) and
+deduplicated before the `--count` limit is applied. No LLM is involved, so candidate
+selection is reproducible and cannot be reordered or hallucinated by a model.
 
-**Output Schema:**
-```python
-class DiffCheckResult(BaseModel):
-    total_functions: int           # Total matched functions in diff
-    candidate_functions: list[CandidateFunction]  # Prioritized candidates
-    summary: str                   # Brief summary of patch scope
-```
-
-The `DiffCheckResult` is injected as context into Agent 1 (CodeQL Query).
-
----
-
-## Agent 1: CodeQL Query Agent
-
-**Role:** CodeQL Query Specialist
-
-**Goal:** Extract semantic context for candidate functions by formulating and executing QL queries against pre-built CodeQL databases.
-
-**Backstory:** CodeQL expert who can write precise queries to extract decompiled code, call graphs, string references, and control flow information from binary databases.
-
-**Tools:**
-- `compare_function_context(vulnerable_function, patched_function)` - Retrieve one paired context using BinDiff identities
-
-**Task:** For each candidate function from BinDiff, retrieve exactly one paired
-vulnerable/patched context without expanding the call graph.
-
-**Context Dependencies:** Receives `DiffCheckResult` from deterministic preprocessing (injected as context).
-
-**Output Schema:**
-```python
-class CodeQLQueryResult(BaseModel):
-    function_contexts: list[FunctionContext]
-```
-
-Where each `FunctionContext` contains:
-```python
-class FunctionContext(BaseModel):
-    function_name: str
-    address: str
-    vuln_decompiled_code: str       # Decompiled C from vulnerable version
-    patched_decompiled_code: str    # Decompiled C from patched version
-    callers: list[str]
-    callees: list[str]
-    string_references: list[str]
-```
+For each selected function, `build_deterministic_evidence_bundle` collects a compact
+`FunctionEvidencePair` (before/after code slices, changed call-graph edges, strings,
+analysis status, and diff hunks) with a single MCP batch call. Functions with no
+delta are dropped as semantic no-ops before any LLM runs.
 
 ---
 
-## Agent 2: Code Analysis Agent
+## Stage ① — Candidate Investigation
 
-**Role:** Code Analysis Expert
+**Crew:** `create_candidate_investigation_crew` · **Agent:** `create_candidate_analyst`
+· **Tools:** focused BinQL MCP tools (`_DEEP_ANALYSIS_TOOLS`: code slices, call
+neighbours, value flow, chain verification, assembly/microcode, memory).
 
-**Goal:** Perform detailed differential analysis of decompiled pseudo-code between vulnerable and patched versions to identify specific logic changes.
+The analyst reasons over one candidate's compact evidence. It first reconstructs the
+changed invariant, causal operation, demonstrated effect, external influence, and
+evidence gaps as `DeepAnalysisEntry` records — **without** assigning a final CWE. It
+then proposes a `WeaknessHypothesis` for each code-supported security concern, each
+naming up to five candidate CWE IDs as *retrieval keys*, not classifications. When
+evidence is missing it emits a precise `EvidenceRequest` instead of guessing.
 
-**Backstory:** Senior reverse engineer who excels at reading decompiled C code and understanding the semantic implications of code changes at the binary level.
+`CandidatePipeline` fulfils outstanding evidence requests deterministically (via the
+BinQL work-order executor) and re-runs the stage for a bounded number of rounds
+(`max_refinement_iterations`, default 2). Reachability (`verify_call_chain`) is kept
+distinct from value flow (`trace_value_flow`); only assembly-verified edges count as
+direct machine-level transitions.
 
-**Tools:** None - this agent uses pure reasoning.
-
-**Task:** Compare decompiled pseudo-code side by side, identifying:
-- Added boundary checks
-- Modified control flow
-- New error handling
-- Changed function calls
-- Security-relevant vs. refactoring changes
-
-If additional context is needed (e.g., callee implementations), the agent specifies which functions to query.
-
-**Context Dependencies:** Receives `CodeQLQueryResult` from Agent 1.
-
-**Output Schema:**
-```python
-class CodeAnalysisResult(BaseModel):
-    changes: list[CodeChange]
-```
-
-Where each `CodeChange` contains:
-```python
-class CodeChange(BaseModel):
-    function_name: str
-    change_description: str          # What changed
-    is_security_relevant: bool       # Security-related or refactoring?
-    reasoning: str                   # Why it is/isn't security-relevant
-    needs_more_context: bool         # Request additional callee context
-    additional_functions_needed: list[str]
-```
+**Output:** `CandidateInvestigation` (analyses, weakness hypotheses, evidence requests).
 
 ---
 
-## Agent 3: Vulnerability Analysis Agent
+## Stage ② — Candidate Classification
 
-**Role:** Vulnerability Classification Specialist
+**Crew:** `create_candidate_classification_crew` · **Agent:** `create_candidate_classifier`
+· **Tools:** none (tool-free reasoning).
 
-**Goal:** Classify code changes into vulnerability categories, determine root causes, assess severity, and evaluate exploitability.
+Runs only when the investigation produced weakness hypotheses. `knowledge_loader.py`
+returns a **scoped** CWE reference — only the hypothesized CWEs plus their ancestors
+and same-parent alternatives — and the classifier compares each hypothesis against
+that neighbourhood. A final CWE is chosen only when its definition and abstraction
+match the recorded invariant, causal operation, and effect. Findings that name a CWE
+outside the retrieved scope, or reference a function outside the scheduled candidate,
+are rejected as agent errors.
 
-**Backstory:** Vulnerability researcher with deep knowledge of CWE classifications, common vulnerability patterns, and exploit primitives.
-
-**Tools:**
-- `search_cve(keywords)` - Search CVE databases by keyword
-- `get_cve_detail(cve_id)` - Get full CVE detail from NVD
-
-**Task:** For each security-relevant finding:
-1. Classify vulnerability type with CWE ID
-2. Identify root cause (specific coding error)
-3. Assess severity with CVSS estimate
-4. Evaluate exploitability (DoS, info leak, RCE)
-5. Describe attack vectors
-
-**Context Dependencies:** Receives `CodeAnalysisResult` from Agent 2.
-
-**Output Schema:**
-```python
-class VulnAnalysisResult(BaseModel):
-    findings: list[VulnerabilityFinding]
-```
-
-Where each `VulnerabilityFinding` contains:
-```python
-class VulnerabilityFinding(BaseModel):
-    function_name: str
-    function_address: str
-    vulnerability_type: str          # e.g., Buffer Overflow
-    cwe_id: str                      # e.g., CWE-120
-    root_cause: str                  # Specific coding error
-    severity: SeverityLevel          # CRITICAL/HIGH/MEDIUM/LOW/INFO
-    cvss_estimate: float             # 0.0-10.0
-    exploitability: str              # DoS, info leak, RCE, etc.
-    attack_vectors: list[str]
-    confidence: float                # 0.0-1.0
-```
+**Output:** `CandidateAssessment` (findings with CWE and `CVSS31Metrics`; the numeric
+CVSS score is computed deterministically in code).
 
 ---
 
-## Agent 4: Report Writer Agent
+## Frontier Expansion
 
-**Role:** Security Report Writer
+After the initial pass, PatchPOC deterministically discovers more functions to
+analyze (`discover_frontier_functions`, no LLM): changed functions that are one-hop
+call neighbours (in the vulnerable binary) of the current findings but were below the
+initial `--count` cutoff, plus functions that exist only in the patched binary
+(strong 1-day signals for newly added checks). Each round builds evidence for the new
+functions and runs another `CandidatePipeline` with its own checkpoint, reusing the
+same investigation/classification stages.
 
-**Goal:** Synthesize all analysis findings into a comprehensive, structured vulnerability report.
-
-**Backstory:** Technical writer specializing in security advisories and vulnerability reports.
-
-**Tools:** None - this agent performs pure synthesis.
-
-**Task:** Combine all artifacts into a final report with:
-- Executive summary
-- Per-vulnerability details (function, CWE, root cause, patch description, severity)
-- Overall risk assessment
-- Recommendations
-
-**Context Dependencies:** Receives outputs from Agents 2 and 3, plus the `DiffCheckResult` from preprocessing.
-
-**Output Schema:**
-```python
-class VulnerabilityReport(BaseModel):
-    executive_summary: str
-    binary_info: str
-    total_findings: int
-    findings: list[VulnerabilityReportEntry]
-    overall_risk_assessment: str
-    recommendations: list[str]
-```
+Expansion runs for `expand_frontier_depth` rounds (default 1; `--expand-depth 0`
+disables it) and is capped at `expand_max_new_functions` per round. Because it adds
+candidates, it increases the number of sequential LLM calls — relevant when the LLM
+endpoint is TPM-limited.
 
 ---
 
-## Context Flow Diagram
+## Stage ③ — Evidence Report
 
-```
-BinDiff Candidate Selection (deterministic, CLI)
-    │
-    ├──→ Agent 1 (CodeQL Query)  ← receives DiffCheckResult
-    │        │
-    │        └──→ Agent 2 (Code Analysis)  ← receives CodeQLQueryResult
-    │                 │
-    │                 └──→ Agent 3 (Vuln Analysis)  ← receives CodeAnalysisResult
-    │                          │
-    ├──────────────────────────┘
-    │                          │
-    └──→ Agent 4 (Report Writer) ← receives VulnAnalysisResult + 
-                                           CodeAnalysisResult +
-                                           DiffCheckResult
-```
+**Crew:** `create_evidence_report_crew` · **Agents:** `create_finding_correlation_agent`
+then `create_report_writer_agent` · **Tools:** none.
 
-## CrewAI Configuration
+The correlation agent receives every candidate assessment as a
+`CandidateAssessmentBundle`. Each candidate finding must appear in the output exactly
+once, in one of two forms:
 
-The crew runs in **sequential** mode (`Process.sequential`), meaning each agent completes before the next starts. All agents have `allow_delegation=False` - they cannot transfer work to other agents.
+- **standalone** — passed through unchanged. Its evidence fields are additionally
+  pinned to the source candidate finding in code (`_reconcile_standalone_findings`),
+  so a standalone finding cannot drift from the pipeline's classification even if the
+  report writer alters it; or
+- **correlated** — a single cross-function finding that subsumes two or more candidate
+  findings, listed in `correlated_from`. It is permitted only when its vulnerability
+  type and CWE are carried by a subsumed component and the component functions are
+  connected by verified direct call edges. Local value-flow evidence is per-function
+  and does not establish a cross-function link, so it does not qualify.
 
-```python
-crew = Crew(
-    agents=[codeql_query, code_analysis, vuln_analysis, report_writer],
-    tasks=[codeql_task, analysis_task, vuln_task, report_task],
-    process=Process.sequential,
-    verbose=False,  # Prompts are suppressed to prevent leaking agent instructions
-)
-```
+The report writer then maps the correlated `VulnAnalysisResult` into a
+`VulnerabilityReport`, preserving each finding's fields and `correlated_from` list.
+CVE intelligence (fetched deterministically only at this stage) may be associated
+when code evidence agrees with the advisory.
 
-## Iterative Refinement
+**Output:** `VulnerabilityReport` (executive summary, binary info, findings, risk
+assessment, CVE correlation, recommendations, diagnostics, quality score).
 
-After the main pipeline completes, PatchPOC checks if any Code Analysis findings
-flagged `needs_more_context=True`. If so, a lightweight **refinement crew** (3 agents)
-runs to fetch and analyze those specific functions:
+---
 
-```
-CodeQL Query → Code Analysis → Vuln Analysis  (targeting specific functions)
-```
+## Deterministic Finalization and Provenance Gating
 
-This loop runs up to `max_refinement_iterations` times (default: 2). New findings
-are deduplicated and merged into the final report.
+Two deterministic gates run around the report crew (`patchpoc.cli` and
+`patchpoc.agents.analysis_loop`):
 
-Configure in `.env`:
-```dotenv
-PATCHPOC_MAX_REFINEMENT_ITERATIONS=2
-```
+- **`_reconcile_standalone_findings`** then **`_validate_report_provenance`** —
+  standalone findings' evidence fields are first copied from their source candidate
+  (by identity); the gate then requires every report finding to trace back to a
+  candidate assessment. A correlated finding's components must all be real candidate
+  findings, its type/CWE must come from a component, and the component functions must
+  be connected by verified direct call edges. Fabricated, dropped, or silently
+  reclassified findings raise an error.
+- **`finalize_result` / `_enforce_tool_provenance`** — recomputes CVSS from the
+  agent-selected metrics, and downgrades any `verified` claim or source/sink label
+  that the tool evidence collected during this run does not corroborate. It also
+  attaches diagnostics and a completeness `QualityScore` (reported, not used to drive
+  any re-run loop).
 
 ## Knowledge Base Integration
 
@@ -256,8 +172,8 @@ decision tables and are not included in model prompts.
 
 ## Per-Agent LLM Configuration
 
-Different agents can use different LLM backends:
+Different stages can use different LLM backends, keyed by agent name:
 
 ```dotenv
-PATCHPOC_LLM_AGENT_MODELS={"codeql_query":"gpt-4o","deep_analysis":"anthropic/claude-sonnet-4-20250514","vuln_analysis":"anthropic/claude-sonnet-4-20250514","report_writer":"gpt-4o"}
+PATCHPOC_LLM_AGENT_MODELS={"candidate_analyst":"anthropic/claude-sonnet-4-20250514","vuln_analysis":"gpt-4o","report_writer":"gpt-4o"}
 ```

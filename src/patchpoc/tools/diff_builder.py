@@ -11,7 +11,7 @@ import logging
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from patchpoc.schemas.models import DiffCheckResult
+    from patchpoc.schemas.models import DiffCheckResult, UnmatchedFunction
 
 logger = logging.getLogger("patchpoc")
 
@@ -113,7 +113,6 @@ def build_deterministic_diff_result_from_mcp(
     from patchpoc.schemas.models import (
         CandidateFunction,
         DiffCheckResult,
-        UnmatchedFunction,
     )
 
     # Build candidate list
@@ -140,35 +139,13 @@ def build_deterministic_diff_result_from_mcp(
     total_functions = summary_payload["summary"]["matched_functions"]
 
     # Get unmatched functions
-    unmatched_tool = next(
-        (tool for tool in diff_tools if tool.name == "list_unmatched_functions"),
-        None,
-    )
-    if unmatched_tool is None:
-        raise RuntimeError("list_unmatched_functions tool is required")
-    unmatched_funcs: list[UnmatchedFunction] = []
-    raw = call_tool(
-        unmatched_tool,
+    unmatched_funcs = build_unmatched_functions_from_mcp(
+        diff_tools=diff_tools,
         diff_path=diff_path,
-        primary_export_path=vuln_export,
-        secondary_export_path=patched_export,
+        vuln_export=vuln_export,
+        patched_export=patched_export,
         count=count,
     )
-    payload = parse_json_payload(raw)
-    if payload.get("status") != "success":
-        raise RuntimeError(payload.get("error", "Diff MCP unmatched query failed"))
-    for f in payload.get("primary_unmatched", []):
-        unmatched_funcs.append(UnmatchedFunction(
-            name=f.get("name", ""),
-            address=f.get("address", "0x0"),
-            binary="vulnerable",
-        ))
-    for f in payload.get("secondary_unmatched", []):
-        unmatched_funcs.append(UnmatchedFunction(
-            name=f.get("name", ""),
-            address=f.get("address", "0x0"),
-            binary="patched",
-        ))
 
     # Build candidate models
     candidate_functions = [
@@ -199,3 +176,49 @@ def build_deterministic_diff_result_from_mcp(
         unmatched_functions=unmatched_funcs,
         summary=summary_text,
     )
+
+
+def build_unmatched_functions_from_mcp(
+    diff_tools: list,
+    diff_path: str,
+    vuln_export: str,
+    patched_export: str,
+    count: int | None,
+) -> "list[UnmatchedFunction]":
+    """Return functions present in only one binary, via the Diff MCP.
+
+    ``count`` bounds the result per side; pass ``None`` to retrieve the complete
+    set (used by frontier expansion, which must not be limited by ``--count``).
+    """
+    from patchpoc.tools.codeql_builder import call_tool, parse_json_payload
+    from patchpoc.schemas.models import UnmatchedFunction
+
+    unmatched_tool = next(
+        (tool for tool in diff_tools if tool.name == "list_unmatched_functions"),
+        None,
+    )
+    if unmatched_tool is None:
+        raise RuntimeError("list_unmatched_functions tool is required")
+    payload = parse_json_payload(call_tool(
+        unmatched_tool,
+        diff_path=diff_path,
+        primary_export_path=vuln_export,
+        secondary_export_path=patched_export,
+        count=count,
+    ))
+    if payload.get("status") != "success":
+        raise RuntimeError(payload.get("error", "Diff MCP unmatched query failed"))
+    unmatched_funcs: list[UnmatchedFunction] = []
+    for f in payload.get("primary_unmatched", []):
+        unmatched_funcs.append(UnmatchedFunction(
+            name=f.get("name", ""),
+            address=f.get("address", "0x0"),
+            binary="vulnerable",
+        ))
+    for f in payload.get("secondary_unmatched", []):
+        unmatched_funcs.append(UnmatchedFunction(
+            name=f.get("name", ""),
+            address=f.get("address", "0x0"),
+            binary="patched",
+        ))
+    return unmatched_funcs

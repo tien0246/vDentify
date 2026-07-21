@@ -29,10 +29,10 @@ INPUT: V_vuln + V_patched (ELF x86_64 binaries)
             │                     │
             ▼                     ▼
 ┌─────────────────────────────────────────────────────┐
-│            MCP Servers (Tool Layer)                   │
-│                                                      │
+│            MCP Servers (Tool Layer)                 │
+│                                                     │
 │  ┌─────────────────────┐    ┌─────────────────────┐ │
-│  │ Diff Server :8891   │    │ BinQL Server :8892 │ │
+│  │ Diff Server :8891   │    │ BinQL Server :8892  │ │
 │  │ • diff summary      │    │ • paired context    │ │
 │  │ • matched functions │    │ • focused call edges│ │
 │  │ • unmatched funcs   │    │ • bounded tracing   │ │
@@ -43,46 +43,41 @@ INPUT: V_vuln + V_patched (ELF x86_64 binaries)
 ┌─────────────────────────────────────────────────────┐
 │           Analysis Pipeline                          │
 │                                                      │
-│  DETERMINISTIC DATA GATHERING (CLI preprocessing):   │
+│  DETERMINISTIC SEEDING (no LLM):                     │
 │                                                      │
 │  ① BinDiff Candidate Selection ─────────────────→    │
-│     Deterministic: selects changed functions          │
-│     Output: DiffCheckResult                          │
+│     Fixed ordering contract; Output: DiffCheckResult  │
 │         │                                            │
-│  ② CodeQL Context Extraction ───────────────────→    │
-│     Deterministic: decompiled code, call chains      │
-│     Uses: BinQL MCP tools + recursive tracing        │
-│     Output: CodeQLQueryResult                        │
+│  ② Compact Evidence per Candidate ──────────────→    │
+│     FunctionEvidencePair (code, edges, strings,      │
+│     diff hunks); no-ops dropped                      │
 │         │                                            │
-│  GENAI ANALYSIS (CrewAI agents with LLM):            │
+│  PER-CANDIDATE ANALYSIS (CandidatePipeline):         │
+│    for each candidate, isolated LLM context:         │
+│                                                      │
+│  ③ Investigation Agent (LLM) ───────────────────→    │
+│     Evidence analysis + WeaknessHypotheses (no CWE)  │
+│     Bounded deterministic evidence work-order rounds │
+│     Output: CandidateInvestigation                   │
 │         │                                            │
-│  ③ Code Analysis Agent ─────────────────────────→    │
-│     LLM: Analyzes decompiled code diffs              │
-│     Uses: stage-specific BinQL MCP tools             │
-│     Output: CodeAnalysisResult                       │
-│         │                                            │
-│  ④ Vulnerability Analysis Agent ────────────────→    │
-│     LLM: Classifies findings, assigns CWE/CVSS      │
-│     Uses: stage-specific BinQL MCP tools             │
-│     Output: VulnAnalysisResult                       │
-│         │                                            │
-│  ⑤ Report Writer Agent ────────────────────────→     │
-│     LLM: Synthesizes final report                    │
-│     Uses: typed outputs from prior stages            │
+│  ④ Classification Agent (LLM, scoped CWE) ──────→    │
+│     Findings + CWE + CVSS metrics                    │
+│     Output: CandidateAssessment                      │
+│                                                      │
+│  FRONTIER EXPANSION (default 1 round, no LLM select):│
+│     discover_frontier_functions: changed one-hop     │
+│     neighbours of findings + patched-only functions; │
+│     each round runs another CandidatePipeline.       │
+│                                                      │
+│  ⑤ Evidence Report Crew (LLM) ──────────────────→    │
+│     Correlate assessments (evidence-backed merges    │
+│     via correlated_from), then write the report      │
 │     Output: VulnerabilityReport                      │
 │                                                      │
-│  ITERATIVE REFINEMENT (auto, up to N rounds):        │
-│     After initial analysis, extracts context gaps    │
-│     (needs_more_context) from CodeAnalysisResult.    │
-│     Creates a lightweight refinement crew            │
-│     (CodeQL→CodeAnalysis→VulnAnalysis) targeting     │
-│     specific functions. Merges new findings into     │
-│     the final report with deduplication.             │
-│                                                      │
-│  RECURSIVE DISCOVERY (optional, --max-depth N):      │
-│     After initial analysis, discovers related         │
-│     functions from callers/callees/diff-added calls   │
-│     and runs additional analysis rounds.              │
+│  DETERMINISTIC FINALIZATION:                         │
+│     _validate_report_provenance + finalize_result:   │
+│     recompute CVSS, downgrade uncorroborated verified│
+│     and source/sink claims, attach diagnostics.      │
 │                                                      │
 └──────────────────────┬──────────────────────────────┘
                        │
@@ -122,14 +117,15 @@ and source code context rather than exploit databases or PoC repositories.
 
 1. **Docker completes before agents start** - no streaming/async between phases
 2. **BinDiff candidate selection is deterministic** - no LLM needed
-3. **CodeQL context extraction is deterministic** - data gathering only
-4. **Code Analysis and Vuln Analysis use LLM** - GenAI-driven reasoning
+3. **Compact evidence gathering is deterministic** - data gathering only
+4. **Investigation and Classification use LLM** - GenAI-driven reasoning per candidate
 5. **MCP servers are query-only** - they never trigger computation
-6. **Each agent has a single focused responsibility** - no monolithic mega-prompts
-7. **All inter-agent communication is typed** - Pydantic models enforce structure
-8. **LLM backend is swappable** - any agent can use any supported LLM
-9. **No hardcoded binary-specific knowledge** - works for any target
-10. **Web search focuses on advisories, not exploits** - 1-day analysis paradigm
+6. **Each stage has a single focused responsibility** - no monolithic mega-prompts
+7. **All inter-stage communication is typed** - Pydantic models enforce structure
+8. **Every report finding traces back to a candidate assessment** - `_validate_report_provenance`
+9. **Verified/source-sink claims are gated by same-run tool evidence** - `_enforce_tool_provenance`
+10. **LLM backend is swappable** - any stage can use any supported LLM
+11. **No hardcoded binary-specific knowledge** - works for any target
 
 ## Data Flow
 
@@ -138,22 +134,20 @@ Binary Files → IDA Analysis → BinExport/BinDiff → Diff MCP → Candidate S
                                                                     │
                                                               DiffCheckResult
                                                                     │
-Binary Files → IDA Analysis → TRAP Files → CodeQL DB → BinQL MCP → CodeQL Context (deterministic)
+Binary Files → IDA Analysis → TRAP Files → CodeQL DB → BinQL MCP → Compact Evidence (deterministic)
                                                                     │
-                                                              CodeQLQueryResult
+                                                          FunctionEvidencePair (per candidate)
                                                                     │
-                                                              Code Analysis Agent (LLM)
+                                              ┌─────────── CandidatePipeline (per candidate) ───────────┐
+                                              │ Investigation Agent (LLM) → CandidateInvestigation       │
+                                              │ Classification Agent (LLM) → CandidateAssessment         │
+                                              └──────────────────────────────┬───────────────────────────┘
                                                                     │
-                                                              Vuln Analysis Agent (LLM)
+                                                    Frontier Expansion (default 1 round, no LLM select)
                                                                     │
-                                                              Report Writer Agent (LLM)
+                                              Evidence Report Crew (LLM): correlate → VulnerabilityReport
                                                                     │
-                                                              VulnerabilityReport
-                                                                    │
-                                                         ┌──────────┴──────────┐
-                                                         │ Recursive Discovery  │
-                                                         │ (optional rounds)    │
-                                                         └─────────────────────┘
+                                              Deterministic finalization (validate provenance, gate claims)
 ```
 
 ## CLI Flags
@@ -161,7 +155,7 @@ Binary Files → IDA Analysis → TRAP Files → CodeQL DB → BinQL MCP → Cod
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--audit-all` | off | Audit all changed functions (not just top candidates) |
-| `--max-depth N` | 3 | Max recursive discovery rounds (0 = disabled) |
+| `--expand-depth N` | config (1) | Frontier-expansion rounds after the initial pass (0 disables) |
 | `--count N` | 10 | Max BinDiff candidates to analyze |
 
 ## Project Structure

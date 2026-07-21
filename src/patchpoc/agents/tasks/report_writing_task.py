@@ -95,6 +95,10 @@ REPORT STRUCTURE:
     • trigger_analysis: from the finding — how to trigger this vulnerability
       from external input (entry point, prerequisites, input sequence).
       Preserve the text exactly as given.
+   • correlated_from: from the finding — if the finding subsumes several candidate
+     findings (a cross-function correlated finding), copy its correlated_from list
+     exactly. Leave it empty for a standalone single-function finding. Never add or
+     remove components.
 
 4. RISK ASSESSMENT (overall_risk_assessment):
    Provide a holistic risk evaluation:
@@ -125,8 +129,8 @@ REPORT STRUCTURE:
 
 DATA INTEGRITY RULES:
 • NEVER fabricate data that wasn't provided by upstream agents
-• Function names, addresses, verification state, CWE IDs, CVSS metrics, and scores MUST \
-  exactly match the VulnAnalysisResult findings
+• Function names, addresses, verification state, CWE IDs, CVSS metrics, scores, and \
+  correlated_from components MUST exactly match the VulnAnalysisResult findings
 • Set cve_id on the VulnerabilityReport to "{cve_id}" if provided, else null
 • If the Vuln Analysis Agent found 0 vulnerabilities, the report should reflect \
   that with total_findings=0 and an appropriate executive summary

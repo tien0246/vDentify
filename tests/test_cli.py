@@ -8,13 +8,13 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-# Sensible defaults for get_config_value mock.
-# The autonomous loop reads max_loop_iterations, loop_accept_threshold, etc.
+# Sensible defaults for the get_config_value mock used by run_analysis tests.
 _CONFIG_DEFAULTS = {
     "candidate_function_count": 10,
     "deterministic_seed_min_confidence": 0.2,
     "max_refinement_iterations": 2,
-    "max_loop_iterations": 1,  # single iteration for fast tests
+    "expand_frontier_depth": 0,  # disable frontier expansion in fast unit tests
+    "expand_max_new_functions": 15,
     "loop_accept_threshold": 0.0,  # accept any result
     "agent_max_iterations": 15,
     "agent_verbose": True,
@@ -418,11 +418,10 @@ class TestRunAnalysisFailFast:
 
     @patch("patchpoc.cli.build_deterministic_diff_result_from_mcp")
     @patch("patchpoc.tools.mcp.create_mcp_connection")
-    @patch("patchpoc.agents.crew.create_crew")
     @patch("patchpoc.config.llm_config.load_llm_config")
     @patch("patchpoc.config.llm_config.get_config_value", side_effect=_mock_get_config_value)
     def test_raises_when_binql_tools_empty(
-        self, mock_cfg, mock_load, mock_crew, mock_mcp, mock_diff_build, tmp_path
+        self, mock_cfg, mock_load, mock_mcp, mock_diff_build, tmp_path
     ):
         """Evidence-backed analysis must not run without BinQL."""
         from patchpoc.cli import run_analysis
@@ -444,30 +443,15 @@ class TestRunAnalysisFailFast:
             summary="test",
         )
 
-        from patchpoc.schemas.models import VulnerabilityReport
-
-        mock_crew_instance = MagicMock()
-        mock_result = MagicMock()
-        mock_result.pydantic = VulnerabilityReport(
-            executive_summary="No findings",
-            binary_info="Test binary",
-            total_findings=0,
-            findings=[],
-            overall_risk_assessment="No assessed risk",
-        )
-        mock_crew_instance.kickoff.return_value = mock_result
-        mock_crew.return_value = mock_crew_instance
-
         with pytest.raises(RuntimeError, match="BinQL MCP is required"):
             run_analysis(tmp_path)
-        mock_crew_instance.kickoff.assert_not_called()
 
 
 class TestDeterministicSeedParsing:
     """Test deterministic seed parsing helpers and fallback behavior."""
 
     def test_parse_json_payload_accepts_wrapped_json(self):
-        from patchpoc.cli import _parse_json_payload
+        from patchpoc.tools.codeql_builder import parse_json_payload as _parse_json_payload
 
         raw = 'Tool returned:\n```json\n{"status": "success", "matched_functions": []}\n```'
 
@@ -477,7 +461,7 @@ class TestDeterministicSeedParsing:
         assert payload["matched_functions"] == []
 
     def test_parse_json_payload_accepts_extra_prefix_text(self):
-        from patchpoc.cli import _parse_json_payload
+        from patchpoc.tools.codeql_builder import parse_json_payload as _parse_json_payload
 
         raw = 'Result: {"status": "success", "matched_functions": [{"primary_name": "foo"}]}'
 
@@ -489,37 +473,48 @@ class TestDeterministicSeedParsing:
 
 class TestFinalFindingGate:
     @staticmethod
-    def _finding(name: str):
+    def _finding(name: str, correlated_from=None):
         return SimpleNamespace(
             function_name=name,
             function_address="0x1000",
             vulnerability_type="Use-After-Free",
             cwe_id="CWE-416",
             verified=True,
+            correlated_from=correlated_from or [],
+        )
+
+    @staticmethod
+    def _component(name: str, cwe_id: str = "CWE-416"):
+        return SimpleNamespace(
+            function_name=name,
+            function_address="0x1000",
+            vulnerability_type="Use-After-Free",
+            cwe_id=cwe_id,
+            verified=True,
         )
 
     def test_accepts_preserved_candidate_findings(self):
-        from patchpoc.cli import _validate_report_finding_set
+        from patchpoc.cli import _validate_report_provenance
 
         finding = self._finding("parse")
         report = SimpleNamespace(findings=[finding])
         assessments = [SimpleNamespace(findings=[finding])]
 
-        _validate_report_finding_set(report, assessments)
+        _validate_report_provenance(report, assessments)
 
     def test_rejects_dropped_candidate_finding(self):
-        from patchpoc.cli import _validate_report_finding_set
+        from patchpoc.cli import _validate_report_provenance
 
         assessments = [SimpleNamespace(findings=[self._finding("parse")])]
 
         with pytest.raises(RuntimeError, match="missing="):
-            _validate_report_finding_set(
+            _validate_report_provenance(
                 SimpleNamespace(findings=[]),
                 assessments,
             )
 
     def test_rejects_final_cwe_reclassification(self):
-        from patchpoc.cli import _validate_report_finding_set
+        from patchpoc.cli import _validate_report_provenance
 
         candidate_finding = self._finding("parse")
         report_finding = self._finding("parse")
@@ -527,20 +522,206 @@ class TestFinalFindingGate:
         report_finding.cwe_id = "CWE-20"
 
         with pytest.raises(RuntimeError, match="missing="):
-            _validate_report_finding_set(
+            _validate_report_provenance(
                 SimpleNamespace(findings=[report_finding]),
                 [SimpleNamespace(findings=[candidate_finding])],
             )
 
     def test_rejects_changed_verification_state(self):
-        from patchpoc.cli import _validate_report_finding_set
+        from patchpoc.cli import _validate_report_provenance
 
         candidate_finding = self._finding("parse")
         report_finding = self._finding("parse")
         report_finding.verified = False
 
         with pytest.raises(RuntimeError, match="missing="):
-            _validate_report_finding_set(
+            _validate_report_provenance(
                 SimpleNamespace(findings=[report_finding]),
                 [SimpleNamespace(findings=[candidate_finding])],
             )
+
+    def test_accepts_evidence_backed_correlated_finding(self):
+        from patchpoc.cli import _validate_report_provenance
+
+        assessments = [
+            SimpleNamespace(findings=[self._finding("src"), self._finding("dst")])
+        ]
+        correlated = self._finding(
+            "dst",
+            correlated_from=[self._component("src"), self._component("dst")],
+        )
+        report = SimpleNamespace(findings=[correlated])
+        # A direct call edge from src -> dst was collected during this run.
+        verified_direct_edges = frozenset(
+            {("before", "src", "0x1000", "dst", "0x1000")}
+        )
+
+        _validate_report_provenance(
+            report,
+            assessments,
+            verified_direct_edges=verified_direct_edges,
+        )
+
+    def test_rejects_correlated_finding_without_link_evidence(self):
+        from patchpoc.cli import _validate_report_provenance
+
+        assessments = [
+            SimpleNamespace(findings=[self._finding("src"), self._finding("dst")])
+        ]
+        correlated = self._finding(
+            "dst",
+            correlated_from=[self._component("src"), self._component("dst")],
+        )
+
+        with pytest.raises(RuntimeError, match="lacks connected verified"):
+            _validate_report_provenance(
+                SimpleNamespace(findings=[correlated]),
+                assessments,
+            )
+
+    def test_rejects_correlated_component_not_a_candidate(self):
+        from patchpoc.cli import _validate_report_provenance
+
+        assessments = [SimpleNamespace(findings=[self._finding("src")])]
+        correlated = self._finding(
+            "dst",
+            correlated_from=[self._component("src"), self._component("ghost")],
+        )
+        verified_direct_edges = frozenset(
+            {("before", "src", "0x1000", "ghost", "0x1000")}
+        )
+
+        with pytest.raises(RuntimeError, match="does not match"):
+            _validate_report_provenance(
+                SimpleNamespace(findings=[correlated]),
+                assessments,
+                verified_direct_edges=verified_direct_edges,
+            )
+
+    def test_rejects_correlated_finding_with_disconnected_component(self):
+        from patchpoc.cli import _validate_report_provenance
+
+        assessments = [
+            SimpleNamespace(
+                findings=[self._finding("a"), self._finding("b"), self._finding("c")]
+            )
+        ]
+        correlated = self._finding(
+            "c",
+            correlated_from=[
+                self._component("a"),
+                self._component("b"),
+                self._component("c"),
+            ],
+        )
+        # Only a -> b is linked; c is not connected to the others.
+        verified_direct_edges = frozenset({("before", "a", "0x1000", "b", "0x1000")})
+
+        with pytest.raises(RuntimeError, match="lacks connected verified"):
+            _validate_report_provenance(
+                SimpleNamespace(findings=[correlated]),
+                assessments,
+                verified_direct_edges=verified_direct_edges,
+            )
+
+    def test_rejects_correlated_finding_inventing_cwe(self):
+        from patchpoc.cli import _validate_report_provenance
+
+        assessments = [
+            SimpleNamespace(findings=[self._finding("src"), self._finding("dst")])
+        ]
+        correlated = self._finding(
+            "dst",
+            correlated_from=[self._component("src"), self._component("dst")],
+        )
+        correlated.cwe_id = "CWE-125"  # not a CWE of any subsumed component
+        verified_direct_edges = frozenset(
+            {("before", "src", "0x1000", "dst", "0x1000")}
+        )
+
+        with pytest.raises(RuntimeError, match=r"not a \(type, CWE\) pair"):
+            _validate_report_provenance(
+                SimpleNamespace(findings=[correlated]),
+                assessments,
+                verified_direct_edges=verified_direct_edges,
+            )
+
+    def test_rejects_correlated_finding_inventing_vulnerability_type(self):
+        from patchpoc.cli import _validate_report_provenance
+
+        assessments = [
+            SimpleNamespace(findings=[self._finding("src"), self._finding("dst")])
+        ]
+        correlated = self._finding(
+            "dst",
+            correlated_from=[self._component("src"), self._component("dst")],
+        )
+        correlated.vulnerability_type = "Type Confusion"  # not a component's type
+        verified_direct_edges = frozenset(
+            {("before", "src", "0x1000", "dst", "0x1000")}
+        )
+
+        with pytest.raises(RuntimeError, match=r"not a \(type, CWE\) pair"):
+            _validate_report_provenance(
+                SimpleNamespace(findings=[correlated]),
+                assessments,
+                verified_direct_edges=verified_direct_edges,
+            )
+
+
+class TestReconcileStandaloneFindings:
+    """Standalone report findings are pinned to their source candidate findings."""
+
+    @staticmethod
+    def _finding(**overrides):
+        base = dict(
+            function_name="parse",
+            function_address="0x1000",
+            vulnerability_type="Use-After-Free",
+            cwe_id="CWE-416",
+            verified=False,
+            root_cause="original root cause",
+            cvss_metrics={"attack_vector": "network"},
+            exploitability="Denial of service",
+            attack_vectors=["network"],
+            source_function=None,
+            sink_function=None,
+            call_chain=[],
+            edge_evidence=[],
+            ordered_evidence=[],
+            confidence=0.9,
+            verification_evidence="",
+            feature_context="",
+            exploitation_primitive="",
+            trigger_analysis="",
+            correlated_from=[],
+        )
+        base.update(overrides)
+        return SimpleNamespace(**base)
+
+    def test_standalone_fields_pinned_to_source(self):
+        from patchpoc.cli import _reconcile_standalone_findings
+
+        candidate = self._finding(root_cause="TRUE code-derived cause", confidence=0.7)
+        # Same identity, but the report writer altered non-identity evidence fields.
+        report_entry = self._finding(root_cause="LLM rewrote this", confidence=0.1)
+        report = SimpleNamespace(findings=[report_entry])
+
+        _reconcile_standalone_findings(report, [SimpleNamespace(findings=[candidate])])
+
+        assert report_entry.root_cause == "TRUE code-derived cause"
+        assert report_entry.confidence == 0.7
+
+    def test_correlated_finding_is_not_reconciled(self):
+        from patchpoc.cli import _reconcile_standalone_findings
+
+        candidate = self._finding()
+        correlated = self._finding(
+            root_cause="synthesised cross-function cause",
+            correlated_from=[object()],
+        )
+        report = SimpleNamespace(findings=[correlated])
+
+        _reconcile_standalone_findings(report, [SimpleNamespace(findings=[candidate])])
+
+        assert correlated.root_cause == "synthesised cross-function cause"

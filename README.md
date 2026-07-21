@@ -8,13 +8,14 @@
 
 ## Features
 
-- **Two pipeline variants** - sequential 4-agent crew + conditional 5-agent pipeline with CVE-mode branching
-- **Autonomous analysis loop** - Sisyphus-style iteration that re-runs the crew until quality converges
-- **Deterministic preprocessing** - BinDiff candidate selection, CodeQL context extraction, and CVE enrichment run before any LLM call
+- **Per-candidate evidence-first pipeline** - each changed function is investigated and classified in an isolated LLM context (investigation → classification → evidence report)
+- **Deterministic seeding & gating** - BinDiff candidate selection, compact evidence gathering, and CVE enrichment run without any LLM; every report finding must trace back to a candidate assessment
+- **Frontier expansion** - deterministically pulls in changed call-neighbours of findings and patched-only functions for further analysis rounds (default 1 round)
+- **Cross-function correlation** - evidence-backed merges link a source in one function to a sink in another without loosening anti-hallucination guards
 - **Docker-based binary analysis** - IDA + BinExport + BinDiff + TRAP + CodeQL in a container
 - **MCP integration** - query-only servers for BinDiff results and CodeQL databases
-- **Multi-LLM support** - OpenAI, Google Gemini, Anthropic Claude, DeepSeek with per-agent model selection
-- **Structured outputs** - Pydantic models for validated TRAP reports (Triage → Research → Analysis → PoC)
+- **Multi-LLM support** - OpenAI, Google Gemini, Anthropic Claude, DeepSeek with per-stage model selection
+- **Structured outputs** - Pydantic models validated at every stage (CandidateInvestigation → CandidateAssessment → VulnerabilityReport)
 
 ## Architecture
 
@@ -40,26 +41,33 @@ INPUT: V_vuln + V_patched (ELF x86_64 binaries)
 │  Deterministic Seed Layer (no LLM)           │
 │                                              │
 │  • BinDiff candidate ranking                 │
-│  • CodeQL semantic context extraction        │
+│  • Compact per-candidate evidence gathering  │
 │  • CVE intelligence pre-fetch (NVD, EPSS,    │
 │    CISA KEV, GitHub PoC Index, ExploitDB)    │
-│  • Web search for feature context            │
 └──────────────────┬──────────────────────────┘
                    │
                    ▼
 ┌─────────────────────────────────────────────┐
-│  AnalysisLoop - Autonomous Iteration         │
+│  CandidatePipeline - per candidate (LLM)     │
 │                                              │
-│  for each iteration:                         │
-│    1. Create the sequential analysis crew     │
-│    2. Inject pre-built context + learnings   │
-│    3. Run kickoff → score quality            │
-│    4. Accumulate findings across iterations  │
+│  for each changed function (isolated ctx):   │
+│    ① Investigation → hypotheses + evidence   │
+│       requests (bounded deterministic rounds)│
+│    ② Classification → findings + scoped CWE  │
 │                                              │
-│  Stop when:                                  │
-│    • Quality ≥ threshold (default 0.7)       │
-│    • Findings converge (<5% improvement)     │
-│    • Max iterations reached                  │
+│  Frontier expansion (default 1 round):       │
+│    changed neighbours + patched-only funcs   │
+└──────────────────┬──────────────────────────┘
+                   │
+                   ▼
+┌─────────────────────────────────────────────┐
+│  Evidence Report Crew (LLM) + finalization   │
+│                                              │
+│  • Correlate assessments (evidence-backed    │
+│    cross-function merges via correlated_from)│
+│  • Write VulnerabilityReport                 │
+│  • Validate provenance; recompute CVSS;      │
+│    downgrade uncorroborated verified claims  │
 └──────────────────┬──────────────────────────┘
                    ▼
          VulnerabilityReport (structured output)
@@ -67,34 +75,33 @@ INPUT: V_vuln + V_patched (ELF x86_64 binaries)
 
 ### Agent Architecture
 
-#### Sequential Pipeline (`agents/crew.py`)
+The LLM stages assembled in `agents/crew.py` (deterministic candidate selection and
+evidence gathering run first, in the CLI, with no LLM):
 
-The 4-agent sequential crew:
+| Stage | Crew factory | Tools | Output |
+|-------|--------------|-------|--------|
+| ① Investigation | `create_candidate_investigation_crew` | BinQL MCP | `CandidateInvestigation` |
+| ② Classification | `create_candidate_classification_crew` | None (scoped CWE) | `CandidateAssessment` |
+| ③ Report | `create_evidence_report_crew` | None (synthesis) | `VulnerabilityReport` |
 
-| Agent | Role | Tools | Output |
-|-------|------|-------|--------|
-| ① CodeQL Query | CodeQL Query Specialist | BinQL MCP | `CodeQLQueryResult` |
-| ② Code Analysis | Deep Code Analyst | None (reasoning) | `DeepAnalysisResult` |
-| ③ Vuln Analysis | Vulnerability Classifier | CVE intelligence | `VulnAnalysisResult` |
-| ④ Report Writer | Security Report Writer | None (synthesis) | `VulnerabilityReport` |
-
-BinDiff candidate selection runs deterministically in the CLI before the crew starts. Results are injected as context into the first agent.
+See [docs/agents.md](docs/agents.md) for the full per-stage description.
 
 ### Module Structure
 
 ```
 src/patchpoc/
-├── cli.py                     # CLI entry point & orchestration
-├── agents/                    # Sequential pipeline
-│   ├── crew.py                # 4-agent crew assembly
-│   ├── analysis_loop.py       # Autonomous iteration loop (AnalysisLoop)
+├── cli.py                     # CLI entry point & per-candidate orchestration
+├── agents/                    # Per-candidate analysis pipeline
+│   ├── crew.py                # Investigation / classification / report crews
+│   ├── candidate_pipeline.py  # CandidatePipeline (per-candidate state machine)
+│   ├── analysis_loop.py       # Report finalization + quality scoring
 │   ├── llm_hooks.py           # LLM call logging & tool-call counters
-│   └── tasks/                 # Task definitions for sequential agents
+│   └── tasks/                 # Task definitions
 ├── tools/                     # Shared tool modules
 │   ├── cve.py                 # CVE intelligence (NVD, EPSS, KEV, GitHub PoCs)
 │   ├── web_search.py          # DuckDuckGo search + page fetch
 │   ├── mcp.py                 # MCP client (Diff :8891, BinQL :8892)
-│   ├── codeql_builder.py      # Deterministic CodeQL context extraction
+│   ├── codeql_builder.py      # Deterministic evidence + frontier discovery
 │   └── diff_builder.py        # Deterministic BinDiff candidate seeding
 ├── preprocessing/             # Docker preprocessing orchestration
 │   ├── artifacts.py           # Locate & validate BinExport/CodeQL/BinDiff outputs
@@ -136,6 +143,9 @@ patchpoc --vuln ./bins/vulnerable --patched ./bins/patched --cve CVE-2024-1234 -
 
 # Analyze more candidate functions
 patchpoc --vuln ./bins/vulnerable --patched ./bins/patched --cve CVE-2024-1234 --count 20
+
+# Control frontier expansion (0 disables; default 1 round)
+patchpoc --vuln ./bins/vulnerable --patched ./bins/patched --cve CVE-2024-1234 --expand-depth 0
 
 # Skip preprocessing (use pre-computed outputs)
 patchpoc --vuln ./bins/vulnerable --patched ./bins/patched --cve CVE-2024-1234 \
@@ -254,7 +264,7 @@ PYTHONPATH=src python3 benchmark/scripts/evaluate.py
 
 ```bash
 make dev-install
-make test       # 648 tests
+make test       # run the pytest suite
 make lint
 make format
 ```

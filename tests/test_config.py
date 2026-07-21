@@ -167,7 +167,7 @@ class TestAppConfig:
         assert cfg.agent_verbose is True
         assert cfg.candidate_function_count == 10
         assert cfg.candidate_concurrency == 1
-        assert cfg.max_loop_iterations == 3
+        assert cfg.expand_frontier_depth == 1
         assert cfg.loop_accept_threshold == 0.7
 
     def test_from_env(self):
@@ -181,7 +181,7 @@ class TestAppConfig:
             "PATCHPOC_AGENT_MAX_ITERATIONS": "20",
             "PATCHPOC_CANDIDATE_FUNCTION_COUNT": "5",
             "PATCHPOC_CANDIDATE_CONCURRENCY": "3",
-            "PATCHPOC_MAX_LOOP_ITERATIONS": "4",
+            "PATCHPOC_EXPAND_FRONTIER_DEPTH": "2",
             "PATCHPOC_LOOP_ACCEPT_THRESHOLD": "0.8",
         }
         cfg = AppConfig.from_env(raw)
@@ -193,7 +193,7 @@ class TestAppConfig:
         assert cfg.agent_max_iterations == 20
         assert cfg.candidate_function_count == 5
         assert cfg.candidate_concurrency == 3
-        assert cfg.max_loop_iterations == 4
+        assert cfg.expand_frontier_depth == 2
         assert cfg.loop_accept_threshold == 0.8
 
 
@@ -364,13 +364,13 @@ class TestLoadLlmConfig:
     def test_explicit_env_path(self, tmp_path):
         env_path = write_env(
             tmp_path / ".env",
-            PATCHPOC_MAX_LOOP_ITERATIONS="5",
+            PATCHPOC_EXPAND_FRONTIER_DEPTH="5",
         )
 
         config = load_llm_config(env_path)
 
         assert config.llm.model == "deepseek-v4-pro"
-        assert get_config_value("max_loop_iterations") == 5
+        assert get_config_value("expand_frontier_depth") == 5
 
     def test_default_path_is_project_env(self, tmp_path, monkeypatch):
         write_env(tmp_path / ".env")

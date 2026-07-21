@@ -1,8 +1,8 @@
-"""Deterministic CodeQL context building and vulnerability analysis.
+"""Deterministic evidence gathering and frontier discovery for the analysis pipeline.
 
-Extracted from ``patchpoc.cli`` to keep the CLI module focused on
-orchestration.  All public functions are pure helpers with no side-effects
-beyond logging.
+These helpers build the compact per-candidate evidence bundle, discover the
+frontier-expansion candidates, and provide the shared MCP call/parse utilities.
+All public functions are pure helpers with no side-effects beyond logging.
 """
 
 from __future__ import annotations
@@ -15,18 +15,13 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from patchpoc.schemas.models import (
-        CodeQLQueryResult,
         CandidateFunction,
-        DeepAnalysisResult,
         EvidenceBundle,
-        FunctionContext,
+        FunctionEvidencePair,
         UnmatchedFunction,
-        VulnAnalysisResult,
     )
 
 logger = logging.getLogger("patchpoc")
-
-_WHITESPACE_RE = re.compile(r"[ \t]+")
 
 
 def _candidate_id(before_address: str, after_address: str) -> str:
@@ -117,20 +112,188 @@ def build_deterministic_evidence_bundle(
     )
 
 
-def normalize_decompiled(code: str) -> str:
-    """Normalize decompiled code for semantic comparison.
+def _canonical_address(value: object) -> str:
+    """Normalize an address to lowercase hex for cross-source comparison."""
+    try:
+        return hex(int(str(value), 16))
+    except (TypeError, ValueError):
+        return str(value).strip().lower()
 
-    Collapses horizontal whitespace and removes blank lines. Numeric literals
-    are preserved because a changed address-sized value may be a semantic
-    bound, mask, enum value, or other security-relevant constant. Relocations
-    may only be normalized when typed extraction evidence identifies them.
+
+def _address_sort_key(value: object) -> tuple[int, str]:
+    """Numeric-first ordering for addresses; non-numeric values sort last, by text."""
+    text = str(value)
+    try:
+        return (int(text, 16), "")
+    except (TypeError, ValueError):
+        return (2**128, text)
+
+
+def discover_frontier_functions(
+    diff_tools: list,
+    binql_tools: list,
+    diff_path: str,
+    vuln_export: str,
+    patched_export: str,
+    min_confidence: float,
+    seed_addresses: list[str],
+    unmatched_functions: list["UnmatchedFunction"],
+    visited_addresses: set[str],
+    max_new: int = 15,
+) -> tuple[list["CandidateFunction"], list["UnmatchedFunction"]]:
+    """Find changed functions to analyze in the next frontier-expansion round.
+
+    Deterministic (no LLM). Selects two kinds of function, both of which carry a
+    real before/after delta so they are never dropped as semantic no-ops:
+
+    * changed matched functions that are one-hop call neighbours (in the before
+      binary) of the supplied seed functions but were not in the initial frontier,
+      discovered via the ``get_callers``/``get_callees`` MCP tools; and
+    * functions that exist only in the patched binary (patched-only unmatched
+      functions), which are strong 1-day signals for newly added checks.
+
+    ``visited_addresses`` holds canonical addresses already analysed; selections are
+    deduplicated against it. At most ``max_new`` functions are returned in total,
+    ordered deterministically by address.
     """
-    lines = []
-    for line in code.splitlines():
-        line = _WHITESPACE_RE.sub(" ", line).strip()
-        if line:
-            lines.append(line)
-    return "\n".join(lines)
+    from patchpoc.tools.diff_builder import build_deterministic_candidate_seed_from_mcp
+    from patchpoc.schemas.models import CandidateFunction
+
+    if max_new <= 0:
+        return [], []
+
+    # Full set of changed matched functions, indexed by before-binary address.
+    full_matched = build_deterministic_candidate_seed_from_mcp(
+        diff_tools=diff_tools,
+        diff_path=diff_path,
+        vuln_export=vuln_export,
+        patched_export=patched_export,
+        count=None,
+        min_confidence=min_confidence,
+    )
+    by_primary = {
+        _canonical_address(cand.get("primary_address")): cand for cand in full_matched
+    }
+
+    tools_by_name = {tool.name: tool for tool in binql_tools}
+    # get_callers/get_callees are guaranteed by the pre-flight check; a missing tool
+    # or a failed query is a real error, not an empty frontier — surface it.
+    for tool_name in ("get_callers", "get_callees"):
+        if tool_name not in tools_by_name:
+            raise RuntimeError(
+                f"Frontier expansion requires the {tool_name!r} BinQL tool"
+            )
+    neighbor_addresses: set[str] = set()
+    for selector in seed_addresses:
+        for tool_name in ("get_callers", "get_callees"):
+            payload = parse_json_payload(
+                call_tool(
+                    tools_by_name[tool_name],
+                    role="before",
+                    function_name_or_address=selector,
+                )
+            )
+            if payload.get("status") != "success":
+                raise RuntimeError(
+                    f"{tool_name}({selector!r}) failed during frontier expansion: "
+                    f"{payload.get('error', 'unknown error')}"
+                )
+            for edge in payload.get("edges", []):
+                neighbor_addresses.add(_canonical_address(edge.get("caller_address")))
+                neighbor_addresses.add(_canonical_address(edge.get("callee_address")))
+
+    visited = {_canonical_address(address) for address in visited_addresses}
+
+    # Eligible changed matched neighbours, in numeric address order.
+    eligible_matched: list[CandidateFunction] = []
+    for address in sorted(neighbor_addresses, key=_address_sort_key):
+        if address in visited:
+            continue
+        cand = by_primary.get(address)
+        if cand is None:
+            continue
+        visited.add(address)
+        eligible_matched.append(
+            CandidateFunction(
+                primary_name=cand.get("primary_name", "unknown"),
+                primary_address=cand.get("primary_address", "0x0"),
+                secondary_name=cand.get("secondary_name", "unknown"),
+                secondary_address=cand.get("secondary_address", "0x0"),
+                similarity=float(cand.get("similarity", 0.0)),
+                confidence=float(cand.get("confidence", 0.0)),
+            )
+        )
+
+    # Eligible patched-only functions, in numeric address order.
+    eligible_unmatched: list[UnmatchedFunction] = []
+    for unmatched in sorted(
+        (u for u in (unmatched_functions or []) if u.binary == "patched"),
+        key=lambda u: _address_sort_key(u.address),
+    ):
+        address = _canonical_address(unmatched.address)
+        if address in visited:
+            continue
+        visited.add(address)
+        eligible_unmatched.append(unmatched)
+
+    # Fill the shared budget by alternating between the two sources so a large set of
+    # matched neighbours cannot starve patched-only functions (or vice versa).
+    candidate_functions: list[CandidateFunction] = []
+    new_unmatched: list[UnmatchedFunction] = []
+    matched_index = unmatched_index = 0
+    while len(candidate_functions) + len(new_unmatched) < max_new and (
+        matched_index < len(eligible_matched) or unmatched_index < len(eligible_unmatched)
+    ):
+        if matched_index < len(eligible_matched):
+            candidate_functions.append(eligible_matched[matched_index])
+            matched_index += 1
+            if len(candidate_functions) + len(new_unmatched) >= max_new:
+                break
+        if unmatched_index < len(eligible_unmatched):
+            new_unmatched.append(eligible_unmatched[unmatched_index])
+            unmatched_index += 1
+
+    logger.info(
+        "Frontier expansion discovered %d changed neighbours and %d patched-only "
+        "functions",
+        len(candidate_functions),
+        len(new_unmatched),
+    )
+    return candidate_functions, new_unmatched
+
+
+def resolve_unmatched_candidates(
+    binql_tools: list,
+    unmatched_functions: list["UnmatchedFunction"],
+) -> list["FunctionEvidencePair"]:
+    """Return the compact evidence for unmatched functions that resolve in CodeQL.
+
+    ``list_unmatched_functions`` derives its addresses from BinExport/BinDiff, which
+    can include entries that are not decompiled functions in the CodeQL database (PLT
+    stubs, thunks, functions the extractor skipped). Each function is probed
+    individually so one such address cannot abort a whole frontier round, and the
+    resulting evidence is returned directly (no second batch query for the survivors).
+
+    Only a genuine "selector not found" is treated as unresolvable and skipped; any
+    other failure (MCP transport, CodeQL error, ambiguous resolution) is re-raised so
+    it is surfaced rather than silently mistaken for an absent function.
+    """
+    resolved: list[FunctionEvidencePair] = []
+    for unmatched in unmatched_functions:
+        try:
+            bundle = build_deterministic_evidence_bundle(binql_tools, [], [unmatched])
+        except RuntimeError as error:
+            if "selector not found" in str(error):
+                logger.info(
+                    "Frontier expansion: skipping unresolvable %s function %s@%s",
+                    unmatched.binary,
+                    unmatched.name,
+                    unmatched.address,
+                )
+                continue
+            raise
+        resolved.extend(bundle.candidates)
+    return resolved
 
 
 def call_tool(tool, **kwargs):
@@ -199,778 +362,3 @@ def parse_json_payload(raw: object) -> dict:
         f"Unable to locate JSON object in tool output ({len(text)} chars): "
         f"{text[:500]}"
     )
-
-
-def extract_decompiled_code(table_text: str) -> str:
-    """Extract decompiled code from a CodeQL table result.
-
-    The CodeQL BQRS decode output is a pipe-delimited table where the code
-    column spans multiple lines. We need to extract the full code body.
-    Format:
-        | func_name | address | code_line_1
-        code_line_2
-        ...
-        code_line_n |
-    """
-    if not isinstance(table_text, str) or not table_text.strip():
-        return ""
-
-    lines = table_text.strip().split("\n")
-
-    # Find the first data row (skip header and separator lines)
-    code_start = -1
-    for i, line in enumerate(lines):
-        stripped = line.strip()
-        if stripped.startswith("|") and "col" not in stripped.lower() and not stripped.startswith("+-"):
-            # This is a data row. Extract the code from the third column onward.
-            parts = line.split("|")
-            # parts: ['', ' func_name ', ' address ', ' code... ']
-            if len(parts) >= 4:
-                # The code starts in the 4th part (index 3)
-                first_code_part = parts[3].strip()
-                code_start = i
-                code_lines = [first_code_part]
-                break
-
-    if code_start < 0:
-        return ""
-
-    # Collect remaining lines that are part of the code body
-    for j in range(code_start + 1, len(lines)):
-        line = lines[j]
-        stripped = line.strip()
-        # Stop at the next table separator or empty line
-        if stripped.startswith("+-"):
-            break
-        # If the line ends with ' |', it's the last line of the cell
-        if stripped.endswith("|"):
-            code_lines.append(stripped.rstrip("|").rstrip())
-            break
-        code_lines.append(line.rstrip())
-
-    code = "\n".join(code_lines).strip()
-    # Unescape HTML entities from CodeQL output
-    code = code.replace("&#x27;", "'").replace("&amp;", "&")
-    code = code.replace("&#x22;", '"').replace("&lt;", "<")
-    code = code.replace("&gt;", ">")
-    return code
-
-
-def extract_names_from_table(table_text: str) -> list[str]:
-    """Extract function names from a CodeQL table result (first column)."""
-    if not isinstance(table_text, str) or not table_text.strip():
-        return []
-    names = []
-    for line in table_text.strip().split("\n"):
-        line = line.strip()
-        if not line or line.startswith("+") or (line.startswith("|") and "col" in line.lower()):
-            continue
-        if line.startswith("|"):
-            parts = [p.strip() for p in line.split("|") if p.strip()]
-            if parts and parts[0] and not parts[0].startswith("+"):
-                names.append(parts[0])
-    return names
-
-
-def extract_strings_from_table(table_text: str) -> list[str]:
-    """Extract string values from a CodeQL table result (first column)."""
-    if not isinstance(table_text, str) or not table_text.strip():
-        return []
-    strings = []
-    for line in table_text.strip().split("\n"):
-        line = line.strip()
-        if not line or line.startswith("+") or (line.startswith("|") and "col" in line.lower()):
-            continue
-        if line.startswith("|"):
-            parts = [p.strip() for p in line.split("|") if p.strip()]
-            if parts and parts[0] and not parts[0].startswith("+"):
-                val = parts[0].replace("&#x27;", "'").replace("&amp;", "&")
-                strings.append(val)
-    return strings
-
-
-# ── Single-function CodeQL query (extracted for reuse) ──────────────
-
-
-def query_single_function(
-    compare_ctx_tool,
-    trace_callers_tool,
-    trace_callees_tool,
-    primary_name: str,
-    primary_addr: str = "",
-    secondary_name: str = "",
-    secondary_addr: str = "",
-) -> "FunctionContext | None":
-    """Query the shared CodeQL dataset for a single function's paired context.
-
-    Returns a FunctionContext whenever either database resolves the function.
-    Equivalent pseudocode does not imply an equivalent binary: call edges,
-    strings, extractor status, assembly, or microcode may still differ.
-    """
-    from patchpoc.schemas.models import FunctionContext
-
-    before_lookup = primary_addr or primary_name
-    after_lookup = secondary_addr or secondary_name
-    if not before_lookup and not after_lookup:
-        raise ValueError("At least one function selector is required")
-    raw = call_tool(
-        compare_ctx_tool,
-        before_function=before_lookup,
-        after_function=after_lookup,
-    )
-    payload = parse_json_payload(raw)
-    if payload.get("status") != "success":
-        raise RuntimeError(payload.get("error", "Function comparison failed"))
-
-    vulnerable_matches = payload.get("before", [])
-    patched_matches = payload.get("after", [])
-    if len(vulnerable_matches) > 1:
-        raise RuntimeError(
-            f"Ambiguous before function lookup {before_lookup!r}: "
-            f"{len(vulnerable_matches)} matches; use an address"
-        )
-    if len(patched_matches) > 1:
-        raise RuntimeError(
-            f"Ambiguous after function lookup {after_lookup!r}: "
-            f"{len(patched_matches)} matches; use an address"
-        )
-    vulnerable_context = vulnerable_matches[0] if vulnerable_matches else {}
-    patched_context = patched_matches[0] if patched_matches else {}
-
-    vuln_code = vulnerable_context.get("decompiled_code", "")
-    patched_code = patched_context.get("decompiled_code", "")
-    vuln_callers = [entry["name"] for entry in vulnerable_context.get("callers", [])]
-    vuln_callees = [entry["name"] for entry in vulnerable_context.get("callees", [])]
-    vuln_strings = [entry["value"] for entry in vulnerable_context.get("strings", [])]
-    patched_callers = [entry["name"] for entry in patched_context.get("callers", [])]
-    patched_callees = [entry["name"] for entry in patched_context.get("callees", [])]
-    patched_strings = [entry["value"] for entry in patched_context.get("strings", [])]
-    vuln_analysis_status = vulnerable_context.get("analysis_status", [])
-    patched_analysis_status = patched_context.get("analysis_status", [])
-
-    if not vulnerable_context and not patched_context:
-        logger.debug("Function %s was absent from both databases — skipping", primary_name)
-        return None
-
-    context_changes: list[str] = []
-    if not vulnerable_context:
-        context_changes.append("function_added")
-    if not patched_context:
-        context_changes.append("function_removed")
-    if normalize_decompiled(vuln_code) != normalize_decompiled(patched_code):
-        context_changes.append("pseudocode")
-    if (vuln_callers, vuln_callees) != (patched_callers, patched_callees):
-        context_changes.append("call_graph")
-    if vuln_strings != patched_strings:
-        context_changes.append("string_references")
-    if vuln_analysis_status != patched_analysis_status:
-        context_changes.append("analysis_status")
-    if not context_changes:
-        context_changes.append("binary_diff_candidate")
-
-    # Compute the diff from complete evidence before presentation truncation.
-    code_diff = ""
-    if vuln_code and patched_code:
-        import difflib
-        diff_lines = list(difflib.unified_diff(
-            vuln_code.splitlines(keepends=True),
-            patched_code.splitlines(keepends=True),
-            fromfile=f"before/{primary_name}",
-            tofile=f"after/{primary_name}",
-            lineterm="",
-        ))
-        code_diff = "\n".join(diff_lines)
-
-    MAX_CODE_CHARS = 8000
-    vulnerable_code_truncated = len(vuln_code) > MAX_CODE_CHARS
-    patched_code_truncated = len(patched_code) > MAX_CODE_CHARS
-    if vulnerable_code_truncated:
-        vuln_code = vuln_code[:MAX_CODE_CHARS] + "\n// ... truncated ..."
-    if patched_code_truncated:
-        patched_code = patched_code[:MAX_CODE_CHARS] + "\n// ... truncated ..."
-
-    function_name = (
-        vulnerable_context.get("name")
-        or patched_context.get("name")
-        or primary_name
-    )
-    function_address = (
-        vulnerable_context.get("address")
-        or patched_context.get("address")
-        or primary_addr
-        or "unknown"
-    )
-
-    fc = FunctionContext(
-        function_name=function_name,
-        address=function_address,
-        patched_function_name=patched_context.get("name", ""),
-        patched_address=patched_context.get("address", ""),
-        vuln_decompiled_code=vuln_code or "(not available)",
-        patched_decompiled_code=patched_code or "(not available)",
-        callers=vuln_callers,
-        callees=vuln_callees,
-        string_references=vuln_strings,
-        patched_callers=patched_callers,
-        patched_callees=patched_callees,
-        patched_string_references=patched_strings,
-        vulnerable_code_truncated=vulnerable_code_truncated,
-        patched_code_truncated=patched_code_truncated,
-        vulnerable_analysis_status=vuln_analysis_status,
-        patched_analysis_status=patched_analysis_status,
-        context_changes=context_changes,
-        caller_chain=[],
-        callee_chain=[],
-        code_diff=code_diff,
-    )
-    logger.info(
-        "CodeQL context: %s — vuln=%d chars, patched=%d chars, "
-        "callers=%d, callees=%d",
-        primary_name, len(vuln_code), len(patched_code),
-        len(vuln_callers), len(vuln_callees),
-    )
-    return fc
-
-
-# ── Recursive discovery: find related functions from findings ───────
-
-
-def discover_related_functions(
-    function_contexts: list,
-    code_analysis: object | None,
-    visited: set[str],
-) -> list[dict]:
-    """Discover new candidate functions from existing analysis results.
-
-    Examines callers, callees, and diff-added calls of already-analyzed
-    functions to find related functions that should also be audited.
-
-    Returns a list of candidate dicts (with primary_name) that haven't
-    been visited yet.
-    """
-    discovered: dict[str, dict] = {}  # name → candidate dict
-
-    for fc in function_contexts:
-        fname = fc.function_name
-
-        # 1. Direct callers/callees of patched functions
-        for caller in getattr(fc, "callers", []):
-            if caller and caller not in visited:
-                discovered[caller] = {"primary_name": caller, "primary_address": "",
-                                      "secondary_name": caller, "secondary_address": "",
-                                      "similarity": 0.0, "confidence": 0.0,
-                                      "_discovered_via": f"caller of {fname}"}
-
-        for callee in getattr(fc, "callees", []):
-            if callee and callee not in visited:
-                discovered[callee] = {"primary_name": callee, "primary_address": "",
-                                      "secondary_name": callee, "secondary_address": "",
-                                      "similarity": 0.0, "confidence": 0.0,
-                                      "_discovered_via": f"callee of {fname}"}
-
-        # 2. Functions from traced call chains (entry points & sinks)
-        for chain_str in getattr(fc, "caller_chain", [])[:3]:
-            for part in chain_str.split(" → "):
-                part = part.strip()
-                if part and part not in visited:
-                    discovered.setdefault(part, {
-                        "primary_name": part, "primary_address": "",
-                        "secondary_name": part, "secondary_address": "",
-                        "similarity": 0.0, "confidence": 0.0,
-                        "_discovered_via": f"call chain of {fname}",
-                    })
-
-    # 3. Functions added/removed in code diffs (from deep analysis)
-    if code_analysis is not None:
-        entries = getattr(code_analysis, "analyses", None)
-        if entries is None:
-            entries = getattr(code_analysis, "changes", [])
-        for change in entries:
-            desc = getattr(change, "change_description", "")
-            # Extract "Added calls: func1, func2" from description
-            for line in desc.split("\n"):
-                if line.startswith("Added calls:") or line.startswith("Removed calls:"):
-                    calls_str = line.split(":", 1)[1].strip()
-                    for call_name in calls_str.split(","):
-                        call_name = call_name.strip()
-                        if call_name and call_name not in visited:
-                            discovered.setdefault(call_name, {
-                                "primary_name": call_name, "primary_address": "",
-                                "secondary_name": call_name, "secondary_address": "",
-                                "similarity": 0.0, "confidence": 0.0,
-                                "_discovered_via": f"diff-call in {getattr(change, 'function_name', '?')}",
-                            })
-
-    result = list(discovered.values())
-    logger.info(
-        "Recursive discovery: found %d new candidate functions", len(result),
-    )
-    return result
-
-
-def build_deterministic_codeql_context(
-    binql_tools: list,
-    candidate_functions: list[CandidateFunction],
-    unmatched_functions: list[UnmatchedFunction] | None = None,
-    cve_id: str | None = None,
-) -> "CodeQLQueryResult | None":
-    """Build CodeQLQueryResult deterministically from the shared CodeQL dataset.
-
-    For each candidate function, performs one paired context query to retrieve
-    decompiled code, direct callers, direct callees, and string references.
-    Recursive traces and web searches are intentionally excluded: this builder
-    supplies bounded database evidence when the model cannot call tools.
-
-    Returns None if tools are unavailable or produce no results.
-    """
-    from patchpoc.schemas.models import CodeQLQueryResult
-
-    compare_ctx_tool = next(
-        (t for t in binql_tools if getattr(t, "name", "") == "compare_function_context"),
-        None,
-    )
-    if compare_ctx_tool is None:
-        logger.warning(
-            "compare_function_context tool not available for deterministic CodeQL"
-        )
-        return None
-
-    function_contexts = query_candidate_batch(
-        compare_ctx_tool=compare_ctx_tool,
-        trace_callers_tool=None,
-        trace_callees_tool=None,
-        candidate_functions=candidate_functions,
-        unmatched_functions=unmatched_functions or [],
-    )
-
-    if not function_contexts:
-        return None
-
-    return CodeQLQueryResult(function_contexts=function_contexts)
-
-
-def query_candidate_batch(
-    compare_ctx_tool,
-    trace_callers_tool,
-    trace_callees_tool,
-    candidate_functions: list[CandidateFunction],
-    unmatched_functions: list[UnmatchedFunction] | None = None,
-) -> list[FunctionContext]:
-    """Query CodeQL for a batch of candidate functions, returning FunctionContexts."""
-    results: list[FunctionContext] = []
-    for cand in candidate_functions:
-        fc = query_single_function(
-            compare_ctx_tool=compare_ctx_tool,
-            trace_callers_tool=trace_callers_tool,
-            trace_callees_tool=trace_callees_tool,
-            primary_name=cand.primary_name,
-            primary_addr=cand.primary_address,
-            secondary_name=cand.secondary_name,
-            secondary_addr=cand.secondary_address,
-        )
-        if fc is not None:
-            results.append(fc)
-    for unmatched in unmatched_functions or []:
-        vulnerable_name = unmatched.name if unmatched.binary == "vulnerable" else ""
-        vulnerable_address = unmatched.address if unmatched.binary == "vulnerable" else ""
-        patched_name = unmatched.name if unmatched.binary == "patched" else ""
-        patched_address = unmatched.address if unmatched.binary == "patched" else ""
-        fc = query_single_function(
-            compare_ctx_tool=compare_ctx_tool,
-            trace_callers_tool=trace_callers_tool,
-            trace_callees_tool=trace_callees_tool,
-            primary_name=vulnerable_name,
-            primary_addr=vulnerable_address,
-            secondary_name=patched_name,
-            secondary_addr=patched_address,
-        )
-        if fc is not None:
-            results.append(fc)
-    return results
-
-
-# Feature context is resolved dynamically via web search — no static map.
-# This ensures the pipeline works for ANY binary, not just specific targets.
-
-
-def resolve_feature_context(
-    function_name: str,
-    caller_chain: list[str],
-    callee_chain: list[str],
-    cve_id: str | None = None,
-) -> str:
-    """Map a function and its call chains to application feature context.
-
-    Uses web search and CVE enrichment to dynamically discover what
-    application feature a function belongs to.  No hardcoded binary-
-    specific knowledge is used — works for any target.
-
-    Strategy:
-    1. Use web_search to research the function and its chain members
-    2. Fall back to CVE detail description if available
-
-    Returns a human-readable feature context string.
-    """
-    from patchpoc.tools.web_search import web_search as ws_search
-
-    parts: list[str] = []
-
-    # Collect chain function names for search context
-    chain_funcs: list[str] = []
-    for chain_str in caller_chain[:3]:
-        chain_funcs.extend(p.strip() for p in chain_str.split(" → "))
-    for chain_str in callee_chain[:3]:
-        chain_funcs.extend(p.strip() for p in chain_str.split(" → "))
-
-    # Use web search to discover function purpose dynamically
-    search_terms = [function_name]
-    if cve_id:
-        search_terms.append(cve_id)
-    for fn in chain_funcs[:3]:
-        if fn != function_name:
-            search_terms.append(fn)
-            break
-
-    query = " ".join(search_terms) + " function source code"
-    try:
-        payload = ws_search(query=query, max_results=3)
-        if payload.get("status") == "success":
-            for r in payload.get("results", []):
-                snippet = r.get("snippet", "")
-                title = r.get("title", "")
-                if snippet:
-                    parts.append(f"Web: {title} — {snippet[:200]}")
-                    break
-    except Exception as e:
-        logger.warning("Web search for feature context failed for %s: %s", function_name, e)
-
-    # Fall back to CVE-based feature context
-    if not parts and cve_id:
-        try:
-            from patchpoc.tools.cve import get_cve_detail
-            result = get_cve_detail(cve_id)
-            detail = result.get("detail", result)
-            if result.get("status") == "success":
-                desc = detail.get("description", "")
-                if desc:
-                    parts.append(f"CVE context: {desc[:300]}")
-        except Exception as e:
-            logger.warning("CVE detail fetch for feature context failed (%s): %s", cve_id, e)
-
-    if not parts:
-        return ""
-
-    return "; ".join(parts[:5])
-
-
-def resolve_feature_contexts_batch(
-    function_contexts: list,
-    cve_id: str | None = None,
-) -> dict[str, str]:
-    """Resolve feature context for multiple functions at once.
-
-    Returns a dict mapping function_name → feature_context string.
-    Batches web searches to minimize API calls.
-    """
-    results: dict[str, str] = {}
-
-    for fc in function_contexts:
-        name = getattr(fc, "function_name", "")
-        caller_chain = getattr(fc, "caller_chain", [])
-        callee_chain = getattr(fc, "callee_chain", [])
-
-        ctx = resolve_feature_context(
-            function_name=name,
-            caller_chain=caller_chain,
-            callee_chain=callee_chain,
-            cve_id=cve_id,
-        )
-        if ctx:
-            results[name] = ctx
-            logger.info("Feature context for %s: %s", name, ctx[:100])
-
-    return results
-
-
-def trace_call_chains(
-    trace_callers_tool: object | None,
-    trace_callees_tool: object | None,
-    role: str,
-    function_name: str,
-    function_address: str,
-    caller_depth: int = 5,
-    callee_depth: int = 3,
-) -> tuple[list[str], list[str]]:
-    """Trace caller and callee chains for a function via BinQL MCP tools.
-
-    Returns two lists of serialized chain representations:
-      - caller_chain: list of "source → ... → target" strings (upstream)
-      - callee_chain: list of "target → ... → sink" strings (downstream)
-
-    Chains are ranked structurally without assigning semantics from function names.
-    """
-    caller_chains: list[str] = []
-    callee_chains: list[str] = []
-
-    lookup = function_name or function_address
-
-    # Trace callers (upstream)
-    if trace_callers_tool and lookup:
-        try:
-            raw = call_tool(
-                trace_callers_tool,
-                role=role,
-                function_name_or_address=lookup,
-                max_depth=caller_depth,
-            )
-            payload = parse_json_payload(raw)
-            if payload.get("status") == "success":
-                raw_chains = payload.get("chains", [])
-                caller_chains = rank_chains(raw_chains, direction="callers")
-                logger.info(
-                    "Traced %d caller chains for %s (from %d raw)",
-                    len(caller_chains), function_name, len(raw_chains),
-                )
-        except Exception as e:
-            logger.debug("trace_callers failed for %s: %s", function_name, e)
-
-    # Trace callees (downstream)
-    if trace_callees_tool and lookup:
-        try:
-            raw = call_tool(
-                trace_callees_tool,
-                role=role,
-                function_name_or_address=lookup,
-                max_depth=callee_depth,
-            )
-            payload = parse_json_payload(raw)
-            if payload.get("status") == "success":
-                raw_chains = payload.get("chains", [])
-                callee_chains = rank_chains(raw_chains, direction="callees")
-                logger.info(
-                    "Traced %d callee chains for %s (from %d raw)",
-                    len(callee_chains), function_name, len(raw_chains),
-                )
-        except Exception as e:
-            logger.debug("trace_callees failed for %s: %s", function_name, e)
-
-    return caller_chains, callee_chains
-
-
-def rank_chains(
-    raw_chains: list[list[str]],
-    direction: str,
-    max_chains: int = 20,
-) -> list[str]:
-    """Deduplicate and rank call chains by structural directness."""
-    if not raw_chains:
-        return []
-
-    # Deduplicate chains (same sequence of functions)
-    seen: set[tuple[str, ...]] = set()
-    unique: list[list[str]] = []
-    for chain in raw_chains:
-        key = tuple(chain)
-        if key not in seen:
-            seen.add(key)
-            unique.append(chain)
-
-    unique.sort(key=lambda chain: (len(chain), tuple(chain)))
-
-    # Format as arrow-separated strings, capped at max_chains
-    formatted: list[str] = []
-    for chain in unique[:max_chains]:
-        formatted.append(" → ".join(chain))
-
-    return formatted
-
-
-def pick_best_chain(
-    chain_strings: list[str],
-    direction: str,
-) -> list[str] | None:
-    """Pick the shortest chain without inferring semantics from function names."""
-    if not chain_strings:
-        return None
-
-    candidates: list[list[str]] = []
-    for chain_str in chain_strings:
-        parts = [p.strip() for p in chain_str.split(" → ")]
-        if parts:
-            candidates.append(parts)
-    return min(candidates, key=len, default=None)
-
-
-def build_deterministic_deep_analysis(
-    codeql_result: "CodeQLQueryResult",
-) -> "DeepAnalysisResult | None":
-    """Build DeepAnalysisResult deterministically from CodeQL context diffs.
-
-    For each function with different vuln/patched code, creates a DeepAnalysisEntry
-    describing the difference. This eliminates the need for the LLM
-    to parse and compare decompiled code itself.
-
-    Returns None if no changes were found.
-    """
-    from patchpoc.schemas.models import DeepAnalysisEntry, DeepAnalysisResult
-
-    entries: list[DeepAnalysisEntry] = []
-
-    for ctx in codeql_result.function_contexts:
-        vuln = ctx.vuln_decompiled_code
-        patched = ctx.patched_decompiled_code
-
-        if (
-            vuln == "(not available)"
-            and patched == "(not available)"
-            and not ctx.context_changes
-        ):
-            continue
-        if vuln.strip() == patched.strip():
-            # Double-check with normalization in case only addresses differ
-            if (
-                normalize_decompiled(vuln) == normalize_decompiled(patched)
-                and not ctx.context_changes
-            ):
-                continue
-
-        # Preserve structural change evidence without classifying it from names
-        # or decompiler text patterns.
-        vuln_lines = set(vuln.splitlines()) if vuln else set()
-        patched_lines = set(patched.splitlines()) if patched else set()
-        added_lines = patched_lines - vuln_lines
-        removed_lines = vuln_lines - patched_lines
-
-        # Build change description
-        desc_parts = [
-            f"Lines added: {len(added_lines)}, removed: {len(removed_lines)}"
-        ]
-
-        if ctx.code_diff:
-            desc_parts.append(f"\nUnified diff:\n{ctx.code_diff}")
-        if ctx.context_changes:
-            desc_parts.append(
-                "Changed evidence: " + ", ".join(ctx.context_changes)
-            )
-
-        entry = DeepAnalysisEntry(
-            function_name=ctx.function_name,
-            change_description="\n".join(desc_parts),
-            is_security_relevant=False,
-            reasoning=(
-                "Security relevance is intentionally not classified by the "
-                "deterministic context builder"
-            ),
-            needs_more_context=False,
-            additional_functions_needed=[],
-            summary="",
-        )
-        entries.append(entry)
-        logger.info(
-            "Prepared structural code change context for %s",
-            ctx.function_name,
-        )
-
-    if not entries:
-        return None
-
-    return DeepAnalysisResult(analyses=entries, total_functions_explored=len(entries))
-
-
-def build_deterministic_vuln_analysis(
-    deep_analysis: "DeepAnalysisResult",
-    codeql_result: "CodeQLQueryResult",
-    cve_id: str | None = None,
-) -> "VulnAnalysisResult | None":
-    """Build VulnAnalysisResult deterministically from deep analysis and CodeQL context.
-
-    Maps every code change to an unclassified finding for downstream analysis.
-    Static text and function names are not sufficient to assign a CWE, CVSS score,
-    or security impact deterministically.
-
-    Returns None if no changes exist at all.
-    """
-    from patchpoc.schemas.models import (
-        CVSS31Metrics,
-        SeverityLevel,
-        VulnAnalysisResult,
-        VulnerabilityFinding,
-    )
-
-    # Build a lookup from function name → FunctionContext
-    ctx_by_name = {
-        fc.function_name: fc for fc in codeql_result.function_contexts
-    }
-
-    findings: list[VulnerabilityFinding] = []
-
-    for change in deep_analysis.analyses:
-        # Tiered confidence: security-relevant changes get higher confidence
-        is_sec = change.is_security_relevant
-
-        # Get function context for this change
-        fc = ctx_by_name.get(change.function_name)
-
-        confidence = 0.5 if is_sec else 0.2
-
-        # Build root cause from the change analysis
-        root_cause = change.reasoning
-        if len(root_cause) < 10:
-            root_cause = f"Security-relevant change in {change.function_name}: {change.change_description[:200]}"
-
-        # FunctionContext contains graph neighborhoods, not source-to-sink or
-        # taint evidence. Leave these fields empty until a later stage provides
-        # one evidence record for every reported transition.
-        source_func = None
-        sink_func = None
-        call_chain: list[str] = []
-        attack_vectors = [
-            f"Changed code path in {change.function_name}; external reachability is unverified"
-        ]
-
-        address = fc.address if fc else "unknown"
-
-        finding = VulnerabilityFinding(
-            function_name=change.function_name,
-            function_address=address,
-            vulnerability_type="Unclassified Patch Change",
-            cwe_id="CWE-1000",
-            cve_id=cve_id,
-            root_cause=root_cause,
-            severity=SeverityLevel.INFO,
-            cvss_estimate=0.0,
-            cvss_metrics=CVSS31Metrics(
-                attack_vector="local",
-                attack_complexity="high",
-                privileges_required="high",
-                user_interaction="required",
-                scope="unchanged",
-                confidentiality="none",
-                integrity="none",
-                availability="none",
-            ),
-            exploitability=(
-                "Impact is unverified by deterministic diff classification; "
-                "targeted static reachability and value-flow validation are required"
-            ),
-            attack_vectors=attack_vectors,
-            confidence=confidence,
-            source_function=source_func,
-            sink_function=sink_func,
-            call_chain=call_chain,
-            feature_context=fc.feature_context if fc is not None else "",
-        )
-        findings.append(finding)
-        logger.info(
-            "Vuln analysis: %s — unclassified, confidence=%.1f",
-            change.function_name,
-            confidence,
-        )
-
-    if not findings:
-        return None
-
-    # Sort by confidence descending so highest-confidence findings appear first
-    findings.sort(key=lambda f: (-f.confidence, -f.cvss_estimate))
-
-    return VulnAnalysisResult(findings=findings)

@@ -53,11 +53,10 @@ class MCPConnection:
 
     Usage as context manager (recommended):
         with MCPConnection(diff_url, binql_url) as mcp:
-            crew = create_crew(
-                diff_mcp_tools=mcp.diff_tools,
-                binql_mcp_tools=mcp.binql_tools,
+            crew, _task = create_candidate_investigation_crew(
+                evidence, work_orders, mcp.binql_tools,
             )
-            result = crew.kickoff(inputs=...)
+            result = crew.kickoff(inputs={})
 
     Usage with manual lifecycle:
         mcp = MCPConnection(diff_url, binql_url)
