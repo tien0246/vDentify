@@ -240,12 +240,19 @@ PATCHPOC_MAX_REFINEMENT_ITERATIONS=2
 
 ## Knowledge Base Integration
 
-Agents 2 and 3 are automatically injected with vulnerability pattern knowledge from
-`knowledge/vuln-patterns/`. The Code Analysis agent receives indicator summaries and
-patch pattern references. The Vuln Analysis agent receives CWE classification tables,
-exploit primitives, and cross-function analysis hints.
+Knowledge is retrieved after candidate investigation, never bulk-injected into an
+agent backstory. The investigation stage first records the changed invariant, causal
+operation, demonstrated effect, constraints, and uncertainty. It then proposes a small
+set of CWE hypotheses. `knowledge_loader.py` returns only those taxonomy records plus
+their ancestors and same-parent alternatives. A separate tool-free classification
+stage compares that scoped reference with the static evidence.
 
-See `knowledge/vuln-patterns/README.md` for the full taxonomy (13 categories).
+The local `knowledge/cwe-catalog.json` is generated from MITRE's CWE Comprehensive
+View. Refresh it with `uv run python tools/update_cwe_catalog.py`; analysis never
+performs a runtime network request.
+
+Files under `knowledge/vuln-patterns/` are human research notes. They are not agent
+decision tables and are not included in model prompts.
 
 ## Per-Agent LLM Configuration
 

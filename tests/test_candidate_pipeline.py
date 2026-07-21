@@ -5,16 +5,21 @@ import threading
 import time
 from types import SimpleNamespace
 
-from patchpoc.agents.candidate_pipeline import CandidatePipeline
+from patchpoc.agents.candidate_pipeline import (
+    CandidateInvestigationCache,
+    CandidatePipeline,
+)
 from patchpoc.cvss import calculate_cvss31, severity_for_score
 from patchpoc.schemas.models import (
     CandidateAssessment,
+    CandidateInvestigation,
     CandidateRunMetrics,
     CandidateState,
     CallEdgeEvidence,
     CVSS31Metrics,
     EvidenceRequest,
     FunctionEvidencePair,
+    FunctionSideEvidence,
     SeverityLevel,
     TargetedEvidence,
     VulnerabilityFinding,
@@ -26,6 +31,24 @@ def _candidate(candidate_id: str = "candidate-1") -> FunctionEvidencePair:
         candidate_id=candidate_id,
         similarity=0.5,
         confidence=0.9,
+    )
+
+
+def _scoped_candidate(candidate_id: str = "candidate-1") -> FunctionEvidencePair:
+    return FunctionEvidencePair(
+        candidate_id=candidate_id,
+        similarity=0.5,
+        confidence=0.9,
+        before=FunctionSideEvidence(
+            role="before",
+            function_name="copy_field",
+            function_address="0x00001000",
+        ),
+        after=FunctionSideEvidence(
+            role="after",
+            function_name="copy_field_fixed",
+            function_address="0x00001020",
+        ),
     )
 
 
@@ -110,6 +133,75 @@ def test_rejected_candidate_is_checkpointed_and_not_reanalyzed(tmp_path):
     resumed = CandidatePipeline([_candidate()], checkpoint)
     assert resumed.run(analyze) == [_rejected()]
     assert calls == 1
+
+
+def test_investigation_cache_reuses_initial_analysis_after_targeted_evidence(tmp_path):
+    candidate = _candidate()
+    cache = CandidateInvestigationCache(tmp_path / "investigations.json")
+    investigation = CandidateInvestigation(
+        candidate_id=candidate.candidate_id,
+        analyses=[],
+    )
+    cache.put(candidate, investigation)
+
+    resumed = CandidateInvestigationCache(tmp_path / "investigations.json")
+    assert resumed.get(candidate) == investigation
+
+    candidate.targeted_evidence.append(TargetedEvidence(
+        request=EvidenceRequest(
+            kind="code_slice",
+            role="before",
+            function_name_or_address="0x1000",
+            reason="Resolve the omitted operation.",
+        ),
+        payload={"status": "success"},
+    ))
+    assert resumed.get(candidate) == investigation
+
+    candidate.similarity = 0.75
+    assert resumed.get(candidate) is None
+
+
+def test_unclassified_candidate_can_request_evidence_before_rejection(tmp_path):
+    request = EvidenceRequest(
+        kind="code_slice",
+        role="before",
+        function_name_or_address="0x1000",
+        reason="The omitted operation determines whether the invariant is violated.",
+    )
+    calls = 0
+
+    def analyze(candidate, requests):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            assert requests == ()
+            return (
+                CandidateAssessment(
+                    candidate_id=candidate.candidate_id,
+                    analyses=[],
+                    findings=[],
+                    evidence_requests=[request],
+                ),
+                CandidateRunMetrics(total_tokens=10),
+            )
+        assert candidate.targeted_evidence[0].request == request
+        return _rejected(candidate.candidate_id), CandidateRunMetrics(total_tokens=10)
+
+    pipeline = CandidatePipeline(
+        [_candidate()],
+        tmp_path / "state.json",
+        max_evidence_rounds=2,
+        work_order_executor=lambda requests: [
+            TargetedEvidence(request=requests[0], payload={"status": "success"})
+        ],
+    )
+
+    pipeline.run(analyze)
+
+    assert calls == 2
+    assert pipeline.states["candidate-1"].state is CandidateState.REJECTED
+    assert pipeline.states["candidate-1"].metrics.tool_calls == 1
 
 
 def test_metrics_summary_aggregates_candidate_execution(tmp_path):
@@ -207,7 +299,7 @@ def test_resume_passes_saved_targeted_work_orders(tmp_path):
     checkpoint.write_text(
         json.dumps(
             {
-                "version": 1,
+                "contract_digest": initial.contract_digest,
                 "evidence_digest": initial.evidence_digest,
                 "states": {
                     "candidate-1": {
@@ -245,16 +337,37 @@ def test_resume_passes_saved_targeted_work_orders(tmp_path):
     assert pipeline.states["candidate-1"].completed_work_orders == ["type_context:before:0x1000"]
 
 
-def test_resume_rejects_checkpoint_for_different_evidence(tmp_path):
+def test_resume_ignores_checkpoint_for_different_evidence(tmp_path):
     checkpoint = tmp_path / "state.json"
     CandidatePipeline([_candidate("first")], checkpoint)._checkpoint()
 
-    try:
-        CandidatePipeline([_candidate("second")], checkpoint)
-    except RuntimeError as error:
-        assert "does not match current evidence" in str(error)
-    else:
-        raise AssertionError("stale checkpoint was accepted")
+    resumed = CandidatePipeline([_candidate("second")], checkpoint)
+
+    assert resumed.states["second"].state is CandidateState.CONTEXT_READY
+    assert resumed.assessments == {}
+
+
+def test_resume_ignores_checkpoint_without_current_contract(tmp_path):
+    checkpoint = tmp_path / "state.json"
+    checkpoint.write_text(
+        json.dumps({"contract_digest": "obsolete", "evidence_digest": "old"}),
+        encoding="utf-8",
+    )
+
+    resumed = CandidatePipeline([_candidate()], checkpoint)
+
+    assert resumed.states["candidate-1"].state is CandidateState.CONTEXT_READY
+    assert resumed.assessments == {}
+
+
+def test_resume_ignores_unreadable_checkpoint(tmp_path):
+    checkpoint = tmp_path / "state.json"
+    checkpoint.write_text("not-json", encoding="utf-8")
+
+    resumed = CandidatePipeline([_candidate()], checkpoint)
+
+    assert resumed.states["candidate-1"].state is CandidateState.CONTEXT_READY
+    assert resumed.assessments == {}
 
 
 def test_resume_migrates_checkpoint_matching_unfiltered_frontier(tmp_path):
@@ -295,6 +408,41 @@ def test_agent_output_error_is_isolated_and_checkpointed(tmp_path):
         "agent_error",
         "candidate_output_error",
     )
+
+
+def test_out_of_scope_finding_is_rejected(tmp_path):
+    candidate = _scoped_candidate()
+    assessment = _verified_with_flow_claim()
+    assessment.findings[0].function_name = "unrelated_function"
+
+    pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
+    pipeline.run(
+        lambda _candidate, _requests: (
+            assessment,
+            CandidateRunMetrics(total_tokens=10),
+        )
+    )
+
+    state = pipeline.states[candidate.candidate_id]
+    assert state.state is CandidateState.AGENT_ERROR
+    assert "out-of-scope function" in state.failure_reason
+    assert candidate.candidate_id not in pipeline.assessments
+
+
+def test_resume_discards_out_of_scope_checkpoint_assessment(tmp_path):
+    candidate = _scoped_candidate()
+    checkpoint = tmp_path / "state.json"
+    initial = CandidatePipeline([candidate], checkpoint)
+    assessment = _verified_with_flow_claim()
+    assessment.findings[0].function_name = "unrelated_function"
+    initial.states[candidate.candidate_id].state = CandidateState.INSUFFICIENT
+    initial.assessments[candidate.candidate_id] = assessment
+    initial._checkpoint()
+
+    resumed = CandidatePipeline([candidate], checkpoint)
+
+    assert resumed.states[candidate.candidate_id].state is CandidateState.CONTEXT_READY
+    assert candidate.candidate_id not in resumed.assessments
 
 
 def test_candidates_run_concurrently_with_deterministic_checkpoint(tmp_path):

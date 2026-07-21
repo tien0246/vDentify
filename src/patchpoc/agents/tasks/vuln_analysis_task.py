@@ -55,14 +55,8 @@ CLASSIFICATION PROCEDURE:
 Step 0 - CVE Intelligence Review (DO THIS FIRST):
   If CVE intelligence was pre-fetched above (not "No CVE ID provided"):
     CAREFULLY READ the pre-fetched CVE intelligence and extract:
-    • What type of vulnerability it describes (e.g., buffer overflow, \
-      use-after-free, null pointer dereference)
-    • Which component/subsystem is affected (e.g., "scripting engine", \
-      "HTTP parser", "authentication module")
-    • What the attack trigger is (e.g., "specially crafted request", \
-      "malformed input")
-    • The official CWE IDs and CVSS score — use these to calibrate your \
-      classification
+    • What weakness, component, prerequisites, and impact the advisory claims
+    • The advisory's CWE IDs and CVSS score as claims to compare with code evidence
 
     CRITICAL: The CVE description is a strong contextual signal — use it to \
     guide your analysis but do not dismiss findings that don't perfectly match. \
@@ -78,8 +72,9 @@ When a CVE ID is provided, process findings in this order:
 
 For the PRIMARY finding:
   • Set cve_id = "{cve_id}"
-  • Validate your CWE assignment against the official NVD classification
-  • Cross-check your CVSS estimate against the official score
+  • Compare your code-derived CWE assignment with the advisory classification and
+    explain any difference in abstraction or root cause
+  • Compare your evidence-derived CVSS metrics with the advisory score
   • Factor EPSS and exploit availability into severity assessment
   • If your analysis disagrees with the CVE description, note the discrepancy \
     and explain your reasoning — the CVE description may use different \
@@ -87,7 +82,7 @@ For the PRIMARY finding:
 
 For SECONDARY findings:
   • Analyze ALL remaining security-relevant changes, not just the CVE match
-  • Look for: collateral security fixes, related hardening, defense-in-depth additions
+  • Evaluate remaining changes independently from the primary advisory claim
   • Do NOT assign the CVE ID to secondary findings unless the CVE clearly covers them
 
 For EACH security-relevant finding:
@@ -102,54 +97,17 @@ Step 0.5 - Re-anchor findings to CodeQL/decompiled evidence:
     or reject the finding
 
 Step 1 - Vulnerability Type & CWE Assignment:
-  Assign the MOST SPECIFIC applicable CWE ID. Do not use generic parent CWEs \
-  when a child CWE is more precise.
-
-  Memory corruption:
-  • CWE-121: Stack-based Buffer Overflow
-  • CWE-122: Heap-based Buffer Overflow
-  • CWE-125: Out-of-bounds Read
-  • CWE-787: Out-of-bounds Write
-  • CWE-416: Use After Free — pointer dereferenced after being freed. \
-    LOOK FOR: free(ptr) followed by ptr->field or func(ptr). The free and \
-    use may be in DIFFERENT functions — check cross-function context.
-  • CWE-415: Double Free — same pointer freed twice. LOOK FOR: free(ptr) \
-    in two different paths or in a caller and callee.
-  • CWE-908: Use of Uninitialized Resource
-  • CWE-131: Incorrect Calculation of Buffer Size
-  • CWE-911: Improper Update of Reference Count — unbalanced ref/unref \
-    leading to premature free (a variant of UAF)
-
-  Integer issues:
-  • CWE-190: Integer Overflow or Wraparound
-  • CWE-191: Integer Underflow
-  • CWE-681: Incorrect Conversion between Numeric Types
-
-  Injection / traversal:
-  • CWE-78: OS Command Injection
-  • CWE-89: SQL Injection
-  • CWE-22: Path Traversal
-  • CWE-134: Use of Externally-Controlled Format String
-
-  Logic / design:
-  • CWE-476: NULL Pointer Dereference
-  • CWE-362: Race Condition (TOCTOU)
-  • CWE-287: Improper Authentication
-  • CWE-862: Missing Authorization
-  • CWE-863: Incorrect Authorization
+  Reconstruct the violated invariant, causal operation, and demonstrated effect from
+  static evidence. Distinguish the causal weakness from manifestation and impact.
+  Compare plausible CWE definitions and hierarchy relationships, selecting only the
+  level of specificity established by evidence. Do not map syntax, an API name, a
+  parameter type, or a patch pattern directly to a CWE. Record uncertainty when the
+  evidence does not distinguish neighboring classifications.
 
 Step 2 - Root Cause Identification:
-  Describe the SPECIFIC coding error in the vulnerable version, not a generic \
-  vulnerability description. Reference concrete code constructs:
-  BAD: "The function has a buffer overflow"
-  GOOD: "The copy operation uses the caller-controlled length without comparing \
-  it to the destination object's extracted capacity"
-
-  For UAF/double-free, the root cause must explain the LIFETIME ERROR:
-  BAD: "The function has a use-after-free"
-  GOOD: "The release operation frees the object while an extracted owner \
-  container retains its pointer; a later dereference through that container \
-  accesses the released object"
+  Describe the specific coding error in the vulnerable version. Identify the involved
+  value, object, state, operation, and missing or violated invariant using concrete
+  extracted evidence rather than a generic vulnerability label.
 
 Step 3 - Source-Sink-Chain Analysis:
   Using the caller_chain and callee_chain from the CodeQL context, establish:
@@ -178,8 +136,8 @@ Step 4 - CVSS 3.1 Base Score Estimation:
   • User Interaction (UI): None=0.85, Required=0.62
   • Impact: Confidentiality/Integrity/Availability each None/Low/High
 
-  Be CONSERVATIVE - do not inflate scores. A local DoS is not a 9.8. A remote \
-  code execution with no auth IS a 9.8.
+  Compute metrics from the demonstrated attack conditions and impact. Do not select
+  a score from a vulnerability label or an assumed worst-case outcome.
 
 Step 5 - EXPLOITATION ANALYSIS (for PoC writing):
   This is NOT just a theoretical assessment — you are determining what an actual \
@@ -200,17 +158,11 @@ Step 5 - EXPLOITATION ANALYSIS (for PoC writing):
 
   5c. CORRUPTION PRIMITIVE:
     • What memory gets corrupted and how much control does the attacker have?
-    • Buffer overflow: how many bytes past the boundary? Stack or heap?
-    • UAF: what is the freed object's size? Can it be reallocated with controlled data?
-    • Integer overflow: what calculation overflows? What downstream allocation/copy \
-      uses the overflowed result?
+    • What exact operation creates the effect, and what static constraints bound it?
 
   5d. EXPLOITATION OUTCOME:
-    • Denial of Service: guaranteed crash? Or probabilistic?
-    • Information Disclosure: what data leaks? Stack? Heap? Where does it go?
-    • Code Execution: what gets overwritten? Return address? Function pointer? \
-      vtable entry? What mitigations must be bypassed (ASLR, NX, CFI)?
-    • Privilege Escalation: from what context to what context?
+    • What outcome is directly established, and which stronger outcomes remain hypotheses?
+    • What environmental assumptions or mitigations affect that conclusion?
 
   Record the trigger path and exploitation analysis in the trigger_analysis field.
 
@@ -224,7 +176,7 @@ Step 6 - CONCRETE ATTACK VECTOR (for PoC/exploit):
 Step 7 - Confidence Score:
   Rate your confidence (0.0-1.0) in this classification:
   • 0.9-1.0: Clear-cut vulnerability with obvious exploit path
-  • 0.7-0.9: Strong evidence but some uncertainty (e.g., reachability unclear)
+  • 0.7-0.9: Strong evidence but some material uncertainty
   • 0.5-0.7: Plausible vulnerability but exploitation path is speculative
   • <0.5: Weak evidence - consider dropping the finding
 
@@ -239,48 +191,30 @@ Step 8 - VERIFICATION (CRITICAL — this is what separates real findings from gu
   8a. Confirm the vulnerable construct exists:
     • Use supplied paired context first. Use get_function_context only for a named \
       related function whose code is absent. Find the EXACT vulnerable construct.
-    • QUOTE the specific vulnerable code (e.g., "memcpy(buf, src, user_len) \
-      where buf is char[256] and user_len is unchecked").
+    • Quote the specific vulnerable operation and its relevant operands or state.
     • If you cannot find the vulnerable construct in the actual decompiled code, \
       the finding is WRONG — reject it or reclassify.
 
   8b. Confirm the patch fixes it:
     • Read the PATCHED version of the same function.
     • Identify the specific code change that mitigates the vulnerability.
-    • QUOTE the fix (e.g., "Added: if (user_len > sizeof(buf)) return -1;").
+    • Quote the changed operation or condition that restores the invariant.
     • If the patch doesn't address the claimed vulnerability, reclassify.
 
   8c. Confirm exploitability (source → sink reachability WITH TYPE CHECK):
     • Use focused call-edge evidence and named caller context to verify input reachability.
     • Verify that attacker-controlled data can actually reach the vulnerable code.
-    • CRITICAL TYPE CHECK: Determine the TYPE of input that reaches the \
-      vulnerable parameter:
-      - String/buffer from network (recv, read) → HIGH controllability → EXPLOITABLE
-      - Integer parsed from untrusted input → HIGH controllability → EXPLOITABLE
-      - Enum/bool from a fixed switch/case set → LOW controllability → likely NOT exploitable
-      - sizeof()/compile-time constant → NOT controllable → NOT EXPLOITABLE
-      - Internally computed value with no input dependency → NOT EXPLOITABLE
+    • Determine provenance, transformations, constraints, and reachable states for the
+      relevant value or object. Do not infer controllability from its type or name.
     • Read the CALLERS' decompiled code to see what they pass to the vulnerable \
       function. IDA type annotations (char*, int, enum_t) reveal parameter types.
-    • Check for validation/sanitization between source and sink: functions matching \
-      check/valid/bound/limit/clamp may block the exploit path.
-    • If the function is only called internally with hardcoded safe values, the \
-      "vulnerability" may not be exploitable — lower confidence significantly.
-    • If the parameter type is an enum or boolean, explain WHY it's still exploitable \
-      (e.g., "despite being cast to int, the value originates from a parsed header \
-      field with no validation") or lower confidence to < 0.5.
+    • Verify any validation or transformation from its behavior, not naming conventions.
 
   8d. Assess, but do not assume, an exploitation primitive:
-    • What exactly does the attacker control? (buffer content? length? index? pointer?)
-    • What can they corrupt? (stack return address? heap metadata? vtable pointer?)
-    • What is the exploitation outcome? (crash/DoS? info leak? code execution?)
+    • What exact value, object, or state does the attacker control?
+    • What operation and target are affected, and to what demonstrated extent?
     • Derive exploitation_primitive only when static type, value-flow, bounds,
       lifetime, and ordered-chain evidence support each part of the claim.
-    • A well-supported static primitive would look like:
-      "Attacker controls the 'len' parameter via HTTP Content-Length header. \
-       This enables writing up to 0xFFFF bytes past a 256-byte stack buffer, \
-       overwriting the saved return address at rbp+8. With a controlled payload, \
-       this gives arbitrary code execution."
 
   8e. Set verification status:
     • Populate edge_evidence with exactly one record for every adjacent pair in
@@ -306,7 +240,7 @@ DEFINITION OF DONE:
 SELF-CHECK BEFORE FINISHING:
 Before producing your final output, verify:
 □ Did I review the pre-fetched CVE intelligence (if provided)?
-□ Does my CWE classification match the CVE description (if available)?
+□ Did I derive CWE from code evidence and explain any advisory disagreement?
 □ Did I use the supplied CodeQL evidence before requesting any additional tool data?
 □ Does each finding have a specific root_cause referencing actual code?
 □ Does every verified finding have one non-inferred edge_evidence record per chain hop?

@@ -43,3 +43,30 @@ def create_candidate_analyst(tools: list, max_iter: int, verbose: bool) -> "Agen
         verbose=verbose,
         allow_delegation=False,
     )
+
+
+def create_candidate_classifier(max_iter: int, verbose: bool) -> "Agent":
+    """Create a taxonomy classifier that cannot acquire or alter code evidence."""
+    from crewai import Agent
+
+    return Agent(
+        role="Evidence-Grounded Weakness Classifier",
+        goal=(
+            "Compare evidence-derived weakness hypotheses with a scoped CWE taxonomy "
+            "reference and produce a schema-valid candidate assessment."
+        ),
+        backstory=(
+            "You classify only after a separate analyst has investigated the binary "
+            "diff. The supplied taxonomy reference is contextual metadata, not code "
+            "evidence. Compare candidate definitions and relationships against the "
+            "recorded invariant, causal operation, demonstrated effect, constraints, "
+            "and uncertainty. Do not infer a classification from syntax, API names, "
+            "patch shape, product identity, or consequence alone. You have no tools "
+            "and must request additional evidence explicitly rather than inventing it."
+        ),
+        llm=get_llm("candidate_analyst"),
+        tools=[],
+        max_iter=max_iter,
+        verbose=verbose,
+        allow_delegation=False,
+    )

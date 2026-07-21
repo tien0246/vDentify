@@ -517,3 +517,30 @@ class TestFinalFindingGate:
                 SimpleNamespace(findings=[]),
                 assessments,
             )
+
+    def test_rejects_final_cwe_reclassification(self):
+        from patchpoc.cli import _validate_report_finding_set
+
+        candidate_finding = self._finding("parse")
+        report_finding = self._finding("parse")
+        report_finding.vulnerability_type = "Improper Input Validation"
+        report_finding.cwe_id = "CWE-20"
+
+        with pytest.raises(RuntimeError, match="missing="):
+            _validate_report_finding_set(
+                SimpleNamespace(findings=[report_finding]),
+                [SimpleNamespace(findings=[candidate_finding])],
+            )
+
+    def test_rejects_changed_verification_state(self):
+        from patchpoc.cli import _validate_report_finding_set
+
+        candidate_finding = self._finding("parse")
+        report_finding = self._finding("parse")
+        report_finding.verified = False
+
+        with pytest.raises(RuntimeError, match="missing="):
+            _validate_report_finding_set(
+                SimpleNamespace(findings=[report_finding]),
+                [SimpleNamespace(findings=[candidate_finding])],
+            )

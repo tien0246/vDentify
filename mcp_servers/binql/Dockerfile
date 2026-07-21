@@ -26,7 +26,7 @@ RUN pip install --no-cache-dir \
     "starlette>=0.41.0" \
     "pydantic>=2.9.0"
 
-COPY mcp_servers/binql/server.py /app/server.py
+COPY mcp_servers/ /app/mcp_servers/
 COPY ql/ /app/ql/
 
 EXPOSE 8892
@@ -34,4 +34,4 @@ EXPOSE 8892
 ENV CODEQL_BINARY_PATH=/opt/codeql
 ENV PATCHPOC_QL_DIR=/app/ql
 
-CMD ["python", "/app/server.py"]
+CMD ["python", "-m", "mcp_servers.binql.server"]

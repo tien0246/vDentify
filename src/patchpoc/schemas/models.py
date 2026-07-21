@@ -397,16 +397,15 @@ class DataFlowPath(BaseModel):
     """A single traced data flow path from source to sink."""
 
     source_function: str = Field(
-        description="Entry point where external/attacker data enters (e.g., recv, read, main)"
+        description="Evidence-backed entry point where external influence enters"
     )
     sink_function: str = Field(
-        description="Dangerous operation at the end of the path (e.g., memcpy, free, system)"
+        description="Evidence-backed operation where the relevant effect occurs"
     )
     call_chain: list[str] = Field(
         min_length=2,
         description=(
-            "Complete ordered list of functions from source to sink, "
-            "e.g., ['recv', 'parse_request', 'process_cmd', 'memcpy']"
+            "Complete ordered list of functions from source to sink"
         ),
     )
     edge_evidence: list[CallEdgeEvidence] = Field(
@@ -456,17 +455,13 @@ class CallChainAnalysis(BaseModel):
     )
     interesting_patterns: list[str] = Field(
         default_factory=list,
-        description=(
-            "Notable patterns found during research: e.g., "
-            "'malloc in caller A, free in callee B — possible UAF', "
-            "'unchecked size parameter passed from network input'"
-        ),
+        description="Notable relationships reconstructed from candidate evidence",
     )
     summary: str = Field(
         description=(
             "Concise summary of the research findings for this function: "
-            "what attack surfaces exist, which paths are most dangerous, "
-            "and what the likely exploitation scenario is"
+            "the changed invariant, relevant paths or sequences, demonstrated effect, "
+            "constraints, and unresolved evidence gaps"
         ),
     )
 
@@ -532,6 +527,57 @@ class CVSS31Metrics(BaseModel):
     availability: Literal["none", "low", "high"]
 
 
+class WeaknessHypothesis(BaseModel):
+    """Evidence-derived weakness hypothesis awaiting taxonomy comparison."""
+
+    invariant: str = Field(
+        min_length=10,
+        description="Security invariant that the before/after evidence may establish",
+    )
+    causal_operation: str = Field(
+        min_length=5,
+        description="Operation or state transition that may violate the invariant",
+    )
+    demonstrated_effect: str = Field(
+        min_length=5,
+        description="Effect directly supported by the current static evidence",
+    )
+    candidate_cwe_ids: list[str] = Field(
+        min_length=1,
+        max_length=5,
+        description=(
+            "Plausible CWE identifiers to compare after evidence analysis; these are "
+            "hypotheses, not final classifications"
+        ),
+    )
+    uncertainty: str = Field(
+        default="",
+        description="Evidence gap that distinguishes the proposed classifications",
+    )
+
+    @field_validator("candidate_cwe_ids")
+    @classmethod
+    def validate_candidate_cwe_ids(cls, values: list[str]) -> list[str]:
+        normalized: list[str] = []
+        for value in values:
+            match = re.fullmatch(r"CWE-0*([0-9]+)", value, flags=re.IGNORECASE)
+            if match is None:
+                raise ValueError(f"Invalid CWE hypothesis: {value!r}")
+            canonical = f"CWE-{int(match.group(1))}"
+            if canonical not in normalized:
+                normalized.append(canonical)
+        return normalized
+
+
+class CandidateInvestigation(BaseModel):
+    """Evidence-first candidate result produced before formal classification."""
+
+    candidate_id: str
+    analyses: list[DeepAnalysisEntry]
+    weakness_hypotheses: list[WeaknessHypothesis] = Field(default_factory=list)
+    evidence_requests: list[EvidenceRequest] = Field(default_factory=list)
+
+
 class VulnerabilityFinding(BaseModel):
     """A classified vulnerability finding with full assessment."""
 
@@ -539,9 +585,9 @@ class VulnerabilityFinding(BaseModel):
     function_address: str
     vulnerability_type: str = Field(
         min_length=3,
-        description="e.g., Buffer Overflow, Use-After-Free, Integer Overflow",
+        description="Evidence-derived weakness classification",
     )
-    cwe_id: str = Field(description="CWE identifier, e.g., CWE-120, CWE-416")
+    cwe_id: str = Field(description="CWE identifier selected after taxonomy comparison")
     cve_id: Optional[str] = Field(
         default=None, description="Associated CVE ID if known"
     )
@@ -558,7 +604,7 @@ class VulnerabilityFinding(BaseModel):
     )
     exploitability: str = Field(
         min_length=5,
-        description="What attack primitives this enables: DoS, info leak, RCE, etc.",
+        description="Demonstrated effect, feasible primitive, and remaining uncertainty",
     )
     attack_vectors: list[str] = Field(
         min_length=1, description="Potential attack vectors"
@@ -568,11 +614,11 @@ class VulnerabilityFinding(BaseModel):
     )
     source_function: Optional[str] = Field(
         default=None,
-        description="Entry point / input source where attacker data enters (e.g., recv, read, parse_request)",
+        description="Evidence-backed external influence entry point",
     )
     sink_function: Optional[str] = Field(
         default=None,
-        description="Dangerous operation where tainted data triggers the bug (e.g., memcpy, free, eval)",
+        description="Evidence-backed operation where the relevant effect occurs",
     )
     call_chain: list[str] = Field(
         default_factory=list,
@@ -612,22 +658,16 @@ class VulnerabilityFinding(BaseModel):
     verification_evidence: str = Field(
         default="",
         description=(
-            "Concrete evidence that confirms the vulnerability: specific code "
-            "constructs queried, bounds/NULL/free checks verified as missing in "
-            "vuln version and present in patched version, data flow traced from "
-            "source to sink. Empty if not yet verified."
+            "Concrete static evidence supporting the invariant, causal operation, "
+            "effect, and claimed transitions. Empty if not yet verified."
         ),
     )
     exploitation_primitive: str = Field(
         default="",
         description=(
-            "The specific exploitation primitive supported or hypothesized by "
-            "static evidence: "
-            "e.g. 'attacker controls 3rd arg (length) to memcpy, enabling "
-            "stack buffer overflow of up to N bytes past canary', "
-            "'freed chunk at offset+0x18 is reused by attacker-controlled "
-            "allocation, giving type-confused vtable pointer'. "
-            "Empty if exploitation path not yet determined."
+            "The specific primitive supported or hypothesized by static evidence, "
+            "including externally influenced entity, affected operation, constraints, "
+            "and effect. Empty when not established."
         ),
     )
     trigger_analysis: str = Field(
@@ -657,24 +697,17 @@ class VulnerabilityFinding(BaseModel):
     def validate_exploitation_evidence(self):
         if self.verified:
             if len(self.verification_evidence) < 40:
-                raise ValueError(
-                    "verified=true requires concrete verification_evidence"
-                )
+                self.verified = False
+                return self
             if self.call_chain:
                 expected = list(zip(self.call_chain, self.call_chain[1:]))
                 actual = [(edge.caller, edge.callee) for edge in self.edge_evidence]
                 if len(expected) == 0 or actual != expected or any(
                     edge.kind == "inferred" for edge in self.edge_evidence
                 ):
-                    raise ValueError(
-                        "verified=true requires one non-inferred edge_evidence "
-                        "record for every adjacent call_chain pair"
-                    )
+                    self.verified = False
             elif len(self.ordered_evidence) < 2:
-                raise ValueError(
-                    "verified=true requires a supported call_chain or at least "
-                    "two ordered_evidence steps"
-                )
+                self.verified = False
         return self
 
 

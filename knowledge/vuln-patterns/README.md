@@ -39,8 +39,13 @@ Supporting knowledge base files:
 
 ## How to Use
 
-These patterns are referenced by the analysis agents during vulnerability
-classification. Each file follows a consistent structure:
+These files are human research notes. They are not injected into agent prompts and
+must not be treated as executable decision rules. Agent classification uses
+just-in-time taxonomy retrieval from hypotheses formed after static evidence analysis.
+The runtime taxonomy source is `knowledge/cwe-catalog.json`, generated from MITRE's
+CWE Comprehensive View by `tools/update_cwe_catalog.py`.
+
+Each file follows a consistent structure:
 
 1. **Overview** — What the vulnerability class is
 2. **CWE Identifiers** — Specific CWEs with descriptions
@@ -49,6 +54,11 @@ classification. Each file follows a consistent structure:
 5. **Cross-Function Analysis** — How to trace the bug across function boundaries
 6. **Exploit Primitives** — What an attacker gains from this bug
 7. **Examples** — Concrete pseudo-code patterns
+
+Indicators and examples are investigative leads only. They must not state that a
+syntax form, API, patch shape, product, or observed consequence necessarily maps to a
+specific CWE. Classification requires evidence for the violated invariant, causal
+operation, demonstrated effect, and relevant taxonomy distinction.
 
 ## Maintenance Workflow
 

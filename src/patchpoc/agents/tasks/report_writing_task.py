@@ -30,14 +30,15 @@ CVE INTELLIGENCE (pre-fetched — do NOT call get_cve_detail yourself):
 CONSTRAINTS:
 • Never invent findings, addresses, CWE IDs, CVSS metrics, scores, or attack vectors.
 • Preserve cvss_metrics exactly; application code computes cvss_estimate and severity.
-• Preserve upstream factual values unless explicitly absent.
+• Preserve the classified values from VulnAnalysisResult. Candidate-level CWE and
+  vulnerability wording may have been refined by that classification stage.
 • If uncertainty exists, phrase it explicitly in assessment/correlation text.
 • Treat verified=true findings as confirmed vulnerabilities. Treat verified=false
   findings as suspected vulnerabilities that require more static evidence. Never
   describe or count a suspected finding as confirmed.
-• Do not upgrade a crash/UAF PoC into demonstrated RCE. Without a concrete
-  arbitrary-read, arbitrary-write, or control-flow primitive, describe RCE only
-  as advisory-reported potential impact and record the evidence gap.
+• Keep observed effects separate from stronger possible outcomes. Describe an outcome
+  as demonstrated only when upstream evidence establishes every required primitive;
+  otherwise attribute it to the advisory or record the evidence gap.
 
 REPORT STRUCTURE:
 
@@ -48,14 +49,6 @@ REPORT STRUCTURE:
    • The most severe vulnerability type and its CVSS score
    • Overall risk level (Critical/High/Medium/Low)
    • One-sentence recommendation
-   Example with CVE: "Analysis of the security patch for CVE-2024-1234 between \
-   binary versions revealed 3 security-relevant code changes across 8 modified \
-   functions. The most severe finding is a heap-based buffer overflow (CWE-122) \
-   in parse_header() with an estimated CVSS score of 9.8 (Critical). Immediate \
-   patching is recommended."
-   Example without CVE: "Patch diffing analysis revealed 2 security-relevant \
-   code changes. The most severe is an integer overflow (CWE-190) in \
-   process_input() with CVSS 7.5 (High)."
 
 2. BINARY INFO (binary_info):
    Describe the target binary: what software it is (if determinable from function \
@@ -76,8 +69,7 @@ REPORT STRUCTURE:
      - what_changed: describe the code modification (from DeepAnalysisResult).
        Match to the DeepAnalysisEntry with the same function_name. If multiple
        entries affect the same function, prefer the one marked is_security_relevant=True.
-     - how_it_fixes: explain the security mechanism (e.g., "The added bounds \
-       check prevents writes beyond the allocated buffer size")
+     - how_it_fixes: explain the evidence-backed security mechanism
    • severity: from the finding
    • cvss_estimate: from the finding
    • exploitability: from the finding
@@ -89,11 +81,10 @@ REPORT STRUCTURE:
    • edge_evidence: from the finding — preserve every edge and transition kind
    • ordered_evidence: from the finding — preserve every static event and evidence ID
    • confidence: from the finding — a float between 0.0 and 1.0 indicating
-     analysis confidence in this vulnerability (e.g. 0.8 = high). Preserve
+     analysis confidence in this vulnerability. Preserve
      the value exactly as given.
-   • feature_context: from the finding — short description of the application
-     feature or subsystem this function belongs to (e.g. "Lua script parser",
-     "TLS handshake handler"). Preserve the text exactly as given.
+   • feature_context: from the finding — short evidence-backed description of the
+     application feature or subsystem. Preserve the text exactly as given.
    • verified: from the finding — whether the vulnerability was confirmed by
      targeted CodeQL queries (true/false). Preserve exactly.
    • verification_evidence: from the finding — quoted code evidence confirming
@@ -116,7 +107,8 @@ REPORT STRUCTURE:
 5. CVE CORRELATION (cve_correlation):
    If a CVE ID was provided ({cve_id}):
    • Explain how the binary diff findings correlate with the CVE advisory
-   • Do the identified vulnerability types match the official CWE classification?
+   • Does the code-derived classification agree with the advisory taxonomy, and are
+     any differences explained?
    • How does your estimated CVSS score compare to the official NVD score?
    • Which specific function(s) contain the vulnerability described in the CVE?
    • Note EPSS score and exploit availability from the upstream analysis
@@ -133,8 +125,8 @@ REPORT STRUCTURE:
 
 DATA INTEGRITY RULES:
 • NEVER fabricate data that wasn't provided by upstream agents
-• Function names, addresses, CWE IDs, CVSS metrics, and scores MUST exactly match \
-  the upstream findings
+• Function names, addresses, verification state, CWE IDs, CVSS metrics, and scores MUST \
+  exactly match the VulnAnalysisResult findings
 • Set cve_id on the VulnerabilityReport to "{cve_id}" if provided, else null
 • If the Vuln Analysis Agent found 0 vulnerabilities, the report should reflect \
   that with total_findings=0 and an appropriate executive summary

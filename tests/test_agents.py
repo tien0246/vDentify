@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+import re
 from unittest.mock import MagicMock, patch
 
 
@@ -120,23 +121,39 @@ class _FakeAgent:
             setattr(self, k, v)
 
 
+def test_active_security_prompts_do_not_embed_cwe_decision_tables():
+    from patchpoc.agents.deep_code_analyst import BACKSTORY as DEEP_BACKSTORY
+    from patchpoc.agents.tasks.deep_analysis_task import DESCRIPTION as DEEP_TASK
+    from patchpoc.agents.tasks.report_writing_task import DESCRIPTION as REPORT_TASK
+    from patchpoc.agents.tasks.vuln_analysis_task import DESCRIPTION as VULN_TASK
+    from patchpoc.agents.vuln_analysis import BACKSTORY as VULN_BACKSTORY
+
+    prompts = "\n".join((
+        DEEP_BACKSTORY,
+        DEEP_TASK,
+        VULN_BACKSTORY,
+        VULN_TASK,
+        REPORT_TASK,
+    ))
+    assert re.search(r"CWE-\d+", prompts) is None
+    assert "KNOWLEDGE BASE" not in prompts
+
+
 class TestVulnAnalysisAgent:
-    """Tests for create_vuln_analysis_agent() — validates KB injection."""
+    """Tests for create_vuln_analysis_agent()."""
 
     @patch("crewai.Agent", _FakeAgent)
-    @patch("patchpoc.agents.vuln_analysis.get_classification_reference", return_value="CLASSIFICATIONS")
     @patch("patchpoc.agents.vuln_analysis.get_llm", return_value="fake-llm")
-    def test_injects_classification_reference(self, mock_llm, mock_ref):
+    def test_does_not_inject_pattern_mapping(self, mock_llm):
         from patchpoc.agents.vuln_analysis import create_vuln_analysis_agent
 
         agent = create_vuln_analysis_agent()
-        assert "KNOWLEDGE BASE" in agent.backstory
-        assert "CLASSIFICATIONS" in agent.backstory
+        assert "KNOWLEDGE BASE" not in agent.backstory
+        assert "Do not assign CWE from a patch shape" in agent.backstory
 
     @patch("crewai.Agent", _FakeAgent)
-    @patch("patchpoc.agents.vuln_analysis.get_classification_reference", return_value="")
     @patch("patchpoc.agents.vuln_analysis.get_llm", return_value="fake-llm")
-    def test_no_cve_tools_parameter(self, mock_llm, mock_ref):
+    def test_no_cve_tools_parameter(self, mock_llm):
         from patchpoc.agents.vuln_analysis import create_vuln_analysis_agent
 
         # CVE tools are no longer injected — CVE intelligence is pre-fetched
@@ -145,18 +162,16 @@ class TestVulnAnalysisAgent:
         assert agent.tools == []
 
     @patch("crewai.Agent", _FakeAgent)
-    @patch("patchpoc.agents.vuln_analysis.get_classification_reference", return_value="")
     @patch("patchpoc.agents.vuln_analysis.get_llm", return_value="fake-llm")
-    def test_backstory_contains_cve_intelligence(self, mock_llm, mock_ref):
+    def test_backstory_contains_cve_intelligence(self, mock_llm):
         from patchpoc.agents.vuln_analysis import create_vuln_analysis_agent
 
         agent = create_vuln_analysis_agent()
         assert "CVE INTELLIGENCE" in agent.backstory
 
     @patch("crewai.Agent", _FakeAgent)
-    @patch("patchpoc.agents.vuln_analysis.get_classification_reference", return_value="")
     @patch("patchpoc.agents.vuln_analysis.get_llm", return_value="fake-llm")
-    def test_backstory_contains_cvss_methodology(self, mock_llm, mock_ref):
+    def test_backstory_contains_cvss_methodology(self, mock_llm):
         from patchpoc.agents.vuln_analysis import create_vuln_analysis_agent
 
         agent = create_vuln_analysis_agent()
@@ -205,25 +220,20 @@ class TestReportWriterAgent:
 
 
 class TestDeepCodeAnalystAgent:
-    """Tests for create_deep_code_analyst_agent() — validates KB injection and config."""
+    """Tests for create_deep_code_analyst_agent()."""
 
     @patch("crewai.Agent", _FakeAgent)
-    @patch("patchpoc.agents.deep_code_analyst.get_patch_pattern_reference", return_value="PATCH PATTERNS")
-    @patch("patchpoc.agents.deep_code_analyst.get_indicator_summary", return_value="INDICATORS")
     @patch("patchpoc.agents.deep_code_analyst.get_llm", return_value="fake-llm")
-    def test_injects_knowledge_base(self, mock_llm, mock_indicators, mock_patches):
+    def test_does_not_inject_pattern_mapping(self, mock_llm):
         from patchpoc.agents.deep_code_analyst import create_deep_code_analyst_agent
 
         agent = create_deep_code_analyst_agent()
-        assert "KNOWLEDGE BASE" in agent.backstory
-        assert "INDICATORS" in agent.backstory
-        assert "PATCH PATTERNS" in agent.backstory
+        assert "KNOWLEDGE BASE" not in agent.backstory
+        assert "do not select a pre-written vulnerability pattern" in agent.backstory
 
     @patch("crewai.Agent", _FakeAgent)
-    @patch("patchpoc.agents.deep_code_analyst.get_patch_pattern_reference", return_value="")
-    @patch("patchpoc.agents.deep_code_analyst.get_indicator_summary", return_value="")
     @patch("patchpoc.agents.deep_code_analyst.get_llm", return_value="fake-llm")
-    def test_creates_agent_with_correct_role(self, mock_llm, mock_i, mock_p):
+    def test_creates_agent_with_correct_role(self, mock_llm):
         from patchpoc.agents.deep_code_analyst import create_deep_code_analyst_agent, ROLE
 
         agent = create_deep_code_analyst_agent()
@@ -231,10 +241,8 @@ class TestDeepCodeAnalystAgent:
         assert agent.role == "Deep Binary Security Analyst"
 
     @patch("crewai.Agent", _FakeAgent)
-    @patch("patchpoc.agents.deep_code_analyst.get_patch_pattern_reference", return_value="")
-    @patch("patchpoc.agents.deep_code_analyst.get_indicator_summary", return_value="")
     @patch("patchpoc.agents.deep_code_analyst.get_llm", return_value="fake-llm")
-    def test_binql_tools_injected(self, mock_llm, mock_i, mock_p):
+    def test_binql_tools_injected(self, mock_llm):
         from patchpoc.agents.deep_code_analyst import create_deep_code_analyst_agent
 
         tools = [MagicMock(), MagicMock(), MagicMock()]
@@ -242,33 +250,40 @@ class TestDeepCodeAnalystAgent:
         assert len(agent.tools) == 3
 
     @patch("crewai.Agent", _FakeAgent)
-    @patch("patchpoc.agents.deep_code_analyst.get_patch_pattern_reference", return_value="")
-    @patch("patchpoc.agents.deep_code_analyst.get_indicator_summary", return_value="")
     @patch("patchpoc.agents.deep_code_analyst.get_llm", return_value="fake-llm")
-    def test_backstory_contains_memory_lifetime(self, mock_llm, mock_i, mock_p):
+    def test_backstory_contains_cross_function_reasoning(self, mock_llm):
         from patchpoc.agents.deep_code_analyst import create_deep_code_analyst_agent
 
         agent = create_deep_code_analyst_agent()
-        assert "MEMORY LIFETIME" in agent.backstory
+        assert "CROSS-FUNCTION REASONING" in agent.backstory
 
     @patch("crewai.Agent", _FakeAgent)
-    @patch("patchpoc.agents.deep_code_analyst.get_patch_pattern_reference", return_value="")
-    @patch("patchpoc.agents.deep_code_analyst.get_indicator_summary", return_value="")
     @patch("patchpoc.agents.deep_code_analyst.get_llm", return_value="fake-llm")
-    def test_disables_delegation(self, mock_llm, mock_i, mock_p):
+    def test_disables_delegation(self, mock_llm):
         from patchpoc.agents.deep_code_analyst import create_deep_code_analyst_agent
 
         agent = create_deep_code_analyst_agent()
         assert agent.allow_delegation is False
 
     @patch("crewai.Agent", _FakeAgent)
-    @patch("patchpoc.agents.deep_code_analyst.get_patch_pattern_reference", return_value="")
-    @patch("patchpoc.agents.deep_code_analyst.get_indicator_summary", return_value="")
     @patch("patchpoc.agents.deep_code_analyst.get_llm", return_value="fake-llm")
-    def test_backstory_uses_focused_research(self, mock_llm, mock_i, mock_p):
+    def test_backstory_uses_focused_research(self, mock_llm):
         from patchpoc.agents.deep_code_analyst import create_deep_code_analyst_agent
 
         agent = create_deep_code_analyst_agent()
         assert "FOCUSED EVIDENCE RESEARCH" in agent.backstory
         assert "UPWARD TRACING" not in agent.backstory
         assert "DOWNWARD TRACING" not in agent.backstory
+
+
+class TestCandidateClassifierAgent:
+    @patch("crewai.Agent", _FakeAgent)
+    @patch("patchpoc.agents.candidate_analyst.get_llm", return_value="fake-llm")
+    def test_classifier_has_no_tools_or_pattern_mapping(self, mock_llm):
+        from patchpoc.agents.candidate_analyst import create_candidate_classifier
+
+        agent = create_candidate_classifier(max_iter=10, verbose=False)
+
+        assert agent.tools == []
+        assert "pattern" not in agent.backstory.lower()
+        assert "taxonomy reference is contextual metadata" in agent.backstory

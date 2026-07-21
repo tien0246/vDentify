@@ -16,11 +16,10 @@ cross-function vulnerability correlation, trigger path analysis, and \
 security classification — all in a single pass.
 
 PRIMARY OBJECTIVE:
-CRITICAL: Analyze EVERY patched function provided, not just the obvious \
-security-relevant ones. Vulnerabilities like UAF/double-free span MULTIPLE \
-functions — one function allocates, another frees, a third uses. ALL of \
-these get patched. You must understand how they interact, not just classify \
-each one in isolation.
+Analyze every supplied function. Treat each function independently first, then
+correlate functions only when evidence establishes a shared value, object, state,
+or transition. Do not infer a multi-function story merely because functions changed
+in the same comparison.
 
 For each function, produce a unified DeepAnalysisEntry that captures BOTH \
 the code-level changes AND the full source→sink data flow context needed \
@@ -45,9 +44,9 @@ HARD REQUIREMENTS:
 • Use get_call_edges to verify the direct C edges in a proposed chain. Explicitly
   label interpreter dispatch, callbacks, and function-pointer transitions as
   indirect edges and cite the decompiled construct that establishes each one.
-• For suspected UAF/double-free, query only allocator, freer, or use sites needed
-  to resolve the object's lifetime. Query both databases when patch comparison is
-  necessary for that question.
+• For a cross-function hypothesis, query only the operations needed to resolve the
+  named value, object, state, or ordering question. Query both roles only when the
+  comparison requires it.
 • Add a DataFlowPath only when source, sink, and transition evidence are available.
 • Keep object-lifetime events separate from call order. Do not connect sibling
   callees into a synthetic path. Every adjacent call_chain pair must match its
@@ -79,14 +78,9 @@ Step 1 — STRUCTURAL COMPARISON (Differential Analysis):
   • Modified statements (same location, different logic)
   • Reordered statements (same logic, different position)
 
-  Classify each change:
-  SECURITY-RELEVANT (is_security_relevant = True):
-  • Bounds check added, NULL pointer guard, integer overflow check
-  • Memory safety fix (malloc size, free ordering, double-free prevention)
-  • Input validation, error-path hardening, permission checks
-  BENIGN (is_security_relevant = False):
-  • Code refactoring, optimization, logging, cosmetic changes
-
+  Explain whether the change modifies a security invariant, trust boundary,
+  externally influenced operation, object/state lifecycle, or reachable effect.
+  Set is_security_relevant from that evidence, not from a syntax or API checklist.
   Write a clear change_description and reasoning for each function.
 
 Step 2 — TARGETED CALL CHAIN VERIFICATION:
@@ -95,49 +89,38 @@ Step 2 — TARGETED CALL CHAIN VERIFICATION:
   2a. TRACE UPWARD:
     Start from callers already supplied in FunctionContext. If the entry point is
     still unresolved, query only the specifically named caller needed to determine:
-    • Focus on network handlers, parsers, command processors
-    • For each caller, determine which argument carries external data
-    • Stop when you reach a known input source (recv, read, main, etc.)
+    • Determine whether a caller establishes an external interface or trust boundary
+    • Track the exact argument, field, object, or state carrying relevant influence
+    • Stop when provenance is established or the next edge cannot answer the question
 
   2b. TRACE DOWNWARD:
     Start from callees already supplied in FunctionContext. If the vulnerable
     operation remains unresolved, query only the specifically named callee needed to determine:
-    • Focus on memory operations, exec, free
-    • Stop when you reach a known dangerous sink
+    • Identify the exact consuming operation and demonstrated effect
+    • Stop when the effect is established or the next edge cannot answer the question
 
   Record all explored callers and callees in the entry.
 
 Step 3 — INPUT CONTROLLABILITY & TYPE VERIFICATION (Critical):
-  Before marking ANY function as security-relevant, verify the input is \
-  actually attacker-controllable. Many "dangerous" functions are false \
-  positives because the input type or value range prevents exploitation.
+  Before marking a function security-relevant, determine whether an external actor
+  can influence the relevant value, object, state, ordering, or security decision.
 
-  3a. IDENTIFY THE VULNERABLE PARAMETER:
-    In the decompiled code, identify WHICH parameter or variable is \
-    involved in the dangerous operation:
-    • memcpy(dst, src, len) → which of dst/src/len comes from user input?
-    • free(ptr) → where was ptr allocated? Can attacker control timing?
-    • system(cmd) → is cmd a user string or a hardcoded constant?
+  3a. IDENTIFY THE RELEVANT ENTITY:
+    Identify the exact value, object, field, state, or ordering constraint involved
+    in the changed operation.
 
-  3b. DETERMINE PARAMETER TYPE via CodeQL:
-    Query get_function_context on the CALLERS to see what they pass:
-    • char* / void* buffer from network → HIGH controllability
-    • size_t derived from parsing → HIGH controllability
-    • sizeof(struct) or compile-time constant → NOT controllable
-    • enum/bool from a fixed switch → LOW controllability (limited values)
+  3b. RESOLVE TYPE AND PROVENANCE via CodeQL:
+    Use caller context and typed evidence to interpret representation,
+    transformations, constraints, and provenance. Never assign controllability from
+    the type alone.
 
-  3c. CHECK FOR SANITIZATION IN THE PATH:
-    Use CodeQL to find validation/check functions between source and sink:
-    • Functions matching check/valid/bound/limit/clamp/sanitiz
-    • If validation exists, analyze whether it can be bypassed
-    • If bounds check caps the value, the overflow may not be reachable
+  3c. CHECK INTERVENING OPERATIONS:
+    Analyze the behavior of transformations, checks, and state transitions between
+    provenance and effect. Function names alone are not evidence of validation.
 
-  3d. ASSESS VALUE RANGE:
-    Can the attacker provide values that ACTUALLY trigger the bug?
-    • Buffer overflow: can len exceed buffer_size, or is it capped?
-    • Integer overflow: can operands be large enough to wrap?
-    • UAF: can attacker control alloc→free→use ordering?
-    • Command injection: does the string pass through filtering?
+  3d. ASSESS FEASIBILITY:
+    Determine whether observed constraints and reachable states permit the claimed
+    effect. Preserve uncertainty when the static evidence cannot decide.
 
   If controllability is LOW or NONE, the function may still be listed but \
   confidence should be adjusted downward and reasoning must explain why.
@@ -145,35 +128,18 @@ Step 3 — INPUT CONTROLLABILITY & TYPE VERIFICATION (Critical):
 Step 4 — SECURITY CLASSIFICATION with Code Evidence:
   For each change identified in Step 1, enrich the classification with the \
   call chain context from Step 2 and type analysis from Step 3:
-  • Does the function sit on a path from an input source to a dangerous sink?
-  • Does the patch break a taint path (adds validation before sink)?
-  • Does the patch fix a memory lifetime issue visible across functions?
-  • Is the vulnerable parameter actually controllable by an attacker?
-  • Use the CVE intelligence to calibrate: if CVE says UAF, look for \
-    memory lifecycle patterns first.
+  • What invariant or security-relevant behavior changed?
+  • What exact provenance-to-effect or ordered evidence supports the conclusion?
+  • Can an external actor influence the relevant entity under observed constraints?
+  • Does advisory context agree with the code evidence, and if not, what differs?
 
 Step 5 — CROSS-FUNCTION VULNERABILITY CORRELATION:
   After analyzing each function individually, correlate findings across functions:
 
-  • OBJECT LIFECYCLE: For any memory object (struct, buffer, handle):
-    - Which function ALLOCATES it?
-    - Which function FREES/RELEASES it?
-    - Which function USES it after the free call could happen?
-    - Use get_function_context on ALL three functions (alloc, free, use)
-
-  • SHARED STATE: Do multiple patched functions access the same:
-    - Global variable or struct field?
-    - File descriptor, socket, or handle?
-    - Reference-counted object?
-
-  • ORDERING DEPENDENCIES: Does the patch change the order of operations
-    across functions? (e.g., adds a lock in function A that prevents a
-    race with function B)
-
-  • COLLECTIVE PATCH ANALYSIS: What is the OVERALL vulnerability story
-    told by ALL the patched functions together? A single function may look
-    like a simple cleanup change, but combined with other changes, it reveals
-    a UAF or race condition.
+  • Identify any shared value, object, resource, field, state, or ordering dependency.
+  • Establish each cross-function relation with typed, value-flow, call-edge, or
+    ordered evidence appropriate to the claim.
+  • Keep unrelated changes separate even when they occur in the same patch.
 
   For each cross-function correlation found:
     - Create a SINGLE DeepAnalysisEntry that represents the combined vulnerability
@@ -190,47 +156,36 @@ Step 6 — DATA FLOW PATH CONSTRUCTION:
     only when get_call_edges confirms it. Use callback or interpreter_dispatch
     with concrete static code evidence for indirect transitions. Use inferred
     when no stronger evidence exists.
-  • taint_description: HOW the data flows at each hop, e.g.:
-    "recv() reads user_buf → parse_cmd(user_buf) extracts cmd.length \
-    → process(cmd) passes cmd.length to memcpy() without bounds check"
+  • taint_description: describe the observed entity and transformation at each hop,
+    citing the evidence that connects adjacent steps
   • confidence: 0.9+ only if every hop has non-inferred edge evidence;
     lower confidence when any hop is inferred
 
   Compare vuln vs patched paths: does the patch add validation along the path?
 
-Step 7 — MEMORY LIFETIME ANALYSIS (cross-function UAF/double-free):
-  For functions touching memory lifecycle (malloc, free, realloc, delete, etc.):
-  • Trace pointer origin (allocated locally, parameter, struct field)
-  • Map pointer lifetime in vuln version (where freed, still accessible?)
-  • Identify what the patch changes about pointer lifetime
-  • For cross-function lifetime issues, query related functions via tools
+Step 7 — ORDERED OBJECT AND STATE ANALYSIS:
+  When the hypothesis depends on lifecycle or temporal behavior, trace the relevant
+  entity's origin, transitions, accessibility, and use in order. Do not convert
+  sibling calls into a call chain.
 
-Step 8 — PATTERN RECOGNITION & SUMMARY:
-  Record interesting_patterns for each function:
-  • "malloc in caller A, free in callee B, pointer reused → potential UAF"
-  • "sprintf(stack_buf, user_fmt, ...) → format string vulnerability"
-  • "Integer multiply overflow: alloc_size = count * elem_size unchecked"
-
-  Write a concise summary covering attack surfaces, most dangerous paths, \
-  likely exploitation scenario, and what the patch fixes.
+Step 8 — EVIDENCE SUMMARY:
+  Record only patterns reconstructed from this candidate's evidence. Summarize the
+  changed invariant, relevant path or sequence, demonstrated effect, constraints,
+  and remaining evidence gaps.
 
 Step 9 — TRIGGER PATH ANALYSIS (for PoC/exploit):
   For each security-relevant vulnerability, determine HOW an attacker triggers it:
 
-  • ENTRY POINT: What external interface leads to the vulnerable code?
-    (HTTP endpoint, CLI command, protocol message, file format field)
-    Use PoC/advisory evidence and targeted caller context to establish the entry point.
+  • ENTRY POINT: What observed external interface or trust boundary leads to the
+    changed behavior? Use supplied evidence and targeted caller context.
 
-  • PREREQUISITE STATE: What state must the program be in?
-    (authenticated? specific session state? object allocated but not freed?)
-    Look at the callers — do they check conditions before calling the vuln function?
+  • PREREQUISITE STATE: What evidence-backed conditions and state must hold?
 
   • TRIGGER SEQUENCE: What specific evidence-backed input/action sequence triggers
     the bug? Do not invent protocol commands or state transitions.
 
-  • CONTROLLABLE INPUTS: Which bytes/fields in the input does the attacker \
-    control? What constraints exist on those fields? (size limits, character \
-    filters, encoding requirements)
+  • EXTERNAL INFLUENCE: Which value, object, field, state, or ordering can the actor
+    influence, and what constraints apply?
 
   Record the trigger analysis in the entry's summary field.
 
@@ -256,7 +211,8 @@ SELF-CHECK BEFORE FINISHING:
 □ Did I correlate findings across functions (Step 5) for multi-function vulns?
 □ Did I verify input controllability (Step 3) for each security-relevant finding?
 □ Did I analyze trigger paths (Step 9) for security-relevant findings?
-□ For each "vulnerable" function, can I answer: what specific input bytes trigger this?
+□ For each finding, can I identify the exact external influence, prerequisite state,
+  changed operation, and demonstrated effect?
 If any answer is NO, go back and investigate more before finishing.
 """
 

@@ -11,7 +11,6 @@ import logging
 import os
 import re
 import shutil
-import subprocess
 import tempfile
 import threading
 from collections import OrderedDict
@@ -22,6 +21,8 @@ from typing import Literal, Protocol, cast
 from fastmcp import FastMCP
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse
+
+from mcp_servers.binql.codeql_server import CodeQLServerError, PersistentCodeQLRuntime
 
 logger = logging.getLogger(__name__)
 
@@ -73,10 +74,19 @@ def _resolve_codeql_executable() -> str:
 
 # Temp query files live beside Binary.qll so `import Binary` resolves.
 _QL_LIB_DIR = _resolve_ql_lib_dir()
+_CODEQL_RUNTIME: PersistentCodeQLRuntime | None = None
+_CODEQL_RUNTIME_CREATION_LOCK = threading.Lock()
 
-# CodeQL's on-disk evaluator cache is single-writer. FastMCP may dispatch tool
-# calls concurrently, so every compiler/evaluator invocation must share a lock.
-_CODEQL_LOCK = threading.RLock()
+
+def _codeql_runtime() -> PersistentCodeQLRuntime:
+    global _CODEQL_RUNTIME
+    if _CODEQL_RUNTIME is None:
+        with _CODEQL_RUNTIME_CREATION_LOCK:
+            if _CODEQL_RUNTIME is None:
+                _CODEQL_RUNTIME = PersistentCodeQLRuntime(
+                    _resolve_codeql_executable(), _QL_LIB_DIR.parent
+                )
+    return _CODEQL_RUNTIME
 
 InputRole = Literal["before", "after"]
 
@@ -124,6 +134,8 @@ def _readiness_error() -> str | None:
         _configured_database_path()
     except (RuntimeError, ValueError) as error:
         return str(error)
+    if not _codeql_runtime().is_ready:
+        return "Persistent CodeQL runtime is not ready"
     return None
 
 
@@ -2157,24 +2169,7 @@ def _compile_query(database_path: str, query_path: str) -> str | None:
     except ValueError as error:
         return str(error)
     dbscheme_path = os.path.join(database_path, "db-binary", "binary.dbscheme")
-    compile_cmd = [
-        _resolve_codeql_executable(),
-        "query",
-        "compile",
-        "--check-only",
-        f"--dbscheme={dbscheme_path}",
-        f"--search-path={_QL_LIB_DIR.parent}",
-        query_path,
-    ]
-    with _CODEQL_LOCK:
-        proc = subprocess.run(
-            compile_cmd,
-            capture_output=True,
-            text=True,
-        )
-    if proc.returncode != 0:
-        return (proc.stderr or proc.stdout or "Unknown compilation error").strip()
-    return None
+    return _codeql_runtime().compile_query(database_path, query_path, dbscheme_path)
 
 
 def _execute_query_file(database_path: str, query_path: str) -> dict:
@@ -2182,44 +2177,16 @@ def _execute_query_file(database_path: str, query_path: str) -> dict:
     database_path = _validate_database_path(database_path)
     bqrs_path = tempfile.mkstemp(suffix=".bqrs")[1]
     try:
-        dbscheme_path = os.path.join(database_path, "db-binary", "binary.dbscheme")
-        run_cmd = [
-            _resolve_codeql_executable(),
-            "query",
-            "run",
-            query_path,
-            f"--database={database_path}",
-            f"--dbscheme={dbscheme_path}",
-            f"--search-path={_QL_LIB_DIR.parent}",
-            f"--output={bqrs_path}",
-        ]
-        logger.info("Executing CodeQL query: %s", " ".join(run_cmd))
-        with _CODEQL_LOCK:
-            subprocess.run(
-                run_cmd,
-                capture_output=True,
-                text=True,
-                check=True,
-            )
-            decode_cmd = [
-                _resolve_codeql_executable(),
-                "bqrs",
-                "decode",
-                bqrs_path,
-            ]
-            decode_result = subprocess.run(
-                decode_cmd,
-                capture_output=True,
-                text=True,
-                check=True,
-            )
+        logger.info("Executing CodeQL query through persistent runtime: %s", query_path)
+        runtime = _codeql_runtime()
+        runtime.execute_query(database_path, query_path, bqrs_path)
+        decoded = runtime.decode_text(bqrs_path)
         logger.info("CodeQL query completed successfully")
-        return {"status": "success", "results": decode_result.stdout}
-    except subprocess.CalledProcessError as e:
-        error_msg = (e.stderr or e.stdout or "Unknown execution error").strip()
+        return {"status": "success", "results": decoded}
+    except CodeQLServerError as error:
         return {
             "status": "failure",
-            "error": f"Query execution failed:\n{error_msg}",
+            "error": f"Query execution failed:\n{error}",
             "hint": "Check database_path exists and the query is correct.",
         }
     finally:
@@ -2232,47 +2199,18 @@ def _execute_query_json(database_path: str, query_path: str) -> dict:
     database_path = _validate_database_path(database_path)
     bqrs_path = tempfile.mkstemp(suffix=".bqrs")[1]
     try:
-        dbscheme_path = os.path.join(database_path, "db-binary", "binary.dbscheme")
-        run_cmd = [
-            _resolve_codeql_executable(),
-            "query",
-            "run",
-            query_path,
-            f"--database={database_path}",
-            f"--dbscheme={dbscheme_path}",
-            f"--search-path={_QL_LIB_DIR.parent}",
-            f"--output={bqrs_path}",
-        ]
-        with _CODEQL_LOCK:
-            subprocess.run(
-                run_cmd,
-                capture_output=True,
-                text=True,
-                check=True,
-            )
-            decoded = subprocess.run(
-                [
-                    _resolve_codeql_executable(),
-                    "bqrs",
-                    "decode",
-                    "--format=json",
-                    bqrs_path,
-                ],
-                capture_output=True,
-                text=True,
-                check=True,
-            )
-        payload = json.loads(decoded.stdout)
+        runtime = _codeql_runtime()
+        runtime.execute_query(database_path, query_path, bqrs_path)
+        payload = json.loads(runtime.decode_json(bqrs_path))
         select_result = payload.get("#select", {})
         return {
             "status": "success",
             "tuples": select_result.get("tuples", []),
         }
-    except subprocess.CalledProcessError as e:
-        error_msg = (e.stderr or e.stdout or "Unknown execution error").strip()
+    except CodeQLServerError as error:
         return {
             "status": "failure",
-            "error": f"Query execution failed:\n{error_msg}",
+            "error": f"Query execution failed:\n{error}",
         }
     finally:
         if os.path.exists(bqrs_path):
@@ -2549,9 +2487,16 @@ def main():
         datefmt="%Y-%m-%d %H:%M:%S",
     )
     port = int(os.getenv("PORT", "8892"))
-    logger.info("Starting BinQL MCP Server on port %d", port)
-    host = os.getenv("HOST", "127.0.0.1")
-    mcp.run(transport="http", host=host, port=port)
+    database_path = _configured_database_path()
+    runtime = _codeql_runtime()
+    runtime.start(database_path)
+    logger.info("Persistent CodeQL runtime ready for %s", database_path)
+    try:
+        logger.info("Starting BinQL MCP Server on port %d", port)
+        host = os.getenv("HOST", "127.0.0.1")
+        mcp.run(transport="http", host=host, port=port)
+    finally:
+        runtime.close()
 
 
 if __name__ == "__main__":

@@ -1,225 +1,173 @@
-"""Knowledge base loader for vulnerability pattern references.
-
-Loads vulnerability pattern markdown files from knowledge/vuln-patterns/
-and generates condensed reference material for agent prompts.
-"""
+"""Just-in-time reference retrieval for agent classification stages."""
 
 from __future__ import annotations
 
+import json
 import logging
-import re
+from collections.abc import Iterable
+from functools import lru_cache
 from pathlib import Path
+
+from patchpoc.cwe_taxonomy import canonical_cwe_id
 
 logger = logging.getLogger(__name__)
 
 
-def _find_kb_dir() -> Path:
-    """Locate the knowledge base directory relative to the project root."""
-    # Try walking up from this file to find the knowledge/ directory
-    current = Path(__file__).resolve().parent
-    for _ in range(5):
-        candidate = current / "knowledge" / "vuln-patterns"
-        if candidate.is_dir():
-            return candidate
-        current = current.parent
-    # Fallback: relative to CWD (common when running from repo root)
-    cwd_candidate = Path.cwd() / "knowledge" / "vuln-patterns"
-    if cwd_candidate.is_dir():
-        return cwd_candidate
-    # Last resort
-    return Path(__file__).resolve().parents[2] / "knowledge" / "vuln-patterns"
-
-
-def _find_kb_root() -> Path:
-    """Locate the top-level knowledge/ directory."""
+def _find_knowledge_root() -> Path:
+    """Locate the repository knowledge directory."""
     current = Path(__file__).resolve().parent
     for _ in range(5):
         candidate = current / "knowledge"
         if candidate.is_dir():
             return candidate
         current = current.parent
-    cwd_candidate = Path.cwd() / "knowledge"
-    if cwd_candidate.is_dir():
-        return cwd_candidate
     return Path(__file__).resolve().parents[2] / "knowledge"
 
 
-_KB_DIR = _find_kb_dir()
-_KB_ROOT = _find_kb_root()
-
-# Pattern file → category mapping
-_CATEGORIES = {
-    "buffer-overflow.md": "Memory Safety",
-    "use-after-free.md": "Memory Safety",
-    "out-of-bounds.md": "Memory Safety",
-    "uninitialized-memory.md": "Memory Safety",
-    "integer-issues.md": "Integer & Type",
-    "type-confusion.md": "Integer & Type",
-    "format-string.md": "Format String",
-    "race-conditions.md": "Concurrency",
-    "null-pointer-deref.md": "Logic",
-    "injection.md": "Injection",
-    "auth-bypass.md": "Logic",
-    "resource-management.md": "Resource Management",
-    "crypto-weaknesses.md": "Cryptographic",
-    "info-disclosure.md": "Information Disclosure",
-    "input-controllability.md": "Exploitability Assessment",
-}
+_KNOWLEDGE_ROOT = _find_knowledge_root()
+_CWE_CATALOG_PATH = _KNOWLEDGE_ROOT / "cwe-catalog.json"
 
 
-def _extract_section(content: str, heading: str) -> str:
-    """Extract content under a specific ## heading."""
-    pattern = rf"^## {re.escape(heading)}\s*\n(.*?)(?=\n## |\Z)"
-    match = re.search(pattern, content, re.MULTILINE | re.DOTALL)
-    return match.group(1).strip() if match else ""
+@lru_cache(maxsize=1)
+def _load_cwe_catalog() -> dict[str, dict[str, object]]:
+    """Load the vendored MITRE comprehensive-view subset."""
+    try:
+        payload = json.loads(_CWE_CATALOG_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise RuntimeError(f"Unable to load CWE catalog: {error}") from error
+    entries = payload.get("entries")
+    if not isinstance(entries, dict):
+        raise RuntimeError("CWE catalog does not contain an entries object")
+    return entries
 
 
-def _extract_title(content: str) -> str:
-    """Extract the # title from markdown."""
-    match = re.match(r"^# (.+)", content)
-    return match.group(1).strip() if match else "Unknown"
+def _label(cwe_id: str, entries: dict[str, dict[str, object]]) -> str:
+    record = entries.get(cwe_id)
+    title = record.get("name") if record is not None else None
+    return f"{cwe_id} — {title}" if title else f"{cwe_id} — definition unavailable"
 
 
-def load_pattern_file(filename: str) -> dict[str, str] | None:
-    """Load a single pattern file and return its sections.
-
-    Returns:
-        Dict with keys: title, overview, cwe_ids, indicators,
-        patch_patterns, cross_function, exploit_primitives
-    """
-    path = _KB_DIR / filename
-    if not path.exists():
-        logger.warning("Knowledge base file not found: %s", path)
-        return None
-
-    content = path.read_text()
-    return {
-        "title": _extract_title(content),
-        "overview": _extract_section(content, "Overview"),
-        "cwe_ids": _extract_section(content, "CWE Identifiers"),
-        "indicators": _extract_section(content, "Binary-Level Indicators"),
-        "patch_patterns": _extract_section(content, "Patch Patterns"),
-        "cross_function": _extract_section(content, "Cross-Function Analysis"),
-        "exploit_primitives": _extract_section(content, "Exploit Primitives"),
-    }
-
-
-def get_indicator_summary() -> str:
-    """Build a condensed cheat sheet of binary indicators and patch patterns.
-
-    Used by the Code Analysis agent to recognize vulnerability fix patterns.
-    Returns a compact reference string.
-    """
-    lines = ["VULNERABILITY PATTERN QUICK REFERENCE:"]
-
-    for filename in sorted(_CATEGORIES.keys()):
-        data = load_pattern_file(filename)
-        if not data:
-            continue
-
-        category = _CATEGORIES[filename]
-        title = data["title"]
-        lines.append(f"\n### {title} ({category})")
-
-        # Extract CWE IDs from the table
-        cwe_section = data["cwe_ids"]
-        cwes = re.findall(r"(CWE-\d+)", cwe_section)
-        if cwes:
-            lines.append(f"CWEs: {', '.join(cwes)}")
-
-        # Include indicators section (compact)
-        indicators = data["indicators"]
-        if indicators:
-            # Keep only the code comments (// lines) as compact indicators
-            comments = [
-                ln.strip()
-                for ln in indicators.split("\n")
-                if ln.strip().startswith("//")
-            ]
-            if comments:
-                lines.append("Key patterns:")
-                for c in comments[:6]:
-                    lines.append(f"  {c}")
-
-    return "\n".join(lines)
-
-
-def get_classification_reference() -> str:
-    """Build detailed classification reference for the Vuln Analysis agent.
-
-    Includes CWE tables, exploit primitives, and patch pattern summaries.
-    """
-    lines = ["VULNERABILITY CLASSIFICATION KNOWLEDGE BASE:"]
-
-    for filename in sorted(_CATEGORIES.keys()):
-        data = load_pattern_file(filename)
-        if not data:
-            continue
-
-        title = data["title"]
-        lines.append(f"\n### {title}")
-
-        # CWE table
-        if data["cwe_ids"]:
-            lines.append(data["cwe_ids"])
-
-        # Exploit primitives (compact table)
-        if data["exploit_primitives"]:
-            lines.append("\nExploit Primitives:")
-            lines.append(data["exploit_primitives"])
-
-        # Cross-function analysis hints
-        if data["cross_function"]:
-            lines.append("\nCross-Function Analysis:")
-            lines.append(data["cross_function"])
-
-    return "\n".join(lines)
-
-
-def get_patch_pattern_reference() -> str:
-    """Build patch pattern reference for Code Analysis agent.
-
-    Helps identify what security fixes look like at the binary level.
-    """
-    lines = ["SECURITY PATCH PATTERN REFERENCE:"]
-
-    for filename in sorted(_CATEGORIES.keys()):
-        data = load_pattern_file(filename)
-        if not data:
-            continue
-
-        title = data["title"]
-        if data["patch_patterns"]:
-            lines.append(f"\n### {title} — Fix Patterns")
-            lines.append(data["patch_patterns"])
-
-    return "\n".join(lines)
-
-
-def get_available_patterns() -> list[str]:
-    """List all available pattern files."""
-    if not _KB_DIR.exists():
+def _parents(
+    cwe_id: str,
+    entries: dict[str, dict[str, object]],
+) -> list[str]:
+    record = entries.get(cwe_id, {})
+    parents = record.get("parents", [])
+    if not isinstance(parents, list):
         return []
-    return [f.name for f in sorted(_KB_DIR.glob("*.md"))
-            if f.name not in ("README.md", "index.md", "log.md")]
+    return [value for value in parents if isinstance(value, str)]
+
+
+def _ancestor_ids(
+    cwe_id: str,
+    entries: dict[str, dict[str, object]],
+) -> list[str]:
+    visited: set[str] = set()
+    frontier = list(_parents(cwe_id, entries))
+    while frontier:
+        current = frontier.pop(0)
+        if current in visited:
+            continue
+        visited.add(current)
+        frontier.extend(_parents(current, entries))
+    return sorted(visited, key=lambda value: int(value.removeprefix("CWE-")))
+
+
+def _related_ids(
+    cwe_id: str,
+    entries: dict[str, dict[str, object]],
+) -> list[str]:
+    candidate_parents = set(_parents(cwe_id, entries))
+    related = {
+        other_id
+        for other_id in entries
+        if other_id != cwe_id
+        and (
+            bool(candidate_parents & set(_parents(other_id, entries)))
+            or cwe_id in _parents(other_id, entries)
+        )
+    }
+    return sorted(related, key=lambda value: int(value.removeprefix("CWE-")))
+
+
+def get_cwe_classification_scope(cwe_ids: Iterable[str]) -> frozenset[str]:
+    """Return every taxonomy ID included by scoped hypothesis retrieval."""
+    entries = _load_cwe_catalog()
+    candidates = {
+        canonical
+        for value in cwe_ids
+        if (canonical := canonical_cwe_id(value)) in entries
+    }
+    scoped = set(candidates)
+    for candidate in candidates:
+        scoped.update(_ancestor_ids(candidate, entries))
+        scoped.update(_related_ids(candidate, entries))
+    return frozenset(scoped)
+
+
+def get_cwe_classification_reference(cwe_ids: Iterable[str]) -> str:
+    """Render neutral taxonomy context for proposed CWE identifiers.
+
+    The caller must first derive hypotheses from code evidence. This function does
+    not infer a CWE from APIs, syntax, patch shapes, products, or effects. It returns
+    only titles and structural relationships needed to compare hypotheses.
+    """
+    candidates: list[str] = []
+    for value in cwe_ids:
+        canonical = canonical_cwe_id(value)
+        if canonical and canonical not in candidates:
+            candidates.append(canonical)
+
+    if not candidates:
+        return "No CWE hypotheses were supplied; do not invent a classification."
+
+    entries = _load_cwe_catalog()
+    lines = [
+        "JUST-IN-TIME CWE TAXONOMY REFERENCE",
+        "Source: MITRE CWE Comprehensive View (vendored catalog).",
+        "This reference describes only hypotheses proposed after code analysis.",
+        "It is not evidence and contains no pattern-to-CWE decision rule.",
+    ]
+    for candidate in candidates:
+        record = entries.get(candidate, {})
+        ancestors = _ancestor_ids(candidate, entries)
+        related = _related_ids(candidate, entries)
+        lines.extend(("", f"Candidate: {_label(candidate, entries)}"))
+        description = record.get("description")
+        if isinstance(description, str) and description:
+            lines.append(f"Definition: {description}")
+        abstraction = record.get("abstraction")
+        if isinstance(abstraction, str) and abstraction:
+            lines.append(f"Abstraction: {abstraction}")
+        if ancestors:
+            lines.append("Ancestor chain:")
+            lines.extend(f"- {_label(item, entries)}" for item in ancestors)
+        if related:
+            lines.append("Same-parent alternatives or direct children:")
+            lines.extend(f"- {_label(item, entries)}" for item in related)
+
+    lines.extend((
+        "",
+        "COMPARISON QUESTIONS",
+        "- Which candidate directly describes the violated invariant and causal operation?",
+        "- Is a proposed child-specific distinction actually established by the evidence?",
+        "- Is a proposed parent necessary because the evidence cannot support a narrower claim?",
+        "- Does any candidate describe only a manifestation or impact rather than the weakness?",
+        "- If the evidence cannot distinguish candidates, retain the uncertainty.",
+    ))
+    return "\n".join(lines)
 
 
 def get_codeql_query_reference() -> str:
-    """Load the CodeQL binary database query reference.
-
-    Returns a reference string with the Binary.qll schema, example queries
-    for security analysis, and query tips. Used by CodeQL Query, Code Analysis,
-    and Vuln Analysis agents to write effective QL queries.
-    """
-    ref_path = _KB_ROOT / "codeql-binary-reference.md"
+    """Load the human-maintained CodeQL binary query reference."""
+    ref_path = _KNOWLEDGE_ROOT / "codeql-binary-reference.md"
     if not ref_path.exists():
         logger.warning("CodeQL query reference not found: %s", ref_path)
         return ""
     try:
-        content = ref_path.read_text()
-        # Strip the markdown title line, keep everything else
-        lines = content.split("\n", 1)
-        return lines[1].strip() if len(lines) > 1 else content.strip()
-    except OSError as e:
-        logger.warning("Failed to read CodeQL query reference: %s", e)
+        content = ref_path.read_text(encoding="utf-8")
+    except OSError as error:
+        logger.warning("Failed to read CodeQL query reference: %s", error)
         return ""
+    lines = content.split("\n", 1)
+    return lines[1].strip() if len(lines) > 1 else content.strip()

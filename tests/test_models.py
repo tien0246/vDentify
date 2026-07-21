@@ -5,6 +5,8 @@ import pytest
 from patchpoc.schemas.models import (
     CVEContext,
     CVSS31Metrics,
+    CallEdgeEvidence,
+    CandidateInvestigation,
     CandidateFunction,
     CodeQLQueryResult,
     DeepAnalysisEntry,
@@ -20,6 +22,7 @@ from patchpoc.schemas.models import (
     VulnerabilityFinding,
     VulnerabilityReport,
     VulnerabilityReportEntry,
+    WeaknessHypothesis,
 )
 
 TEST_CVSS = CVSS31Metrics(
@@ -32,6 +35,37 @@ TEST_CVSS = CVSS31Metrics(
     integrity="high",
     availability="high",
 )
+
+
+def test_candidate_investigation_normalizes_cwe_hypotheses():
+    investigation = CandidateInvestigation(
+        candidate_id="candidate-1",
+        analyses=[],
+        weakness_hypotheses=[
+            WeaknessHypothesis(
+                invariant="The state must remain within the accepted domain.",
+                causal_operation="The changed operation consumes an unchecked state.",
+                demonstrated_effect="An unsupported state reaches the operation.",
+                candidate_cwe_ids=["cwe-020", "CWE-20", "CWE-703"],
+            )
+        ],
+    )
+
+    assert investigation.weakness_hypotheses[0].candidate_cwe_ids == [
+        "CWE-20",
+        "CWE-703",
+    ]
+
+
+def test_candidate_assessment_schema_has_no_bug_class_examples():
+    import json
+
+    from patchpoc.schemas.models import CandidateAssessment
+
+    schema = json.dumps(CandidateAssessment.model_json_schema())
+    assert "CWE-120" not in schema
+    assert "memcpy" not in schema
+    assert "Use-After-Free" not in schema
 
 
 class TestCVEContext:
@@ -260,6 +294,36 @@ class TestVulnerabilityFinding:
             exploitation_primitive="Arbitrary write",
         )
         assert finding.exploitation_primitive == "Arbitrary write"
+
+    def test_unsupported_verified_chain_is_downgraded(self):
+        finding = VulnerabilityFinding(
+            function_name="parse_object",
+            function_address="0x401500",
+            vulnerability_type="State Confusion",
+            cwe_id="CWE-20",
+            root_cause="An unvalidated state value selects an invalid object operation.",
+            severity=SeverityLevel.HIGH,
+            cvss_estimate=8.1,
+            cvss_metrics=TEST_CVSS,
+            exploitability="The invalid state can terminate the privileged process.",
+            attack_vectors=["Crafted input state"],
+            confidence=0.8,
+            call_chain=["entry", "parse_object"],
+            edge_evidence=[
+                CallEdgeEvidence(
+                    caller="entry",
+                    callee="parse_object",
+                    kind="inferred",
+                    evidence="The transition is inferred from shared state only.",
+                )
+            ],
+            verified=True,
+            verification_evidence=(
+                "The changed state check is visible, but the transition is not direct."
+            ),
+        )
+
+        assert not finding.verified
 
     def test_verified_local_temporal_finding_uses_ordered_evidence(self):
         finding = VulnerabilityFinding(

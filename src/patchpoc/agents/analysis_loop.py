@@ -900,53 +900,12 @@ class AnalysisLoop:
                     f"VERIFY '{f.function_name}' ({f.vulnerability_type}, "
                     f"{f.cwe_id}): "
                 )
-                # Generate CWE-specific verification instructions
-                cwe = f.cwe_id or ""
-                if cwe in ("CWE-121", "CWE-122", "CWE-120", "CWE-787", "CWE-125"):
-                    directive += (
-                        f"Query the vulnerable version of {f.function_name} and "
-                        f"confirm: (1) identify the buffer and its allocated size, "
-                        f"(2) find the write/read operation and its length argument, "
-                        f"(3) verify NO bounds check exists before the operation, "
-                        f"(4) confirm the patched version ADDS a bounds check. "
-                        f"Quote the specific code lines."
-                    )
-                elif cwe in ("CWE-416", "CWE-415"):
-                    directive += (
-                        f"Query callers and callees of {f.function_name} to confirm: "
-                        f"(1) where the pointer is freed (which function, which line), "
-                        f"(2) where the freed pointer is dereferenced/reused, "
-                        f"(3) that free and use can occur in sequence without "
-                        f"re-initialization. Check BOTH vuln and patched versions."
-                    )
-                elif cwe in ("CWE-476",):
-                    directive += (
-                        f"Query {f.function_name} to confirm: "
-                        f"(1) which pointer can be NULL (return value? parameter?), "
-                        f"(2) that it is dereferenced without a NULL check in vuln, "
-                        f"(3) that the patch adds a NULL guard before dereference."
-                    )
-                elif cwe in ("CWE-190", "CWE-191", "CWE-681"):
-                    directive += (
-                        f"Query {f.function_name} to confirm: "
-                        f"(1) the arithmetic operation that overflows/wraps, "
-                        f"(2) how the result is used (as allocation size? index?), "
-                        f"(3) that the patch adds overflow/truncation checks."
-                    )
-                elif cwe in ("CWE-78", "CWE-89", "CWE-22", "CWE-134"):
-                    directive += (
-                        f"Trace from source to {f.function_name} to confirm: "
-                        f"(1) attacker-controlled input reaches the injection point, "
-                        f"(2) no sanitization/escaping exists in the vuln version, "
-                        f"(3) the patch adds sanitization or uses a safe API."
-                    )
-                else:
-                    directive += (
-                        f"Query BOTH vuln and patched versions of {f.function_name}. "
-                        f"Identify the SPECIFIC code construct that is vulnerable "
-                        f"in the old version and fixed in the new version. "
-                        f"Quote the relevant code lines as evidence."
-                    )
+                directive += (
+                    f"Query both versions of {f.function_name}. Identify the violated "
+                    "invariant, causal operation, relevant operands or state, "
+                    "and the exact patch change. Verify provenance, constraints, and the "
+                    "demonstrated effect without deriving checks from the current CWE label."
+                )
 
                 if f.source_function and f.sink_function:
                     directive += (

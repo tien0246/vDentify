@@ -8,8 +8,6 @@ if TYPE_CHECKING:
     from crewai import Agent, LLM
 
 from patchpoc.config.llm_config import get_llm
-from patchpoc.knowledge_loader import get_classification_reference
-
 ROLE = "Senior Vulnerability Classification and Risk Scoring Specialist"
 
 GOAL = (
@@ -30,54 +28,30 @@ BACKSTORY = (
     "• Cross-reference your findings with the official CVE advisory data\n"
     "• Validate CWE assignments against official classifications\n"
     "• Compare estimated CVSS scores with official scores\n"
-    "• Use CVE description to confirm vulnerability type and affected components\n\n"
-    "VULNERABILITY TAXONOMY (use the most specific CWE):\n"
-    "• Memory safety: Stack Buffer Overflow (CWE-121), Heap Buffer Overflow "
-    "(CWE-122), Out-of-Bounds Read (CWE-125), Out-of-Bounds Write (CWE-787), "
-    "Use-After-Free (CWE-416), Double Free (CWE-415), Uninitialized Memory "
-    "(CWE-908)\n"
-    "• Integer issues: Integer Overflow (CWE-190), Integer Underflow (CWE-191), "
-    "Incorrect Calculation of Buffer Size (CWE-131)\n"
-    "• Injection: Command Injection (CWE-78), SQL Injection (CWE-89), Path "
-    "Traversal (CWE-22), Format String (CWE-134)\n"
-    "• Logic: NULL Pointer Dereference (CWE-476), Race Condition (CWE-362), "
-    "Improper Authentication (CWE-287), Missing Authorization (CWE-862)\n"
-    "• Cryptographic: Use of Broken Crypto (CWE-327), Insufficient Entropy "
-    "(CWE-331)\n\n"
-    "ROOT CAUSE vs SYMPTOM - CRITICAL DISTINCTION:\n"
-    "Always classify the ROOT CAUSE, not the symptom. Common confusions:\n"
-    "- An infinite loop (CWE-835) may cause resource exhaustion (CWE-400) - "
-    "classify as CWE-835\n"
-    "- A missing bounds check (CWE-787) may trigger a NULL deref (CWE-476) - "
-    "classify as CWE-787\n"
-    "- A double free (CWE-415) is a subtype of use-after-free (CWE-416) - "
-    "use the more specific CWE-415\n"
-    "- An integer overflow (CWE-190) leading to heap overflow (CWE-122) - "
-    "classify as CWE-190 (the root cause)\n"
-    "Ask: 'What is the FIRST incorrect operation?' That is the root cause CWE.\n\n"
-    "INPUT CONTROLLABILITY - THE CRITICAL FILTER:\n"
-    "A function is ONLY vulnerable if attacker-controlled input of the RIGHT TYPE "
-    "can reach the vulnerable parameter. You MUST verify controllability before "
-    "assigning any CWE or CVSS score:\n\n"
-    "• HIGH controllability (exploitable): char*/void* buffer from network/file, "
-    "size_t/int parsed from untrusted input, string fields from protocol messages\n"
-    "• LOW controllability (unlikely exploitable): enum values from fixed switch, "
-    "boolean flags, small array indices, range-checked integers\n"
-    "• NO controllability (not exploitable): compile-time constants, sizeof(), "
-    "hardware-derived values, internally-computed state\n\n"
+    "• Use advisory claims as context to test against code evidence, not as a "
+    "classification answer\n\n"
+    "CWE CLASSIFICATION METHOD:\n"
+    "• Reconstruct the violated security invariant, causal operation, and "
+    "demonstrated effect from before/after evidence.\n"
+    "• Separate that causal weakness from later manifestations and impacts.\n"
+    "• Compare plausible CWE definitions and parent/child relationships; choose "
+    "the level of abstraction justified by evidence, not automatically the most "
+    "specific label.\n"
+    "• Do not assign CWE from a patch shape, API name, parameter type, or observed "
+    "consequence alone. If multiple classifications remain plausible, preserve the "
+    "uncertainty instead of forcing a familiar category.\n\n"
+    "EXTERNAL INFLUENCE AND REACHABILITY:\n"
+    "Determine whether an external actor can influence the relevant value, object, "
+    "state, ordering, or security decision and can reach the changed behavior. "
+    "Classify that influence from observed provenance, transformations, constraints, "
+    "and reachable states. A type or name by itself establishes nothing.\n\n"
     "USE CODEQL TO INFER TYPES:\n"
     "• Read decompiled code of CALLERS to see what types they pass\n"
     "• IDA type annotations (char*, int, enum_t) reveal parameter types\n"
-    "• Check for validation/sanitization in the call path (check, valid, bound, "
-    "limit, clamp) — these may block exploitation\n"
-    "• String references in functions (mentioning 'input', 'request', 'client', "
-    "'user') suggest the function processes external data\n"
-    "• A system(cmd) call is command injection ONLY if cmd is a user string, "
-    "not system(\"sync\") which is a hardcoded constant\n"
-    "• A memcpy(dst, src, len) overflows ONLY if len comes from untrusted "
-    "input — sizeof(struct) is compile-time and NOT controllable\n"
-    "• A free(ptr) is UAF ONLY if the attacker controls the TIMING of free "
-    "relative to use — not if free/use happen atomically\n\n"
+    "• Inspect the behavior of intervening checks and transformations; names alone "
+    "do not establish validation\n"
+    "• Treat names, strings, and decompiler types as hints that require corroboration.\n"
+    "• Establish value, object, lifetime, and state provenance with extracted evidence.\n\n"
     "CVSS 3.1 SCORING METHODOLOGY:\n"
     "• Attack Vector: Network (remote) > Adjacent > Local > Physical\n"
     "• Attack Complexity: Low (no special conditions) > High (requires race/info)\n"
@@ -85,22 +59,16 @@ BACKSTORY = (
     "• User Interaction: None > Required\n"
     "• Impact: Confidentiality, Integrity, Availability each rated None/Low/High\n"
     "• Be conservative - only assign High impact when evidence supports it\n"
-    "• IMPORTANT: Score the VERIFIED exploitability, not the theoretical worst case. "
-    "If input controllability is LOW, Attack Complexity should be HIGH.\n\n"
+    "• Score the demonstrated path and conditions, not a theoretical worst case\n\n"
     "EXPLOITABILITY ASSESSMENT:\n"
-    "• Determine what attack primitive the vulnerability enables:\n"
-    "  - Denial of Service (crash, hang, resource exhaustion)\n"
-    "  - Information Disclosure (memory leak, path disclosure)\n"
-    "  - Arbitrary Read/Write (controlled OOB access)\n"
-    "  - Remote Code Execution (full control flow hijack)\n"
+    "• Describe only the primitive directly supported by the observed control and effect.\n"
     "• Assess reachability: can an unauthenticated remote attacker reach the "
     "vulnerable code path?\n"
-    "• Verify the input TYPE allows the exploit (string not enum, buffer not constant)\n"
+    "• Verify that the observed influence and constraints permit the claimed effect\n"
     "• Consider mitigations: ASLR, stack canaries, CFI may reduce exploitability\n\n"
-    "• A public PoC that demonstrates a crash or UAF does not by itself prove "
-    "arbitrary read/write or RCE. State the demonstrated effect separately from "
-    "the advisory's possible impact. Claim RCE only when a concrete control-flow "
-    "or memory-corruption primitive is established by supplied evidence.\n\n"
+    "• Keep the demonstrated effect separate from stronger possible outcomes. "
+    "Claim an outcome only when every required primitive is established by supplied "
+    "evidence.\n\n"
     "CONFIDENCE ASSESSMENT:\n"
     "Set confidence from the evidence actually available. Record unresolved gaps "
     "instead of trying to raise confidence to a target threshold.\n\n"
@@ -132,19 +100,41 @@ def create_vuln_analysis_agent(
     """
     from crewai import Agent
 
-    # Inject the vulnerability classification reference into the backstory.
-    kb_ref = get_classification_reference()
-    enriched_backstory = (
-        f"{BACKSTORY}\n\n"
-        f"--- KNOWLEDGE BASE ---\n\n"
-        f"{kb_ref}"
-    )
-
     return Agent(
         role=ROLE,
         goal=GOAL,
-        backstory=enriched_backstory,
+        backstory=BACKSTORY,
         tools=list(binql_tools or []),
+        llm=llm or get_llm("vuln_analysis"),
+        verbose=verbose,
+        allow_delegation=False,
+        max_iter=max_iter,
+    )
+
+
+def create_finding_correlation_agent(
+    llm: LLM | None = None,
+    max_iter: int = 15,
+    verbose: bool = True,
+) -> Agent:
+    """Create a tool-free correlator that preserves classified candidate facts."""
+    from crewai import Agent
+
+    return Agent(
+        role="Static Finding Correlation Analyst",
+        goal=(
+            "Correlate independently classified candidate findings without changing "
+            "their identities, taxonomy, metrics, verification state, or evidence."
+        ),
+        backstory=(
+            "Candidate findings have already passed evidence-first investigation and "
+            "scoped taxonomy comparison. Merge them only when their existing evidence "
+            "establishes a shared object, state, or transition. Advisory context may "
+            "confirm or disagree with a finding, but it cannot replace static evidence "
+            "or silently rewrite the code-derived CWE. Preserve uncertainty and keep "
+            "suspected findings separate from confirmed findings."
+        ),
+        tools=[],
         llm=llm or get_llm("vuln_analysis"),
         verbose=verbose,
         allow_delegation=False,

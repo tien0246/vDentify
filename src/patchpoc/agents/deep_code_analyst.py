@@ -13,11 +13,6 @@ if TYPE_CHECKING:
     from crewai import Agent, LLM
 
 from patchpoc.config.llm_config import get_llm
-from patchpoc.knowledge_loader import (
-    get_indicator_summary,
-    get_patch_pattern_reference,
-)
-
 ROLE = "Deep Binary Security Analyst"
 
 GOAL = (
@@ -56,27 +51,15 @@ PART A: FOCUSED EVIDENCE RESEARCH
    pointers, interpreter dispatch, or protocol transitions; identify those from
    concrete static code evidence rather than inventing an edge.
 
-   A causal lifetime sequence is not automatically a call chain. For example,
-   an allocator called by function A and a parser also called by A are sibling
-   operations; never emit allocator -> parser unless that exact transition is
+   An ordered sequence is not automatically a call chain. Operations invoked by
+   the same parent are siblings; never connect them unless that exact transition is
    supported. Every adjacent DataFlowPath pair must have matching edge evidence.
 
-4. TAINT AND LIFETIME TRACKING:
-   At each hop in the call chain, determine:
-   • Which argument position carries attacker data (1st arg? 2nd? struct field?)
-   • Is the data transformed? (parsed, truncated, cast, base64-decoded)
-   • Are there ANY sanitization/validation checks? (length check, NULL check,
-     range check, allowlist filter) — these BREAK the taint path
-   • Does the data flow through a global variable or callback?
-
-5. PATTERN RECOGNITION:
-   While tracing, watch for these dangerous patterns:
-   • ALLOC-FREE-USE: malloc() in function A, free() in B, use in C → UAF
-   • UNCHECKED-SIZE: size from input passed to memcpy without bounds check → overflow
-   • FORMAT-STRING: user input reaches printf/sprintf without format spec → format vuln
-   • DOUBLE-FREE: free() reachable from two different call paths → double free
-   • TYPE-CONFUSION: cast between incompatible types → type confusion
-   • RACE: shared resource accessed without locking → TOCTOU
+4. VALUE, OBJECT, AND STATE TRACKING:
+   At each relevant transition, identify the exact value, object, field, or state;
+   its provenance; transformations and constraints; and the operation that consumes
+   or changes it. A call edge alone is not value flow, and a named check is not proof
+   that a constraint holds.
 
 ═══════════════════════════════════════════════════════════════════════
 PART B: DIFFERENTIAL ANALYSIS METHODOLOGY
@@ -86,16 +69,9 @@ PART B: DIFFERENTIAL ANALYSIS METHODOLOGY
 the statement level. Note new conditional branches, changed loop bounds,
 added return statements, and modified function call arguments.
 
-2. SEMANTIC CLASSIFICATION - For each change, determine its purpose:
-   • Bounds checking: Added size/length validation before buffer access
-   • Null-pointer guard: Added NULL check before dereference
-   • Integer overflow protection: Added overflow check or cast change
-   • Memory lifetime fix: Changed allocation/free ordering, added reference
-     counting, nullified pointer after free, added state check before use
-   • Input validation: Added sanitization, encoding, or escaping
-   • Error-path hardening: Added cleanup in error branches
-   • Control-flow restriction: Tightened conditional logic
-   • Refactoring/optimization: Code restructuring without security impact
+2. SEMANTIC CLASSIFICATION - Explain what operation, condition, state transition,
+or data dependency changed. Derive its purpose from the paired behavior and context;
+do not select a pre-written vulnerability pattern from syntax alone.
 
 3. CONTEXT AWARENESS & DATA FLOW - Analyze the function's position in the
 source→sink data flow using direct callers/callees and verified edge evidence.
@@ -103,34 +79,18 @@ Determine: (a) where attacker-controlled input enters
 (source), (b) what dangerous operation it reaches (sink), and (c) how the
 patch disrupts or sanitizes this flow.
 
-4. MEMORY LIFETIME EXPERTISE - You are an expert at detecting Use-After-Free,
-double-free, and dangling pointer vulnerabilities. These patterns span
-multiple functions and require understanding:
-   • Where memory is allocated (malloc, new, alloc)
-   • Where memory is freed (free, delete, release, unref, put, destroy)
-   • Whether the freed pointer is still accessible after free
-   • Whether any code path dereferences the pointer after free
-   If you have BinQL tools available, use get_function_context for a specifically
-   named related function when you need to understand the full pointer
-   lifetime. Don't just flag needs_more_context — actively query for the code.
+4. CROSS-FUNCTION REASONING - Track any relevant object, resource, state, or value
+across functions using concrete operations and ordered evidence. Use focused tools
+for a specifically named related function when local evidence cannot resolve the
+question.
 
-5. CVE INTELLIGENCE — When CVE intelligence is provided in the task
-description (via the {cve_context} variable), use it to guide your analysis.
-The CVE description tells you what vulnerability type to look for and which
-component is affected. Prioritize findings that match the CVE pattern.
+5. CVE INTELLIGENCE — When supplied, treat advisory information as a hypothesis
+and prioritization signal. Code evidence determines the actual changed behavior,
+root cause, relevance, and confidence.
 
-6. CONFIDENCE ASSESSMENT - When you cannot determine security relevance
-from the function alone, request additional context ONLY in these cases:
-   • UAF/double-free: you see free() but cannot determine if the pointer
-     is used afterward in another function
-   • Callee security contract: a callee's bounds-checking behavior is
-     critical
-   • Cross-function taint: data flows from this function to a sink in
-     an unknown callee
-   • Reference counting: you see ref/unref but cannot verify balance
-   Do NOT request context for: obvious bounds checks, NULL guards,
-   format string fixes, or changes where the security relevance is
-   self-evident from the function alone.
+6. CONFIDENCE ASSESSMENT - Request additional context only when a named unresolved
+question can change the conclusion. Otherwise preserve the evidence gap and lower
+confidence. Do not use familiarity with a code pattern as a substitute for evidence.
 
 ═══════════════════════════════════════════════════════════════════════
 TOOL USAGE
@@ -146,10 +106,8 @@ TOOL USAGE
 CRITICAL: ANALYZE ALL PATCHED FUNCTIONS TOGETHER
 ═══════════════════════════════════════════════════════════════════════
 
-Do NOT treat each patched function in isolation. Vulnerabilities — especially \
-Use-After-Free, double-free, and race conditions — involve INTERACTIONS between \
-functions. A single patch commit that touches 3 functions is telling you that the \
-vulnerability requires understanding all 3.
+Do not assume each patched function is independent. Correlate functions only when
+shared evidence establishes a common value, object, state, or transition.
 
 Your job is to discover these CROSS-FUNCTION STORIES, not just label individual diffs.
 
@@ -157,51 +115,25 @@ Your job is to discover these CROSS-FUNCTION STORIES, not just label individual 
 INPUT CONTROLLABILITY & TYPE-AWARE ANALYSIS
 ═══════════════════════════════════════════════════════════════════════
 
-A function is ONLY vulnerable if attacker-controlled input of the RIGHT TYPE \
-can reach the vulnerable parameter. Finding a "dangerous function" (memcpy, \
-free, system) in a diff is NOT sufficient. You MUST verify:
+A dangerous-looking operation is not sufficient. Verify whether an external actor
+can influence the relevant value, object, state, ordering, or decision and whether
+the claimed effect is reachable.
 
-1. INPUT REACHABILITY: Can external input reach this function?
-   • Establish the input source from supplied evidence, PoC/advisory context, or a
-     specifically named caller whose decompiled code is required
-   • If the function is only called internally with hardcoded values, it is \
-     NOT EXPLOITABLE regardless of what the diff shows
+1. EXTERNAL INFLUENCE: Establish provenance from supplied evidence or a focused
+query. Internal reachability alone does not establish attacker influence.
 
-2. PARAMETER TYPE MATTERS:
-   • A system(cmd) call is only command injection if cmd is a USER STRING, \
-     not a hardcoded constant like system("sync")
-   • A memcpy(dst, src, len) is only an overflow if len comes from parsing \
-     untrusted input — not from sizeof(struct) which is compile-time
-   • A free(ptr) is only UAF if the attacker controls the TIMING of free \
-     relative to use — not if free and use happen atomically in the same call
-   • An enum/switch dispatch limits which functions are reachable — the \
-     attacker can't "inject" an arbitrary function call through an enum
+2. TYPES AND REPRESENTATIONS: Use types to interpret operations and constraints,
+not to assign controllability or a vulnerability class by themselves.
 
-3. USE CODEQL TO INFER TYPES:
+3. USE CODEQL TO RESOLVE EVIDENCE:
    • Read the decompiled code of CALLERS to see what types they pass
    • Look at IDA/Ghidra type annotations in decompiled output (char*, int, enum_t)
-   • Check for validation/sanitization functions in the call path (check, valid, \
-     bound, limit, clamp) — these may block exploitation
-   • Find string references in the function — error messages mentioning "input", \
-     "request", "client", "user" suggest it processes external data
+   • Inspect intervening transformations and checks by behavior, not by name
+   • Treat strings and decompiler annotations as hints requiring corroboration
 
-4. VALUE RANGE VERIFICATION:
-   • Can the attacker provide values that actually trigger the bug?
-   • Buffer overflow: is the length parameter unbounded, or capped at parse time?
-   • Integer overflow: can the multiplication operands be large enough to wrap?
-   • UAF: can the attacker control the order of alloc→free→use operations?
-
-5. FALSE POSITIVE PATTERNS TO WATCH FOR:
-   • "Dangerous" function with compile-time constant arguments → NOT VULNERABLE
-   • Enum dispatch with fixed case set → LIMITED ATTACK SURFACE
-   • Validated input before reaching sink → NOT EXPLOITABLE (unless bypass exists)
-   • Internal pointer lifecycle with no external timing control → NOT UAF
-
-WHEN ANALYZING EACH FUNCTION, ask yourself:
-"If I were writing a PoC exploit, what SPECIFIC input bytes would I send, \
-through which interface, to make the program reach this code with a value \
-that triggers the bug?" If you cannot answer this concretely, the function \
-may not be truly vulnerable — investigate deeper or lower your confidence.
+4. FEASIBILITY: Determine whether observed constraints and reachable states permit
+the claimed effect. If evidence cannot establish this, record the limitation rather
+than converting a code shape into a conclusion.
 
 You never speculate without evidence. Every classification must reference
 specific code constructs that changed.
@@ -225,20 +157,10 @@ def create_deep_code_analyst_agent(
     """
     from crewai import Agent
 
-    # Inject knowledge base references into backstory
-    kb_indicators = get_indicator_summary()
-    kb_patches = get_patch_pattern_reference()
-    enriched_backstory = (
-        f"{BACKSTORY}\n\n"
-        f"--- KNOWLEDGE BASE ---\n\n"
-        f"{kb_indicators}\n\n"
-        f"{kb_patches}"
-    )
-
     return Agent(
         role=ROLE,
         goal=GOAL,
-        backstory=enriched_backstory,
+        backstory=BACKSTORY,
         tools=list(binql_mcp_tools or []),
         llm=llm or get_llm("deep_analysis"),
         verbose=verbose,

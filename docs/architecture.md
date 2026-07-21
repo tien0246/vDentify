@@ -204,7 +204,7 @@ patchpoc/
 ├── src/patchpoc/
 │   ├── cli.py                       # Main orchestrator + deterministic builders
 │   ├── report_formatter.py          # Rich-based report display
-│   ├── knowledge_loader.py          # Vulnerability pattern knowledge base
+│   ├── knowledge_loader.py          # Scoped CWE taxonomy retrieval
 │   ├── schemas/
 │   │   └── models.py                # Pydantic output models
 │   ├── config/
@@ -222,7 +222,7 @@ patchpoc/
 │   │       └── report_writing_task.py
 │   ├── preprocessing/               # Docker/artifact orchestration
 │   └── tools/                       # MCP, CVE, web, deterministic builders
-├── knowledge/                       # Vulnerability pattern knowledge base
+├── knowledge/                       # Human references and CodeQL documentation
 ├── tests/                           # Pytest suite
 │   ├── test_deterministic_builders.py # Extraction, analysis, chain tests
 │   ├── test_models.py               # Pydantic model tests

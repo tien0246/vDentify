@@ -8,6 +8,7 @@ Main entry point that orchestrates:
 """
 
 import argparse
+from collections import Counter
 import json
 import logging
 import subprocess
@@ -103,7 +104,7 @@ def _to_mcp_path(host_path: Path, output_dir: Path) -> str:
 
 
 def _finding_identity(finding: Any) -> tuple[str, str, str, str, bool]:
-    """Return fields that a report stage must preserve from candidate analysis."""
+    """Return provenance identity that classification/report stages must preserve."""
     return (
         finding.function_name,
         finding.function_address,
@@ -113,18 +114,30 @@ def _finding_identity(finding: Any) -> tuple[str, str, str, str, bool]:
     )
 
 
+def _evidence_request_identity(request: Any) -> tuple[str, str, str, tuple[str, ...], str, int | None]:
+    """Identify one evidence request independently from its explanatory text."""
+    return (
+        request.kind,
+        request.role,
+        request.function_name_or_address,
+        tuple(request.related_functions),
+        request.paired_function_name_or_address,
+        request.length,
+    )
+
+
 def _validate_report_finding_set(report: Any, assessments: list[Any]) -> None:
     """Prevent correlation/report stages from adding or dropping findings."""
-    expected = {
+    expected = Counter(
         _finding_identity(finding)
         for assessment in assessments
         for finding in assessment.findings
-    }
-    actual = {_finding_identity(finding) for finding in report.findings}
+    )
+    actual = Counter(_finding_identity(finding) for finding in report.findings)
     if actual == expected:
         return
-    missing = sorted(expected - actual)
-    unexpected = sorted(actual - expected)
+    missing = sorted((expected - actual).elements())
+    unexpected = sorted((actual - expected).elements())
     raise RuntimeError(
         "Final report finding set diverged from verified candidate assessments: "
         f"missing={missing}, unexpected={unexpected}"
@@ -244,13 +257,22 @@ def run_analysis(
                 f"Model {model_name!r} does not support the required evidence tools"
             )
 
-        from patchpoc.agents.candidate_pipeline import CandidatePipeline
+        from patchpoc.agents.candidate_pipeline import (
+            CandidateInvestigationCache,
+            CandidatePipeline,
+        )
         from patchpoc.agents.crew import (
-            create_candidate_analysis_crew,
+            create_candidate_classification_crew,
+            create_candidate_investigation_crew,
             create_evidence_report_crew,
+        )
+        from patchpoc.knowledge_loader import (
+            get_cwe_classification_reference,
+            get_cwe_classification_scope,
         )
         from patchpoc.schemas.models import (
             CandidateAssessment,
+            CandidateInvestigation,
             CandidateRunMetrics,
             TargetedEvidence,
             VulnerabilityReport,
@@ -381,29 +403,130 @@ def run_analysis(
                 evidence.source_candidate_digest
             }),
         )
+        investigation_cache = CandidateInvestigationCache(
+            output_dir / "investigation-state.json"
+        )
 
         def analyze_candidate(candidate, work_orders):
             from patchpoc.agents.llm_hooks import audit_scope
 
-            crew, _task = create_candidate_analysis_crew(
-                candidate,
-                work_orders,
-                worker_binql_tools(),
+            investigation = investigation_cache.get(candidate)
+            investigation_metrics = CandidateRunMetrics()
+            if investigation is None:
+                crew, _task = create_candidate_investigation_crew(
+                    candidate,
+                    work_orders,
+                    worker_binql_tools(),
+                )
+                with audit_scope(
+                    stage="candidate_investigation",
+                    candidate_id=candidate.candidate_id,
+                ):
+                    investigation_result = cast(Any, crew.kickoff(inputs={}))
+                if investigation_result.pydantic is None:
+                    raise RuntimeError(
+                        f"Candidate {candidate.candidate_id} produced no typed "
+                        "investigation"
+                    )
+                investigation = CandidateInvestigation.model_validate(
+                    investigation_result.pydantic.model_dump()
+                )
+                if investigation.candidate_id != candidate.candidate_id:
+                    raise RuntimeError(
+                        "Candidate investigation ID does not match the scheduled "
+                        "candidate"
+                    )
+                investigation_cache.put(candidate, investigation)
+                investigation_usage = investigation_result.token_usage
+                investigation_metrics = CandidateRunMetrics(
+                    prompt_tokens=investigation_usage.prompt_tokens,
+                    completion_tokens=investigation_usage.completion_tokens,
+                    total_tokens=investigation_usage.total_tokens,
+                )
+            investigation = investigation.model_copy(deep=True)
+            fulfilled_requests = {
+                _evidence_request_identity(evidence.request)
+                for evidence in candidate.targeted_evidence
+            }
+            investigation.evidence_requests = [
+                request
+                for request in investigation.evidence_requests
+                if _evidence_request_identity(request) not in fulfilled_requests
+            ]
+            if not investigation.weakness_hypotheses:
+                return (
+                    CandidateAssessment(
+                        candidate_id=investigation.candidate_id,
+                        analyses=investigation.analyses,
+                        findings=[],
+                        evidence_requests=investigation.evidence_requests,
+                    ),
+                    investigation_metrics,
+                )
+
+            candidate_cwe_ids = [
+                cwe_id
+                for hypothesis in investigation.weakness_hypotheses
+                for cwe_id in hypothesis.candidate_cwe_ids
+            ]
+            cwe_reference = get_cwe_classification_reference(candidate_cwe_ids)
+            cwe_scope = get_cwe_classification_scope(candidate_cwe_ids)
+            classification_crew, _classification_task = (
+                create_candidate_classification_crew(
+                    candidate,
+                    investigation,
+                    cwe_reference,
+                )
             )
-            with audit_scope(stage="candidate_analysis", candidate_id=candidate.candidate_id):
-                candidate_result = cast(Any, crew.kickoff(inputs={}))
-            if candidate_result.pydantic is None:
+            with audit_scope(
+                stage="candidate_classification",
+                candidate_id=candidate.candidate_id,
+            ):
+                classification_result = cast(
+                    Any,
+                    classification_crew.kickoff(inputs={}),
+                )
+            if classification_result.pydantic is None:
                 raise RuntimeError(
                     f"Candidate {candidate.candidate_id} produced no typed assessment"
                 )
+            classification_usage = classification_result.token_usage
+            assessment = CandidateAssessment.model_validate(
+                classification_result.pydantic.model_dump()
+            )
+            out_of_scope_cwes = sorted({
+                finding.cwe_id
+                for finding in assessment.findings
+                if finding.cwe_id not in cwe_scope
+            })
+            if out_of_scope_cwes:
+                raise RuntimeError(
+                    "Candidate classification used CWE records outside the retrieved "
+                    f"taxonomy scope: {', '.join(out_of_scope_cwes)}"
+                )
+            assessment.analyses = investigation.analyses
+            assessment.evidence_requests = list({
+                _evidence_request_identity(request): request
+                for request in (
+                    investigation.evidence_requests
+                    + assessment.evidence_requests
+                )
+            }.values())
             return (
-                CandidateAssessment.model_validate(
-                    candidate_result.pydantic.model_dump()
-                ),
+                assessment,
                 CandidateRunMetrics(
-                    prompt_tokens=candidate_result.token_usage.prompt_tokens,
-                    completion_tokens=candidate_result.token_usage.completion_tokens,
-                    total_tokens=candidate_result.token_usage.total_tokens,
+                    prompt_tokens=(
+                        investigation_metrics.prompt_tokens
+                        + classification_usage.prompt_tokens
+                    ),
+                    completion_tokens=(
+                        investigation_metrics.completion_tokens
+                        + classification_usage.completion_tokens
+                    ),
+                    total_tokens=(
+                        investigation_metrics.total_tokens
+                        + classification_usage.total_tokens
+                    ),
                 ),
             )
 
@@ -442,7 +565,6 @@ def run_analysis(
         report_crew = create_evidence_report_crew(
             prebuilt_diff_result,
             assessments,
-            mcp.binql_tools,
         )
         from patchpoc.agents.llm_hooks import get_tool_call_count
 

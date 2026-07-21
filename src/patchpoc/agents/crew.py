@@ -21,7 +21,10 @@ from patchpoc.agents.console import console
 from patchpoc.agents.llm_hooks import _emit_tool_summary, stop_live_panel
 from patchpoc.agents.codeql_query import create_codeql_query_agent
 from patchpoc.agents.deep_code_analyst import create_deep_code_analyst_agent
-from patchpoc.agents.vuln_analysis import create_vuln_analysis_agent
+from patchpoc.agents.vuln_analysis import (
+    create_finding_correlation_agent,
+    create_vuln_analysis_agent,
+)
 from patchpoc.agents.report_writer import create_report_writer_agent
 from patchpoc.agents.tasks import (
     create_codeql_query_task,
@@ -850,17 +853,17 @@ def create_crew(
     return crew
 
 
-def create_candidate_analysis_crew(
+def create_candidate_investigation_crew(
     evidence: Any,
     work_orders: tuple[Any, ...],
     binql_mcp_tools: list,
 ) -> tuple["Crew", "Task"]:
-    """Create a one-task crew scoped to one compact candidate evidence pack."""
+    """Investigate one candidate and propose taxonomy hypotheses without findings."""
     from crewai import Crew, Process, Task
     from crewai.tasks.task_output import TaskOutput
 
     from patchpoc.agents.candidate_analyst import create_candidate_analyst
-    from patchpoc.schemas.models import CandidateAssessment
+    from patchpoc.schemas.models import CandidateInvestigation
 
     tools = _select_tools(binql_mcp_tools, _DEEP_ANALYSIS_TOOLS)
     analyst = create_candidate_analyst(
@@ -883,8 +886,8 @@ def create_candidate_analysis_crew(
         [order.model_dump(mode="json") for order in work_orders],
         sort_keys=True,
     )
-    analysis_task = Task(
-        description=f"""Analyze exactly candidate {evidence.candidate_id}.
+    investigation_task = Task(
+        description=f"""Investigate exactly candidate {evidence.candidate_id}.
 
 Use the supplied compact FunctionEvidencePair. Changed hunks are evidence; unchanged
 or omitted code is not. Full code must be requested with get_code_slice. Use typed
@@ -911,37 +914,115 @@ events, not caller-to-callee edges, and must not be joined into a call_chain.
 Targeted work orders from the deterministic gate:
 {work_order_json}
 
-Return CandidateAssessment with the exact candidate_id. Include one DeepAnalysisEntry
-for this candidate. Emit a VulnerabilityFinding only when changed code supports a
-specific root cause. Every finding must include CVSS31Metrics; the numeric score is
-computed by code. Set verified only when static root cause and every claimed direct
-edge/value-flow step have tool evidence. For a local lifetime, temporal, or state bug,
-use ordered_evidence with the exact before/after EvidenceReference IDs instead of
-inventing a source-to-sink chain. Static evidence may support an
-exploitation_primitive and trigger_analysis when the derivation is explicit.
-If evidence is still missing, add a precise EvidenceRequest instead of guessing.
+First complete the DeepAnalysisEntry without assigning a final CWE, CVSS score, or
+VulnerabilityFinding. Reconstruct the changed invariant, causal operation,
+demonstrated effect, external influence, constraints, and evidence gaps.
+
+Only after that evidence analysis, add a WeaknessHypothesis for each code-supported
+security hypothesis. Each hypothesis may name up to five plausible candidate CWE IDs
+for later taxonomy lookup. They are retrieval keys, not final classifications. Do not
+select them from syntax, API names, patch shape, product identity, or consequence alone.
+If no security weakness is supported, return no hypotheses. If evidence is still
+missing, add a precise EvidenceRequest instead of guessing.
 Use kind=callers or kind=callees for graph discovery from one function. Use
 kind=call_chain only after an ordered sequence of at least two functions is known.
 """,
-        expected_output="CandidateAssessment with analysis, findings, and evidence requests.",
+        expected_output=(
+            "CandidateInvestigation with evidence analysis, optional weakness "
+            "hypotheses, and evidence requests."
+        ),
         agent=analyst,
         context=[evidence_task],
-        output_pydantic=CandidateAssessment,
+        output_pydantic=CandidateInvestigation,
     )
     crew = Crew(
         agents=[analyst],
-        tasks=[analysis_task],
+        tasks=[investigation_task],
         process=Process.sequential,
         verbose=False,
         task_callback=_task_completion_callback,
     )
-    return crew, analysis_task
+    return crew, investigation_task
+
+
+def create_candidate_classification_crew(
+    evidence: Any,
+    investigation: Any,
+    cwe_reference: str,
+) -> tuple["Crew", "Task"]:
+    """Classify an investigated candidate using only scoped taxonomy context."""
+    from crewai import Crew, Process, Task
+    from crewai.tasks.task_output import TaskOutput
+
+    from patchpoc.agents.candidate_analyst import create_candidate_classifier
+    from patchpoc.schemas.models import CandidateAssessment
+
+    classifier = create_candidate_classifier(
+        max_iter=_agent_max_iterations(),
+        verbose=get_config_value("agent_verbose", True),
+    )
+    evidence_task = Task(
+        description="Deterministic compact evidence for the investigated candidate.",
+        expected_output="FunctionEvidencePair",
+        agent=classifier,
+    )
+    evidence_task.output = TaskOutput(
+        description=evidence_task.description,
+        raw=evidence.model_dump_json(),
+        pydantic=evidence,
+        agent="Deterministic Evidence Builder",
+    )
+    investigation_task = Task(
+        description="Evidence-first investigation completed before CWE retrieval.",
+        expected_output="CandidateInvestigation",
+        agent=classifier,
+    )
+    investigation_task.output = TaskOutput(
+        description=investigation_task.description,
+        raw=investigation.model_dump_json(),
+        pydantic=investigation,
+        agent="Binary Patch Evidence Analyst",
+    )
+    classification_task = Task(
+        description=f"""Classify exactly candidate {evidence.candidate_id}.
+
+The investigation was completed before taxonomy retrieval. Preserve its analyses and
+evidence requests. Compare each WeaknessHypothesis against only the relevant taxonomy
+neighborhood below:
+
+{cwe_reference}
+
+The taxonomy reference is not vulnerability evidence. Select a final CWE only when its
+definition and abstraction match the recorded invariant, causal operation, and
+demonstrated effect. Do not automatically prefer a child, parent, first candidate, or
+advisory label. If the supplied taxonomy records cannot support a classification,
+request the missing evidence or return no finding.
+
+Return CandidateAssessment with the exact candidate_id and the investigation analyses.
+Emit a VulnerabilityFinding only for a code-supported weakness. Every finding must
+include CVSS31Metrics; application code computes the score. Set verified only when the
+static root cause and every claimed direct edge or value-flow step have evidence. Use
+ordered_evidence for local temporal or state sequences instead of inventing a
+source-to-sink chain. Preserve uncertainty and all unresolved EvidenceRequests.
+""",
+        expected_output="CandidateAssessment grounded in investigation and CWE reference.",
+        agent=classifier,
+        context=[evidence_task, investigation_task],
+        output_pydantic=CandidateAssessment,
+    )
+    crew = Crew(
+        agents=[classifier],
+        tasks=[classification_task],
+        process=Process.sequential,
+        verbose=False,
+        task_callback=_task_completion_callback,
+    )
+    return crew, classification_task
 
 
 def create_evidence_report_crew(
     diff_result: Any,
     assessments: list[Any],
-    binql_mcp_tools: list,
 ) -> "Crew":
     """Correlate compact candidate assessments, then write the final report."""
     from crewai import Crew, Process, Task
@@ -953,8 +1034,7 @@ def create_evidence_report_crew(
         VulnAnalysisResult,
     )
 
-    correlation_agent = create_vuln_analysis_agent(
-        binql_tools=_select_tools(binql_mcp_tools, _VULNERABILITY_TOOLS),
+    correlation_agent = create_finding_correlation_agent(
         max_iter=_agent_max_iterations(),
         verbose=get_config_value("agent_verbose", True),
     )
@@ -987,7 +1067,10 @@ from adjacency or similar names. Preserve CVSS31Metrics so code can calculate th
 score. Preserve ordered_evidence, call_chain, and edge_evidence exactly; correlation
 must not replace a local temporal sequence with a source-to-sink narrative. Associate
 {cve_id} only when code evidence agrees with the advisory. An empty finding list is
-valid. Preserve verified exactly. Findings with verified=false are suspected
+valid. Preserve vulnerability_type, cwe_id, root_cause, function identity, verified,
+CVSS31Metrics, and all evidence exactly. Advisory disagreement belongs in correlation
+text and must not rewrite the code-derived classification. Findings with
+verified=false are suspected
 vulnerabilities whose evidence is incomplete; retain them, but do not describe them
 as confirmed or aggregate them into confirmed risk.
 """,

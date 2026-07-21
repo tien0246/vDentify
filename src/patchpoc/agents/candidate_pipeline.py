@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import threading
 import time
 from collections.abc import Callable
@@ -13,6 +14,7 @@ from pathlib import Path
 from patchpoc.cvss import calculate_cvss31, severity_for_score
 from patchpoc.schemas.models import (
     CandidateAssessment,
+    CandidateInvestigation,
     CandidateRunMetrics,
     CandidateState,
     CandidateWorkState,
@@ -29,6 +31,97 @@ WorkOrderExecutor = Callable[
     [tuple[EvidenceRequest, ...]],
     list[TargetedEvidence],
 ]
+
+logger = logging.getLogger(__name__)
+
+
+def candidate_analysis_contract_digest() -> str:
+    """Fingerprint code and data that define persisted candidate semantics."""
+    package_root = Path(__file__).resolve().parents[1]
+    repository_root = package_root.parents[1]
+    paths = (
+        Path(__file__).resolve(),
+        package_root / "agents" / "candidate_analyst.py",
+        package_root / "agents" / "crew.py",
+        package_root / "cli.py",
+        package_root / "cwe_taxonomy.py",
+        package_root / "knowledge_loader.py",
+        package_root / "schemas" / "models.py",
+        repository_root / "knowledge" / "cwe-catalog.json",
+    )
+    digest = hashlib.sha256()
+    for path in paths:
+        digest.update(str(path.relative_to(repository_root)).encode("utf-8"))
+        digest.update(path.read_bytes())
+    return digest.hexdigest()
+
+
+class CandidateInvestigationCache:
+    """Persist evidence-stage outputs independently from classification retries."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.contract_digest = candidate_analysis_contract_digest()
+        self._lock = threading.RLock()
+        self._entries: dict[str, dict[str, object]] = {}
+        self._load()
+
+    @staticmethod
+    def _key(candidate: FunctionEvidencePair) -> str:
+        payload = candidate.model_dump(mode="json", exclude={"targeted_evidence"})
+        return hashlib.sha256(
+            json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+
+    def get(self, candidate: FunctionEvidencePair) -> CandidateInvestigation | None:
+        with self._lock:
+            payload = self._entries.get(self._key(candidate))
+            if payload is None:
+                return None
+            investigation = CandidateInvestigation.model_validate(payload)
+            if investigation.candidate_id != candidate.candidate_id:
+                return None
+            return investigation
+
+    def put(
+        self,
+        candidate: FunctionEvidencePair,
+        investigation: CandidateInvestigation,
+    ) -> None:
+        if investigation.candidate_id != candidate.candidate_id:
+            raise ValueError("Investigation ID does not match candidate ID")
+        with self._lock:
+            self._entries[self._key(candidate)] = investigation.model_dump(mode="json")
+            self._write_unlocked()
+
+    def _load(self) -> None:
+        if not self.path.is_file():
+            return
+        try:
+            payload = json.loads(self.path.read_text(encoding="utf-8"))
+            if payload.get("contract_digest") != self.contract_digest:
+                logger.info("Ignoring stale investigation cache: %s", self.path)
+                return
+            entries = payload.get("entries", {})
+            if isinstance(entries, dict):
+                self._entries = entries
+        except (OSError, ValueError):
+            logger.warning("Ignoring unreadable investigation cache: %s", self.path)
+
+    def _write_unlocked(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = self.path.with_suffix(self.path.suffix + ".tmp")
+        temporary.write_text(
+            json.dumps(
+                {
+                    "contract_digest": self.contract_digest,
+                    "entries": self._entries,
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        temporary.replace(self.path)
 
 
 class CandidatePipeline:
@@ -53,6 +146,7 @@ class CandidatePipeline:
         self.concurrency = concurrency
         self.work_order_executor = work_order_executor
         self.compatible_evidence_digests = compatible_evidence_digests
+        self.contract_digest = candidate_analysis_contract_digest()
         self.evidence_digest = hashlib.sha256(
             json.dumps(
                 [candidate.model_dump(mode="json") for candidate in candidates],
@@ -213,6 +307,13 @@ class CandidatePipeline:
                     )
                     self._checkpoint_unlocked()
                     break
+                scope_error = self._assessment_scope_error(candidate, assessment)
+                if scope_error:
+                    state.state = CandidateState.AGENT_ERROR
+                    state.failure_category = "agent_error"
+                    state.failure_reason = scope_error
+                    self._checkpoint_unlocked()
+                    break
                 invalid_reference = self._invalid_static_evidence_reference(
                     candidate,
                     assessment,
@@ -229,6 +330,12 @@ class CandidatePipeline:
                 self.assessments[candidate.candidate_id] = assessment
 
                 if not assessment.findings:
+                    pending = self._dedupe_requests(assessment.evidence_requests)
+                    if pending:
+                        state.evidence_requests = pending
+                        requests = tuple(pending)
+                        self._checkpoint_unlocked()
+                        continue
                     state.state = CandidateState.REJECTED
                     state.evidence_requests = []
                     self._checkpoint_unlocked()
@@ -372,6 +479,49 @@ class CandidatePipeline:
         return ""
 
     @staticmethod
+    def _assessment_scope_error(
+        candidate: FunctionEvidencePair,
+        assessment: CandidateAssessment,
+    ) -> str:
+        """Reject output that is not owned by the scheduled function pair."""
+        identities = {
+            (
+                side.function_name,
+                CandidatePipeline._canonical_address(side.function_address),
+            )
+            for side in (candidate.before, candidate.after)
+            if side is not None and side.function_name and side.function_address
+        }
+        if not identities:
+            return ""
+
+        scoped_items = [
+            ("analysis", item.function_name, item.function_address)
+            for item in assessment.analyses
+        ] + [
+            ("finding", item.function_name, item.function_address)
+            for item in assessment.findings
+        ]
+        for item_kind, function_name, function_address in scoped_items:
+            identity = (
+                function_name,
+                CandidatePipeline._canonical_address(function_address),
+            )
+            if identity not in identities:
+                return (
+                    f"Candidate {candidate.candidate_id} returned {item_kind} for "
+                    f"out-of-scope function {function_name}@{function_address}"
+                )
+        return ""
+
+    @staticmethod
+    def _canonical_address(address: str) -> str:
+        try:
+            return hex(int(address, 16))
+        except ValueError:
+            return address.strip().lower()
+
+    @staticmethod
     def _record_targeted_provenance(
         state: CandidateWorkState,
         evidence_items: list[TargetedEvidence],
@@ -439,26 +589,49 @@ class CandidatePipeline:
         """Restore matching candidate state without importing stale candidates."""
         if not self.checkpoint_path.is_file():
             return
-        payload = json.loads(self.checkpoint_path.read_text(encoding="utf-8"))
-        if payload.get("version") != 1:
-            raise RuntimeError("Candidate checkpoint version is incompatible")
+        try:
+            payload = json.loads(self.checkpoint_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            logger.warning("Ignoring unreadable candidate checkpoint: %s", self.checkpoint_path)
+            return
+        if payload.get("contract_digest") != self.contract_digest:
+            logger.info("Ignoring stale candidate checkpoint: %s", self.checkpoint_path)
+            return
         saved_digest = payload.get("evidence_digest")
         if (
             saved_digest != self.evidence_digest
             and saved_digest not in self.compatible_evidence_digests
         ):
-            raise RuntimeError("Candidate checkpoint does not match current evidence")
+            logger.info(
+                "Ignoring candidate checkpoint for different evidence: %s",
+                self.checkpoint_path,
+            )
+            return
         saved_states = payload.get("states", {})
         saved_assessments = payload.get("assessments", {})
+        candidates_by_id = {
+            candidate.candidate_id: candidate for candidate in self.candidates
+        }
         for candidate_id in self.states:
             saved_state = saved_states.get(candidate_id)
             if saved_state is not None:
                 self.states[candidate_id] = CandidateWorkState.model_validate(saved_state)
             saved_assessment = saved_assessments.get(candidate_id)
             if saved_assessment is not None:
-                self.assessments[candidate_id] = CandidateAssessment.model_validate(
+                assessment = CandidateAssessment.model_validate(
                     saved_assessment
                 )
+                scope_error = self._assessment_scope_error(
+                    candidates_by_id[candidate_id], assessment
+                )
+                if scope_error:
+                    state = self.states[candidate_id]
+                    state.state = CandidateState.CONTEXT_READY
+                    state.failure_category = "agent_error"
+                    state.failure_reason = scope_error
+                    logger.warning("Discarding invalid checkpoint assessment: %s", scope_error)
+                    continue
+                self.assessments[candidate_id] = assessment
 
     @staticmethod
     def _apply_cvss(assessment: CandidateAssessment) -> None:
@@ -649,7 +822,7 @@ class CandidatePipeline:
         """Write one state snapshot while ``_state_lock`` is held."""
         self.checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
         payload = {
-            "version": 1,
+            "contract_digest": self.contract_digest,
             "evidence_digest": self.evidence_digest,
             "states": {
                 candidate_id: state.model_dump(mode="json")

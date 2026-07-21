@@ -147,6 +147,13 @@ Returns: JSON with:
 
 Queries pre-built CodeQL databases using the CodeQL CLI.
 
+The server starts one long-lived `query-server2` evaluator and one long-lived
+`cli-server` decoder. Tool calls therefore reuse warmed JVMs and CodeQL caches.
+Independent evaluations may run concurrently and always write distinct BQRS
+files; the CLI protocol serializes only the short decode operation. A failed
+query is returned to its caller without cancelling other in-flight queries.
+The service does not maintain a second database or SQLite result cache.
+
 ### Configuration
 
 | Environment Variable | Default | Description |
