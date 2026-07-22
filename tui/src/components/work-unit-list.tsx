@@ -1,6 +1,6 @@
 import type { KeyEvent, ScrollBoxRenderable } from "@opentui/core"
 import { useRenderer } from "@opentui/solid"
-import { For, createEffect, createMemo, createSignal, onCleanup } from "solid-js"
+import { Index, createEffect, createMemo, createSignal, onCleanup } from "solid-js"
 
 import { statusColor, statusMark, isRunningStatus, theme, useSpinnerFrame } from "../theme"
 import type { WorkUnitGroup, WorkUnitItem } from "./types"
@@ -164,15 +164,25 @@ export function WorkUnitList(props: WorkUnitListProps) {
           value.horizontalScrollBar.visible = false
         }}
       >
-        <For each={chunks()}>
+        {/* Index, not For, at both levels: chunks() and each chunk's items
+         * rebuild from scratch (new arrays of new objects) on every incoming
+         * event — LLM/tool call start/progress/complete, scope updates —
+         * which during an active run can be many times a second. For diffs
+         * by object identity, so a fresh array on every event tore down and
+         * recreated every sidebar row's native renderables that often, for
+         * as long as the run lasted — the dominant cause of the whole UI
+         * progressively lagging and eventually freezing. Index keys by
+         * position instead, reusing each row's existing nodes and updating
+         * their bindings in place. */}
+        <Index each={chunks()}>
           {(chunk) => (
             <box flexDirection="column" flexShrink={0}>
-              <text fg={theme.textMuted}>{`  ${groupLabel(chunk.group)}`}</text>
-              <For each={chunk.items}>
+              <text fg={theme.textMuted}>{`  ${groupLabel(chunk().group)}`}</text>
+              <Index each={chunk().items}>
                 {(item) => {
-                  const isSelected = () => item.id === cursor()
-                  const color = () => statusColor(item.status)
-                  const mark = () => (isRunningStatus(item.status) ? spinner() : statusMark(item.status))
+                  const isSelected = () => item().id === cursor()
+                  const color = () => statusColor(item().status)
+                  const mark = () => (isRunningStatus(item().status) ? spinner() : statusMark(item().status))
                   return (
                     <box
                       flexDirection="row"
@@ -182,28 +192,28 @@ export function WorkUnitList(props: WorkUnitListProps) {
                       borderColor={color()}
                       backgroundColor={isSelected() ? theme.selection : "transparent"}
                       onMouseDown={() => {
-                        setCursor(item.id)
-                        props.onOpen(item.id)
+                        setCursor(item().id)
+                        props.onOpen(item().id)
                       }}
                     >
                       <text fg={color()}>{mark()}</text>
                       <box flexDirection="column" flexGrow={1} minWidth={1}>
                         <text fg={isSelected() ? theme.accent : theme.text}>
-                          {`${item.prefix.slice(1).padEnd(4)} ${sanitizeDisplayText(item.name)}`}
+                          {`${item().prefix.slice(1).padEnd(4)} ${sanitizeDisplayText(item().name)}`}
                         </text>
                         {props.showDescriptions ? (
                           <text fg={theme.textMuted}>
-                            {`  ${sanitizeDisplayText(item.description)}`}
+                            {`  ${sanitizeDisplayText(item().description)}`}
                           </text>
                         ) : null}
                       </box>
                     </box>
                   )
                 }}
-              </For>
+              </Index>
             </box>
           )}
-        </For>
+        </Index>
       </scrollbox>
     </box>
   )

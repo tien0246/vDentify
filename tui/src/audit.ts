@@ -10,6 +10,36 @@ export interface AuditPair {
   error?: AuditRecord;
 }
 
+export interface EventBackedOperation {
+  id: string;
+  kind: string;
+  status: string;
+  elapsedSeconds: number;
+  message: string;
+  details: Record<string, unknown>;
+}
+
+/** Build display data for backend-owned tool operations that have no CrewAI audit row. */
+export function pairEventBackedToolOperation(
+  operation: EventBackedOperation,
+): AuditPair | undefined {
+  if (operation.kind !== "tool") return undefined;
+  return {
+    callId: operation.id,
+    kind: "tool",
+    request: { arguments: operation.details.arguments },
+    response: operation.status === "completed"
+      ? {
+          output: operation.details.result_preview,
+          elapsed_seconds: operation.elapsedSeconds,
+        }
+      : undefined,
+    error: operation.status === "failed"
+      ? { error: operation.details.error_preview ?? operation.message }
+      : undefined,
+  };
+}
+
 /** Parse NDJSON, skipping any line that fails to decode rather than throwing. */
 export function parseAuditNdjson(text: string): AuditRecord[] {
   const records: AuditRecord[] = [];

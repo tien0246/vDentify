@@ -70,6 +70,13 @@ class CandidatePipelineObserver(Protocol):
         round_number: int,
     ) -> None: ...
 
+    def work_orders_failed(
+        self,
+        candidate: FunctionEvidencePair,
+        error: Exception,
+        round_number: int,
+    ) -> None: ...
+
     def analysis_started(self, candidate: FunctionEvidencePair, round_number: int) -> None: ...
 
     def analysis_completed(
@@ -115,6 +122,14 @@ class NullCandidatePipelineObserver:
         self,
         candidate: FunctionEvidencePair,
         results: list[TargetedEvidence],
+        round_number: int,
+    ) -> None:
+        pass
+
+    def work_orders_failed(
+        self,
+        candidate: FunctionEvidencePair,
+        error: Exception,
         round_number: int,
     ) -> None:
         pass
@@ -395,6 +410,7 @@ class CandidatePipeline:
                 try:
                     targeted_evidence = self.work_order_executor(requests)
                 except Exception as error:
+                    self.observer.work_orders_failed(candidate, error, round_number)
                     with self._state_lock:
                         self._fail_candidate(
                             candidate,

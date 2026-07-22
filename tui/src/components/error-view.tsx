@@ -1,5 +1,5 @@
 import type { ScrollBoxRenderable } from "@opentui/core"
-import { createEffect, For, Show, createSignal } from "solid-js"
+import { createEffect, Index, Show, createSignal } from "solid-js"
 
 import { theme } from "../theme"
 import type { ErrorEntry } from "./types"
@@ -63,18 +63,21 @@ export function ErrorView(props: ErrorViewProps) {
         when={props.errors.length > 0}
         fallback={<text fg={theme.textMuted}>No errors for this scope.</text>}
       >
-        <For each={props.errors}>
+        {/* Index, not For: props.errors is a fresh array on every incoming
+         * diagnostic — see the matching comment in log-view.tsx for why
+         * that made this tear down and recreate every rendered entry. */}
+        <Index each={props.errors}>
           {(error) => {
-            const meta = () => metadata(error)
+            const meta = () => metadata(error())
             const categoryLine = () =>
-              [error.failureCategory, error.checkpointPath].filter(Boolean).join("  ·  ")
-            const hasStack = () => Boolean(error.stackTrace)
-            const expanded = () => expandedId() === error.id
+              [error().failureCategory, error().checkpointPath].filter(Boolean).join("  ·  ")
+            const hasStack = () => Boolean(error().stackTrace)
+            const expanded = () => expandedId() === error().id
             return (
               <box flexDirection="column" flexShrink={0} marginBottom={1}>
-                <text selectable fg={error.errorType === "warning" ? theme.warning : theme.error}>
-                  {error.errorType ? `${error.errorType}: ` : ""}
-                  {error.message}
+                <text selectable fg={error().errorType === "warning" ? theme.warning : theme.error}>
+                  {error().errorType ? `${error().errorType}: ` : ""}
+                  {error().message}
                 </text>
                 <text selectable visible={meta().length > 0} fg={theme.textMuted}>
                   {meta()}
@@ -85,17 +88,17 @@ export function ErrorView(props: ErrorViewProps) {
                 <text
                   visible={hasStack()}
                   fg={theme.accent}
-                  onMouseDown={() => setExpandedId(expanded() ? null : error.id)}
+                  onMouseDown={() => setExpandedId(expanded() ? null : error().id)}
                 >
                   {hasStack() ? (expanded() ? "Hide stack trace" : "Show stack trace") : ""}
                 </text>
                 <text selectable visible={hasStack() && expanded()} fg={theme.text}>
-                  {hasStack() && expanded() ? error.stackTrace : ""}
+                  {hasStack() && expanded() ? error().stackTrace : ""}
                 </text>
               </box>
             )
           }}
-        </For>
+        </Index>
       </Show>
     </scrollbox>
   )

@@ -1,5 +1,5 @@
 import type { ScrollBoxRenderable } from "@opentui/core"
-import { createEffect, For, Show } from "solid-js"
+import { createEffect, Index, Show } from "solid-js"
 
 import { detectInvestigation, detectReport, type InvestigationView, type ReportView } from "../report"
 import { theme } from "../theme"
@@ -50,15 +50,18 @@ export function OutputView(props: OutputViewProps) {
       <text visible={empty()} fg={theme.textMuted}>
         {empty() ? "No validated output is ready." : ""}
       </text>
-      <For each={props.output}>
+      {/* Index, not For: props.output is a fresh array whenever a new
+       * artifact arrives — see the matching comment in log-view.tsx for why
+       * that made this tear down and recreate every rendered artifact. */}
+      <Index each={props.output}>
         {(artifact) => {
-          const report = () => detectReport(artifact.value, props.candidateId)
+          const report = () => detectReport(artifact().value, props.candidateId)
           const investigation = () =>
-            report() ? null : detectInvestigation(artifact.value, props.candidateId)
+            report() ? null : detectInvestigation(artifact().value, props.candidateId)
           return (
             <box flexDirection="column" flexShrink={0}>
-              <text visible={Boolean(artifact.error)} fg={theme.error}>
-                {artifact.error ?? ""}
+              <text visible={Boolean(artifact().error)} fg={theme.error}>
+                {artifact().error ?? ""}
               </text>
               <Show
                 when={report()}
@@ -67,8 +70,8 @@ export function OutputView(props: OutputViewProps) {
                     when={investigation()}
                     fallback={
                       <StructuredView
-                        id={artifact.path}
-                        value={artifact.value}
+                        id={artifact().path}
+                        value={artifact().value}
                         emptyMessage="No validated output is ready."
                       />
                     }
@@ -84,7 +87,7 @@ export function OutputView(props: OutputViewProps) {
             </box>
           )
         }}
-      </For>
+      </Index>
     </scrollbox>
   )
 }

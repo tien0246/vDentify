@@ -8,7 +8,12 @@ import { createEffect, createMemo, createSignal, onCleanup, onMount } from "soli
 import { reconcile, type SetStoreFunction } from "solid-js/store"
 import { isAbsolute, resolve } from "node:path"
 
-import { type AuditPair, pairAuditRecords, parseAuditNdjson } from "./audit"
+import {
+  type AuditPair,
+  pairAuditRecords,
+  pairEventBackedToolOperation,
+  parseAuditNdjson,
+} from "./audit"
 import { startBackend, type BackendHandle } from "./backend"
 import { appendStderrLine, dispatchEvent } from "./reducer"
 import { copyText } from "./services/clipboard"
@@ -625,13 +630,19 @@ export function Dashboard(props: DashboardProps) {
   const streamEntries = createMemo<StreamEntry[]>(() =>
     selectedOperations()
       .slice(-MAX_RENDERED_ENTRIES)
-      .map((operation) => ({
-        id: operation.id,
-        kind: operation.kind,
-        name: operation.name,
-        status: operation.status,
-        pair: (operation.kind === "llm" ? auditPairs().llm : auditPairs().tool).get(operation.id),
-      })),
+      .map((operation) => {
+        const audited = (operation.kind === "llm" ? auditPairs().llm : auditPairs().tool).get(
+          operation.id,
+        )
+        const eventPair = audited ? undefined : pairEventBackedToolOperation(operation)
+        return {
+          id: operation.id,
+          kind: operation.kind,
+          name: operation.name,
+          status: operation.status,
+          pair: audited ?? eventPair,
+        }
+      }),
   )
   const activeOperations = createMemo(() =>
     Object.values(props.state.operations).filter((operation) => operation.status === "running"),

@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import threading
+import time
+import uuid
 
 from patchpoc.runtime.event_context import event_scope
 from patchpoc.runtime.event_sink import emit_event
@@ -40,7 +43,23 @@ class EventCandidatePipelineObserver:
         )
         self._created_scopes: set[str] = set()
         self._rounds: dict[str, int] = {}
+        self._work_order_operations: dict[tuple[str, int], list[tuple[str, float]]] = {}
         self._lock = threading.Lock()
+
+    @staticmethod
+    def _work_order_tool_name(request: EvidenceRequest) -> str:
+        return {
+            "code_slice": "get_code_slice",
+            "type_context": "get_function_types",
+            "value_flow": "trace_value_flow",
+            "callers": "get_callers",
+            "callees": "get_callees",
+            "call_chain": "verify_call_chain",
+            "assembly_diff": "get_assembly_diff",
+            "microcode_slice": "get_microcode_slice",
+            "memory": "read_memory",
+            "address_references": "get_address_references",
+        }[request.kind]
 
     def scope_id(
         self, candidate_id: str, stage: str, round_number: int
@@ -112,6 +131,9 @@ class EventCandidatePipelineObserver:
         round_number: int,
     ) -> None:
         self._ensure_created(candidate, "work-orders", round_number)
+        operations = [(str(uuid.uuid4()), time.monotonic()) for _ in requests]
+        with self._lock:
+            self._work_order_operations[(candidate.candidate_id, round_number)] = operations
         with self._scope(candidate, "work-orders", round_number):
             emit_event(
                 category=EventCategory.LIFECYCLE,
@@ -120,6 +142,21 @@ class EventCandidatePipelineObserver:
                 message=f"Executing {len(requests)} work orders",
                 data={"request_count": len(requests)},
             )
+            for request, (operation_id, _) in zip(requests, operations, strict=True):
+                tool_name = self._work_order_tool_name(request)
+                emit_event(
+                    category=EventCategory.OPERATION,
+                    name="operation.started",
+                    status=EventStatus.RUNNING,
+                    operation_id=operation_id,
+                    message=tool_name,
+                    data={
+                        "kind": "tool",
+                        "tool_name": tool_name,
+                        "origin": "targeted_work_order",
+                        "arguments": request.model_dump(mode="json"),
+                    },
+                )
 
     def work_orders_completed(
         self,
@@ -127,13 +164,69 @@ class EventCandidatePipelineObserver:
         results: list[TargetedEvidence],
         round_number: int,
     ) -> None:
+        operations = self._take_work_order_operations(candidate, round_number)
         with self._scope(candidate, "work-orders", round_number):
+            for result, (operation_id, started_at) in zip(
+                results, operations, strict=True
+            ):
+                tool_name = self._work_order_tool_name(result.request)
+                emit_event(
+                    category=EventCategory.OPERATION,
+                    name="operation.completed",
+                    status=EventStatus.COMPLETED,
+                    operation_id=operation_id,
+                    message=tool_name,
+                    data={
+                        "kind": "tool",
+                        "tool_name": tool_name,
+                        "origin": "targeted_work_order",
+                        "elapsed_seconds": time.monotonic() - started_at,
+                        "result_preview": json.dumps(
+                            result.payload,
+                            ensure_ascii=False,
+                            separators=(",", ":"),
+                        ),
+                    },
+                )
             emit_event(
                 category=EventCategory.LIFECYCLE,
                 name="scope.completed",
                 status=EventStatus.COMPLETED,
                 message=f"Completed {len(results)} work orders",
                 data={"result_count": len(results)},
+            )
+
+    def work_orders_failed(
+        self,
+        candidate: FunctionEvidencePair,
+        error: Exception,
+        round_number: int,
+    ) -> None:
+        operations = self._take_work_order_operations(candidate, round_number)
+        with self._scope(candidate, "work-orders", round_number):
+            for operation_id, started_at in operations:
+                emit_event(
+                    category=EventCategory.OPERATION,
+                    name="operation.failed",
+                    status=EventStatus.FAILED,
+                    operation_id=operation_id,
+                    message=f"{type(error).__name__}: {error}",
+                    data={
+                        "kind": "tool",
+                        "origin": "targeted_work_order",
+                        "elapsed_seconds": time.monotonic() - started_at,
+                        "error_preview": str(error),
+                    },
+                )
+
+    def _take_work_order_operations(
+        self,
+        candidate: FunctionEvidencePair,
+        round_number: int,
+    ) -> list[tuple[str, float]]:
+        with self._lock:
+            return self._work_order_operations.pop(
+                (candidate.candidate_id, round_number), []
             )
 
     def analysis_started(

@@ -8,6 +8,7 @@ import {
   formatResponseText,
   formatTranscript,
   pairAuditRecords,
+  pairEventBackedToolOperation,
   parseAuditNdjson,
 } from "../src/audit"
 
@@ -65,6 +66,43 @@ describe("pairAuditRecords", () => {
   test("ignores rows without a string call_id", () => {
     const records = [{ event: "llm_request" }, { event: "llm_request", call_id: 5 }]
     expect(pairAuditRecords(records, "llm").size).toBe(0)
+  })
+})
+
+describe("pairEventBackedToolOperation", () => {
+  test("builds stream details for a completed targeted work order", () => {
+    const pair = pairEventBackedToolOperation({
+      id: "work-order-1",
+      kind: "tool",
+      status: "completed",
+      elapsedSeconds: 1.25,
+      message: "get_code_slice",
+      details: {
+        arguments: { role: "before", function_name_or_address: "0x1000" },
+        result_preview: '{"status":"success"}',
+      },
+    })
+
+    expect(pair?.request?.arguments).toEqual({
+      role: "before",
+      function_name_or_address: "0x1000",
+    })
+    expect(pair?.response?.output).toBe('{"status":"success"}')
+    expect(pair?.response?.elapsed_seconds).toBe(1.25)
+  })
+
+  test("builds stream errors for a failed targeted work order", () => {
+    const pair = pairEventBackedToolOperation({
+      id: "work-order-2",
+      kind: "tool",
+      status: "failed",
+      elapsedSeconds: 0.5,
+      message: "RuntimeError: selector resolved to 0 functions",
+      details: { error_preview: "selector resolved to 0 functions" },
+    })
+
+    expect(pair?.error?.error).toBe("selector resolved to 0 functions")
+    expect(pair?.response).toBeUndefined()
   })
 })
 

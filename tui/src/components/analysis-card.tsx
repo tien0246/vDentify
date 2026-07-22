@@ -1,4 +1,4 @@
-import { For } from "solid-js"
+import { Index } from "solid-js"
 
 import type { AnalysisEntryView } from "../report"
 import { theme } from "../theme"
@@ -48,9 +48,9 @@ export function AnalysisCard(props: AnalysisCardProps) {
       <text visible={props.entry.interestingPatterns.length > 0} fg={theme.accent}>
         {props.entry.interestingPatterns.length > 0 ? "Interesting patterns" : ""}
       </text>
-      <For each={props.entry.interestingPatterns}>
-        {(pattern) => <text fg={theme.info}>{`•  ${pattern}`}</text>}
-      </For>
+      <Index each={props.entry.interestingPatterns}>
+        {(pattern) => <text fg={theme.info}>{`•  ${pattern()}`}</text>}
+      </Index>
 
       <text visible={hasSummary()} fg={theme.accent}>
         {hasSummary() ? "Summary" : ""}

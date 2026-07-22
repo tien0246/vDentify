@@ -1,4 +1,4 @@
-import { For } from "solid-js"
+import { Index } from "solid-js"
 
 import type { LlmUsageSummary, RunStatus } from "../state"
 import { statusColor, theme } from "../theme"
@@ -132,14 +132,14 @@ export function RunSummaryView(props: RunSummaryViewProps) {
         padding={1}
       >
         <text fg={statusColor(props.status)}>Run Progress</text>
-        <For each={progressRows()}>
+        <Index each={progressRows()}>
           {(item) => (
             <box flexDirection="row" justifyContent="space-between">
-              <text fg={theme.textMuted}>{item.label}</text>
-              <text fg={theme.text}>{item.value}</text>
+              <text fg={theme.textMuted}>{item().label}</text>
+              <text fg={theme.text}>{item().value}</text>
             </box>
           )}
-        </For>
+        </Index>
       </box>
 
       <box
@@ -152,17 +152,25 @@ export function RunSummaryView(props: RunSummaryViewProps) {
         padding={1}
       >
         <text fg={theme.info}>{props.ganttRows.length > 0 ? "Workflow Timeline" : ""}</text>
-        <For each={props.ganttRows}>
+        {/* Index, not For: ganttRows is rebuilt from scratch every second (it
+         * ticks with the live elapsed clock), a brand new array of brand new
+         * row objects each time. For diffs by object identity, so a fresh
+         * array every tick made it tear down and recreate every row's native
+         * renderables — several per row, every second, for as long as the
+         * run lasted, with nothing to reuse. Index keys by position instead
+         * of identity, so it reuses each row's existing nodes and only
+         * updates their text/color bindings in place. */}
+        <Index each={props.ganttRows}>
           {(item) => (
             <box flexDirection="row" gap={1}>
-              <text fg={theme.textMuted}>{truncateLabel(item.label, GANTT_LABEL_WIDTH)}</text>
+              <text fg={theme.textMuted}>{truncateLabel(item().label, GANTT_LABEL_WIDTH)}</text>
               <text fg={theme.textMuted}>{"["}</text>
-              <text fg={statusColor(item.status)}>{ganttBar(item, props.elapsedSeconds)}</text>
+              <text fg={statusColor(item().status)}>{ganttBar(item(), props.elapsedSeconds)}</text>
               <text fg={theme.textMuted}>{"]"}</text>
-              <text fg={theme.text}>{formatDuration(item.durationSeconds)}</text>
+              <text fg={theme.text}>{formatDuration(item().durationSeconds)}</text>
             </box>
           )}
-        </For>
+        </Index>
       </box>
 
       <box
@@ -175,26 +183,26 @@ export function RunSummaryView(props: RunSummaryViewProps) {
         padding={1}
       >
         <text fg={theme.accent}>{hasConfig() ? "LLM Configuration" : ""}</text>
-        <For each={hasConfig() ? configRows() : []}>
+        <Index each={hasConfig() ? configRows() : []}>
           {(item) => (
             <box flexDirection="row" justifyContent="space-between">
-              <text fg={theme.textMuted}>{item.label}</text>
-              <text fg={theme.text}>{item.value}</text>
+              <text fg={theme.textMuted}>{item().label}</text>
+              <text fg={theme.text}>{item().value}</text>
             </box>
           )}
-        </For>
+        </Index>
       </box>
 
       <box flexDirection="column" flexShrink={0} marginBottom={1} border borderColor={theme.info} padding={1}>
         <text fg={theme.info}>{"LLM / Tool Calls"}</text>
-        <For each={callRows()}>
+        <Index each={callRows()}>
           {(item) => (
             <box flexDirection="row" justifyContent="space-between">
-              <text fg={theme.textMuted}>{item.label}</text>
-              <text fg={theme.text}>{item.value}</text>
+              <text fg={theme.textMuted}>{item().label}</text>
+              <text fg={theme.text}>{item().value}</text>
             </box>
           )}
-        </For>
+        </Index>
       </box>
 
       <box
@@ -207,14 +215,14 @@ export function RunSummaryView(props: RunSummaryViewProps) {
         padding={1}
       >
         <text fg={theme.accent}>{hasFinalMetrics() ? "Final Report Metrics" : ""}</text>
-        <For each={hasFinalMetrics() ? finalMetricRows() : []}>
+        <Index each={hasFinalMetrics() ? finalMetricRows() : []}>
           {(item) => (
             <box flexDirection="row" justifyContent="space-between">
-              <text fg={theme.textMuted}>{item.label}</text>
-              <text fg={theme.text}>{item.value}</text>
+              <text fg={theme.textMuted}>{item().label}</text>
+              <text fg={theme.text}>{item().value}</text>
             </box>
           )}
-        </For>
+        </Index>
       </box>
       <text visible={!hasFinalMetrics()} fg={theme.textMuted}>
         {!hasFinalMetrics() ? "Final report metrics appear here once analysis completes." : ""}

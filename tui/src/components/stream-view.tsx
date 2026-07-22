@@ -1,5 +1,5 @@
 import type { ScrollBoxRenderable } from "@opentui/core"
-import { createEffect, For } from "solid-js"
+import { createEffect, Index } from "solid-js"
 
 import {
   formatCallStats,
@@ -102,16 +102,19 @@ export function StreamView(props: StreamViewProps) {
       <text visible={props.entries.length === 0} fg={theme.textMuted}>
         {props.entries.length === 0 ? "No LLM or tool call recorded yet for this selection." : ""}
       </text>
-      <For each={props.entries}>
+      {/* Index, not For: props.entries is a fresh array on every incoming
+       * LLM/tool call event — see the matching comment in log-view.tsx for
+       * why that made this tear down and recreate every rendered entry. */}
+      <Index each={props.entries}>
         {(entry) => {
-          const request = () => requestText(entry.kind, entry.pair?.request)
-          const response = () => responseText(entry.kind, entry.pair?.response)
-          const stats = () => formatCallStats(entry.pair?.response)
-          const error = () => formatResponseText(entry.pair?.error, "error")
-          const isFocused = () => entry.id === props.focusedId
+          const request = () => requestText(entry().kind, entry().pair?.request)
+          const response = () => responseText(entry().kind, entry().pair?.response)
+          const stats = () => formatCallStats(entry().pair?.response)
+          const error = () => formatResponseText(entry().pair?.error, "error")
+          const isFocused = () => entry().id === props.focusedId
           return (
             <box
-              id={entry.id}
+              id={entry().id}
               flexDirection="column"
               flexShrink={0}
               paddingBottom={1}
@@ -120,8 +123,8 @@ export function StreamView(props: StreamViewProps) {
               borderColor={isFocused() ? theme.accent : theme.border}
               backgroundColor={isFocused() ? theme.selection : "transparent"}
             >
-              <text fg={statusColor(entry.status)}>
-                {`${entry.kind.toUpperCase()}  ·  ${entry.name}  ·  ${entry.status}`}
+              <text fg={statusColor(entry().status)}>
+                {`${entry().kind.toUpperCase()}  ·  ${entry().name}  ·  ${entry().status}`}
               </text>
               <text visible={request().length > 0} fg={theme.accent}>
                 {request().length > 0 ? requestLabel() : ""}
@@ -130,7 +133,7 @@ export function StreamView(props: StreamViewProps) {
                 {request()}
               </text>
               <text visible={response().length > 0} fg={theme.info}>
-                {response().length > 0 ? responseLabel(entry.kind) : ""}
+                {response().length > 0 ? responseLabel(entry().kind) : ""}
               </text>
               <text selectable visible={response().length > 0} fg={theme.text}>
                 {response()}
@@ -147,7 +150,7 @@ export function StreamView(props: StreamViewProps) {
             </box>
           )
         }}
-      </For>
+      </Index>
     </scrollbox>
   )
 }

@@ -1,5 +1,5 @@
 import type { ScrollBoxRenderable } from "@opentui/core"
-import { For, Show, createEffect } from "solid-js"
+import { Index, Show, createEffect } from "solid-js"
 
 import { isRunningStatus, statusColor, theme, useSpinnerFrame } from "../theme"
 import type { LogEntry } from "./types"
@@ -100,14 +100,21 @@ export function LogView(props: LogViewProps) {
         when={props.entries.length > 0}
         fallback={<text fg={theme.textMuted}>No log events.</text>}
       >
-        <For each={props.entries}>
+        {/* Index, not For: props.entries is a fresh array on essentially
+         * every event during an active run (a new operation started/
+         * progressed/completed). For diffs by object identity, so it tore
+         * down and recreated every rendered row each time — the dominant
+         * cause of the whole UI progressively lagging and eventually
+         * freezing, since Activity is the most frequently-updating tab of
+         * all. Index reuses each row's existing nodes by position instead. */}
+        <Index each={props.entries}>
           {(entry) => {
-            const isLog = () => entry.kind === "LOG"
-            const hasDetail = () => !isLog() && !isRedundantMessage(entry)
+            const isLog = () => entry().kind === "LOG"
+            const hasDetail = () => !isLog() && !isRedundantMessage(entry())
             return (
               <box flexDirection="column" flexShrink={0}>
                 <text selectable visible={isLog()} height={isLog() ? 1 : 0} fg={theme.textMuted}>
-                  {isLog() ? `${entry.timestamp}  · ${entry.message ?? entry.name}` : ""}
+                  {isLog() ? `${entry().timestamp}  · ${entry().message ?? entry().name}` : ""}
                 </text>
                 <box
                   flexDirection="row"
@@ -115,24 +122,24 @@ export function LogView(props: LogViewProps) {
                   visible={!isLog()}
                   height={!isLog() ? 1 : 0}
                   onMouseDown={() => {
-                    if (!isLog()) props.onOpenInFullLog?.(entry.id)
+                    if (!isLog()) props.onOpenInFullLog?.(entry().id)
                   }}
                 >
-                  <text selectable fg={statusColor(entry.status)}>
-                    {isRunningStatus(entry.status) ? spinner() : operationMark(entry.status)}
+                  <text selectable fg={statusColor(entry().status)}>
+                    {isRunningStatus(entry().status) ? spinner() : operationMark(entry().status)}
                   </text>
-                  <text selectable fg={theme.disabled}>{entry.timestamp}</text>
-                  <text selectable fg={kindColor(entry.kind)}>{entry.kind.toLowerCase()}</text>
-                  <text selectable fg={theme.text}>{entry.name}</text>
-                  <text selectable fg={theme.textMuted}>{`${entry.status}${elapsed(entry)}`}</text>
+                  <text selectable fg={theme.disabled}>{entry().timestamp}</text>
+                  <text selectable fg={kindColor(entry().kind)}>{entry().kind.toLowerCase()}</text>
+                  <text selectable fg={theme.text}>{entry().name}</text>
+                  <text selectable fg={theme.textMuted}>{`${entry().status}${elapsed(entry())}`}</text>
                 </box>
                 <text selectable visible={hasDetail()} height={hasDetail() ? 1 : 0} fg={theme.textMuted}>
-                  {hasDetail() ? `          ${entry.message}` : ""}
+                  {hasDetail() ? `          ${entry().message}` : ""}
                 </text>
               </box>
             )
           }}
-        </For>
+        </Index>
       </Show>
     </scrollbox>
   )
