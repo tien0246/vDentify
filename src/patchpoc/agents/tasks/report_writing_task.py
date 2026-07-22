@@ -11,7 +11,7 @@ from patchpoc.schemas.models import VulnerabilityReport
 
 DESCRIPTION = """\
 Synthesize ALL upstream analysis artifacts into a comprehensive, publication-quality \
-vulnerability report conforming to the VulnerabilityReport Pydantic schema.
+vulnerability report conforming to the supplied report schema.
 
 PRIMARY OBJECTIVE:
 Generate a final report that is schema-correct, evidence-consistent, and actionable \
@@ -131,7 +131,7 @@ DATA INTEGRITY RULES:
 • NEVER fabricate data that wasn't provided by upstream agents
 • Function names, addresses, verification state, CWE IDs, CVSS metrics, scores, and \
   correlated_from components MUST exactly match the VulnAnalysisResult findings
-• Set cve_id on the VulnerabilityReport to "{cve_id}" if provided, else null
+• Set cve_id on the report to "{cve_id}" if provided, else null
 • If the Vuln Analysis Agent found 0 vulnerabilities, the report should reflect \
   that with total_findings=0 and an appropriate executive summary
 • The total_findings count MUST equal the length of the findings list
@@ -143,13 +143,13 @@ DEFINITION OF DONE:
 • total_findings equals len(findings).
 • Executive summary and overall risk reflect actual finding severities.
 • Each finding has complete patch_description.what_changed and patch_description.how_it_fixes.
-• Output validates cleanly against VulnerabilityReport schema.
+• Output validates cleanly against the supplied report schema.
 • Preserve evidence gaps and confidence from upstream findings; do not fill missing
   fields with speculative details.
 """
 
 EXPECTED_OUTPUT = (
-    "A schema-valid VulnerabilityReport with coherent executive summary, binary "
+    "A schema-valid vulnerability report with coherent executive summary, binary "
     "context, complete finding entries, risk assessment, optional CVE correlation, "
     "and prioritized remediation recommendations, all consistent with upstream data."
 )

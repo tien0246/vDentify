@@ -56,6 +56,16 @@ def configured_singleton():
 
 
 class TestToolCallingProbe:
+    @patch("anthropic.Anthropic")
+    def test_claude_uses_native_anthropic_probe(self, mock_anthropic):
+        assert model_supports_tool_calling("anthropic/claude-sonnet-4-5") is True
+
+        client = mock_anthropic.return_value
+        kwargs = client.messages.create.call_args.kwargs
+        assert kwargs["model"] == "anthropic/claude-sonnet-4-5"
+        assert kwargs["tool_choice"] == {"type": "auto"}
+        assert kwargs["tools"][0]["name"] == "ping"
+
     @patch("openai.OpenAI")
     def test_forces_ping_tool(self, mock_openai):
         tool_call = MagicMock()
@@ -198,6 +208,44 @@ class TestAppConfig:
 
 
 class TestBuildLlm:
+    def test_claude_model_uses_native_anthropic_adapter(self):
+        cfg = make_llm_config(
+            model="anthropic/claude-sonnet-4-5",
+            base_url="https://api.anthropic.com",
+            api_key="sk-ant-test",
+        )
+        with patch(
+            "crewai.llms.providers.anthropic.completion.AnthropicCompletion"
+        ) as mock_llm:
+            cfg.build_llm()
+
+        assert mock_llm.call_args.kwargs == {
+            "model": "anthropic/claude-sonnet-4-5",
+            "temperature": 0.1,
+            "timeout": None,
+            "api_key": "sk-ant-test",
+            "base_url": "https://api.anthropic.com",
+        }
+
+    def test_agent_claude_override_uses_native_anthropic_adapter(self):
+        cfg = make_llm_config(
+            model="deepseek-v4-pro",
+            agent_models={"candidate_analyst": "claude-sonnet-4-5"},
+        )
+        with patch(
+            "crewai.llms.providers.anthropic.completion.AnthropicCompletion"
+        ) as mock_llm:
+            cfg.build_llm("candidate_analyst")
+
+        assert mock_llm.call_args.kwargs["model"] == "claude-sonnet-4-5"
+
+    def test_non_claude_anthropic_prefix_keeps_compatible_adapter(self):
+        cfg = make_llm_config(model="anthropic/custom-model")
+        with patch("patchpoc.config.compatible_llm.CompatibleCompletion") as mock_llm:
+            cfg.build_llm()
+
+        assert mock_llm.call_args.kwargs["model"] == "anthropic/custom-model"
+
     def test_bare_model_builds_with_compatible_adapter(self):
         cfg = make_llm_config(model="deepseek-v4-pro")
         with patch("patchpoc.config.compatible_llm.CompatibleCompletion") as MockLLM:

@@ -34,9 +34,10 @@ PATCHPOC_LLM_AGENT_MODELS={}
 PATCHPOC_LLM_AGENT_TEMPERATURES={}
 ```
 
-The endpoint must implement OpenAI-compatible chat completions. Model identifiers
-are passed through unchanged, including identifiers containing `/`. Per-agent maps
-use JSON objects. For example:
+Model identifiers containing `claude` use Anthropic's native Messages API. All model
+identifiers are passed through unchanged. Other model identifiers require an
+OpenAI-compatible chat-completions endpoint.
+Per-agent maps use JSON objects. For example:
 
 ```dotenv
 PATCHPOC_LLM_AGENT_MODELS={"deep_analysis":"anthropic/claude-sonnet-4-20250514","report_writer":"openai/gpt-4o"}
@@ -48,6 +49,10 @@ this order: `json_schema`, then `json_object`, then prompt-constrained JSON. Cal
 that expose MCP tools do not use a response format; their final result is still
 validated against the task's Pydantic model. Set an explicit mode only to work
 around an endpoint that advertises a capability incorrectly.
+
+Native Claude uses CrewAI's Anthropic structured-output implementation instead of
+`PATCHPOC_LLM_STRUCTURED_OUTPUT_MODE`. The configured base URL must expose the
+Anthropic Messages API, not an OpenAI-compatible proxy route.
 
 ## Analysis Settings
 

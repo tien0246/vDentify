@@ -421,6 +421,12 @@ class TestVulnerabilityFinding:
 
 
 class TestVulnerabilityReport:
+    def test_model_facing_schema_excludes_deterministic_fields(self):
+        properties = VulnerabilityReport.model_json_schema()["properties"]
+
+        assert "analysis_diagnostics" not in properties
+        assert "analysis_quality" not in properties
+
     def test_full_report(self):
         report = VulnerabilityReport(
             cve_id="CVE-2024-1234",

@@ -1,4 +1,4 @@
-"""OpenAI-compatible LLM configuration for CrewAI agents.
+"""LLM configuration for native Anthropic and OpenAI-compatible APIs.
 
 All user configuration is loaded from a project-local ``.env`` file. Different
 agents can use different model identifiers on the same configured endpoint.
@@ -27,24 +27,61 @@ _REQUIRED_LLM_KEYS = (
 )
 
 
-def model_supports_tool_calling(model_name: str | None = None) -> bool:
-    """Probe the configured LLM to check if it supports structured tool calling.
+def _uses_anthropic_adapter(model: str) -> bool:
+    """Return whether a model identifier should use Anthropic's native API."""
+    return "claude" in model.casefold()
 
-    Sends a trivial chat completion with a dummy tool via the OpenAI client.
+
+def model_supports_tool_calling(model_name: str | None = None) -> bool:
+    """Probe the selected native or compatible API for tool support.
+
+    Sends a trivial completion with a dummy tool via the selected client.
     A successful response proves that the endpoint accepts tool definitions.
     The model may choose not to call a tool for an individual probe, so tool
     selection itself is not used as the capability signal.
-    Uses the OpenAI client directly — works with any OpenAI-compatible endpoint
-    without litellm's model name resolution interfering.
     """
-    from openai import OpenAI
-    from openai.types.chat import ChatCompletionMessageParam, ChatCompletionToolParam
-
     cfg = get_config().llm
     model = model_name or cfg.resolve_model()
     api_key = cfg.api_key
 
-    client = OpenAI(
+    if _uses_anthropic_adapter(model):
+        from anthropic import Anthropic
+
+        anthropic_client = Anthropic(
+            api_key=api_key,
+            base_url=cfg.base_url,
+            timeout=None,
+        )
+        try:
+            anthropic_client.messages.create(
+                model=model,
+                messages=[{"role": "user", "content": "Call the ping tool."}],
+                tools=[{
+                    "name": "ping",
+                    "description": "Return pong",
+                    "input_schema": {
+                        "type": "object",
+                        "properties": {},
+                        "required": [],
+                    },
+                }],
+                tool_choice={"type": "auto"},
+                max_tokens=32,
+            )
+            logger.info("Tool-call probe: Claude model '%s' accepted tools", model)
+            return True
+        except Exception as exc:
+            logger.warning(
+                "Tool-call probe failed for Claude model '%s': %s",
+                model,
+                exc,
+            )
+            return False
+
+    from openai import OpenAI
+    from openai.types.chat import ChatCompletionMessageParam, ChatCompletionToolParam
+
+    openai_client = OpenAI(
         api_key=api_key,
         base_url=cfg.base_url,
         timeout=None,
@@ -62,7 +99,7 @@ def model_supports_tool_calling(model_name: str | None = None) -> bool:
         },
     }
     try:
-        resp = client.chat.completions.create(
+        resp = openai_client.chat.completions.create(
             model=model,
             messages=messages,
             tools=[dummy_tool],
@@ -121,8 +158,8 @@ class LLMConfig(BaseModel):
     def build_llm(self, agent_name: Optional[str] = None) -> "BaseLLM":
         """Build a CrewAI LLM instance for the specified agent.
 
-        The configured endpoint must implement OpenAI-compatible chat
-        completions. The model identifier is passed through unchanged.
+        Claude identifiers use Anthropic's native Messages API. Other identifiers
+        use the OpenAI-compatible chat-completions adapter.
         """
         model = self.resolve_model(agent_name)
         api_key = self.api_key
@@ -132,10 +169,30 @@ class LLMConfig(BaseModel):
             "model": model,
             "temperature": temperature,
             "timeout": None,
+            "api_key": api_key,
+            "base_url": self.base_url,
         }
-        kwargs["api_key"] = api_key
         if self.max_tokens:
             kwargs["max_tokens"] = self.max_tokens
+        if self.stream:
+            kwargs["stream"] = True
+
+        if _uses_anthropic_adapter(model):
+            from crewai.llms.providers.anthropic.completion import AnthropicCompletion
+
+            anthropic_llm = AnthropicCompletion(**kwargs)
+            logger.info(
+                "Building LLM: model=%s, adapter=%s, base_url=%s, credential=%s, "
+                "temperature=%.2f%s",
+                model,
+                "anthropic-native",
+                self.base_url,
+                "configured",
+                temperature,
+                f" (agent={agent_name})" if agent_name else "",
+            )
+            return anthropic_llm
+
         if self.reasoning_effort:
             # CrewAI only forwards its reasoning_effort field for selected
             # OpenAI model names. additional_params preserves the compatible
@@ -143,14 +200,10 @@ class LLMConfig(BaseModel):
             kwargs["additional_params"] = {
                 "reasoning_effort": self.reasoning_effort,
             }
-        kwargs["base_url"] = self.base_url
-        if self.stream:
-            kwargs["stream"] = True
-
         from patchpoc.config.compatible_llm import CompatibleCompletion
 
         kwargs["structured_output_mode"] = self.structured_output_mode
-        llm = CompatibleCompletion(**kwargs)
+        compatible_llm = CompatibleCompletion(**kwargs)
 
         logger.info(
             "Building LLM: model=%s, adapter=%s, base_url=%s, credential=%s, "
@@ -163,7 +216,7 @@ class LLMConfig(BaseModel):
             self.structured_output_mode.value,
             f" (agent={agent_name})" if agent_name else "",
         )
-        return llm
+        return compatible_llm
 
 
 class AppConfig(BaseModel):

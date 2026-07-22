@@ -8,7 +8,7 @@ authors = [
     {name = "Hoang Anh Hung", email = "anhhung04@proton.me"},
 ]
 dependencies = [
-    "crewai[google-genai,litellm]>=0.108.0",
+    "crewai[anthropic,google-genai,litellm]>=0.108.0",
     "crewai-tools[mcp]>=0.38.0",
     "fastmcp>=2.0.0",
     "openai>=1.68.0",

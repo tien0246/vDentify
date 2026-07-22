@@ -198,8 +198,9 @@ PATCHPOC_LLM_BASE_URL=https://opencode.ai/zen/go/v1
 PATCHPOC_LLM_API_KEY=replace-with-your-key
 ```
 
-The endpoint must implement OpenAI-compatible chat completions. Model identifiers
-are passed through unchanged, including identifiers containing `/`.
+Model identifiers containing `claude` use Anthropic's native Messages API. Other model
+identifiers require an OpenAI-compatible chat-completions endpoint. Model identifiers
+are always passed through unchanged.
 
 ### Docker Services
 
