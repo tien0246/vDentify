@@ -15,7 +15,7 @@ import logging
 
 from patchpoc.runtime.event_context import current_event_context
 from patchpoc.runtime.event_sink import emit_event
-from patchpoc.runtime.events import EventCategory, EventStatus
+from patchpoc.runtime.events import EventCategory, EventName, EventStatus
 
 _BRIDGED_LOGGER_NAME = "patchpoc"
 
@@ -27,6 +27,8 @@ class ScopedEventLogHandler(logging.Handler):
         context = current_event_context()
         if context.run_id is None or context.scope_id is None or context.group is None:
             return
+        name: EventName
+        status: EventStatus
         if record.levelno >= logging.ERROR:
             name, status = "diagnostic.error", EventStatus.FAILED
         elif record.levelno >= logging.WARNING:
