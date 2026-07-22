@@ -9,13 +9,14 @@ Main entry point that orchestrates:
 
 import argparse
 from collections import Counter, deque
+from contextlib import contextmanager
+from dataclasses import dataclass
 import json
 import logging
 import subprocess
-import sys
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, TypedDict, cast
+from typing import TYPE_CHECKING, Any, Iterator, TypedDict, cast
 
 if TYPE_CHECKING:
     from patchpoc.tools.mcp import MCPConnection
@@ -38,6 +39,98 @@ class _AnalysisInputs(TypedDict):
     cve_id: str
     cve_context: str
     audit_all: bool
+
+
+@dataclass(frozen=True)
+class RuntimeOptions:
+    """Presentation choices for one invocation of the shared pipeline."""
+
+    mode: str = "rich"
+    event_sink: object | None = None
+    render_final_report: bool = True
+    capture_stderr: bool = False
+
+
+@dataclass(frozen=True)
+class ExecutionResult:
+    """Successful shared execution result without process-exit semantics."""
+
+    result: object | None
+    elapsed_seconds: float
+    preprocess_only: bool = False
+
+
+class ExecutionError(RuntimeError):
+    """Typed execution failure carrying the CLI-compatible exit code."""
+
+    def __init__(self, message: str, *, exit_code: int = 1):
+        super().__init__(message)
+        self.exit_code = exit_code
+
+
+@contextmanager
+def _runtime_scope(
+    scope_id: str,
+    group: str,
+    message: str,
+    *,
+    data: dict[str, Any] | None = None,
+) -> Iterator[None]:
+    """Emit one optional structured scope around existing execution order."""
+
+    from patchpoc.runtime import (
+        EventCategory,
+        EventGroup,
+        EventStatus,
+        build_scope_id,
+        current_event_context,
+        emit_event,
+        event_scope,
+    )
+
+    outer = current_event_context()
+    if outer.run_id is None:
+        yield
+        return
+    normalized_scope_id = build_scope_id(*scope_id.split(":"))
+    with event_scope(
+        scope_id=normalized_scope_id,
+        group=EventGroup(group),
+        stage=normalized_scope_id,
+    ):
+        emit_event(
+            category=EventCategory.LIFECYCLE,
+            name="scope.created",
+            status=EventStatus.PENDING,
+            message=message,
+            data=data or {},
+        )
+        emit_event(
+            category=EventCategory.LIFECYCLE,
+            name="scope.started",
+            status=EventStatus.RUNNING,
+            message=message,
+        )
+        started = time.monotonic()
+        try:
+            yield
+        except BaseException as error:
+            emit_event(
+                category=EventCategory.LIFECYCLE,
+                name="scope.failed",
+                status=EventStatus.FAILED,
+                message=str(error),
+                data={"error_type": type(error).__name__},
+            )
+            raise
+        else:
+            emit_event(
+                category=EventCategory.LIFECYCLE,
+                name="scope.completed",
+                status=EventStatus.COMPLETED,
+                message=f"{message} completed",
+                data={"elapsed_seconds": time.monotonic() - started, **(data or {})},
+            )
 
 # ── Extracted tool modules ──────────────────────────────────────────
 # Deterministic builder functions live in patchpoc.tools.{diff_builder,codeql_builder}.
@@ -351,7 +444,17 @@ def run_analysis(
                 "BinQL MCP is required for evidence-backed analysis. "
                 "Start the MCP services before running analysis"
             )
-        _preflight_check(mcp)
+        with _runtime_scope(
+            "mcp-preflight",
+            "system",
+            "Validating MCP capabilities",
+            data={
+                "diff_tool_count": len(mcp.diff_tools),
+                "binql_tool_count": len(mcp.binql_tools),
+                "required_tools_present": True,
+            },
+        ):
+            _preflight_check(mcp)
 
         inputs: _AnalysisInputs = {
             "diff_path": _to_mcp_path(output_dir / "diff.BinDiff", output_dir),
@@ -368,14 +471,17 @@ def run_analysis(
         if patched_export is not None:
             inputs["patched_export"] = _to_mcp_path(patched_export, output_dir)
 
-        prebuilt_diff_result = build_deterministic_diff_result_from_mcp(
-            diff_tools=mcp.diff_tools,
-            diff_path=inputs["diff_path"],
-            vuln_export=inputs["vuln_export"],
-            patched_export=inputs["patched_export"],
-            count=candidate_count,
-            min_confidence=float(seed_min_conf),
-        )
+        with _runtime_scope(
+            "candidate-selection", "system", "Selecting deterministic candidates"
+        ):
+            prebuilt_diff_result = build_deterministic_diff_result_from_mcp(
+                diff_tools=mcp.diff_tools,
+                diff_path=inputs["diff_path"],
+                vuln_export=inputs["vuln_export"],
+                patched_export=inputs["patched_export"],
+                count=candidate_count,
+                min_confidence=float(seed_min_conf),
+            )
 
         if prebuilt_diff_result is None:
             raise RuntimeError(
@@ -397,6 +503,7 @@ def run_analysis(
             )
 
         from patchpoc.agents.candidate_pipeline import (
+            CandidateAnalysisCall,
             CandidateInvestigationCache,
             CandidatePipeline,
         )
@@ -423,17 +530,107 @@ def run_analysis(
             discover_frontier_functions,
             resolve_unmatched_candidates,
         )
-
-        evidence = build_deterministic_evidence_bundle(
-            mcp.binql_tools,
-            prebuilt_diff_result.candidate_functions,
-            prebuilt_diff_result.unmatched_functions if audit_all else [],
+        from patchpoc.runtime import (
+            EventCategory,
+            EventGroup,
+            EventStatus,
+            build_scope_id,
+            current_event_context,
+            emit_event,
+            event_scope,
         )
+
+        compact_evidence_data: dict[str, Any] = {}
+        with _runtime_scope(
+            "compact-evidence",
+            "system",
+            "Building compact evidence",
+            data=compact_evidence_data,
+        ):
+            evidence = build_deterministic_evidence_bundle(
+                mcp.binql_tools,
+                prebuilt_diff_result.candidate_functions,
+                prebuilt_diff_result.unmatched_functions if audit_all else [],
+            )
+            compact_evidence_data.update({
+                "selected_count": len(prebuilt_diff_result.candidate_functions),
+                "bundle_count": len(evidence.candidates),
+                "semantic_noop_count": len(evidence.semantic_noops),
+            })
+            if current_event_context().run_id is not None:
+                emit_event(
+                    category=EventCategory.LIFECYCLE,
+                    name="scope.progress",
+                    status=EventStatus.RUNNING,
+                    message="Compact evidence bundle ready",
+                    data=compact_evidence_data,
+                )
         logger.info(
             "Evidence frontier: %d changed candidates, %d semantic no-ops",
             len(evidence.candidates),
             len(evidence.semantic_noops),
         )
+        runtime_context = current_event_context()
+        evidence_artifact_path = output_dir / "evidence-bundle.json"
+        evidence_artifact_path.write_text(
+            json.dumps(evidence.model_dump(mode="json"), indent=2),
+            encoding="utf-8",
+        )
+        if runtime_context.run_id is not None:
+            with event_scope(
+                scope_id=build_scope_id("candidate-selection"),
+                group=EventGroup.SYSTEM,
+                stage="candidate-selection",
+            ):
+                for order, candidate in enumerate(evidence.candidates, 1):
+                    before = candidate.before
+                    after = candidate.after
+                    display_side = before if before is not None else after
+                    emit_event(
+                        category=EventCategory.LIFECYCLE,
+                        name="candidate.registered",
+                        status=EventStatus.PENDING,
+                        message=(
+                            display_side.function_name
+                            if display_side is not None
+                            else "candidate"
+                        ),
+                        data={
+                            "candidate_id": candidate.candidate_id,
+                            "function_name": (
+                                display_side.function_name
+                                if display_side is not None
+                                else ""
+                            ),
+                            "before_address": before.function_address if before else "",
+                            "after_address": after.function_address if after else "",
+                            "similarity": candidate.similarity,
+                            "confidence": candidate.confidence,
+                            "origin": "initial",
+                            "order": order,
+                        },
+                    )
+                    with event_scope(
+                        scope_id=build_scope_id(
+                            "candidate", candidate.candidate_id, "investigation", "r1"
+                        ),
+                        parent_scope_id=None,
+                        group=EventGroup.INITIAL,
+                        candidate_id=candidate.candidate_id,
+                        analysis_round=1,
+                        stage="investigation",
+                    ):
+                        emit_event(
+                            category=EventCategory.ARTIFACT,
+                            name="artifact.ready",
+                            status=EventStatus.COMPLETED,
+                            message="Candidate evidence ready",
+                            data={
+                                "artifact_type": "evidence_bundle",
+                                "path": "evidence-bundle.json",
+                                "candidate_id": candidate.candidate_id,
+                            },
+                        )
         if not evidence.candidates:
             raise RuntimeError(
                 "All selected functions are semantic no-ops in the extracted "
@@ -538,6 +735,15 @@ def run_analysis(
                 ))
             return results
 
+        initial_observer = None
+        if runtime_context.run_id is not None:
+            from patchpoc.runtime.candidate_observer import EventCandidatePipelineObserver
+
+            initial_observer = EventCandidatePipelineObserver(
+                run_id=runtime_context.run_id,
+                pipeline_group="initial",
+            )
+
         pipeline = CandidatePipeline(
             evidence.candidates,
             output_dir / "analysis-state.json",
@@ -547,13 +753,32 @@ def run_analysis(
             compatible_evidence_digests=frozenset({
                 evidence.source_candidate_digest
             }),
+            observer=initial_observer,
+            pipeline_group="initial",
         )
         investigation_cache = CandidateInvestigationCache(
             output_dir / "investigation-state.json"
         )
 
-        def analyze_candidate(candidate, work_orders):
+        def analyze_candidate(call: CandidateAnalysisCall):
             from patchpoc.agents.llm_hooks import audit_scope
+
+            candidate = call.candidate
+            work_orders = call.work_orders
+            observer = initial_observer
+            if call.frontier_round is not None and runtime_context.run_id is not None:
+                from patchpoc.runtime.candidate_observer import EventCandidatePipelineObserver
+
+                observer = EventCandidatePipelineObserver(
+                    run_id=runtime_context.run_id,
+                    pipeline_group="frontier",
+                    frontier_round=call.frontier_round,
+                )
+            investigation_scope_id = (
+                observer.scope_id(candidate.candidate_id, "investigation", call.round_number)
+                if observer is not None
+                else None
+            )
 
             investigation = investigation_cache.get(candidate)
             investigation_metrics = CandidateRunMetrics()
@@ -563,10 +788,35 @@ def run_analysis(
                     work_orders,
                     worker_binql_tools(),
                 )
-                with audit_scope(
+                event_context = (
+                    event_scope(
+                        run_id=runtime_context.run_id,
+                        scope_id=investigation_scope_id,
+                        group=(
+                            EventGroup.FRONTIER
+                            if call.frontier_round is not None
+                            else EventGroup.INITIAL
+                        ),
+                        candidate_id=candidate.candidate_id,
+                        frontier_round=call.frontier_round,
+                        analysis_round=call.round_number,
+                        stage="investigation",
+                    )
+                    if investigation_scope_id is not None
+                    else audit_scope()
+                )
+                with event_context, audit_scope(
                     stage="candidate_investigation",
                     candidate_id=candidate.candidate_id,
                 ):
+                    if investigation_scope_id is not None:
+                        emit_event(
+                            category=EventCategory.LIFECYCLE,
+                            name="candidate.cache_miss",
+                            status=EventStatus.RUNNING,
+                            message="Investigation cache miss",
+                            data={"round": call.round_number},
+                        )
                     investigation_result = cast(Any, crew.kickoff(inputs={}))
                 if investigation_result.pydantic is None:
                     raise RuntimeError(
@@ -588,6 +838,27 @@ def run_analysis(
                     completion_tokens=investigation_usage.completion_tokens,
                     total_tokens=investigation_usage.total_tokens,
                 )
+            elif investigation_scope_id is not None:
+                with event_scope(
+                    run_id=runtime_context.run_id,
+                    scope_id=investigation_scope_id,
+                    group=(
+                        EventGroup.FRONTIER
+                        if call.frontier_round is not None
+                        else EventGroup.INITIAL
+                    ),
+                    candidate_id=candidate.candidate_id,
+                    frontier_round=call.frontier_round,
+                    analysis_round=call.round_number,
+                    stage="investigation",
+                ):
+                    emit_event(
+                        category=EventCategory.LIFECYCLE,
+                        name="candidate.cache_hit",
+                        status=EventStatus.COMPLETED,
+                        message="Investigation cache hit",
+                        data={"round": call.round_number},
+                    )
             investigation = investigation.model_copy(deep=True)
             fulfilled_requests = {
                 _evidence_request_identity(evidence.request)
@@ -623,14 +894,60 @@ def run_analysis(
                     cwe_reference,
                 )
             )
-            with audit_scope(
-                stage="candidate_classification",
-                candidate_id=candidate.candidate_id,
-            ):
-                classification_result = cast(
-                    Any,
-                    classification_crew.kickoff(inputs={}),
-                )
+            classification_scope_id = (
+                observer.scope_id(candidate.candidate_id, "classification", call.round_number)
+                if observer is not None
+                else None
+            )
+            if classification_scope_id is not None:
+                with event_scope(
+                    run_id=runtime_context.run_id,
+                    scope_id=classification_scope_id,
+                    group=(
+                        EventGroup.FRONTIER
+                        if call.frontier_round is not None
+                        else EventGroup.INITIAL
+                    ),
+                    candidate_id=candidate.candidate_id,
+                    frontier_round=call.frontier_round,
+                    analysis_round=call.round_number,
+                    stage="classification",
+                ):
+                    emit_event(
+                        category=EventCategory.LIFECYCLE,
+                        name="scope.created",
+                        status=EventStatus.PENDING,
+                        message=f"Classification R{call.round_number}",
+                    )
+                    emit_event(
+                        category=EventCategory.LIFECYCLE,
+                        name="scope.started",
+                        status=EventStatus.RUNNING,
+                        message=f"Classification R{call.round_number}",
+                    )
+                    with audit_scope(
+                        stage="candidate_classification",
+                        candidate_id=candidate.candidate_id,
+                    ):
+                        classification_result = cast(
+                            Any,
+                            classification_crew.kickoff(inputs={}),
+                        )
+                    emit_event(
+                        category=EventCategory.LIFECYCLE,
+                        name="scope.completed",
+                        status=EventStatus.COMPLETED,
+                        message=f"Classification R{call.round_number} completed",
+                    )
+            else:
+                with audit_scope(
+                    stage="candidate_classification",
+                    candidate_id=candidate.candidate_id,
+                ):
+                    classification_result = cast(
+                        Any,
+                        classification_crew.kickoff(inputs={}),
+                    )
             if classification_result.pydantic is None:
                 raise RuntimeError(
                     f"Candidate {candidate.candidate_id} produced no typed assessment"
@@ -679,8 +996,6 @@ def run_analysis(
             "Candidate analysis worker pool: concurrency=%d",
             candidate_concurrency,
         )
-        from patchpoc.agents.llm_hooks import set_concurrent_agent_mode
-
         # Frontier expansion (below) reuses execute_work_orders / analyze_candidate,
         # which draw BinQL connections from worker_pool. The pool must therefore stay
         # open across the initial run AND every expansion round, and be closed exactly
@@ -696,8 +1011,14 @@ def run_analysis(
         expansion_pipelines: list = []
         expansion_diagnostics: tuple[tuple[str, str, str], ...] = ()
 
-        set_concurrent_agent_mode(candidate_concurrency > 1)
         try:
+            # Each candidate's own artifact.ready (candidate_assessment /
+            # candidate_investigation) now fires from CandidatePipeline
+            # itself, per candidate, right as it finishes — see
+            # EventCandidatePipelineObserver.checkpoint_ready. This used to
+            # be a batch loop here that only ran after every candidate in
+            # the run had finished, so the Result tab showed nothing for any
+            # candidate until the slowest one in the batch was done too.
             pipeline.run(analyze_candidate)
             metrics_path = output_dir / "analysis-metrics.json"
             execution_metrics = pipeline.metrics_summary()
@@ -763,18 +1084,29 @@ def run_analysis(
                 # (KeyError, validation regressions, ...) are NOT caught here — they must
                 # surface loudly rather than be mislabelled a pipeline limitation.
                 try:
-                    new_candidate_functions, new_unmatched = discover_frontier_functions(
-                        diff_tools=mcp.diff_tools,
-                        binql_tools=mcp.binql_tools,
-                        diff_path=inputs["diff_path"],
-                        vuln_export=inputs["vuln_export"],
-                        patched_export=inputs["patched_export"],
-                        min_confidence=float(seed_min_conf),
-                        seed_addresses=seed_addresses,
-                        unmatched_functions=frontier_unmatched,
-                        visited_addresses=visited_addresses,
-                        max_new=expand_max_new,
+                    frontier_round = depth + 1
+                    discovery_scope_id = build_scope_id(
+                        "frontier", frontier_round, "discovery"
                     )
+                    with _runtime_scope(
+                        discovery_scope_id,
+                        "frontier",
+                        f"Discovering frontier round {frontier_round}",
+                    ):
+                        new_candidate_functions, new_unmatched = (
+                            discover_frontier_functions(
+                                diff_tools=mcp.diff_tools,
+                                binql_tools=mcp.binql_tools,
+                                diff_path=inputs["diff_path"],
+                                vuln_export=inputs["vuln_export"],
+                                patched_export=inputs["patched_export"],
+                                min_confidence=float(seed_min_conf),
+                                seed_addresses=seed_addresses,
+                                unmatched_functions=frontier_unmatched,
+                                visited_addresses=visited_addresses,
+                                max_new=expand_max_new,
+                            )
+                        )
                     for candidate_function in new_candidate_functions:
                         visited_addresses.add(
                             _canonical_address(candidate_function.primary_address)
@@ -800,12 +1132,109 @@ def run_analysis(
                             depth + 1,
                         )
                         break
+                    frontier_artifact_name = (
+                        f"evidence-bundle-expand-{frontier_round}.json"
+                    )
+                    frontier_artifact_path = output_dir / frontier_artifact_name
+                    frontier_artifact_path.write_text(
+                        json.dumps(
+                            {
+                                "frontier_round": frontier_round,
+                                "candidates": [
+                                    candidate.model_dump(mode="json")
+                                    for candidate in round_candidates
+                                ],
+                            },
+                            indent=2,
+                        ),
+                        encoding="utf-8",
+                    )
+                    if runtime_context.run_id is not None:
+                        with event_scope(
+                            run_id=runtime_context.run_id,
+                            scope_id=discovery_scope_id,
+                            group=EventGroup.FRONTIER,
+                            frontier_round=frontier_round,
+                            stage="discovery",
+                        ):
+                            for order, candidate in enumerate(round_candidates, 1):
+                                before = candidate.before
+                                after = candidate.after
+                                display_side = before if before is not None else after
+                                emit_event(
+                                    category=EventCategory.LIFECYCLE,
+                                    name="candidate.registered",
+                                    status=EventStatus.PENDING,
+                                    message=(
+                                        display_side.function_name
+                                        if display_side is not None
+                                        else "candidate"
+                                    ),
+                                    data={
+                                        "candidate_id": candidate.candidate_id,
+                                        "function_name": (
+                                            display_side.function_name
+                                            if display_side is not None
+                                            else ""
+                                        ),
+                                        "before_address": (
+                                            before.function_address if before else ""
+                                        ),
+                                        "after_address": (
+                                            after.function_address if after else ""
+                                        ),
+                                        "similarity": candidate.similarity,
+                                        "confidence": candidate.confidence,
+                                        "origin": "frontier",
+                                        "frontier_round": frontier_round,
+                                        "order": order,
+                                    },
+                                )
+                                with event_scope(
+                                    run_id=runtime_context.run_id,
+                                    scope_id=build_scope_id(
+                                        "frontier",
+                                        frontier_round,
+                                        "candidate",
+                                        candidate.candidate_id,
+                                        "investigation",
+                                        "r1",
+                                    ),
+                                    parent_scope_id=discovery_scope_id,
+                                    group=EventGroup.FRONTIER,
+                                    candidate_id=candidate.candidate_id,
+                                    analysis_round=1,
+                                    frontier_round=frontier_round,
+                                    stage="investigation",
+                                ):
+                                    emit_event(
+                                        category=EventCategory.ARTIFACT,
+                                        name="artifact.ready",
+                                        status=EventStatus.COMPLETED,
+                                        message="Frontier candidate evidence ready",
+                                        data={
+                                            "artifact_type": "evidence_bundle",
+                                            "path": frontier_artifact_name,
+                                            "candidate_id": candidate.candidate_id,
+                                        },
+                                    )
                     round_pipeline = CandidatePipeline(
                         round_candidates,
                         output_dir / f"analysis-state-expand-{depth + 1}.json",
                         max_evidence_rounds=max(1, max_refinements),
                         concurrency=candidate_concurrency,
                         work_order_executor=execute_work_orders,
+                        observer=(
+                            EventCandidatePipelineObserver(
+                                run_id=runtime_context.run_id,
+                                pipeline_group="frontier",
+                                frontier_round=frontier_round,
+                            )
+                            if runtime_context.run_id is not None
+                            else None
+                        ),
+                        pipeline_group="frontier",
+                        frontier_round=frontier_round,
                     )
                     logger.info(
                         "Frontier expansion round %d: analyzing %d functions",
@@ -832,7 +1261,6 @@ def run_analysis(
                     )
                     break
         finally:
-            set_concurrent_agent_mode(False)
             worker_pool.close()
 
         if expansion_pipelines:
@@ -854,21 +1282,25 @@ def run_analysis(
             )
             cve_context = json.dumps(cve_payload, sort_keys=True)
 
-        report_crew = create_evidence_report_crew(
-            prebuilt_diff_result,
-            all_assessments,
-        )
+        with _runtime_scope(
+            "report:correlation", "report", "Preparing finding correlation"
+        ):
+            report_crew = create_evidence_report_crew(
+                prebuilt_diff_result,
+                all_assessments,
+            )
         from patchpoc.agents.llm_hooks import get_tool_call_count
 
         finalization_started = time.monotonic()
         finalization_tool_calls_before = get_tool_call_count()
         from patchpoc.agents.llm_hooks import audit_scope
 
-        with audit_scope(stage="finalization"):
-            result = cast(Any, report_crew.kickoff(inputs={
-                "cve_id": cve_id or "",
-                "cve_context": cve_context,
-            }))
+        with _runtime_scope("report:writer", "report", "Writing final report"):
+            with audit_scope(stage="finalization"):
+                result = cast(Any, report_crew.kickoff(inputs={
+                    "cve_id": cve_id or "",
+                    "cve_context": cve_context,
+                }))
         if result.pydantic is None:
             raise RuntimeError("Report writer produced no typed VulnerabilityReport")
         result.pydantic = VulnerabilityReport.model_validate(
@@ -893,12 +1325,20 @@ def run_analysis(
                 run_value_flow_functions | round_pipeline.value_flow_functions()
             )
         # Pin standalone findings to their source candidates, then gate the set.
-        _reconcile_standalone_findings(result.pydantic, all_assessments)
-        _validate_report_provenance(
-            result.pydantic,
-            all_assessments,
-            verified_direct_edges=run_verified_direct_edges,
-        )
+        with _runtime_scope(
+            "finalization:reconcile", "finalization", "Reconciling standalone findings"
+        ):
+            _reconcile_standalone_findings(result.pydantic, all_assessments)
+        with _runtime_scope(
+            "finalization:report-provenance",
+            "finalization",
+            "Validating report provenance",
+        ):
+            _validate_report_provenance(
+                result.pydantic,
+                all_assessments,
+                verified_direct_edges=run_verified_direct_edges,
+            )
         finalization_metrics = {
             "elapsed_seconds": time.monotonic() - finalization_started,
             "tool_calls": max(
@@ -917,35 +1357,86 @@ def run_analysis(
             encoding="utf-8",
         )
 
-        from patchpoc.agents.analysis_loop import finalize_result
+        from patchpoc.agents.analysis_loop import (
+            finalize_cvss,
+            finalize_quality,
+            finalize_tool_provenance,
+            synchronize_result,
+        )
         from patchpoc.agents.llm_hooks import get_tool_diagnostics
 
-        finalize_result(
-            result,
-            result.pydantic,
-            expected_cve_id=cve_id or "",
-            verified_direct_edges=run_verified_direct_edges,
-            value_flow_functions=run_value_flow_functions,
-            static_evidence_ids=frozenset(
-                side.code_reference.evidence_id
-                for candidate in all_evidence_candidates
-                for side in (candidate.before, candidate.after)
-                if side is not None and side.code_reference is not None
-            ),
-            tool_diagnostics=(
-                tuple(get_tool_diagnostics())
-                + pipeline.diagnostics()
-                + tuple(
-                    diagnostic
-                    for round_pipeline in expansion_pipelines
-                    for diagnostic in round_pipeline.diagnostics()
-                )
-                + expansion_diagnostics
-            ),
-            acceptance_threshold=float(
-                get_config_value("loop_accept_threshold", 0.7)
-            ),
+        static_evidence_ids = frozenset(
+            side.code_reference.evidence_id
+            for candidate in all_evidence_candidates
+            for side in (candidate.before, candidate.after)
+            if side is not None and side.code_reference is not None
         )
+        tool_diagnostics = (
+            tuple(get_tool_diagnostics())
+            + pipeline.diagnostics()
+            + tuple(
+                diagnostic
+                for round_pipeline in expansion_pipelines
+                for diagnostic in round_pipeline.diagnostics()
+            )
+            + expansion_diagnostics
+        )
+        acceptance_threshold = float(get_config_value("loop_accept_threshold", 0.7))
+        with _runtime_scope(
+            "finalization:cvss",
+            "finalization",
+            "Recomputing deterministic CVSS scores",
+        ):
+            finalize_cvss(result.pydantic, expected_cve_id=cve_id or "")
+        with _runtime_scope(
+            "finalization:tool-provenance",
+            "finalization",
+            "Enforcing tool provenance",
+        ):
+            finalize_tool_provenance(
+                result.pydantic,
+                verified_direct_edges=run_verified_direct_edges,
+                value_flow_functions=run_value_flow_functions,
+                static_evidence_ids=static_evidence_ids,
+                tool_diagnostics=tool_diagnostics,
+            )
+        with _runtime_scope(
+            "finalization:quality", "finalization", "Scoring report quality"
+        ):
+            finalize_quality(
+                result.pydantic,
+                expected_cve_id=cve_id or "",
+                verified_direct_edges=run_verified_direct_edges,
+                static_evidence_ids=static_evidence_ids,
+                acceptance_threshold=acceptance_threshold,
+            )
+        synchronize_result(result, result.pydantic)
+        if runtime_context.run_id is not None:
+            # A distinct scope id from "finalization:quality" above — that one
+            # already ran through created/started/completed and is closed by
+            # this point; reusing it here for an unrelated metrics event was
+            # confusing without being wrong (metrics.updated never reads back
+            # scope state).
+            with event_scope(
+                run_id=runtime_context.run_id,
+                scope_id=build_scope_id("finalization", "metrics"),
+                group=EventGroup.FINALIZATION,
+                stage="metrics",
+            ):
+                from patchpoc.agents.llm_hooks import get_llm_usage_summary
+
+                emit_event(
+                    category=EventCategory.METRIC,
+                    name="metrics.updated",
+                    status=EventStatus.COMPLETED,
+                    message="Final analysis metrics updated",
+                    data={
+                        **finalization_metrics,
+                        "quality_score": result.pydantic.analysis_quality.score,
+                        "finding_count": len(result.pydantic.findings),
+                        "llm_usage": get_llm_usage_summary(),
+                    },
+                )
 
         return result
 
@@ -986,7 +1477,9 @@ def _preflight_check(mcp: "MCPConnection") -> None:
     )
 
 
-def main():
+def build_parser() -> argparse.ArgumentParser:
+    """Build the parser shared by the Rich CLI and structured backend."""
+
     parser = argparse.ArgumentParser(
         description="PatchPOC - Multi-agent binary patch analysis",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -1070,7 +1563,16 @@ Examples:
         "-v", "--verbose", action="store_true",
         help="Enable verbose logging",
     )
-    args = parser.parse_args()
+    return parser
+
+
+def execute(
+    args: argparse.Namespace,
+    runtime: RuntimeOptions | None = None,
+) -> ExecutionResult:
+    """Execute preprocessing and analysis without terminating the process."""
+
+    runtime = runtime or RuntimeOptions()
 
     # Apply log_level from config if available
     from patchpoc.config.llm_config import load_llm_config, get_config_value
@@ -1095,31 +1597,47 @@ Examples:
     phase1_start = time.time()
 
     try:
-        run_preprocessing(
-            args.before, args.after, args.output,
-            docker_image=args.docker_image,
-            skip_docker=args.skip_preprocessing,
-        )
+        with _runtime_scope(
+            "preprocessing",
+            "preprocessing",
+            "Preprocessing binaries",
+            data={
+                "skip_preprocessing": args.skip_preprocessing,
+                "output_dir": str(args.output),
+            },
+        ):
+            run_preprocessing(
+                args.before, args.after, args.output,
+                docker_image=args.docker_image,
+                skip_docker=args.skip_preprocessing,
+            )
     except (OSError, ValueError, subprocess.CalledProcessError, RuntimeError) as e:
         logger.error("Preprocessing failed: %s", e)
-        sys.exit(1)
+        raise ExecutionError(f"Preprocessing failed: {e}") from e
 
     phase1_elapsed = time.time() - phase1_start
     logger.info("[Phase 1] Complete (%.2fs)", phase1_elapsed)
     if args.preprocess_only:
-        return
+        return ExecutionResult(
+            result=None,
+            elapsed_seconds=time.time() - total_start,
+            preprocess_only=True,
+        )
 
     # Phase 1.5: Start MCP servers if requested
     if args.start_servers:
         logger.info("=" * 60)
         logger.info("[Phase 1.5] Starting MCP Servers")
         logger.info("=" * 60)
-        if not start_mcp_servers(
-            docker_compose_file=args.compose_file,
-            output_dir=args.output.resolve(),
-        ):
-            logger.error("Failed to start MCP servers. Start manually: make docker-up")
-            sys.exit(1)
+        with _runtime_scope("mcp-startup", "system", "Starting MCP servers"):
+            if not start_mcp_servers(
+                docker_compose_file=args.compose_file,
+                output_dir=args.output.resolve(),
+            ):
+                logger.error("Failed to start MCP servers. Start manually: make docker-up")
+                raise ExecutionError(
+                    "Failed to start MCP servers. Start manually: make docker-up"
+                )
 
     # Phase 2: Multi-agent analysis
     logger.info("=" * 60)
@@ -1136,10 +1654,10 @@ Examples:
         )
     except KeyboardInterrupt:
         logger.info("Analysis interrupted by user")
-        sys.exit(130)
+        raise
     except Exception as e:
         logger.error("Analysis failed: %s", e, exc_info=args.verbose)
-        sys.exit(1)
+        raise ExecutionError(f"Analysis failed: {e}") from e
 
     phase2_elapsed = time.time() - phase2_start
     logger.info("[Phase 2] Complete (%.2fs)", phase2_elapsed)
@@ -1150,7 +1668,6 @@ Examples:
     logger.info("Analysis complete in %.2fs", total_elapsed)
     logger.info("=" * 60)
 
-    from patchpoc.report_formatter import format_report
     execution_metrics = None
     metrics_path = args.output / "analysis-metrics.json"
     if metrics_path.is_file():
@@ -1158,11 +1675,14 @@ Examples:
             execution_metrics = json.loads(metrics_path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as error:
             logger.warning("Could not read execution metrics from %s: %s", metrics_path, error)
-    format_report(
-        result,
-        elapsed=total_elapsed,
-        execution_metrics=execution_metrics,
-    )
+    if runtime.render_final_report:
+        from patchpoc.report_formatter import format_report
+
+        format_report(
+            result,
+            elapsed=total_elapsed,
+            execution_metrics=execution_metrics,
+        )
 
     if args.output_json:
         try:
@@ -1179,6 +1699,21 @@ Examples:
             logger.info("Report saved to %s", args.output_json)
         except OSError as e:
             logger.error("Failed to write report to %s: %s", args.output_json, e)
+
+    return ExecutionResult(result=result, elapsed_seconds=total_elapsed)
+
+
+def main() -> None:
+    """Run the traditional Rich CLI and translate failures into exit codes."""
+
+    args = build_parser().parse_args()
+    try:
+        execute(args, RuntimeOptions())
+    except KeyboardInterrupt:
+        raise SystemExit(130) from None
+    except ExecutionError as error:
+        logger.error("%s", error)
+        raise SystemExit(error.exit_code) from error
 
 
 if __name__ == "__main__":

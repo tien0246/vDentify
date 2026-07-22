@@ -19,6 +19,17 @@ Or using the CLI directly:
 patchpoc --vuln ./samples/vuln_binary --patched ./samples/patched_binary --cve CVE-2024-1234
 ```
 
+Use the interactive frontend with the same arguments:
+
+```bash
+patchpoc-tui --vuln ./samples/vuln_binary --patched ./samples/patched_binary \
+  --cve CVE-2024-1234 --output ./output --start-servers
+```
+
+The original `patchpoc` command remains available and continues to print the Rich final
+report. The TUI only changes presentation; both commands produce the same validated
+`VulnerabilityReport`.
+
 To analyze without a specific CVE (all patches):
 
 ```bash
@@ -120,6 +131,7 @@ patchpoc --vuln vuln.elf --patched patched.elf --cve CVE-2024-5678 \
 make install          # Install core dependencies
 make dev-install      # Install dev dependencies
 make clean            # Remove caches and build artifacts
+make tui-install      # Install pinned frontend dependencies with Bun
 ```
 
 ### Development
@@ -130,6 +142,10 @@ make test-cov         # Run tests with coverage report
 make lint             # Run ruff linter
 make format           # Format code with black + ruff
 make type-check       # Run mypy type checker
+make tui-test         # Run Bun frontend tests
+make tui-typecheck    # Run strict TypeScript checks
+make tui-build        # Build a portable Bun bundle in tui/dist
+make check-all        # Run Python checks, frontend types, and frontend tests
 ```
 
 ### Docker
@@ -149,7 +165,35 @@ make docker-logs                # View container logs
 make preprocess VULN=<path> PATCHED=<path> [OUTPUT=<dir>]
 make analyze [OUTPUT=<dir>] [COUNT=<n>]
 make run VULN=<path> PATCHED=<path> CVE=<cve-id> [OUTPUT=<dir>] [COUNT=<n>]
+make tui VULN=<path> PATCHED=<path> CVE=<cve-id> [OUTPUT=<dir>] [COUNT=<n>]
 ```
+
+## OpenTUI Controls
+
+The sidebar is a stable workflow rather than a raw event list. System phases appear once,
+and every candidate occupies one row named after its function even when refinement creates
+multiple investigation, work-order, and classification scopes. Selecting a candidate
+aggregates its rounds without mixing operations from another candidate.
+
+- Click a work unit, or focus the list with `Tab` and use the arrow keys. Press `Enter`
+  to open its detail view in a narrow terminal.
+- Use **Activity**, **Evidence**, **Result**, and **Issues** to inspect multi-agent LLM/tool
+  operations, extracted artifacts, validated results, and actionable warnings or errors.
+  Ordinary backend INFO lines are activity, not issues.
+- Scroll the focused log with the keyboard or mouse. Once you scroll away from the bottom,
+  incoming events do not move the viewport. **Jump to latest** restores follow mode.
+- Drag across selectable text to copy it. ANSI control codes are removed before clipboard
+  delivery; OSC 52 is attempted before the platform clipboard fallback.
+- Cycle **Filter** to show all, running, failed, candidate, system, or report work units.
+- Choose **Stop analysis**, then confirm, to send a graceful interrupt to the structured
+  backend. Cancelling the confirmation leaves the run untouched.
+- Completed and failed runs remain visible for inspection. Choose **Exit** or press `q`
+  after the backend has stopped.
+
+At 120 columns and above, the dashboard uses a fixed sidebar and detail pane. From 80 to
+119 columns the sidebar uses a compact fixed width. Below 80 columns it switches between the
+list and detail screens, and below 20 rows it condenses headers and descriptions. Selection,
+tabs, and per-scope scroll positions survive layout changes.
 
 ---
 

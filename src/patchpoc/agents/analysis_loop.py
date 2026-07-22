@@ -285,25 +285,26 @@ def _synchronize_report_cve(report: VulnerabilityReport, cve_id: str) -> None:
     report.cve_id = cve_id
 
 
-def finalize_result(
-    result: Any,
-    report: VulnerabilityReport,
-    *,
-    expected_cve_id: str = "",
-    verified_direct_edges: frozenset[tuple[str, str, str, str, str]] = frozenset(),
-    value_flow_functions: frozenset[tuple[str, str, str]] = frozenset(),
-    static_evidence_ids: frozenset[str] = frozenset(),
-    tool_diagnostics: tuple[tuple[str, str, str], ...] = (),
-    acceptance_threshold: float = 0.7,
-) -> tuple[int, int]:
-    """Apply the final evidence gate and synchronize all result representations."""
+def finalize_cvss(report: VulnerabilityReport, *, expected_cve_id: str = "") -> None:
+    """Synchronize CVE metadata and deterministically recompute finding scores."""
     from patchpoc.cvss import calculate_cvss31, severity_for_score
 
     _synchronize_report_cve(report, expected_cve_id)
     for finding in report.findings:
         finding.cvss_estimate = calculate_cvss31(finding.cvss_metrics)
         finding.severity = severity_for_score(finding.cvss_estimate)
-    path_downgraded, data_flow_downgraded = _enforce_tool_provenance(
+
+
+def finalize_tool_provenance(
+    report: VulnerabilityReport,
+    *,
+    verified_direct_edges: frozenset[tuple[str, str, str, str, str]] = frozenset(),
+    value_flow_functions: frozenset[tuple[str, str, str]] = frozenset(),
+    static_evidence_ids: frozenset[str] = frozenset(),
+    tool_diagnostics: tuple[tuple[str, str, str], ...] = (),
+) -> tuple[int, int]:
+    """Enforce static provenance and attach deduplicated tool diagnostics."""
+    downgraded = _enforce_tool_provenance(
         report,
         verified_direct_edges,
         value_flow_functions,
@@ -319,7 +320,18 @@ def finalize_result(
             message=message,
         ))
         diagnostic_codes.add(code)
+    return downgraded
 
+
+def finalize_quality(
+    report: VulnerabilityReport,
+    *,
+    expected_cve_id: str = "",
+    verified_direct_edges: frozenset[tuple[str, str, str, str, str]] = frozenset(),
+    static_evidence_ids: frozenset[str] = frozenset(),
+    acceptance_threshold: float = 0.7,
+) -> None:
+    """Score a finalized report against its static evidence."""
     quality = score_report(
         report,
         has_cve=bool(expected_cve_id),
@@ -333,7 +345,40 @@ def finalize_result(
         meets_threshold=quality.score >= acceptance_threshold,
     )
 
+
+def synchronize_result(result: Any, report: VulnerabilityReport) -> None:
+    """Update every CrewAI result representation from the typed report."""
     result.pydantic = report
     result.json_dict = report.model_dump(mode="json")
     result.raw = report.model_dump_json()
+
+
+def finalize_result(
+    result: Any,
+    report: VulnerabilityReport,
+    *,
+    expected_cve_id: str = "",
+    verified_direct_edges: frozenset[tuple[str, str, str, str, str]] = frozenset(),
+    value_flow_functions: frozenset[tuple[str, str, str]] = frozenset(),
+    static_evidence_ids: frozenset[str] = frozenset(),
+    tool_diagnostics: tuple[tuple[str, str, str], ...] = (),
+    acceptance_threshold: float = 0.7,
+) -> tuple[int, int]:
+    """Apply the final evidence gate and synchronize all result representations."""
+    finalize_cvss(report, expected_cve_id=expected_cve_id)
+    path_downgraded, data_flow_downgraded = finalize_tool_provenance(
+        report,
+        verified_direct_edges=verified_direct_edges,
+        value_flow_functions=value_flow_functions,
+        static_evidence_ids=static_evidence_ids,
+        tool_diagnostics=tool_diagnostics,
+    )
+    finalize_quality(
+        report,
+        expected_cve_id=expected_cve_id,
+        verified_direct_edges=verified_direct_edges,
+        static_evidence_ids=static_evidence_ids,
+        acceptance_threshold=acceptance_threshold,
+    )
+    synchronize_result(result, report)
     return path_downgraded, data_flow_downgraded

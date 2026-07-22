@@ -1,15 +1,10 @@
-"""Rich-formatted agent activity feed via CrewAI event bus.
+"""Audit, usage, provenance, and structured events for CrewAI activity.
 
 All agent progress output (agent transitions, LLM call timing, tool dispatches)
 is driven by the CrewAI event bus rather than global LLM hooks.  This avoids
 interfering with CrewAI's internal execution pipeline — global after_llm_call
 hooks trigger ``_setup_after_llm_call_hooks`` which stringifies tool call lists,
 breaking the executor's tool detection.
-
-The live floating panel (``ActivityLog`` + Rich ``Live``) provides a fixed-height
-scrolling display of tool/MCP calls pinned at the bottom of the terminal.  Static
-output (agent headers, task completions) appears above the panel via normal
-``console.print()`` calls.
 
 Event sources used:
 • ``AgentExecutionStartedEvent``  — agent transition display
@@ -33,26 +28,16 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import Any
 
-from rich.text import Text
-
-from patchpoc.agents.console import (
-    ActivityLog,
-    ToolEntry,
-    agent_icon,
-    console,
-    format_pipeline_progress,
-    format_timing,
-    tool_origin,
+from patchpoc.runtime import (
+    EventCategory,
+    EventStatus,
+    current_event_context,
+    emit_event,
 )
 
 logger = logging.getLogger("patchpoc.llm")
-
-
-class _StreamState(TypedDict):
-    chars: int
-    thinking: str
 
 
 def _extract_preview(text: str, max_len: int = 100) -> str:
@@ -150,7 +135,16 @@ def _format_tool_result(output: Any, max_len: int = 300) -> str:
 
 # Track timing per LLM call (keyed by call_id)
 _call_starts: dict[str, float] = {}
-_prev_agent: str | None = None
+
+# Live streaming state, keyed by call_id. Cleared when the call completes or
+# fails so long-running crews don't accumulate stale buffers.
+_MAX_STREAM_PREVIEW_CHARS = 800
+_STREAM_CHUNK_EMIT_EVERY = 8
+_stream_previews: dict[str, str] = {}
+_thinking_previews: dict[str, str] = {}
+_stream_chunk_counts: dict[str, int] = {}
+_thinking_chunk_counts: dict[str, int] = {}
+_stream_lock = threading.Lock()
 
 # Global counter of tool calls made by agents during a crew run.
 # Reset before each crew.kickoff() via reset_tool_call_counter().
@@ -189,18 +183,6 @@ class ToolTrace:
     diagnostics: list[tuple[str, str, str]] = field(default_factory=list)
     lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
-# Pipeline step tracking
-_current_step: int = 0
-_total_steps: int = 4
-_step_start_time: float = 0.0
-_step_tool_calls: int = 0
-_step_tool_time: float = 0.0
-
-# Live panel state
-_activity_log: ActivityLog = ActivityLog()
-_live: Any = None  # rich.live.Live | None
-_concurrent_agent_mode = False
-
 # Module-level singleton — keeps bus subscriptions alive for the process lifetime
 _event_logger: _EventLogger | None = None
 _framework_patched = False
@@ -214,6 +196,10 @@ _audit_context: ContextVar[dict[str, str]] = ContextVar(
 )
 _tool_trace_context: ContextVar[ToolTrace | None] = ContextVar(
     "patchpoc_tool_trace_context",
+    default=None,
+)
+_llm_operation_context: ContextVar[str | None] = ContextVar(
+    "patchpoc_llm_operation_context",
     default=None,
 )
 
@@ -522,76 +508,58 @@ def _record_value_flow_evidence(tool_name: str, output: Any) -> None:
             _record_value_flow((role, function_name, function_address))
 
 
-def get_current_step() -> int:
-    """Return the current pipeline step (1-indexed, 0 if not started)."""
-    return _current_step
+def _events_enabled() -> bool:
+    """Return whether the current thread has a complete structured context."""
+
+    context = current_event_context()
+    return bool(context.run_id and context.scope_id and context.group)
 
 
-def set_total_steps(total: int) -> None:
-    """Set the total number of pipeline steps."""
-    global _total_steps
-    _total_steps = total
+def _emit_stream_progress(
+    chunk: str,
+    previews: dict[str, str],
+    chunk_counts: dict[str, int],
+    data_key: str,
+) -> None:
+    """Accumulate one streaming chunk and, throttled, emit its live preview.
 
-
-def set_concurrent_agent_mode(enabled: bool) -> None:
-    """Suppress single-agent live rendering while candidate workers overlap."""
-    global _concurrent_agent_mode
-    if enabled:
-        stop_live_panel()
-    _concurrent_agent_mode = enabled
-
-
-# ── Live panel management ───────────────────────────────────────────────────
-
-def start_live_panel() -> None:
-    """Start the floating activity panel (Rich Live).
-
-    No-op if already running or if the console is not a terminal.
+    Shared by the token-stream and thinking-stream handlers; only the
+    buffer, counter, and event data key differ between the two. The
+    preview is a sliding window of the last `_MAX_STREAM_PREVIEW_CHARS`
+    characters seen so far, not the full response — the audit JSONL
+    (llm-calls.jsonl) remains the authoritative full-content record once
+    the call completes; this is only a live "typing" preview.
     """
-    global _live
-    if _live is not None:
+    call_key = _llm_operation_context.get()
+    if not call_key or not _events_enabled():
         return
-    if not console.is_terminal:
+    with _stream_lock:
+        preview = (previews.get(call_key, "") + chunk)[-_MAX_STREAM_PREVIEW_CHARS:]
+        previews[call_key] = preview
+        count = chunk_counts.get(call_key, 0) + 1
+        chunk_counts[call_key] = count
+        if count % _STREAM_CHUNK_EMIT_EVERY != 0:
+            return
+    emit_event(
+        category=EventCategory.OPERATION,
+        name="operation.progress",
+        status=EventStatus.RUNNING,
+        operation_id=call_key,
+        message="Streaming response",
+        data={"kind": "llm", data_key: preview},
+    )
+
+
+def _clear_stream_buffers(call_key: str | None) -> None:
+    """Drop live-streaming state once a call completes or fails."""
+
+    if call_key is None:
         return
-    try:
-        from rich.live import Live
-        _live = Live(
-            _activity_log,
-            console=console,
-            refresh_per_second=4,
-            transient=True,
-        )
-        _live.start()
-    except Exception:
-        _live = None
-
-
-def stop_live_panel() -> None:
-    """Stop the floating activity panel.  Safe to call when not running."""
-    global _live
-    if _live is not None:
-        try:
-            _live.stop()
-        except Exception:
-            pass
-        _live = None
-
-
-def _emit_tool_summary() -> None:
-    """Print a compact summary of tool calls for the just-completed step.
-
-    Skipped when the Live panel was active (stats shown in panel footer).
-    """
-    if _step_tool_calls > 0 and not console.is_terminal:
-        line = Text("    ")
-        line.append("📊 ", style="dim")
-        line.append(
-            f"{_step_tool_calls} tool call{'s' if _step_tool_calls != 1 else ''} · ",
-            style="dim",
-        )
-        line.append_text(format_timing(_step_tool_time))
-        line.append(" total", style="dim")
-        console.print(line)
+    with _stream_lock:
+        _stream_previews.pop(call_key, None)
+        _thinking_previews.pop(call_key, None)
+        _stream_chunk_counts.pop(call_key, None)
+        _thinking_chunk_counts.pop(call_key, None)
 
 
 # ── Event bus listener ──────────────────────────────────────────────────────
@@ -623,9 +591,6 @@ class _EventLogger:
             ToolUsageStartedEvent,
         )
 
-        # ── Shared mutable state for streaming ──────────────────────────
-        _stream_state: _StreamState = {"chars": 0, "thinking": ""}
-
         # ── Agent transitions ───────────────────────────────────────────
 
         @crewai_event_bus.on(AgentExecutionStartedEvent)
@@ -636,44 +601,15 @@ class _EventLogger:
                 logger.debug("on_agent_started handler error", exc_info=True)
 
         def _on_agent_started(event: AgentExecutionStartedEvent) -> None:
-            global _prev_agent, _current_step, _step_start_time
-            global _step_tool_calls, _step_tool_time
             agent_role = getattr(event.agent, "role", None)
-            if not agent_role:
-                return
-            if _concurrent_agent_mode:
-                return
-
-            if agent_role != _prev_agent:
-                # Stop previous Live panel (clears the old floating panel)
-                stop_live_panel()
-
-                _current_step += 1
-                _step_start_time = time.time()
-                _step_tool_calls = 0
-                _step_tool_time = 0.0
-
-                icon = agent_icon(agent_role)
-
-                # Print permanent header above the Live panel
-                console.print()
-                pipeline = format_pipeline_progress(_current_step, _total_steps)
-                console.print(f"  {pipeline}")
-                console.print(
-                    f"  [pipeline.active]► Step {_current_step}/{_total_steps}:[/pipeline.active] "
-                    f"[agent.name]{icon} {agent_role}[/agent.name]"
+            if agent_role and _events_enabled():
+                emit_event(
+                    category=EventCategory.DIAGNOSTIC,
+                    name="diagnostic.info",
+                    status=EventStatus.RUNNING,
+                    message=f"Agent started: {agent_role}",
+                    data={"agent_role": agent_role},
                 )
-
-                # Reset activity log and start new floating panel
-                _activity_log.reset(
-                    agent_name=agent_role,
-                    agent_icon=icon,
-                    step=_current_step,
-                    total_steps=_total_steps,
-                )
-                start_live_panel()
-
-                _prev_agent = agent_role
 
         # ── LLM call timing ────────────────────────────────────────────
 
@@ -685,10 +621,8 @@ class _EventLogger:
                 logger.debug("on_llm_started handler error", exc_info=True)
 
         def _on_llm_started(event: LLMCallStartedEvent) -> None:
-            # LLM start is handled synchronously by _patched_emit_started.
-            # This handler only resets streaming state (not handled by patch).
-            _stream_state["chars"] = 0
-            _stream_state["thinking"] = ""
+            # Synchronous patches provide paired operation IDs and audit payloads.
+            return None
 
         @crewai_event_bus.on(LLMCallCompletedEvent)
         def on_llm_completed(_source: Any, event: LLMCallCompletedEvent) -> None:
@@ -712,27 +646,9 @@ class _EventLogger:
                 pass  # streaming chunks are best-effort
 
         def _on_stream_chunk(event: LLMStreamChunkEvent) -> None:
-            if _concurrent_agent_mode:
-                return
-            chunk = getattr(event, "chunk", "") or ""
-            _stream_state["chars"] += len(chunk)
-
-            # Update detail on the running Thinking entry
-            detail_parts: list[str] = []
-            if _stream_state["chars"] > 0:
-                detail_parts.append(f"{_stream_state['chars']:,} chars")
-            # Check for tool call in chunk
-            tc = getattr(event, "tool_call", None)
-            if tc:
-                fn_name = getattr(getattr(tc, "function", None), "name", "")
-                if fn_name:
-                    detail_parts.append(f"→ {fn_name}")
-
-            if detail_parts:
-                _activity_log.update_running_by_kind(
-                    "llm_think",
-                    detail=" · ".join(detail_parts),
-                )
+            _emit_stream_progress(
+                event.chunk, _stream_previews, _stream_chunk_counts, "stream_preview",
+            )
 
         @crewai_event_bus.on(LLMThinkingChunkEvent)
         def on_thinking_chunk(_source: Any, event: LLMThinkingChunkEvent) -> None:
@@ -742,19 +658,9 @@ class _EventLogger:
                 pass  # thinking chunks are best-effort
 
         def _on_thinking_chunk(event: LLMThinkingChunkEvent) -> None:
-            if _concurrent_agent_mode:
-                return
-            chunk = getattr(event, "chunk", "") or ""
-            _stream_state["thinking"] += chunk
-            # Update the running entry with a preview of reasoning
-            if len(_stream_state["thinking"]) > 20:
-                preview = textwrap.shorten(
-                    _stream_state["thinking"].replace("\n", " ").strip(), 80,
-                )
-                _activity_log.update_running_by_kind(
-                    "llm_think",
-                    detail=preview,
-                )
+            _emit_stream_progress(
+                event.chunk, _thinking_previews, _thinking_chunk_counts, "thinking_preview",
+            )
 
         # ── Tool execution ──────────────────────────────────────────────
 
@@ -775,7 +681,6 @@ class _EventLogger:
 
             tool_name = event.tool_name or "?"
             _record_invalid_input_role(tool_name, event.tool_args)
-            origin = tool_origin(tool_name)
             args_str = _format_tool_args(event.tool_args)
             _write_audit(
                 "tool-calls.jsonl",
@@ -784,29 +689,20 @@ class _EventLogger:
                 tool_name=tool_name,
                 arguments=event.tool_args,
             )
-            if _concurrent_agent_mode:
-                return
-
-            _activity_log.add(ToolEntry(
-                icon="🔧",
-                name=tool_name,
-                status="running",
-                origin=origin,
-                tool_args_str=args_str,
-                event_id=event.event_id,
-            ))
-
-            # Fallback: print to console when Live panel is not active
-            if _live is None:
-                line = Text("    ")
-                line.append("🔧 ", style="bold bright_cyan")
-                if origin:
-                    badge = {"mcp": "MCP", "ws": "WS"}.get(origin, "")
-                    if badge:
-                        line.append(f"[{badge}] ", style="dim bright_cyan")
-                line.append(tool_name, style="tool.name")
-                line.append(" ...", style="dim")
-                console.print(line)
+            if _events_enabled():
+                emit_event(
+                    category=EventCategory.OPERATION,
+                    name="operation.started",
+                    status=EventStatus.RUNNING,
+                    operation_id=event.event_id,
+                    message=tool_name,
+                    data={
+                        "kind": "tool",
+                        "tool_name": tool_name,
+                        "origin": "mcp",
+                        "arguments_preview": args_str,
+                    },
+                )
 
             if logger.isEnabledFor(logging.DEBUG):
                 logger.debug("  → tool args (full) %s: %s", tool_name, event.tool_args)
@@ -819,7 +715,6 @@ class _EventLogger:
                 logger.warning("on_tool_finished handler error", exc_info=True)
 
         def _on_tool_finished(event: ToolUsageFinishedEvent) -> None:
-            global _step_tool_calls, _step_tool_time
             tool_name = event.tool_name or "?"
             _record_verified_direct_edges(tool_name, event.output)
             _record_value_flow_evidence(tool_name, event.output)
@@ -833,38 +728,22 @@ class _EventLogger:
                 from_cache=event.from_cache,
                 output=event.output,
             )
-            if _concurrent_agent_mode:
-                return
-            _step_tool_calls += 1
-            _step_tool_time += elapsed
-
-            status = "cached" if event.from_cache else "done"
             result_str = _format_tool_result(event.output)
-            _activity_log.update_event(
-                event.started_event_id,
-                status=status,
-                elapsed=elapsed,
-                tool_result_str=result_str,
-            )
-            _activity_log.tool_count += 1
-            _activity_log.tool_total_time += elapsed
-
-            # Fallback: print to console when Live panel is not active
-            if _live is None:
-                origin = tool_origin(tool_name)
-                line = Text("    ")
-                line.append("🔧 ", style="bold bright_cyan")
-                if origin:
-                    badge = {"mcp": "MCP", "ws": "WS"}.get(origin, "")
-                    if badge:
-                        line.append(f"[{badge}] ", style="dim bright_cyan")
-                line.append(tool_name, style="tool.name")
-                line.append(" → ", style="dim")
-                line.append_text(format_timing(elapsed))
-                if event.from_cache:
-                    line.append(" cached", style="tool.cached")
-                line.append(" ✓", style="green")
-                console.print(line)
+            if _events_enabled():
+                emit_event(
+                    category=EventCategory.OPERATION,
+                    name="operation.completed",
+                    status=EventStatus.COMPLETED,
+                    operation_id=event.started_event_id,
+                    message=tool_name,
+                    data={
+                        "kind": "tool",
+                        "tool_name": tool_name,
+                        "elapsed_seconds": elapsed,
+                        "from_cache": event.from_cache,
+                        "result_preview": result_str,
+                    },
+                )
 
         @crewai_event_bus.on(ToolUsageErrorEvent)
         def on_tool_error(_source: Any, event: ToolUsageErrorEvent) -> None:
@@ -874,8 +753,6 @@ class _EventLogger:
                 logger.warning("on_tool_error handler error", exc_info=True)
 
         def _on_tool_error(event: ToolUsageErrorEvent) -> None:
-            global _step_tool_calls
-            _step_tool_calls += 1
             tool_name = event.tool_name or "?"
             error_msg = textwrap.shorten(str(event.error), 200)
             _write_audit(
@@ -885,82 +762,62 @@ class _EventLogger:
                 tool_name=tool_name,
                 error=event.error,
             )
-            if _concurrent_agent_mode:
-                return
-
-            _activity_log.update_event(
-                event.started_event_id,
-                status="error",
-                detail=error_msg,
-            )
-            _activity_log.tool_count += 1
-
-            # Fallback: print to console when Live panel is not active
-            if _live is None:
-                line = Text("    ✗ ", style="bold red")
-                line.append(tool_name, style="tool.name")
-                line.append(f" {error_msg}", style="tool.error")
-                console.print(line)
+            if _events_enabled():
+                emit_event(
+                    category=EventCategory.OPERATION,
+                    name="operation.failed",
+                    status=EventStatus.FAILED,
+                    operation_id=event.started_event_id,
+                    message=error_msg,
+                    data={"kind": "tool", "tool_name": tool_name},
+                )
 
 
 def _log_call_started(llm_self: Any, messages: Any = None,
                       tools: Any = None) -> str:
-    """Shared logic: record LLM call start in activity log. Returns call_key."""
-    call_key = str(id(llm_self)) + str(time.monotonic())
+    """Record an audited and paired synchronous LLM operation."""
+    call_key = str(uuid.uuid4())
     try:
         _call_starts[call_key] = time.time()
         model = getattr(llm_self, "model", "") or ""
+        base_url = getattr(llm_self, "base_url", "") or ""
         _write_audit(
             "llm-calls.jsonl",
             "llm_request",
             call_id=call_key,
             model=model,
+            base_url=base_url,
             messages=messages,
             tools=tools,
         )
-        if _concurrent_agent_mode:
-            return call_key
-
-        _activity_log.thinking = True
-        _activity_log.thinking_start = time.time()
-        if model:
-            short = model.rsplit("/", 1)[-1] if "/" in model else model
-            _activity_log.model_name = short
-
-        msg_count = len(messages) if isinstance(messages, list) else 0
-        tool_count = len(tools) if isinstance(tools, list) else 0
-
-        parts: list[str] = []
-        if msg_count:
-            parts.append(f"{msg_count} msgs")
-        if tool_count:
-            parts.append(f"{tool_count} tools")
-
-        prompt_preview = _extract_prompt_preview(messages)
-
-        _activity_log.add(ToolEntry(
-            icon="💭", name="Thinking", status="running",
-            detail=" · ".join(parts), kind="llm_think",
-            prompt_preview=prompt_preview,
-        ))
+        if _events_enabled():
+            context = current_event_context()
+            emit_event(
+                category=EventCategory.OPERATION,
+                name="operation.started",
+                status=EventStatus.RUNNING,
+                operation_id=call_key,
+                message=str(model),
+                data={
+                    "kind": "llm",
+                    "model": str(model),
+                    "base_url": str(base_url),
+                    "agent_role": context.agent_role or "",
+                    "call_type": "completion",
+                },
+            )
     except Exception:
-        pass
+        logger.debug("Could not record LLM start", exc_info=True)
     return call_key
 
 
 def _log_call_completed(call_key: str | None, response: Any = None,
                         call_type: Any = None, usage: Any = None) -> None:
-    """Shared logic: record LLM call completion in activity log."""
+    """Complete the exact LLM operation started by this synchronous call."""
+    _clear_stream_buffers(call_key)
     try:
         _record_llm_usage(usage)
-        if call_key and call_key in _call_starts:
-            start = _call_starts.pop(call_key)
-        else:
-            for k in list(_call_starts):
-                start = _call_starts.pop(k)
-                break
-            else:
-                start = None
+        start = _call_starts.pop(call_key, None) if call_key else None
         elapsed = time.time() - start if start else 0.0
         _write_audit(
             "llm-calls.jsonl",
@@ -971,114 +828,36 @@ def _log_call_completed(call_key: str | None, response: Any = None,
             usage=usage,
             response=response,
         )
-        if _concurrent_agent_mode:
-            return
-
-        _activity_log.thinking = False
-        _activity_log.thinking_start = 0.0
-        _activity_log.llm_calls += 1
-        _activity_log.llm_total_time += elapsed
-
-        # Token usage
         usage_dict = usage or {}
         in_tok = usage_dict.get("prompt_tokens", 0) or usage_dict.get("input_tokens", 0) or 0
         out_tok = usage_dict.get("completion_tokens", 0) or usage_dict.get("output_tokens", 0) or 0
-        _activity_log.input_tokens += in_tok
-        _activity_log.output_tokens += out_tok
-
-        from crewai.events.types.llm_events import LLMCallType
-        is_tool_call = (call_type == LLMCallType.TOOL_CALL)
-
-        if isinstance(response, str):
-            resp_len = len(response)
-        elif isinstance(response, list):
-            resp_len = len(response)
-        else:
-            resp_len = 0
-
-        detail_parts: list[str] = []
-        if is_tool_call:
-            if isinstance(response, list):
-                detail_parts.append(f"{resp_len} call{'s' if resp_len != 1 else ''}")
-            else:
-                detail_parts.append(f"{resp_len:,} chars")
-        else:
-            detail_parts.append(f"{resp_len:,} chars")
-        if out_tok:
-            detail_parts.append(f"{out_tok:,} tok")
-        detail = " · ".join(detail_parts)
-
-        content_preview = ""
-        response_body = ""
-        if isinstance(response, str) and response.strip():
-            content_preview = _extract_preview(response)
-            response_body = response.strip()
-            if len(response_body) > 500:
-                response_body = response_body[:500] + f"… (+{len(response) - 500} chars)"
-        elif isinstance(response, list):
-            tool_names: list[str] = []
-            tool_details: list[str] = []
-            for tc in response:
-                if isinstance(tc, dict):
-                    fn = tc.get("function", {})
-                    name = fn.get("name", "") if isinstance(fn, dict) else ""
-                    args = fn.get("arguments", "") if isinstance(fn, dict) else ""
-                else:
-                    name = getattr(getattr(tc, "function", None), "name", "")
-                    args = getattr(getattr(tc, "function", None), "arguments", "")
-                if name:
-                    tool_names.append(name)
-                    args_short = textwrap.shorten(str(args).replace("\n", " "), 80) if args else ""
-                    tool_details.append(f"→ {name}({args_short})")
-            if tool_names:
-                content_preview = "→ " + ", ".join(tool_names)
-            if tool_details:
-                response_body = "\n".join(tool_details)
-
-        if is_tool_call:
-            _activity_log.update_running_by_kind(
-                "llm_think", icon="⚡", name="Tool dispatch", status="done",
-                elapsed=elapsed, detail=detail, kind="llm_tool",
-                content_preview=content_preview,
-                response_body=response_body,
+        response_preview = _extract_preview(response, 500) if isinstance(response, str) else ""
+        if call_key and _events_enabled():
+            emit_event(
+                category=EventCategory.OPERATION,
+                name="operation.completed",
+                status=EventStatus.COMPLETED,
+                operation_id=call_key,
+                message="LLM call completed",
+                data={
+                    "kind": "llm",
+                    "call_type": str(call_type or "completion"),
+                    "elapsed_seconds": elapsed,
+                    "input_tokens": in_tok,
+                    "output_tokens": out_tok,
+                    "cached_tokens": usage_dict.get("cached_tokens", 0),
+                    "response_preview": response_preview,
+                },
             )
-        else:
-            _activity_log.update_running_by_kind(
-                "llm_think", icon="💬", name="Response", status="done",
-                elapsed=elapsed, detail=detail,
-                content_preview=content_preview,
-                response_body=response_body,
-            )
-
-        if _live is None:
-            line = Text("    ")
-            if is_tool_call:
-                line.append("⚡ tool call", style="bold bright_cyan")
-            else:
-                line.append("💬 response", style="bold bright_white")
-            line.append(" ")
-            line.append_text(format_timing(elapsed))
-            line.append(f" · {detail}", style="dim")
-            console.print(line)
-            if content_preview:
-                pline = Text("      ")
-                pline.append(textwrap.shorten(content_preview, 120), style="dim italic")
-                console.print(pline)
     except Exception:
-        pass
+        logger.debug("Could not record LLM completion", exc_info=True)
 
 
 def _log_call_failed(call_key: str | None, error: Any = None) -> None:
-    """Shared logic: record LLM call failure in activity log."""
+    """Fail the exact LLM operation started by this synchronous call."""
+    _clear_stream_buffers(call_key)
     try:
-        if call_key and call_key in _call_starts:
-            start = _call_starts.pop(call_key)
-        else:
-            for k in list(_call_starts):
-                start = _call_starts.pop(k)
-                break
-            else:
-                start = None
+        start = _call_starts.pop(call_key, None) if call_key else None
         elapsed = time.time() - start if start else 0.0
         _write_audit(
             "llm-calls.jsonl",
@@ -1087,23 +866,17 @@ def _log_call_failed(call_key: str | None, error: Any = None) -> None:
             elapsed_seconds=elapsed,
             error=error,
         )
-        if _concurrent_agent_mode:
-            return
-
-        _activity_log.thinking = False
-        _activity_log.thinking_start = 0.0
-        error_msg = textwrap.shorten(str(error), 80)
-        _activity_log.update_running_by_kind(
-            "llm_think", icon="❌", name="LLM Error", status="error",
-            elapsed=elapsed, detail=error_msg,
-        )
-        if _live is None:
-            line = Text("    ")
-            line.append("❌ LLM failed", style="bold red")
-            line.append(f" · {error_msg}", style="dim red")
-            console.print(line)
+        if call_key and _events_enabled():
+            emit_event(
+                category=EventCategory.OPERATION,
+                name="operation.failed",
+                status=EventStatus.FAILED,
+                operation_id=call_key,
+                message=textwrap.shorten(str(error), 4096),
+                data={"kind": "llm", "elapsed_seconds": elapsed},
+            )
     except Exception:
-        pass
+        logger.debug("Could not record LLM failure", exc_info=True)
 
 
 def _patch_crewai_llm_emit() -> None:
@@ -1135,7 +908,7 @@ def _patch_crewai_llm_emit() -> None:
                           available_functions=None, from_task=None,
                           from_agent=None, response_model=None):
         call_key = _log_call_started(self, messages, tools)
-        self._patchpoc_call_key = call_key
+        token = _llm_operation_context.set(call_key)
         try:
             return _original_llm_call(
                 self, messages=messages, tools=tools, callbacks=callbacks,
@@ -1145,11 +918,13 @@ def _patch_crewai_llm_emit() -> None:
         except Exception:
             _log_call_failed(call_key, "call failed")
             raise
+        finally:
+            _llm_operation_context.reset(token)
 
     def _patched_handle_emit(self, response=None, call_type=None,
                              from_task=None, from_agent=None,
                              messages=None, usage=None):
-        call_key = getattr(self, "_patchpoc_call_key", None)
+        call_key = _llm_operation_context.get()
         _log_call_completed(call_key, response, call_type, usage)
         return _original_handle_emit(
             self, response=response, call_type=call_type,
@@ -1170,7 +945,7 @@ def _patch_crewai_llm_emit() -> None:
                               callbacks=None, available_functions=None,
                               from_task=None, from_agent=None):
         call_key = _log_call_started(self, messages, tools)
-        self._patchpoc_call_key = call_key
+        _llm_operation_context.set(call_key)
         return _original_emit_started(
             self, messages=messages, tools=tools,
             callbacks=callbacks, available_functions=available_functions,
@@ -1180,8 +955,9 @@ def _patch_crewai_llm_emit() -> None:
     def _patched_emit_completed(self, response=None, call_type=None,
                                 from_task=None, from_agent=None,
                                 messages=None, usage=None):
-        call_key = getattr(self, "_patchpoc_call_key", None)
+        call_key = _llm_operation_context.get()
         _log_call_completed(call_key, response, call_type, usage)
+        _llm_operation_context.set(None)
         return _original_emit_completed(
             self, response=response, call_type=call_type,
             from_task=from_task, from_agent=from_agent,
@@ -1190,8 +966,9 @@ def _patch_crewai_llm_emit() -> None:
 
     def _patched_emit_failed(self, error=None, from_task=None,
                              from_agent=None):
-        call_key = getattr(self, "_patchpoc_call_key", None)
+        call_key = _llm_operation_context.get()
         _log_call_failed(call_key, error)
+        _llm_operation_context.set(None)
         return _original_emit_failed(
             self, error=error, from_task=from_task, from_agent=from_agent,
         )
@@ -1200,7 +977,7 @@ def _patch_crewai_llm_emit() -> None:
     BaseLLM._emit_call_completed_event = _patched_emit_completed  # type: ignore[method-assign]
     BaseLLM._emit_call_failed_event = _patched_emit_failed  # type: ignore[method-assign]
 
-    logger.debug("Patched LLM + BaseLLM for activity log (litellm + native providers)")
+    logger.debug("Patched LLM + BaseLLM for audit and structured events")
 
 
 # ── JSON parser patch (still needed) ────────────────────────────────────────
@@ -1295,21 +1072,11 @@ def register_llm_logging_hooks() -> None:
     Uses CrewAI's native event bus exclusively — no global LLM hooks that could
     interfere with the executor's tool call pipeline.
 
-    Safe to call multiple times. Per-run display state is reset every time,
-    while framework patches, logging filters, and event subscriptions are
-    installed only once per process.
+    Safe to call multiple times. Framework patches, logging filters, and event
+    subscriptions are installed only once per process.
     """
-    global _prev_agent, _event_logger, _current_step, _step_start_time
-    global _step_tool_calls, _step_tool_time
+    global _event_logger
     global _framework_patched, _logging_filter_installed
-
-    stop_live_panel()
-    _prev_agent = None
-    _current_step = 0
-    _step_start_time = 0.0
-    _step_tool_calls = 0
-    _step_tool_time = 0.0
-    _activity_log.reset()
 
     if not _framework_patched:
         _patch_crewai_json_parser()

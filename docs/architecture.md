@@ -93,6 +93,64 @@ deterministic binary context are fetched before the relevant crew stage and
 injected through typed inputs. Agents do not read or write persistent context
 files, which prevents stale output from an earlier run contaminating analysis.
 
+## OpenTUI Runtime
+
+The classic CLI and the TUI share `build_parser()` and the same execution function. The
+separate `patchpoc-tui` entrypoint launches Bun with the current Python executable and the
+repository TUI directory. The frontend then owns the lifecycle of a structured Python
+backend:
+
+```text
+patchpoc-tui arguments
+        │
+        ▼
+Python launcher ── PATCHPOC_PYTHON / PATCHPOC_PROJECT_ROOT
+        │
+        ▼
+Bun + OpenTUI Solid frontend
+        │ spawn
+        ▼
+python -m patchpoc.runtime.structured_backend <same arguments>
+        │
+        ├── stdout: one EventEnvelope JSON object per line
+        ├── stderr: logs and tracebacks
+        └── output/audit/tui-events.jsonl + tui-result.json
+```
+
+The frontend starts the backend with `PATCHPOC_PROJECT_ROOT` as its working directory.
+Consequently the shared parser's default `.env` and `docker-compose.yml` paths behave the
+same in `patchpoc` and `patchpoc-tui`.
+
+The data flow is one-way. The frontend parses NDJSON incrementally and reduces validated
+events into run, candidate, scope, operation, artifact, diagnostic, and view state. The UI
+projects all scopes belonging to one candidate into one workflow row while retaining the
+scope identities for audit and detail views. Stop sends an interrupt to the backend process;
+there is no per-candidate command protocol. Terminal state remains visible until `q` or
+**Exit**, so backend failures do not disappear with the alternate screen.
+
+### Event and audit separation
+
+The structured protocol uses one versioned envelope with a monotonic sequence, UTC
+timestamp, run/scope/candidate identity, group, category, lifecycle status, optional
+operation identity, compact message, and JSON data. Full prompts and large tool results
+never enter this UI protocol.
+
+The existing audit directory remains authoritative. LLM and tool hooks continue to write
+full redacted records and provenance to `llm-calls.jsonl` and `tool-calls.jsonl`. The event
+sink adds compact UI projections to `tui-events.jsonl`; it does not replace audit,
+checkpoint, usage, or provenance storage. The final Pydantic result is exposed separately
+as `tui-result.json`.
+
+### Scope model
+
+Scopes are backend-created work-unit identities. System scopes cover preprocessing, MCP
+startup/preflight, candidate selection, and compact evidence. Initial candidate scopes use
+`candidate:<id>:<stage>:r<round>`; frontier scopes prefix that identity with the frontier
+round. Report scopes are `report:correlation` and `report:writer`, followed by explicit
+finalization scopes. A `ContextVar`-backed event context carries these identities safely
+through nested stages and concurrent candidate threads. The frontend never synthesizes a
+candidate or scope ID.
+
 ## 1-Day Analysis Focus
 
 PatchPOC is designed for **1-day vulnerability analysis** - analyzing patches for
@@ -112,6 +170,8 @@ and source code context rather than exploit databases or PoC repositories.
 | **Agent Layer** | GenAI reasoning, classification, reporting | CrewAI agents + LLM |
 | **Schema Layer** | Typed data contracts between agents | Pydantic models |
 | **Config Layer** | Multi-backend LLM selection | Project `.env` file |
+| **Runtime Projection** | Scoped event context and thread-safe NDJSON sinks | Pydantic + JSONL |
+| **Frontend** | Interactive projection of the shared runtime | Bun + OpenTUI Solid |
 
 ### Key Invariants
 

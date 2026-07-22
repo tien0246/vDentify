@@ -16,6 +16,7 @@
 - **MCP integration** - query-only servers for BinDiff results and CodeQL databases
 - **Multi-LLM support** - OpenAI, Google Gemini, Anthropic Claude, DeepSeek with per-stage model selection
 - **Structured outputs** - Pydantic models validated at every stage (CandidateInvestigation → CandidateAssessment → VulnerabilityReport)
+- **OpenTUI dashboard** - concurrent work units, isolated operation logs, evidence/output/error tabs, mouse and keyboard navigation, responsive layouts, and selectable text
 
 ## Architecture
 
@@ -91,6 +92,8 @@ See [docs/agents.md](docs/agents.md) for the full per-stage description.
 ```
 src/patchpoc/
 ├── cli.py                     # CLI entry point & per-candidate orchestration
+├── tui_launcher.py            # Launches the Bun/OpenTUI frontend
+├── runtime/                   # Structured event contract and NDJSON backend
 ├── agents/                    # Per-candidate analysis pipeline
 │   ├── crew.py                # Investigation / classification / report crews
 │   ├── candidate_pipeline.py  # CandidatePipeline (per-candidate state machine)
@@ -107,8 +110,6 @@ src/patchpoc/
 │   ├── artifacts.py           # Locate & validate BinExport/CodeQL/BinDiff outputs
 │   ├── cache.py               # SHA-256 hash-based binary pair caching
 │   └── docker.py              # Container execution & docker-compose control
-├── ui/                        # Console display
-│   └── display.py             # Rich formatting for task progress & results
 ├── schemas/
 │   └── models.py              # Pydantic analysis and report models
 └── config/
@@ -130,6 +131,9 @@ pip install -e .
 # Configure
 cp .env.example .env
 # Set the required provider, model, base URL, and API key
+
+# Install the OpenTUI frontend (requires Bun 1.3+)
+make tui-install
 ```
 
 ## Quick Start
@@ -137,6 +141,10 @@ cp .env.example .env
 ```bash
 # Full pipeline: preprocessing + multi-agent analysis
 patchpoc --vuln ./bins/vulnerable --patched ./bins/patched --cve CVE-2024-1234
+
+# The same analysis in the interactive OpenTUI dashboard
+patchpoc-tui --vuln ./bins/vulnerable --patched ./bins/patched \
+  --cve CVE-2024-1234 --output ./output --start-servers
 
 # JSON output
 patchpoc --vuln ./bins/vulnerable --patched ./bins/patched --cve CVE-2024-1234 --output-json report.json
@@ -155,7 +163,28 @@ patchpoc --vuln ./bins/vulnerable --patched ./bins/patched --cve CVE-2024-1234 \
 make run VULN=./bins/vulnerable PATCHED=./bins/patched CVE=CVE-2024-1234
 make preprocess VULN=./bins/vulnerable PATCHED=./bins/patched
 make analyze OUTPUT=./output CVE=CVE-2024-1234
+make tui VULN=./bins/vulnerable PATCHED=./bins/patched CVE=CVE-2024-1234
 ```
+
+`patchpoc` keeps its original argument syntax and Rich final report. `patchpoc-tui`
+accepts those same arguments, runs the same analysis function, and renders its structured
+events without starting Rich Live alongside OpenTUI.
+
+### OpenTUI dashboard preview
+
+Wide (160×45):
+
+![PatchPOC OpenTUI wide layout](docs/screenshots/patchpoc-wide.png)
+
+Compact (110×30) and narrow (70×22):
+
+![PatchPOC OpenTUI compact layout](docs/screenshots/patchpoc-compact.png)
+![PatchPOC OpenTUI narrow layout](docs/screenshots/patchpoc-narrow.png)
+
+The workflow keeps one stable row per candidate and rolls its investigation, evidence
+requests, and classification rounds into a single detail view. Activity separates LLM and
+tool operations, while Issues contains only actionable warnings and errors. Select text
+with the mouse to copy it, and use the responsive single-pane view in narrow terminals.
 
 ## Configuration
 
@@ -224,6 +253,7 @@ Detects and classifies:
 - **Docker** - Preprocessing containerization
 - **DuckDuckGo Search** - Feature context discovery
 - **Python 3.12+** - Core runtime
+- **Bun 1.3+ / OpenTUI Solid** - Interactive terminal frontend
 
 ## Benchmark Results
 
@@ -267,6 +297,7 @@ make dev-install
 make test       # run the pytest suite
 make lint
 make format
+make check-all  # Python checks plus OpenTUI typecheck and tests
 ```
 
 ## License

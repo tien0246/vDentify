@@ -17,15 +17,19 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sys
-import textwrap
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from crewai import Crew, Task
 
-from patchpoc.agents.console import console
-from patchpoc.agents.llm_hooks import _emit_tool_summary, stop_live_panel
+from patchpoc.runtime import (
+    EventCategory,
+    EventStatus,
+    current_event_context,
+    emit_event,
+)
 from patchpoc.agents.vuln_analysis import create_finding_correlation_agent
 from patchpoc.agents.report_writer import create_report_writer_agent
 from patchpoc.agents.tasks import create_report_writing_task
@@ -59,468 +63,37 @@ def _agent_max_iterations() -> int:
     return sys.maxsize if configured == 0 else configured
 
 
-# ── Task completion display ─────────────────────────────────────────
-_TASK_COUNTER = 0
+def _agent_verbose() -> bool:
+    """Disable CrewAI console rendering in the dedicated structured process."""
 
-_TASK_ICONS = {
-    "codeql": "🔎",
-    "code analysis": "📝",
-    "vuln": "🛡️",
-    "report": "📊",
-}
-
-# Short names for long task descriptions (checked in order — put specific matches first)
-_TASK_SHORT_NAMES = [
-    ("synthesize", "Report Writing"),
-    ("report", "Report Writing"),
-    ("investigate candidate", "CodeQL Query"),
-    ("codeql", "CodeQL Query"),
-    ("deep analysis", "Deep Analysis"),
-    ("combined deep analysis", "Deep Analysis"),
-    ("code analysis", "Deep Analysis"),
-    ("differential analysis", "Deep Analysis"),
-    ("vulnerability analysis", "Vulnerability Analysis"),
-    ("vulnerability classification", "Vulnerability Analysis"),
-    ("vuln", "Vulnerability Analysis"),
-]
-
-# Map JSON keys to model types for raw JSON detection
-_MODEL_SIGNATURES = {
-    "function_contexts": "CodeQLQueryResult",
-    "candidate_functions": "DiffCheckResult",
-    "overall_risk_assessment": "VulnerabilityReport",
-}
-
-_SEV_STYLES = {
-    "CRITICAL": "bold bright_red",
-    "HIGH": "red",
-    "MEDIUM": "yellow",
-    "LOW": "green",
-    "INFO": "bright_blue",
-}
-
-
-def _detect_model_name(data: dict) -> str:
-    """Infer the model type from JSON keys."""
-    for key, name in _MODEL_SIGNATURES.items():
-        if key in data:
-            return name
-    if "findings" in data:
-        # VulnAnalysisResult has findings without overall_risk_assessment
-        if any("patch_description" in f for f in data.get("findings", [])[:1]):
-            return "VulnerabilityReport"
-        return "VulnAnalysisResult"
-    if "analyses" in data:
-        # Check if it's DeepAnalysisResult (has change_description) or older format
-        analyses = data.get("analyses", [])
-        if analyses and "change_description" in analyses[0]:
-            return "DeepAnalysisResult"
-        return "DeepAnalysisResult"
-    return "Unknown"
-
-
-def _shorten_task_name(raw_name: str) -> str:
-    """Map verbose task descriptions to short display names."""
-    name_lower = raw_name.lower()
-    for keyword, short in _TASK_SHORT_NAMES:
-        if keyword in name_lower:
-            return short
-    # Fallback: take first sentence, cap at 50 chars
-    first_sentence = raw_name.split(".")[0].split("\n")[0]
-    if len(first_sentence) > 50:
-        return first_sentence[:47] + "..."
-    return first_sentence
-
-
-def _extract_tool_calls(raw: str) -> list[dict] | None:
-    """Parse LLM tool call objects from raw output.
-
-    When an agent returns tool calls as its "final answer" (e.g., max iterations
-    reached before executing them), the raw output contains Python repr strings
-    like `[ChatCompletionMessageFunctionToolCall(...)]`. Extract the structured
-    tool call info for display.
-    """
-    import re
-
-    if "ToolCall" not in raw and "Function(" not in raw:
-        return None
-
-    calls = []
-    # Match Function(arguments='...', name='...') or reverse order
-    for m in re.finditer(
-        r"Function\(arguments=(['\"])(.*?)\1,\s*name=(['\"])(\w+)\3\)"
-        r"|Function\(name=(['\"])(\w+)\5,\s*arguments=(['\"])(.*?)\7\)",
-        raw,
-    ):
-        if m.group(4):
-            # arguments=..., name=... order
-            name = m.group(4)
-            args_str = m.group(2)
-        else:
-            # name=..., arguments=... order
-            name = m.group(6)
-            args_str = m.group(8)
-        try:
-            args = json.loads(args_str)
-        except (json.JSONDecodeError, ValueError):
-            args = {"raw": args_str}
-        calls.append({"tool": name, "args": args})
-
-    return calls if calls else None
-
-
-def _format_tool_calls(calls: list[dict]) -> str:
-    """Render extracted tool calls as Rich markup."""
-    from rich.markup import escape
-
-    lines = [f"[bold bright_white]Pending tool calls:[/bold bright_white] {len(calls)}"]
-    for c in calls[:10]:
-        tool = c.get("tool", "?")
-        args = c.get("args", {})
-        # Show concise args: skip verbose paths, focus on the interesting bits
-        args_parts = []
-        for k, v in list(args.items())[:5]:
-            v_str = str(v)
-            # Shorten long paths
-            if "/" in v_str and len(v_str) > 30:
-                v_str = "…/" + v_str.rsplit("/", 1)[-1]
-            elif len(v_str) > 50:
-                v_str = v_str[:47] + "..."
-            args_parts.append(f"[dim]{escape(k)}=[/dim]{escape(v_str)}")
-        args_str = ", ".join(args_parts)
-        lines.append(f"  [bold bright_cyan]→ {escape(tool)}[/bold bright_cyan]({args_str})")
-    if len(calls) > 10:
-        lines.append(f"  [dim]… and {len(calls) - 10} more[/dim]")
-    return "\n".join(lines)
+    if os.environ.get("PATCHPOC_STRUCTURED_RUNTIME") == "1":
+        return False
+    return bool(get_config_value("agent_verbose", True))
 
 
 def _task_completion_callback(output: Any) -> None:
-    """Display task result summary on completion with Rich formatting."""
-    global _TASK_COUNTER
-    _TASK_COUNTER += 1
-
-    # Stop the floating Live panel so completion output prints cleanly
-    stop_live_panel()
-
-    # Emit tool summary for the step that just completed
-    _emit_tool_summary()
-
-    raw_name = getattr(output, "name", None) or f"Task {_TASK_COUNTER}"
+    """Emit a compact task summary without rendering intermediate output."""
+    context = current_event_context()
+    if not (context.run_id and context.scope_id and context.group):
+        return
+    pydantic_output = getattr(output, "pydantic", None)
+    task_name = getattr(output, "name", None) or "Task"
     agent_name = getattr(output, "agent", "unknown")
-    getattr(output, "summary", None) or ""
-
-    task_name = _shorten_task_name(raw_name)
-
-    # Extract structured data: prefer pydantic, then parse raw JSON, then raw_decode
-    data = None
-    model_name = None
-    tool_calls = None
-    pydantic_out = getattr(output, "pydantic", None)
-    json_dict = getattr(output, "json_dict", None)
-
-    if pydantic_out is not None:
-        data = pydantic_out.model_dump() if hasattr(pydantic_out, "model_dump") else {}
-        model_name = type(pydantic_out).__name__
-    elif json_dict and isinstance(json_dict, dict):
-        data = json_dict
-        model_name = _detect_model_name(data)
-    elif getattr(output, "raw", ""):
-        raw = output.raw.strip()
-
-        # Check for tool call objects first (agent returned tool calls as output)
-        tool_calls = _extract_tool_calls(raw)
-
-        if tool_calls is None:
-            # Try direct JSON parse
-            if raw.startswith("{"):
-                try:
-                    data = json.loads(raw)
-                    model_name = _detect_model_name(data)
-                except (json.JSONDecodeError, ValueError):
-                    pass
-
-            # Try raw_decode (handles trailing chars, concatenated objects)
-            if data is None:
-                decoder = json.JSONDecoder()
-                for idx, char in enumerate(raw):
-                    if char != "{":
-                        continue
-                    try:
-                        payload, _ = decoder.raw_decode(raw[idx:])
-                        if isinstance(payload, dict):
-                            detected = _detect_model_name(payload)
-                            if detected != "Unknown":
-                                data = payload
-                                model_name = detected
-                                break
-                    except json.JSONDecodeError:
-                        continue
-
-    # Build result preview
-    result_preview = ""
-    if data and model_name and model_name != "Unknown":
-        result_preview = _format_data_summary(data, model_name)
-    elif tool_calls:
-        result_preview = _format_tool_calls(tool_calls)
-    elif getattr(output, "raw", ""):
-        result_preview = textwrap.shorten(output.raw, width=300, placeholder="...")
-
-    # Pick an icon based on task name — use ⚠️ if output was tool calls (abnormal)
-    icon = "✅"
-    if tool_calls:
-        icon = "⚠️"
-    else:
-        task_lower = task_name.lower()
-        for keyword, task_icon in _TASK_ICONS.items():
-            if keyword in task_lower:
-                icon = task_icon
-                break
-
-    # Compact tree-style display (no Panel borders)
-    console.print()
-    title_style = "bold yellow" if tool_calls else "task.done"
-    console.print(
-        f"  [{title_style}]{icon} {task_name}[/{title_style}]"
-        f"  [task.agent]{agent_name}[/task.agent]"
+    emit_event(
+        category=EventCategory.DIAGNOSTIC,
+        name="diagnostic.info",
+        status=EventStatus.COMPLETED,
+        message=f"Task completed: {task_name}",
+        data={
+            "task_name": task_name,
+            "agent_role": str(agent_name),
+            "output_type": (
+                type(pydantic_output).__name__
+                if pydantic_output is not None
+                else "raw"
+            ),
+        },
     )
-
-    if tool_calls:
-        console.print(
-            "     [bold yellow]⚠ Agent returned tool calls instead of a final answer "
-            "(likely hit max iterations)[/bold yellow]"
-        )
-
-    if result_preview:
-        for line in result_preview.split("\n"):
-            console.print(f"     {line}")
-
-
-def _format_pydantic_summary(model: Any) -> str:
-    """Extract a concise summary from a Pydantic task output model.
-
-    Thin wrapper around _format_data_summary for backwards compatibility.
-    """
-    data = model.model_dump() if hasattr(model, "model_dump") else {}
-    model_name = type(model).__name__
-    return _format_data_summary(data, model_name)
-
-
-def _format_data_summary(data: dict, model_name: str) -> str:
-    """Render structured data as a Rich-markup summary string."""
-    from rich.markup import escape
-
-    lines: list[str] = []
-
-    if model_name == "DiffCheckResult":
-        total = data.get("total_functions", "?")
-        candidates = data.get("candidate_functions", [])
-        lines.append(
-            f"[bold bright_white]Functions:[/bold bright_white] {total} total · [bright_cyan]{len(candidates)}[/bright_cyan] candidates"
-        )
-        for c in candidates:
-            name = c.get("primary_name", c.get("name", "?"))
-            sim = c.get("similarity", "?")
-            if isinstance(sim, (int, float)):
-                sim_pct = f"{sim:.0%}"
-                sim_style = "green" if sim >= 0.7 else "yellow" if sim >= 0.5 else "red"
-                lines.append(
-                    f"  [dim]•[/dim] [bright_cyan]{escape(name)}[/bright_cyan]  [{sim_style}]{sim_pct}[/{sim_style}]"
-                )
-            else:
-                lines.append(f"  [dim]•[/dim] [bright_cyan]{escape(name)}[/bright_cyan]  {sim}")
-        unmatched = data.get("unmatched_functions", [])
-        if unmatched:
-            lines.append(f"[bold bright_white]Unmatched:[/bold bright_white] {len(unmatched)}")
-            for u in unmatched:
-                lines.append(
-                    f"  [dim]•[/dim] {escape(u.get('name', '?'))} [dim]({u.get('binary', '?')})[/dim]"
-                )
-
-    elif model_name == "CodeQLQueryResult":
-        results = data.get("function_contexts", [])
-        lines.append(
-            f"[bold bright_white]Functions analyzed:[/bold bright_white] [bright_cyan]{len(results)}[/bright_cyan]"
-        )
-        for r in results[:5]:
-            name = r.get("function_name", "?")
-            lines.append(f"  [dim]•[/dim] [bright_cyan]{escape(name)}[/bright_cyan]")
-        if len(results) > 5:
-            lines.append(f"  [dim]… and {len(results) - 5} more[/dim]")
-
-    elif model_name == "DeepAnalysisResult":
-        analyses = data.get("analyses", [])
-        total_explored = data.get("total_functions_explored", 0)
-        relevant_count = sum(1 for a in analyses if a.get("is_security_relevant", False))
-        lines.append(
-            f"[bold bright_white]Functions analyzed:[/bold bright_white] "
-            f"[bright_cyan]{len(analyses)}[/bright_cyan] · "
-            f"[red]{relevant_count} security-relevant[/red] · "
-            f"{total_explored} functions explored"
-        )
-        for a in analyses[:5]:
-            name = a.get("function_name", "?")
-            relevant = a.get("is_security_relevant", False)
-            paths = a.get("data_flow_paths", [])
-            patterns = a.get("interesting_patterns", [])
-            callers_n = len(a.get("callers_explored", []))
-            callees_n = len(a.get("callees_explored", []))
-            path_str = f"{len(paths)} path{'s' if len(paths) != 1 else ''}"
-            depth_str = f"↑{callers_n} ↓{callees_n}"
-            pattern_str = (
-                f" · {len(patterns)} pattern{'s' if len(patterns) != 1 else ''}" if patterns else ""
-            )
-            relevance_str = "  [red]⚠ security-relevant[/red]" if relevant else "  [dim]clean[/dim]"
-            lines.append(
-                f"  [dim]•[/dim] [bright_cyan]{escape(name)}[/bright_cyan]{relevance_str}"
-                f"  [dim]{path_str} · {depth_str}{pattern_str}[/dim]"
-            )
-            for p in paths[:2]:
-                src = p.get("source_function", "?")
-                snk = p.get("sink_function", "?")
-                chain = p.get("call_chain", [])
-                conf = p.get("confidence", 0)
-                chain_str = (
-                    " → ".join(escape(c) for c in chain)
-                    if chain
-                    else f"{escape(src)} → … → {escape(snk)}"
-                )
-                lines.append(f"    [dim]{chain_str}[/dim]  [dim]conf={conf:.0%}[/dim]")
-            if len(paths) > 2:
-                lines.append(f"    [dim]… and {len(paths) - 2} more paths[/dim]")
-        if len(analyses) > 5:
-            lines.append(f"  [dim]… and {len(analyses) - 5} more[/dim]")
-
-    elif model_name == "VulnAnalysisResult":
-        findings = data.get("findings", [])
-        lines.append(
-            f"[bold bright_white]Findings:[/bold bright_white] [bold]{len(findings)}[/bold]"
-        )
-        for f in findings[:5]:
-            name = f.get("function_name", "?")
-            vuln_type = f.get("vulnerability_type", "?")
-            sev = f.get("severity", "?")
-            if isinstance(sev, dict):
-                sev = sev.get("value", "?")
-            sev = str(sev).replace("SeverityLevel.", "").upper()
-            sev_style = _SEV_STYLES.get(sev, "white")
-            cvss = f.get("cvss_estimate", "")
-            cvss_str = f" [dim]CVSS {cvss:.1f}[/dim]" if isinstance(cvss, (int, float)) else ""
-            verified = f.get("verified", False)
-            vfy_str = " [bold green]✓[/bold green]" if verified else " [yellow]○[/yellow]"
-            lines.append(
-                f"  [dim]•[/dim] [bright_cyan]{escape(name)}[/bright_cyan]: {escape(vuln_type)} [{sev_style}]{sev}[/{sev_style}]{cvss_str}{vfy_str}"
-            )
-        if len(findings) > 5:
-            lines.append(f"  [dim]… and {len(findings) - 5} more[/dim]")
-
-    elif model_name == "VulnerabilityReport":
-        # Header line: CVE + finding count
-        cve = data.get("cve_id", "")
-        findings = data.get("findings", [])
-        total = data.get("total_findings", len(findings))
-        header_parts = []
-        if cve:
-            header_parts.append(f"[bold bright_cyan]{escape(cve)}[/bold bright_cyan]")
-        header_parts.append(f"[bold]{total}[/bold] finding{'s' if total != 1 else ''}")
-        # Count severities
-        sevs = []
-        for f in findings:
-            s = f.get("severity", "info")
-            if isinstance(s, dict):
-                s = s.get("value", "info")
-            sevs.append(str(s).replace("SeverityLevel.", "").upper())
-        crit = sevs.count("CRITICAL")
-        high = sevs.count("HIGH")
-        med = sevs.count("MEDIUM")
-        sev_parts = []
-        if crit:
-            sev_parts.append(f"[bold bright_red]{crit} critical[/bold bright_red]")
-        if high:
-            sev_parts.append(f"[red]{high} high[/red]")
-        if med:
-            sev_parts.append(f"[yellow]{med} medium[/yellow]")
-        if sev_parts:
-            header_parts.append(" · ".join(sev_parts))
-        lines.append(" · ".join(header_parts))
-
-        # Executive summary (shortened)
-        summary = data.get("executive_summary", "")
-        if summary:
-            lines.append("")
-            lines.append(
-                f"[bold bright_white]Summary:[/bold bright_white] {textwrap.shorten(escape(summary), 300)}"
-            )
-
-        # Findings table
-        if findings:
-            lines.append("")
-            for i, f in enumerate(findings[:8], 1):
-                name = f.get("function_name", "?")
-                addr = f.get("function_address", "")
-                vuln_type = f.get("vulnerability_type", "?")
-                cwe = f.get("cwe_id", "")
-                sev = f.get("severity", "?")
-                if isinstance(sev, dict):
-                    sev = sev.get("value", "?")
-                sev = str(sev).replace("SeverityLevel.", "").upper()
-                sev_style = _SEV_STYLES.get(sev, "white")
-                cvss = f.get("cvss_estimate", 0)
-                conf = f.get("confidence")
-
-                cvss_str = f"{cvss:.1f}" if isinstance(cvss, (int, float)) else "?"
-                conf_str = f"{conf:.0%}" if isinstance(conf, (int, float)) else "—"
-                addr_str = f" [dim]{escape(addr)}[/dim]" if addr else ""
-
-                lines.append(
-                    f"  [{sev_style}]{sev:<8}[/{sev_style}] "
-                    f"[bright_cyan]{escape(name)}[/bright_cyan]{addr_str}"
-                )
-                lines.append(
-                    f"           {escape(vuln_type)} · {escape(cwe)} · "
-                    f"CVSS {cvss_str} · Conf {conf_str}"
-                )
-
-                # Show verification status
-                verified = f.get("verified", False)
-                if verified:
-                    lines.append("           [bold green]✓ verified[/bold green]")
-                    prim = f.get("exploitation_primitive", "")
-                    if prim:
-                        lines.append(
-                            f"           [dim]primitive: {textwrap.shorten(escape(prim), 120)}[/dim]"
-                        )
-                else:
-                    lines.append("           [yellow]○ unverified[/yellow]")
-
-                # Show call chain if present
-                chain = f.get("call_chain", [])
-                if chain:
-                    chain_str = " → ".join(escape(c) for c in chain)
-                    lines.append(f"           [dim]{chain_str}[/dim]")
-
-            if len(findings) > 8:
-                lines.append(f"  [dim]… and {len(findings) - 8} more[/dim]")
-
-        # Risk assessment (shortened)
-        risk = data.get("overall_risk_assessment", "")
-        if risk:
-            lines.append("")
-            lines.append(
-                f"[bold bright_white]Risk:[/bold bright_white] {textwrap.shorten(escape(risk), 200)}"
-            )
-
-    else:
-        for k, v in list(data.items())[:8]:
-            if isinstance(v, list):
-                lines.append(f"[bold bright_white]{escape(k)}:[/bold bright_white] {len(v)} items")
-            elif isinstance(v, str):
-                lines.append(
-                    f"[bold bright_white]{escape(k)}:[/bold bright_white] {textwrap.shorten(escape(v), 100)}"
-                )
-            else:
-                lines.append(f"[bold bright_white]{escape(k)}:[/bold bright_white] {v}")
-
-    return "\n".join(lines)
 
 
 def create_candidate_investigation_crew(
@@ -539,7 +112,7 @@ def create_candidate_investigation_crew(
     analyst = create_candidate_analyst(
         tools,
         max_iter=_agent_max_iterations(),
-        verbose=get_config_value("agent_verbose", True),
+        verbose=_agent_verbose(),
     )
     evidence_task = Task(
         description="Deterministic compact evidence for one candidate.",
@@ -629,7 +202,7 @@ def create_candidate_classification_crew(
 
     classifier = create_candidate_classifier(
         max_iter=_agent_max_iterations(),
-        verbose=get_config_value("agent_verbose", True),
+        verbose=_agent_verbose(),
     )
     evidence_task = Task(
         description="Deterministic compact evidence for the investigated candidate.",
@@ -706,11 +279,11 @@ def create_evidence_report_crew(
 
     correlation_agent = create_finding_correlation_agent(
         max_iter=_agent_max_iterations(),
-        verbose=get_config_value("agent_verbose", True),
+        verbose=_agent_verbose(),
     )
     report_agent = create_report_writer_agent(
         max_iter=_agent_max_iterations(),
-        verbose=get_config_value("agent_verbose", True),
+        verbose=_agent_verbose(),
     )
     finding_assessments = [assessment for assessment in assessments if assessment.findings]
     bundle = CandidateAssessmentBundle(assessments=finding_assessments)

@@ -105,6 +105,36 @@ disables it) and is capped at `expand_max_new_functions` per round. Because it a
 candidates, it increases the number of sequential LLM calls — relevant when the LLM
 endpoint is TPM-limited.
 
+## Projection into OpenTUI Work Units
+
+The interactive frontend observes the existing candidate state machine; it does not replace
+or reschedule it. Each candidate keeps its stable deterministic `candidate_id`. For every
+analysis round, the backend projects three kinds of scoped work:
+
+1. `candidate:<id>:investigation:r<round>` contains the candidate analyst operation and its
+   evidence requests.
+2. `candidate:<id>:work-orders:r<round>` contains deterministic evidence acquisition used to
+   fill those requests. Cache hits and misses are explicit events and preserve the existing
+   investigation checkpoint behavior.
+3. `candidate:<id>:classification:r<round>` contains the tool-free scoped-CWE assessment.
+
+The TUI collapses these backend scopes into one candidate-centric workflow row. Its detail
+header shows `Evidence → Investigate → Refine → Classify`, and Activity combines the
+candidate's LLM, tool, and work-order operations across rounds in timestamp order. This is
+only a presentation projection; checkpoint and event scope identities remain unchanged.
+
+Frontier work uses the same stage suffixes beneath
+`frontier:<frontier-round>:candidate:<id>:...`, keeping initial and expansion activity
+visually distinct. Investigation and classification output is exposed as artifacts for the
+Result tab; failures and agent-output validation errors stay attached to the scope that
+produced them.
+
+The evidence-report crew appears as `report:correlation` followed by `report:writer`.
+Deterministic reconciliation, report provenance, tool provenance, CVSS, and quality gates
+are separate finalization work units. This makes the displayed boundary match the actual
+evidence contract: static call edges, value flow, exploitability, and runtime impact remain
+distinct claims rather than being inferred from a shared progress label.
+
 ---
 
 ## Stage ③ — Evidence Report

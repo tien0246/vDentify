@@ -1,0 +1,28 @@
+{
+  "executive_summary": "A representative fixture report for frontend rendering tests.",
+  "binary_info": {
+    "before": "fixtures/before.bin",
+    "after": "fixtures/after.bin"
+  },
+  "findings": [
+    {
+      "function_name": "parse_record",
+      "function_address": "0x401000",
+      "vulnerability_type": "Improper Input Validation",
+      "cwe_id": "CWE-20",
+      "severity": "medium",
+      "confidence": 0.91,
+      "root_cause": "The vulnerable path accepts a length before the patched guard.",
+      "patch_description": "The patched binary rejects lengths outside the accepted range.",
+      "source_sink_paths": [],
+      "call_chain": []
+    }
+  ],
+  "risk_assessment": "The demonstrated effect is limited to the statically recovered path.",
+  "recommendations": ["Preserve the validation guard and add boundary regression tests."],
+  "diagnostics": [],
+  "quality_score": {
+    "score": 0.9,
+    "notes": "Representative fixture only"
+  }
+}

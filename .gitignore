@@ -41,3 +41,6 @@ vuln/
 tests/fixtures/bounds_check/before
 
 .DS_Store
+
+node_modules/
+tui/dist/

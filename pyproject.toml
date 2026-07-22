@@ -22,6 +22,7 @@ dependencies = [
 
 [project.scripts]
 patchpoc = "patchpoc.cli:main"
+patchpoc-tui = "patchpoc.tui_launcher:main"
 
 [project.urls]
 Homepage = "https://github.com/anhhung04/patchpoc"

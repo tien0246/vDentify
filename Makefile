@@ -1,7 +1,7 @@
 .PHONY: install dev-install clean test lint format type-check run help \
 	docker-build-preprocessor docker-build-diff docker-build-binql \
 	docker-build-all docker-up docker-down docker-logs preprocess analyze \
-	check lint-fix
+	check check-all lint-fix tui-install tui tui-test tui-typecheck tui-build
 
 help:
 	@echo "Available commands:"
@@ -19,6 +19,11 @@ help:
 	@echo "    make format              - Format code with black"
 	@echo "    make type-check          - Run type checking with mypy"
 	@echo "    make check               - Run lint + type-check + test"
+	@echo "    make check-all           - Run Python and OpenTUI checks"
+	@echo "    make tui-install         - Install OpenTUI dependencies with Bun"
+	@echo "    make tui-test            - Run OpenTUI tests"
+	@echo "    make tui-typecheck       - Type-check the OpenTUI frontend"
+	@echo "    make tui-build           - Build the portable OpenTUI Bun bundle"
 	@echo ""
 	@echo "  Docker:"
 	@echo "    make docker-build-preprocessor  - Build preprocessing image"
@@ -33,6 +38,7 @@ help:
 	@echo "    make preprocess VULN=<path> PATCHED=<path>           - Run preprocessing"
 	@echo "    make analyze OUTPUT=<dir> [CVE=<cve-id>]             - Run multi-agent analysis"
 	@echo "    make run VULN=<path> PATCHED=<path> [CVE=<cve-id>]  - Full pipeline"
+	@echo "    make tui VULN=<path> PATCHED=<path> [CVE=<cve-id>]  - Full pipeline in OpenTUI"
 
 uv-install:
 	@command -v uv >/dev/null 2>&1 || { \
@@ -74,6 +80,21 @@ type-check:
 
 check: lint type-check test
 	@echo "All checks passed ✓"
+
+tui-install:
+	bun install --cwd tui
+
+tui-test:
+	bun test --cwd tui
+
+tui-typecheck:
+	bun run --cwd tui typecheck
+
+tui-build:
+	bun run --cwd tui build
+
+check-all: check tui-typecheck tui-test
+	@echo "Python and OpenTUI checks passed ✓"
 
 # Docker targets - each module has its own Dockerfile
 docker-build-preprocessor:
@@ -141,3 +162,8 @@ run:
 	@test -n "$(VULN)" || { echo "Usage: make run VULN=<path> PATCHED=<path> [CVE=<cve-id>]"; exit 1; }
 	@test -n "$(PATCHED)" || { echo "Usage: make run VULN=<path> PATCHED=<path> [CVE=<cve-id>]"; exit 1; }
 	uv run patchpoc --vuln "$(VULN)" --patched "$(PATCHED)" --output "$(OUTPUT)" --count "$(COUNT)" --start-servers $(if $(CVE),--cve "$(CVE)")
+
+tui:
+	@test -n "$(VULN)" || { echo "Usage: make tui VULN=<path> PATCHED=<path> [CVE=<cve-id>]"; exit 1; }
+	@test -n "$(PATCHED)" || { echo "Usage: make tui VULN=<path> PATCHED=<path> [CVE=<cve-id>]"; exit 1; }
+	uv run patchpoc-tui --vuln "$(VULN)" --patched "$(PATCHED)" --output "$(OUTPUT)" --count "$(COUNT)" --start-servers $(if $(CVE),--cve "$(CVE)")

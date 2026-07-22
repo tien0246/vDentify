@@ -118,8 +118,9 @@ def test_rejected_candidate_is_checkpointed_and_not_reanalyzed(tmp_path):
     checkpoint = tmp_path / "state.json"
     calls = 0
 
-    def analyze(candidate, requests):
+    def analyze(call):
         nonlocal calls
+        candidate, requests = call.candidate, call.work_orders
         calls += 1
         assert requests == ()
         return _rejected(candidate.candidate_id), CandidateRunMetrics(total_tokens=10)
@@ -171,8 +172,9 @@ def test_unclassified_candidate_can_request_evidence_before_rejection(tmp_path):
     )
     calls = 0
 
-    def analyze(candidate, requests):
+    def analyze(call):
         nonlocal calls
+        candidate, requests = call.candidate, call.work_orders
         calls += 1
         if calls == 1:
             assert requests == ()
@@ -207,7 +209,8 @@ def test_unclassified_candidate_can_request_evidence_before_rejection(tmp_path):
 def test_metrics_summary_aggregates_candidate_execution(tmp_path):
     pipeline = CandidatePipeline([_candidate()], tmp_path / "state.json")
 
-    def analyze(candidate, requests):
+    def analyze(call):
+        candidate, requests = call.candidate, call.work_orders
         assert requests == ()
         return _rejected(candidate.candidate_id), CandidateRunMetrics(
             prompt_tokens=120,
@@ -236,7 +239,8 @@ def test_verified_claim_schedules_only_missing_provenance(tmp_path):
     candidate = _candidate()
     calls = 0
 
-    def analyze(_candidate, requests):
+    def analyze(call):
+        _candidate, requests = call.candidate, call.work_orders
         nonlocal calls
         calls += 1
         if calls == 1:
@@ -316,7 +320,8 @@ def test_resume_passes_saved_targeted_work_orders(tmp_path):
         encoding="utf-8",
     )
 
-    def analyze(candidate, requests):
+    def analyze(call):
+        candidate, requests = call.candidate, call.work_orders
         assert requests == ()
         assert candidate.targeted_evidence[0].request == request
         return _rejected(candidate.candidate_id), CandidateRunMetrics(total_tokens=10)
@@ -393,7 +398,8 @@ def test_agent_output_error_is_isolated_and_checkpointed(tmp_path):
     first = _candidate("first")
     second = _candidate("second")
 
-    def analyze(candidate, requests):
+    def analyze(call):
+        candidate = call.candidate
         if candidate.candidate_id == "first":
             raise ValueError("invalid structured output")
         return _rejected(candidate.candidate_id), CandidateRunMetrics(total_tokens=10)
@@ -417,7 +423,7 @@ def test_out_of_scope_finding_is_rejected(tmp_path):
 
     pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
     pipeline.run(
-        lambda _candidate, _requests: (
+        lambda _call: (
             assessment,
             CandidateRunMetrics(total_tokens=10),
         )
@@ -452,7 +458,8 @@ def test_candidates_run_concurrently_with_deterministic_checkpoint(tmp_path):
     active = 0
     max_active = 0
 
-    def analyze(candidate, requests):
+    def analyze(call):
+        candidate, requests = call.candidate, call.work_orders
         nonlocal active, max_active
         assert requests == ()
         with lock:
@@ -484,11 +491,70 @@ def test_candidates_run_concurrently_with_deterministic_checkpoint(tmp_path):
     assert resumed_calls == 0
 
 
+def test_checkpoint_ready_fires_per_candidate_as_each_one_finishes(tmp_path):
+    # Regression test: artifact.ready used to only be emitted in a batch loop
+    # in cli.py after the *entire* pipeline finished, so the TUI's Result tab
+    # showed nothing for any candidate until the slowest one in the run was
+    # also done. checkpoint_ready must fire once per candidate, right as
+    # that candidate reaches a terminal state — independent of the others.
+    from patchpoc.agents.candidate_pipeline import NullCandidatePipelineObserver
+
+    calls: list[tuple[str, int, str]] = []
+
+    class RecordingObserver(NullCandidatePipelineObserver):
+        def checkpoint_ready(self, candidate, round_number, assessment_path):
+            calls.append((candidate.candidate_id, round_number, assessment_path))
+
+    checkpoint = tmp_path / "state.json"
+
+    def analyze(call):
+        return _rejected(call.candidate.candidate_id), CandidateRunMetrics(total_tokens=5)
+
+    pipeline = CandidatePipeline(
+        [_candidate("candidate-1"), _candidate("candidate-2")],
+        checkpoint,
+        observer=RecordingObserver(),
+    )
+    pipeline.run(analyze)
+
+    assert sorted(calls) == [
+        ("candidate-1", 1, "state.json"),
+        ("candidate-2", 1, "state.json"),
+    ]
+
+
+def test_checkpoint_ready_uses_the_pipeline_own_checkpoint_filename(tmp_path):
+    # A frontier expansion round writes its own "analysis-state-expand-N.json",
+    # distinct from the initial pipeline's "analysis-state.json" — the
+    # notification must report whichever file this specific pipeline uses,
+    # not a hardcoded name.
+    from patchpoc.agents.candidate_pipeline import NullCandidatePipelineObserver
+
+    calls: list[str] = []
+
+    class RecordingObserver(NullCandidatePipelineObserver):
+        def checkpoint_ready(self, candidate, round_number, assessment_path):
+            calls.append(assessment_path)
+
+    checkpoint = tmp_path / "analysis-state-expand-1.json"
+
+    def analyze(call):
+        return _rejected(call.candidate.candidate_id), CandidateRunMetrics(total_tokens=5)
+
+    pipeline = CandidatePipeline(
+        [_candidate()], checkpoint, observer=RecordingObserver(), pipeline_group="frontier",
+    )
+    pipeline.run(analyze)
+
+    assert calls == ["analysis-state-expand-1.json"]
+
+
 def test_transient_structured_output_error_is_retried(tmp_path):
     calls = 0
 
-    def analyze(candidate, requests):
+    def analyze(call):
         nonlocal calls
+        candidate = call.candidate
         calls += 1
         if calls == 1:
             raise ValueError("invalid structured output")
@@ -502,7 +568,7 @@ def test_transient_structured_output_error_is_retried(tmp_path):
 
 
 def test_agent_error_is_terminal_but_not_reportable(tmp_path):
-    def analyze(candidate, requests):
+    def analyze(call):
         raise ValueError("invalid structured output")
 
     pipeline = CandidatePipeline([_candidate()], tmp_path / "state.json")
@@ -566,7 +632,7 @@ def test_last_valid_assessment_survives_later_agent_output_error(tmp_path):
         )
     ]
 
-    def analyze(candidate, requests):
+    def analyze(call):
         nonlocal calls
         calls += 1
         if calls == 1:

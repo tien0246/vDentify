@@ -9,6 +9,7 @@
 | Docker Compose | ≥ 2.0 | Service orchestration |
 | IDA Pro | 9.3+ | Binary analysis (inside Docker) |
 | uv | Latest | Python package manager |
+| Bun | ≥ 1.3.0 | OpenTUI runtime, dependency manager, and frontend build |
 
 ## Quick Start
 
@@ -33,7 +34,23 @@ make dev-install
 # or: uv pip install -e ".[dev,all]"
 ```
 
-### 3. Configure LLM Backend
+### 3. Install OpenTUI Dependencies
+
+Install Bun using the instructions for your platform at
+[bun.sh](https://bun.sh/docs/installation), then install the pinned frontend dependencies:
+
+```bash
+bun --version  # must be 1.3.0 or newer
+make tui-install
+```
+
+OpenTUI Core, OpenTUI Solid, and OpenTUI Keymap are pinned to the same release family.
+The Solid binding pins its compatible SolidJS version. The frontend first copies selected
+text through OSC 52; `clipboardy` provides the native fallback. Clipboardy bundles its
+Linux `xsel` fallback, so no separate clipboard package is normally required. A terminal
+or multiplexer may need OSC 52 clipboard access enabled.
+
+### 4. Configure LLM Backend
 
 Copy the example environment file and edit it:
 
@@ -49,7 +66,7 @@ PATCHPOC_LLM_BASE_URL=https://opencode.ai/zen/go/v1
 PATCHPOC_LLM_API_KEY=replace-with-your-key
 ```
 
-### 4. Set Up IDA Pro Assets
+### 5. Set Up IDA Pro Assets
 
 The Docker preprocessing container requires IDA Pro installation files:
 
@@ -65,7 +82,7 @@ The `preprocessor/assets/` directory must contain:
 > **Note:** The `preprocessor/assets` symlink is gitignored. The image runs
 > `keygen.py` during build and does not mount or copy a host license file.
 
-### 5. Build Docker Images
+### 6. Build Docker Images
 
 ```bash
 # Build the preprocessing container (includes IDA Pro)
@@ -79,7 +96,7 @@ make docker-build-binql
 docker compose build
 ```
 
-### 6. Verify Installation
+### 7. Verify Installation
 
 ```bash
 # Run tests
@@ -87,6 +104,12 @@ make test
 
 # Check formatting, types, and tests
 make check
+
+# Include frontend type checking and tests
+make check-all
+
+# Verify the portable Bun bundle
+make tui-build
 ```
 
 ---

@@ -9,6 +9,7 @@ cd patchpoc
 
 # Install development dependencies
 make dev-install
+make tui-install
 ```
 
 ## Code Quality
@@ -46,6 +47,14 @@ make test
 # Run with coverage
 make test-cov
 
+# Python plus OpenTUI checks
+make check-all
+
+# Frontend checks individually
+make tui-typecheck
+make tui-test
+make tui-build
+
 # Run specific test file
 python -m pytest tests/test_models.py -v
 
@@ -75,6 +84,44 @@ tests/
 - Per-agent model selection
 - API key resolution logic
 - Model string generation with provider prefixes
+
+Frontend tests live in `tui/test/`. Protocol and reducer tests use representative NDJSON
+under `tui/test/fixtures/`; layout tests render 160×45, 110×30, 90×25, 70×22, and 50×16
+terminals; interaction and clipboard tests cover focus, selection, scroll, filters, and stop.
+
+## Structured Runtime Development
+
+### Event schema
+
+`patchpoc.runtime.events.EventEnvelope` is the only wire model. Keep its schema version,
+event names, groups, categories, and statuses synchronized with `tui/src/protocol.ts`.
+Messages and operation previews are intentionally bounded and stripped of terminal control
+sequences. New event data must be JSON-serializable and must describe a generic capability
+or piece of evidence, never a specific binary, product, CVE, function, crash, or filename.
+
+### Event sink and context
+
+`event_scope()` uses `ContextVar` nesting for run, scope, candidate, frontier round,
+analysis round, stage, and agent role. Use the common scope-ID builder rather than composing
+IDs in individual emitters or in TypeScript. Candidate worker threads must enter their own
+scope context.
+
+Structured runs configure a composite of the thread-safe stdout and audit JSONL sinks. An
+operation completion or failure must reuse the ID from its corresponding start event. Keep
+full redacted audit/provenance writes in the existing LLM hooks; UI events are summaries,
+not replacements for evidence.
+
+### Frontend reducer
+
+The backend process manager treats stdout as protocol-only, retains partial lines across
+chunks, validates every envelope, and routes stderr to diagnostics. The reducer owns all
+derived run/candidate/scope/operation/artifact state. Components should consume selectors
+and preserve view-only state such as selected scope, tab, layout screen, and per-scope scroll
+offsets. Do not add a second state library or infer identities in the frontend.
+
+The build uses the official `@opentui/solid/bun-plugin`; runtime packages remain external in
+the portable JavaScript bundle so Bun installs only the native OpenTUI package matching the
+host. Do not commit `tui/dist/` or a platform-specific compiled executable.
 
 ### Writing New Tests
 
