@@ -414,7 +414,6 @@ def run_analysis(
             CandidateInvestigation,
             CandidateRunMetrics,
             TargetedEvidence,
-            VulnerabilityReport,
         )
         from patchpoc.tools.codeql_builder import (
             _address_sort_key,
@@ -871,9 +870,6 @@ def run_analysis(
             }))
         if result.pydantic is None:
             raise RuntimeError("Report writer produced no typed VulnerabilityReport")
-        result.pydantic = VulnerabilityReport.model_validate(
-            result.pydantic.model_dump()
-        )
         from patchpoc.agents.llm_hooks import (
             get_value_flow_functions,
             get_verified_direct_edges,

@@ -12,6 +12,7 @@ from enum import Enum
 from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic.json_schema import SkipJsonSchema
 
 
 # --- CVE Input Context ---
@@ -928,7 +929,7 @@ class AnalysisQuality(BaseModel):
 
 
 class VulnerabilityReport(BaseModel):
-    """Final structured vulnerability report - output of the Report Writer Agent."""
+    """Structured report completed by deterministic provenance and quality gates."""
 
     cve_id: Optional[str] = Field(
         default=None, description="Associated CVE ID for this analysis"
@@ -945,13 +946,13 @@ class VulnerabilityReport(BaseModel):
         description="How findings correlate with the input CVE advisory",
     )
     recommendations: list[str] = Field(default_factory=list)
-    analysis_diagnostics: list[AnalysisDiagnostic] = Field(
+    analysis_diagnostics: SkipJsonSchema[list[AnalysisDiagnostic]] = Field(
         default_factory=list,
         description=(
             "Detected agent-output errors and pipeline capability limitations"
         ),
     )
-    analysis_quality: AnalysisQuality | None = Field(
+    analysis_quality: SkipJsonSchema[AnalysisQuality | None] = Field(
         default=None,
         description="Final quality score after evidence gating and refinement",
     )
