@@ -34,6 +34,8 @@ def create_candidate_analyst(tools: list, max_iter: int, verbose: bool) -> "Agen
             "transformed operations when available, but use assembly when Hex-Rays "
             "analysis failed or exact machine semantics matter. An unavailable or unsupported "
             "trace_value_flow result is an evidence limitation, not proof that no flow exists. "
+            "Tool failures include structured reasons and remediation. Correct a retryable "
+            "request when possible, and revise claims that depend on unavailable evidence. "
             "Never infer value flow from call adjacency. "
             "All conclusions must be derived from static binary evidence."
         ),

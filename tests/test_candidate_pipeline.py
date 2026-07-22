@@ -136,17 +136,17 @@ def test_rejected_candidate_is_checkpointed_and_not_reanalyzed(tmp_path):
     assert calls == 1
 
 
-def test_investigation_cache_reuses_initial_analysis_after_targeted_evidence(tmp_path):
+def test_investigation_cache_is_scoped_to_targeted_evidence(tmp_path):
     candidate = _candidate()
     cache = CandidateInvestigationCache(tmp_path / "investigations.json")
-    investigation = CandidateInvestigation(
+    initial_investigation = CandidateInvestigation(
         candidate_id=candidate.candidate_id,
         analyses=[],
     )
-    cache.put(candidate, investigation)
+    cache.put(candidate, initial_investigation)
 
     resumed = CandidateInvestigationCache(tmp_path / "investigations.json")
-    assert resumed.get(candidate) == investigation
+    assert resumed.get(candidate) == initial_investigation
 
     candidate.targeted_evidence.append(TargetedEvidence(
         request=EvidenceRequest(
@@ -157,7 +157,19 @@ def test_investigation_cache_reuses_initial_analysis_after_targeted_evidence(tmp
         ),
         payload={"status": "success"},
     ))
-    assert resumed.get(candidate) == investigation
+    assert resumed.get(candidate) is None
+
+    refined_investigation = CandidateInvestigation(
+        candidate_id=candidate.candidate_id,
+        analyses=[],
+        evidence_requests=[],
+    )
+    resumed.put(candidate, refined_investigation)
+    reloaded = CandidateInvestigationCache(tmp_path / "investigations.json")
+    assert reloaded.get(candidate) == refined_investigation
+
+    candidate.targeted_evidence[0].payload["status"] = "changed"
+    assert reloaded.get(candidate) is None
 
     candidate.similarity = 0.75
     assert resumed.get(candidate) is None
@@ -594,6 +606,80 @@ def test_single_function_call_chain_becomes_bidirectional_discovery():
     assert [item.kind for item in normalized] == ["callers", "callees"]
     assert {item.function_name_or_address for item in normalized} == {"target"}
     assert all(item.related_functions == [] for item in normalized)
+
+
+def test_assembly_diff_uses_deterministic_candidate_pair():
+    request = EvidenceRequest(
+        kind="assembly_diff",
+        role="after",
+        function_name_or_address="0x00002000",
+        paired_function_name_or_address="",
+        reason="Inspect the machine-level delta hidden by equivalent pseudocode.",
+    )
+
+    normalized = CandidatePipeline._normalize_requests([request], _scoped_candidate())
+
+    assert len(normalized) == 1
+    assert normalized[0].role == "before"
+    assert normalized[0].function_name_or_address == "0x00001000"
+    assert normalized[0].paired_function_name_or_address == "0x00001020"
+
+
+def test_failed_evidence_is_returned_to_next_analysis_round(tmp_path):
+    request = EvidenceRequest(
+        kind="assembly_diff",
+        role="before",
+        function_name_or_address="0x1000",
+        reason="Inspect an assembly delta that needs a paired function selector.",
+    )
+    calls = 0
+
+    def return_failed_evidence(requests):
+        return [
+            TargetedEvidence(
+                request=requests[0],
+                payload={
+                    "status": "failure",
+                    "tool_status": "invalid_request",
+                    "failure": {
+                        "code": "missing_paired_selector",
+                        "reason": "assembly_diff requires both selectors",
+                        "remediation": ["Use the deterministic candidate pair."],
+                        "retryable": True,
+                    },
+                },
+            )
+        ]
+
+    def analyze_with_recovery(call):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return (
+                CandidateAssessment(
+                    candidate_id=call.candidate.candidate_id,
+                    analyses=[],
+                    findings=[],
+                    evidence_requests=[request],
+                ),
+                CandidateRunMetrics(total_tokens=10),
+            )
+        assert call.candidate.targeted_evidence[0].payload["failure"]["retryable"]
+        return _rejected(call.candidate.candidate_id), CandidateRunMetrics(total_tokens=10)
+
+    pipeline = CandidatePipeline(
+        [_candidate()],
+        tmp_path / "state.json",
+        max_evidence_rounds=2,
+        work_order_executor=return_failed_evidence,
+    )
+
+    pipeline.run(analyze_with_recovery)
+
+    state = pipeline.states["candidate-1"]
+    assert calls == 2
+    assert state.state is CandidateState.REJECTED
+    assert state.completed_work_orders == []
 
 
 def test_insufficient_assessment_is_reported_as_suspected(tmp_path):

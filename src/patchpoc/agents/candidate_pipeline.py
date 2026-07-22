@@ -176,6 +176,7 @@ def candidate_analysis_contract_digest() -> str:
         package_root / "cwe_taxonomy.py",
         package_root / "knowledge_loader.py",
         package_root / "schemas" / "models.py",
+        repository_root / "mcp_servers" / "binql" / "server.py",
         repository_root / "knowledge" / "cwe-catalog.json",
     )
     digest = hashlib.sha256()
@@ -186,7 +187,7 @@ def candidate_analysis_contract_digest() -> str:
 
 
 class CandidateInvestigationCache:
-    """Persist evidence-stage outputs independently from classification retries."""
+    """Persist investigations by their complete deterministic evidence snapshot."""
 
     def __init__(self, path: Path):
         self.path = path
@@ -197,7 +198,7 @@ class CandidateInvestigationCache:
 
     @staticmethod
     def _key(candidate: FunctionEvidencePair) -> str:
-        payload = candidate.model_dump(mode="json", exclude={"targeted_evidence"})
+        payload = candidate.model_dump(mode="json")
         return hashlib.sha256(
             json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
         ).hexdigest()
@@ -387,7 +388,7 @@ class CandidatePipeline:
                 state.failure_category = ""
                 state.failure_reason = ""
             candidate.targeted_evidence = list(state.targeted_evidence)
-            requests = tuple(self._normalize_requests(state.evidence_requests))
+            requests = tuple(self._dedupe_requests(state.evidence_requests, candidate))
             state.evidence_requests = list(requests)
             self._checkpoint_unlocked()
         for round_index in range(self.max_evidence_rounds):
@@ -433,8 +434,10 @@ class CandidatePipeline:
                         state.targeted_evidence.extend(targeted_evidence)
                         self._record_targeted_provenance(state, targeted_evidence)
                         state.completed_work_orders.extend(
-                            f"{request.kind}:{request.role}:{request.function_name_or_address}"
-                            for request in requests
+                            f"{evidence.request.kind}:{evidence.request.role}:"
+                            f"{evidence.request.function_name_or_address}"
+                            for evidence in targeted_evidence
+                            if evidence.payload.get("status") == "success"
                         )
                         state.evidence_requests = []
                         requests = ()
@@ -525,7 +528,10 @@ class CandidatePipeline:
                 self.assessments[candidate.candidate_id] = assessment
 
                 if not assessment.findings:
-                    pending = self._dedupe_requests(assessment.evidence_requests)
+                    pending = self._dedupe_requests(
+                        assessment.evidence_requests,
+                        candidate,
+                    )
                     if pending:
                         state.evidence_requests = pending
                         requests = tuple(pending)
@@ -550,7 +556,8 @@ class CandidatePipeline:
                     break
 
                 pending = self._dedupe_requests(
-                    list(assessment.evidence_requests) + provenance_requests
+                    list(assessment.evidence_requests) + provenance_requests,
+                    candidate,
                 )
                 if not pending:
                     pending = self._derive_work_orders(candidate, assessment)
@@ -975,10 +982,28 @@ class CandidatePipeline:
         return CandidatePipeline._dedupe_requests(requests)
 
     @staticmethod
-    def _normalize_requests(requests: list[EvidenceRequest]) -> list[EvidenceRequest]:
-        """Convert incomplete chain requests into explicit graph discovery."""
+    def _normalize_requests(
+        requests: list[EvidenceRequest],
+        candidate: FunctionEvidencePair | None = None,
+    ) -> list[EvidenceRequest]:
+        """Normalize agent requests against deterministic candidate identity."""
         normalized: list[EvidenceRequest] = []
         for request in requests:
+            if (
+                request.kind == "assembly_diff"
+                and candidate is not None
+                and candidate.before is not None
+                and candidate.after is not None
+                and candidate.before.function_address
+                and candidate.after.function_address
+            ):
+                request = request.model_copy(
+                    update={
+                        "role": "before",
+                        "function_name_or_address": candidate.before.function_address,
+                        "paired_function_name_or_address": candidate.after.function_address,
+                    }
+                )
             if request.kind == "call_chain" and len(request.related_functions) < 2:
                 selector = (
                     request.related_functions[0]
@@ -1008,8 +1033,11 @@ class CandidatePipeline:
         return normalized
 
     @staticmethod
-    def _dedupe_requests(requests: list[EvidenceRequest]) -> list[EvidenceRequest]:
-        requests = CandidatePipeline._normalize_requests(requests)
+    def _dedupe_requests(
+        requests: list[EvidenceRequest],
+        candidate: FunctionEvidencePair | None = None,
+    ) -> list[EvidenceRequest]:
+        requests = CandidatePipeline._normalize_requests(requests, candidate)
         unique: dict[
             tuple[str, str, str, tuple[str, ...], str, int | None],
             EvidenceRequest,

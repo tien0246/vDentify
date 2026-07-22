@@ -170,3 +170,57 @@ def test_failed_targeted_work_order_closes_tool_operation(tmp_path):
     ]
     assert operations[0]["operation_id"] == operations[1]["operation_id"]
     assert operations[1]["data"]["error_preview"] == "selector resolved to 0 functions"
+
+
+def test_structured_tool_failure_is_visible_without_aborting_candidate(tmp_path):
+    stream = StringIO()
+    configure_event_sink(StdoutEventSink(stream))
+    request = EvidenceRequest(
+        kind="value_flow",
+        role="before",
+        function_name_or_address="function_without_microcode",
+        reason="Verify the proposed typed source-to-sink evidence path",
+    )
+
+    try:
+        observer = EventCandidatePipelineObserver(run_id="run", pipeline_group="initial")
+        pipeline = CandidatePipeline(
+            [_candidate()],
+            tmp_path / "state.json",
+            observer=observer,
+            pipeline_group="initial",
+            work_order_executor=lambda requests: [
+                TargetedEvidence(
+                    request=requests[0],
+                    payload={
+                        "status": "failure",
+                        "failure": {
+                            "reason": "microcode status is missing",
+                            "remediation": ["Withdraw unsupported value-flow claims."],
+                        },
+                    },
+                )
+            ],
+        )
+
+        def analyze(call):
+            assessment = CandidateAssessment(
+                candidate_id=call.candidate.candidate_id,
+                analyses=[],
+                findings=[],
+            )
+            if call.round_number == 1:
+                assessment.evidence_requests = [request]
+            return assessment, CandidateRunMetrics()
+
+        pipeline.run(analyze)
+    finally:
+        reset_event_sink()
+
+    events = [json.loads(line) for line in stream.getvalue().splitlines()]
+    operation = next(event for event in events if event["name"] == "operation.failed")
+    assert operation["message"] == "microcode status is missing"
+    payload = json.loads(operation["data"]["result_preview"])
+    assert payload["failure"]["remediation"] == [
+        "Withdraw unsupported value-flow claims."
+    ]

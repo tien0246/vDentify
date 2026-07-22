@@ -68,6 +68,76 @@ class ExecutionError(RuntimeError):
         self.exit_code = exit_code
 
 
+_EVIDENCE_FAILURE_REMEDIATION: dict[str, tuple[str, ...]] = {
+    "code_slice": (
+        "Use a function name, function entry address, or an address of an owned instruction.",
+        "Use the before/after function identity from the candidate when the requested code is paired.",
+    ),
+    "type_context": (
+        "Retry with an exact function name or entry address from the candidate evidence.",
+        "If type recovery is unavailable, preserve that limitation instead of inventing a type.",
+    ),
+    "value_flow": (
+        "Treat unavailable value-flow data as an evidence limitation, not proof that no flow exists.",
+        "Use get_microcode_slice to inspect local transformed operations when microcode exists.",
+        "Revise or withdraw source/sink claims that require unavailable typed def-use evidence.",
+    ),
+    "callers": (
+        "Retry with an exact function name or entry address present in the selected role.",
+    ),
+    "callees": (
+        "Retry with an exact function name or entry address present in the selected role.",
+    ),
+    "call_chain": (
+        "Provide an ordered chain containing at least two functions from the same role.",
+        "Discover missing neighbors with get_callers or get_callees before retrying verification.",
+    ),
+    "assembly_diff": (
+        "Use the paired before and after function identities from the deterministic candidate.",
+    ),
+    "microcode_slice": (
+        "Retry with an exact function identity and inspect the returned analysis status.",
+        "Use assembly when Hex-Rays microcode is unavailable; do not infer typed def-use edges.",
+    ),
+    "memory": (
+        "Use a hexadecimal virtual address or an extracted symbol from the selected role.",
+    ),
+    "address_references": (
+        "Use a hexadecimal virtual address or an extracted symbol from the selected role.",
+    ),
+}
+
+
+def _evidence_failure_payload(kind: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """Preserve a tool failure and add generic recovery guidance for the analyst."""
+    tool_status = str(payload.get("status", "failure"))
+    reason = str(
+        payload.get("error")
+        or payload.get("reason")
+        or f"{kind} could not satisfy the evidence request"
+    )
+    failure_code = str(payload.get("code") or f"{kind}_{tool_status}")
+    normalized = dict(payload)
+    normalized.update(
+        {
+            "status": "failure",
+            "tool_status": tool_status,
+            "failure": {
+                "code": failure_code,
+                "reason": reason,
+                "remediation": list(
+                    _EVIDENCE_FAILURE_REMEDIATION.get(
+                        kind,
+                        ("Correct the request using identifiers present in candidate evidence.",),
+                    )
+                ),
+                "retryable": tool_status not in {"unavailable", "unsupported"},
+            },
+        }
+    )
+    return normalized
+
+
 @contextmanager
 def _runtime_scope(
     scope_id: str,
@@ -651,7 +721,22 @@ def run_analysis(
             binql_tools_by_name = worker_binql_tools_by_name()
             results = []
             for work_order in work_orders:
-                selector = work_order.function_name_or_address
+                selector = work_order.function_name_or_address.strip()
+                if not selector:
+                    results.append(TargetedEvidence(
+                        request=work_order,
+                        payload=_evidence_failure_payload(
+                            work_order.kind,
+                            {
+                                "status": "invalid_request",
+                                "code": "missing_selector",
+                                "reason": (
+                                    f"{work_order.kind} requires a function or address selector"
+                                ),
+                            },
+                        ),
+                    ))
+                    continue
                 if work_order.kind == "code_slice":
                     raw = call_tool(
                         binql_tools_by_name["get_code_slice"],
@@ -695,10 +780,26 @@ def run_analysis(
                         function_names=work_order.related_functions,
                     )
                 elif work_order.kind == "assembly_diff":
+                    paired_selector = work_order.paired_function_name_or_address.strip()
+                    if not paired_selector:
+                        results.append(TargetedEvidence(
+                            request=work_order,
+                            payload=_evidence_failure_payload(
+                                work_order.kind,
+                                {
+                                    "status": "invalid_request",
+                                    "code": "missing_paired_selector",
+                                    "reason": (
+                                        "assembly_diff requires both before and after selectors"
+                                    ),
+                                },
+                            ),
+                        ))
+                        continue
                     raw = call_tool(
                         binql_tools_by_name["get_assembly_diff"],
                         before_function=selector,
-                        after_function=work_order.paired_function_name_or_address,
+                        after_function=paired_selector,
                     )
                 elif work_order.kind == "microcode_slice":
                     raw = call_tool(
@@ -725,9 +826,7 @@ def run_analysis(
                     )
                 payload = parse_json_payload(raw)
                 if payload.get("status") != "success":
-                    raise RuntimeError(
-                        payload.get("error", f"{work_order.kind} work order failed")
-                    )
+                    payload = _evidence_failure_payload(work_order.kind, payload)
                 results.append(TargetedEvidence(
                     request=work_order,
                     payload=payload,

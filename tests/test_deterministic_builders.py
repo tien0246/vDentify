@@ -462,6 +462,27 @@ class TestBoundedBinaryEvidenceTools:
 
         assert result["status"] == "failure"
 
+    def test_address_selector_resolves_extracted_symbol(self, binql_server, monkeypatch):
+        monkeypatch.setattr(
+            binql_server,
+            "_run_json_query",
+            lambda query: [["0x2aa000"]],
+        )
+
+        resolved = binql_server._resolve_address_selector("after", "qword_2AA000")
+
+        assert resolved == 0x2AA000
+
+    def test_address_selector_rejects_ambiguous_symbol(self, binql_server, monkeypatch):
+        monkeypatch.setattr(
+            binql_server,
+            "_run_json_query",
+            lambda query: [["0x1000"], ["0x2000"]],
+        )
+
+        with pytest.raises(RuntimeError, match="resolved to 2 addresses"):
+            binql_server._resolve_address_selector("after", "duplicate_name")
+
     def test_address_references_combines_ir_levels(self, binql_server, monkeypatch):
         monkeypatch.setattr(
             binql_server,
@@ -482,6 +503,24 @@ class TestBoundedBinaryEvidenceTools:
             "pseudocode_object",
             "microcode_address",
         }
+
+    def test_address_references_resolves_symbol_before_querying(
+        self, binql_server, monkeypatch
+    ):
+        results = iter([
+            [["0x2aa000"]],
+            [["pseudocode_object", "f", "0x1000", "0x1010", 7, "global"]],
+        ])
+        monkeypatch.setattr(binql_server, "_run_json_query", lambda query: next(results))
+
+        result = json.loads(
+            binql_server.get_address_references("after", "qword_2AA000", None, None)
+        )
+
+        assert result["status"] == "success"
+        assert result["selector"] == "qword_2AA000"
+        assert result["address"] == "0x00000000002aa000"
+        assert result["total"] == 1
 
     def test_assembly_diff_is_on_demand_and_paginated(self, binql_server, monkeypatch):
         before = [
@@ -527,6 +566,40 @@ class TestBoundedBinaryEvidenceTools:
         assert len(result["hunks"][0]["after"]) == 121
         assert "truncated" not in result["hunks"][0]
         assert "hunks_truncated" not in result
+
+    def test_code_slice_resolves_owned_instruction_address(
+        self, binql_server, monkeypatch
+    ):
+        captured_query = ""
+
+        def run_query(query):
+            nonlocal captured_query
+            captured_query = query
+            return [["containing_function", "0x1000", "line one\nline two"]]
+
+        monkeypatch.setattr(binql_server, "_run_json_query", run_query)
+
+        result = json.loads(binql_server.get_code_slice("before", "0x1010", 1, 20))
+
+        assert result["status"] == "success"
+        assert result["selector"] == "0x1010"
+        assert result["resolved_by"] == "instruction_address"
+        assert result["function_name"] == "containing_function"
+        assert "selectedInstruction.getFunction() = f" in captured_query
+
+    def test_code_slice_reports_function_entry_resolution(
+        self, binql_server, monkeypatch
+    ):
+        monkeypatch.setattr(
+            binql_server,
+            "_run_json_query",
+            lambda query: [["function", "0x1000", "return 0;"]],
+        )
+
+        result = json.loads(binql_server.get_code_slice("after", "0x1000", 1, 20))
+
+        assert result["status"] == "success"
+        assert result["resolved_by"] == "function_entry"
 
     def test_microcode_slice_is_paginated(self, binql_server, monkeypatch):
         def run_query(query):

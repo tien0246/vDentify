@@ -166,16 +166,24 @@ class EventCandidatePipelineObserver:
     ) -> None:
         operations = self._take_work_order_operations(candidate, round_number)
         with self._scope(candidate, "work-orders", round_number):
+            failure_count = 0
             for result, (operation_id, started_at) in zip(
                 results, operations, strict=True
             ):
                 tool_name = self._work_order_tool_name(result.request)
+                failed = result.payload.get("status") != "success"
+                failure_count += int(failed)
+                failure = result.payload.get("failure", {})
                 emit_event(
                     category=EventCategory.OPERATION,
-                    name="operation.completed",
-                    status=EventStatus.COMPLETED,
+                    name="operation.failed" if failed else "operation.completed",
+                    status=EventStatus.FAILED if failed else EventStatus.COMPLETED,
                     operation_id=operation_id,
-                    message=tool_name,
+                    message=(
+                        str(failure.get("reason", "Evidence tool failed"))
+                        if failed
+                        else tool_name
+                    ),
                     data={
                         "kind": "tool",
                         "tool_name": tool_name,
@@ -193,7 +201,11 @@ class EventCandidatePipelineObserver:
                 name="scope.completed",
                 status=EventStatus.COMPLETED,
                 message=f"Completed {len(results)} work orders",
-                data={"result_count": len(results)},
+                data={
+                    "result_count": len(results),
+                    "success_count": len(results) - failure_count,
+                    "failure_count": failure_count,
+                },
             )
 
     def work_orders_failed(

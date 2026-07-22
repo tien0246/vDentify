@@ -153,6 +153,10 @@ role; unsupported or unavailable does not mean that no flow exists. Source and s
 not have to be the endpoints of
 the reachability chain. Sequential sibling calls from the same function are ordered
 events, not caller-to-callee edges, and must not be joined into a call_chain.
+Targeted evidence may contain status=failure with a structured failure reason,
+remediation list, and retryable flag. Follow that remediation when a corrected request
+can resolve the gap. An unavailable or unsupported result is not negative evidence;
+preserve the limitation and revise any claim that requires the missing evidence.
 
 Targeted work orders from the deterministic gate:
 {work_order_json}

@@ -668,6 +668,23 @@ def _function_filter(function_name_or_address: str) -> str:
     return _function_selector("f", function_name_or_address)
 
 
+def _function_or_instruction_selector(
+    variable: str,
+    function_name_or_address: str,
+) -> str:
+    """Select a function by identity or by an instruction it owns."""
+    function_selector = _function_selector(variable, function_name_or_address)
+    if not function_name_or_address.startswith("0x"):
+        return function_selector
+    significant_digits = function_name_or_address[2:].lstrip("0") or "0"
+    address_pattern = f"^0x0*{significant_digits.lower()}$"
+    return (
+        f"({function_selector} or exists(Binary::Instruction selectedInstruction | "
+        f"selectedInstruction.getFunction() = {variable} and "
+        f"selectedInstruction.getAddress().regexpMatch({json.dumps(address_pattern)})))"
+    )
+
+
 def _build_function_context_query(selectors: dict[InputRole, str]) -> str:
     filters = [
         "(input.getRole() = " + json.dumps(role) + " and " + _function_filter(selector) + ")"
@@ -933,6 +950,37 @@ def _parse_address(address: str) -> int:
     return int(address, 16)
 
 
+def _resolve_address_selector(role: InputRole, selector: str) -> int:
+    """Resolve a hexadecimal address or an extracted symbol for one input role."""
+    if re.fullmatch(r"0x[0-9a-fA-F]+", selector) is not None:
+        return int(selector, 16)
+    rows = _run_json_query(f"""
+        import Binary
+        from Binary::BinaryInput input, string resolvedAddress
+        where input.getRole() = {json.dumps(role)} and (
+          exists(Binary::Name name |
+            input.getFile() = name.getFile() and
+            name.getValue() = {json.dumps(selector)} and
+            resolvedAddress = name.getAddress()
+          )
+          or
+          exists(Binary::ObjectExpression object |
+            input.getFile() = object.getFunction().getFile() and
+            object.getName() = {json.dumps(selector)} and
+            resolvedAddress = object.getTargetAddress().getValue()
+          )
+        )
+        select resolvedAddress
+        order by resolvedAddress
+    """)
+    if len(rows) != 1:
+        raise RuntimeError(
+            f"address selector {selector!r} resolved to {len(rows)} addresses "
+            f"for role {role!r}"
+        )
+    return _parse_address(str(rows[0][0]))
+
+
 def _resolve_archived_binary(role: InputRole) -> tuple[Path, str]:
     """Resolve the one archived input binary associated with a comparison role."""
     query = f"""
@@ -1062,7 +1110,7 @@ def _clear_memory_image_cache() -> None:
 
 @mcp.tool()
 def read_memory(role: InputRole, address: str, length: int) -> str:
-    """Read a bounded virtual-memory range from the archived input binary.
+    """Read a bounded virtual-memory range by address or extracted symbol.
 
     This tool reads on demand and does not store raw segment bytes in CodeQL.
     It supports the executable formats parsed by LIEF and returns hexadecimal,
@@ -1076,7 +1124,7 @@ def read_memory(role: InputRole, address: str, length: int) -> str:
             }
         )
     try:
-        virtual_address = _parse_address(address)
+        virtual_address = _resolve_address_selector(role, address)
         image = _memory_image(role)
         content, cached = _read_image(image, virtual_address, length)
         segment_info = next(
@@ -1102,6 +1150,7 @@ def read_memory(role: InputRole, address: str, length: int) -> str:
                 "status": "success",
                 "role": role,
                 "binary": image.logical_name,
+                "selector": address,
                 "address": f"0x{virtual_address:016x}",
                 "length": length,
                 "cached": cached,
@@ -1123,13 +1172,13 @@ def get_address_references(
     offset: int | None = None,
     limit: int | None = None,
 ) -> str:
-    """Return bounded assembly, pseudocode, and microcode references to an address."""
+    """Return IR references to a hexadecimal address or extracted symbol."""
     offset = 0 if offset is None else offset
     limit = 100 if limit is None else limit
     if offset < 0 or limit < 1 or limit > MAX_PAGE_SIZE:
         return json.dumps({"status": "failure", "error": "invalid pagination"})
     try:
-        canonical = f"0x{_parse_address(address):016x}"
+        canonical = f"0x{_resolve_address_selector(role, address):016x}"
         query = f"""
             import Binary
             from Binary::BinaryInput input, string kind, Binary::Function function,
@@ -1176,6 +1225,7 @@ def get_address_references(
             {
                 "status": "success",
                 "role": role,
+                "selector": address,
                 "address": canonical,
                 "offset": offset,
                 "total": len(rows),
@@ -1490,7 +1540,7 @@ def get_code_slice(
     start_line: int,
     line_count: int,
 ) -> str:
-    """Return a numbered pseudocode slice instead of a whole function."""
+    """Return pseudocode for a function name, entry address, or owned instruction."""
     if start_line < 1 or line_count < 1:
         return json.dumps(
             {
@@ -1510,7 +1560,8 @@ def get_code_slice(
         from Binary::BinaryInput input, Binary::Function f, Binary::DecompiledCode d
         where input.getFile() = f.getFile() and
           input.getRole() = {json.dumps(role)} and
-          {_function_filter(function_name_or_address)} and d.getFunction() = f
+          {_function_or_instruction_selector("f", function_name_or_address)} and
+          d.getFunction() = f
         select f.getName(), f.getAddressStart(), d.getCode()
     """
     try:
@@ -1523,6 +1574,15 @@ def get_code_slice(
                 }
             )
         name, address, code = rows[0]
+        if function_name_or_address.startswith("0x"):
+            requested_address = int(function_name_or_address, 16)
+            resolved_by = (
+                "function_entry"
+                if requested_address == int(str(address), 16)
+                else "instruction_address"
+            )
+        else:
+            resolved_by = "function_name"
         lines = code.splitlines()
         start_index = min(start_line - 1, len(lines))
         selected = lines[start_index : start_index + line_count]
@@ -1533,6 +1593,8 @@ def get_code_slice(
             {
                 "status": "success",
                 "role": role,
+                "selector": function_name_or_address,
+                "resolved_by": resolved_by,
                 "function_name": name,
                 "function_address": address,
                 "start_line": start_index + 1,

@@ -8,6 +8,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from patchpoc.cli import _evidence_failure_payload
+
 # Sensible defaults for the get_config_value mock used by run_analysis tests.
 _CONFIG_DEFAULTS = {
     "candidate_function_count": 10,
@@ -19,6 +21,28 @@ _CONFIG_DEFAULTS = {
     "agent_max_iterations": 15,
     "agent_verbose": True,
 }
+
+
+def test_value_flow_failure_preserves_reason_and_guides_agent():
+    payload = _evidence_failure_payload(
+        "value_flow",
+        {
+            "status": "unavailable",
+            "reason": "microcode status is missing for the selected function",
+            "edges": [],
+        },
+    )
+
+    assert payload["status"] == "failure"
+    assert payload["tool_status"] == "unavailable"
+    assert payload["failure"]["reason"] == (
+        "microcode status is missing for the selected function"
+    )
+    assert payload["failure"]["retryable"] is False
+    assert any(
+        "not proof that no flow exists" in instruction
+        for instruction in payload["failure"]["remediation"]
+    )
 
 
 def _mock_get_config_value(key: str, default=None):
