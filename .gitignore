@@ -28,6 +28,7 @@ output/
 data/
 benchmark/artifacts/
 benchmark/reports/current/
+.signature-work/
 
 # IDA Pro assets (large binaries, symlinked from idapro-docker)
 preprocessor/assets

@@ -22,7 +22,7 @@ def _worker_command(
     comparison_key: str,
     role: str,
     ordinal: int,
-    flirt_signature_root: Path,
+    signature_database_root: Path,
     ready_marker: Path | None,
 ) -> list[str]:
     command = [
@@ -42,8 +42,8 @@ def _worker_command(
         role,
         "--ordinal",
         str(ordinal),
-        "--flirt-signatures",
-        str(flirt_signature_root.resolve()),
+        "--signature-database",
+        str(signature_database_root.resolve()),
     ]
     if ready_marker is not None:
         command.extend(["--ready-marker", str(ready_marker.resolve())])
@@ -58,7 +58,7 @@ def start_trap_extraction(
     comparison_key: str,
     role: str,
     ordinal: int,
-    flirt_signature_root: Path,
+    signature_database_root: Path,
     ready_marker: Path,
 ) -> subprocess.Popen[str]:
     """Start one full extraction worker and expose BinExport readiness."""
@@ -72,7 +72,7 @@ def start_trap_extraction(
         comparison_key,
         role,
         ordinal,
-        flirt_signature_root,
+        signature_database_root,
         ready_marker,
     )
     return subprocess.Popen(command, cwd=output_dir, text=True)
@@ -86,7 +86,7 @@ def extract_trap_isolated(
     comparison_key: str,
     role: str,
     ordinal: int,
-    flirt_signature_root: Path,
+    signature_database_root: Path,
     ready_marker: Path | None = None,
 ) -> Path:
     """Run one ida-domain database lifecycle in a dedicated Python process."""
@@ -94,7 +94,7 @@ def extract_trap_isolated(
     output_dir = output_dir.resolve()
     source_archive_dir = source_archive_dir.resolve()
     binexport_path = binexport_path.resolve()
-    flirt_signature_root = flirt_signature_root.resolve()
+    signature_database_root = signature_database_root.resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
     command = _worker_command(
         binary_path,
@@ -104,7 +104,7 @@ def extract_trap_isolated(
         comparison_key,
         role,
         ordinal,
-        flirt_signature_root,
+        signature_database_root,
         ready_marker,
     )
     result = subprocess.run(command, cwd=output_dir, text=True)
@@ -124,7 +124,7 @@ def extract_trap(
     comparison_key: str,
     role: str,
     ordinal: int,
-    flirt_signature_root: Path,
+    signature_database_root: Path,
     ready_marker: Path | None = None,
 ) -> Path:
     """Extract TRAP files from a binary using IDA and the extractor pipeline.
@@ -165,7 +165,7 @@ def extract_trap(
             comparison_key,
             role,
             ordinal,
-            flirt_signature_root,
+            signature_database_root,
             ready_marker,
         )
         extractor.extract()
@@ -192,7 +192,7 @@ def main() -> None:
     parser.add_argument("--comparison-key", required=True)
     parser.add_argument("--role", choices=("before", "after"), required=True)
     parser.add_argument("--ordinal", type=int, required=True)
-    parser.add_argument("--flirt-signatures", type=Path, required=True)
+    parser.add_argument("--signature-database", type=Path, required=True)
     parser.add_argument("--ready-marker", type=Path)
     args = parser.parse_args()
     extract_trap(
@@ -203,7 +203,7 @@ def main() -> None:
         args.comparison_key,
         args.role,
         args.ordinal,
-        args.flirt_signatures,
+        args.signature_database,
         args.ready_marker,
     )
 

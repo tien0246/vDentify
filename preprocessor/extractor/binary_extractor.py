@@ -3,6 +3,9 @@ import pathlib
 import shutil
 import tempfile
 
+from symbols.flirt import prepare_database_artifacts
+from symbols.pdb import pdb_symbol_environment
+
 from .trap_writer import LineWriter, TrapWriter
 from .extractors import (
     SegmentExtractor,
@@ -19,7 +22,6 @@ from .extractors import (
     FlirtProvenanceExtractor,
 )
 from pipeline.binexport import generate_binexport
-from flirt import prepare_database_artifacts
 
 
 class BinaryExtractor:
@@ -38,7 +40,7 @@ class BinaryExtractor:
         comparison_key,
         role,
         ordinal,
-        flirt_signature_root,
+        signature_database_root,
         ready_marker=None,
     ):
         self.source_file = pathlib.Path(source_file)
@@ -49,7 +51,7 @@ class BinaryExtractor:
         self.comparison_key = comparison_key
         self.role = role
         self.ordinal = ordinal
-        self.flirt_signature_root = pathlib.Path(flirt_signature_root)
+        self.signature_database_root = pathlib.Path(signature_database_root)
         self.ready_marker = pathlib.Path(ready_marker) if ready_marker is not None else None
         self.db = None
         self.context = {
@@ -95,15 +97,22 @@ class BinaryExtractor:
                         auto_analysis=True,
                         new_database=True,
                         output_database=str(pathlib.Path(database_dir) / "database.i64"),
+                        plugin_options="pdb:pdbida",
                     )
-                    with Database.open(
-                        str(self.source_file), ida_options, save_on_close=False
-                    ) as db:
+                    pdb_cache_dir = (
+                        self.output_dir.parent.parent / "symbol-cache" / self.role
+                    )
+                    with (
+                        pdb_symbol_environment(pdb_cache_dir),
+                        Database.open(
+                            str(self.source_file), ida_options, save_on_close=False
+                        ) as db,
+                    ):
                         self.db = db
 
                         flirt_applications = prepare_database_artifacts(
                             db,
-                            self.flirt_signature_root,
+                            self.signature_database_root,
                             lambda: generate_binexport(self.binexport_path),
                         )
                         self._signal_binexport_ready()

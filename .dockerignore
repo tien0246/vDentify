@@ -16,7 +16,7 @@ input/
 docs/
 tests/
 benchmark/
-third_party/
+signatures/
 *.md
 !preprocessor/**
 !schemas/**

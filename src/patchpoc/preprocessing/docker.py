@@ -17,10 +17,8 @@ from patchpoc.preprocessing.cache import is_cached, write_cache_manifest
 
 logger = logging.getLogger("patchpoc")
 PREPROCESSOR_PLATFORM = "linux/amd64"
-CONTAINER_FLIRT_SIGNATURE_ROOT = Path("/data/flirt-signatures")
-FLIRT_SIGNATURE_ROOT = (
-    Path(__file__).resolve().parents[3] / "third_party" / "sig-database"
-)
+CONTAINER_SIGNATURE_DATABASE_ROOT = Path("/data/signatures")
+SIGNATURE_DATABASE_ROOT = Path(__file__).resolve().parents[3] / "signatures"
 
 
 def _output_excerpt(output: str, limit: int = 4000) -> str:
@@ -39,15 +37,16 @@ def _remove_stale_artifacts(output_dir: Path) -> None:
         artifact.unlink(missing_ok=True)
 
 
-def _signature_catalog_hash(root: Path) -> str:
+def _signature_database_hash(root: Path) -> str:
     digest = hashlib.sha256()
     files = sorted(
         path
         for path in root.rglob("*")
-        if path.is_file() and (path.suffix.casefold() == ".sig" or path.name == "REVISION")
+        if path.is_file()
+        and (path.suffix.casefold() == ".sig" or path.name == "catalog.json")
     )
     if not any(path.suffix.casefold() == ".sig" for path in files):
-        raise ValueError(f"FLIRT signature root contains no .sig files: {root}")
+        raise ValueError(f"Signature database contains no .sig files: {root}")
     for path in files:
         digest.update(path.relative_to(root).as_posix().encode("utf-8"))
         digest.update(b"\0")
@@ -83,17 +82,17 @@ def run_preprocessing(
     before_path = before_path.resolve()
     after_path = after_path.resolve()
     output_dir = output_dir.resolve()
-    flirt_signature_root = FLIRT_SIGNATURE_ROOT.resolve()
-    if not flirt_signature_root.is_dir():
+    signature_database_root = SIGNATURE_DATABASE_ROOT.resolve()
+    if not (signature_database_root / "catalog.json").is_file():
         raise FileNotFoundError(
-            "FLIRT signature submodule is not initialized. Run: "
-            "git submodule update --init --recursive"
+            f"Signature database catalog not found: "
+            f"{signature_database_root / 'catalog.json'}"
         )
     output_dir.mkdir(parents=True, exist_ok=True)
     cache_config = {
         "docker_image": docker_image,
         "docker_platform": PREPROCESSOR_PLATFORM,
-        "flirt_catalog": _signature_catalog_hash(flirt_signature_root),
+        "signature_database": _signature_database_hash(signature_database_root),
     }
 
     # Check cache unless forced
@@ -147,7 +146,7 @@ def run_preprocessing(
         ]
     cmd.extend([
         "-v",
-        f"{flirt_signature_root}:{CONTAINER_FLIRT_SIGNATURE_ROOT}:ro",
+        f"{signature_database_root}:{CONTAINER_SIGNATURE_DATABASE_ROOT}:ro",
     ])
     cmd.extend([docker_image, *input_args, "--output", "/data/output"])
 

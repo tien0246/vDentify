@@ -32,7 +32,7 @@ class FlirtProvenanceExtractor(BaseExtractor):
                 application.selection_reason,
                 application.confidence,
             )
-            for match in application.apply_matches:
+            for match in application.function_matches:
                 if match.address not in self.context["function_addresses"]:
                     raise RuntimeError(
                         f"FLIRT provenance references an unextracted function: "

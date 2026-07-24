@@ -3,8 +3,7 @@
 ## Project Setup for Development
 
 ```bash
-# Clone with submodules
-git clone --recurse-submodules https://github.com/your-org/patchpoc.git
+git clone https://github.com/your-org/patchpoc.git
 cd patchpoc
 
 # Install development dependencies

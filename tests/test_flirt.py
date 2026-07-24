@@ -1,21 +1,27 @@
-"""Deterministic custom FLIRT catalog and selection tests."""
+"""Deterministic native-symbol catalog and FLIRT selection tests."""
 
+import json
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from preprocessor.flirt.catalog import load_catalog
-from preprocessor.flirt.integration import _IdaSignatureSession
-from preprocessor.flirt.models import (
+from preprocessor.symbols.catalog import file_sha256, load_catalog
+from preprocessor.symbols.flirt import _IdaSignatureSession, _matches
+from preprocessor.symbols.models import (
     BinaryIdentity,
     ProbeResult,
     SignatureCandidate,
+    SignatureLibrary,
     SignatureMatch,
     SignatureSelection,
+    SignatureSource,
+    SignatureTarget,
 )
-from preprocessor.flirt.selector import select_signatures, target_compatible_candidates
+from preprocessor.symbols.pdb import MICROSOFT_PUBLIC_SYMBOL_SERVER, pdb_symbol_environment
+from preprocessor.symbols.selector import select_signatures, target_compatible_candidates
 
 
 def _candidate(
@@ -24,90 +30,242 @@ def _candidate(
     *,
     family: str = "OpenSSL",
     version: str = "1.2.3",
+    artifact: str = "libssl",
     architecture: str = "x86",
     bitness: int = 64,
 ) -> SignatureCandidate:
     path = tmp_path / name
     path.write_bytes(name.encode())
     return SignatureCandidate(
+        identifier=name,
         path=path,
         relative_path=name,
-        repository_commit="a" * 40,
-        sha256=name,
-        platform="unix",
-        architecture=architecture,
-        bitness=bitness,
-        file_format="elf",
-        abi="sysv",
-        library_family=family,
-        artifact="libssl",
-        package_version=version,
-        evidence_aliases=("libssl", "openssl"),
+        sha256=file_sha256(path),
+        target=SignatureTarget(
+            platforms=("linux",),
+            architectures=(architecture,),
+            bitnesses=(bitness,),
+            file_formats=("elf",),
+            abis=("sysv",),
+        ),
+        library=SignatureLibrary(
+            family=family,
+            artifact=artifact,
+            version=version,
+            target_scope="portable",
+            symbol_markers=("libssl", "openssl"),
+            string_markers=("openssl",),
+        ),
+        source=SignatureSource("source", "https://example.test", "rev", "MIT", "test"),
     )
 
 
-def _identity(*evidence: str) -> BinaryIdentity:
-    return BinaryIdentity("unix", "x86", 64, "elf", "sysv", evidence)
+def _identity(*strings: str) -> BinaryIdentity:
+    return BinaryIdentity("linux", "x86", 64, "elf", "sysv", (), (), strings)
 
 
 def _probe(candidate: SignatureCandidate, *matches: tuple[int, str]) -> ProbeResult:
     return ProbeResult(
         candidate,
-        tuple(SignatureMatch(address, name, candidate.library_family) for address, name in matches),
+        tuple(
+            SignatureMatch(address, name, candidate.library_family)
+            for address, name in matches
+        ),
     )
 
 
-def test_catalog_parses_ubuntu_architecture_and_version(tmp_path):
+def _catalog_entry(root: Path, signature: Path) -> dict[str, object]:
+    return {
+        "id": "test:signature",
+        "path": signature.relative_to(root).as_posix(),
+        "sha256": file_sha256(signature),
+        "target": {
+            "platforms": ["windows"],
+            "architectures": ["x86"],
+            "bitnesses": [32, 64],
+            "file_formats": ["pe"],
+            "abis": ["msvc"],
+        },
+        "library": {
+            "family": "runtime",
+            "artifact": "runtime.a",
+            "version": "1.0",
+            "symbol_markers": ["runtime"],
+            "string_markers": [],
+        },
+        "source": {
+            "name": "fixture",
+            "url": "https://example.test/source",
+            "revision": "v1",
+            "license": "MIT",
+            "build": "fixture build",
+        },
+    }
+
+
+def _matrix_entries(root: Path) -> list[dict[str, object]]:
+    targets = (
+        ("linux", "arm", "arm64", "elf", "sysv"),
+        ("linux", "x86", "x86_64", "elf", "sysv"),
+        ("windows", "arm", "arm64", "pe", "msvc"),
+        ("windows", "x86", "x86_64", "pe", "msvc"),
+    )
+    entries: list[dict[str, object]] = []
+    for platform, architecture, architecture_dir, file_format, abi in targets:
+        signature = (
+            root
+            / "files"
+            / "runtime"
+            / "1.0"
+            / platform
+            / architecture_dir
+            / "runtime.sig"
+        )
+        signature.parent.mkdir(parents=True, exist_ok=True)
+        signature.write_bytes(f"{platform}-{architecture}".encode())
+        entry = _catalog_entry(root, signature)
+        entry["id"] = f"test:{platform}:{architecture}"
+        entry["target"] = {
+            "platforms": [platform],
+            "architectures": [architecture],
+            "bitnesses": [64],
+            "file_formats": [file_format],
+            "abis": [abi],
+        }
+        entries.append(entry)
+    return entries
+
+
+def _write_catalog(root: Path, entries: list[dict[str, object]]) -> None:
+    (root / "catalog.json").write_text(
+        json.dumps({"schema_version": 1, "entries": entries}),
+        encoding="utf-8",
+    )
+
+
+def test_catalog_uses_explicit_windows_target_metadata(tmp_path):
     root = tmp_path / "signatures"
-    signature = root / "ubuntu" / "OpenSSL" / "18.04" / "amd64"
-    signature.mkdir(parents=True)
-    (root / "REVISION").write_text("b" * 40, encoding="ascii")
-    (signature / "libssl_1.1.0g-2ubuntu4_amd64.sig").write_bytes(b"signature")
+    _write_catalog(root, _matrix_entries(root))
+
+    candidate = next(
+        item
+        for item in load_catalog(root)
+        if item.target.platforms == ("windows",)
+        and item.target.architectures == ("x86",)
+    )
+
+    assert candidate.target.platforms == ("windows",)
+    assert candidate.target.bitnesses == (64,)
+    assert candidate.library_family == "runtime"
+    assert candidate.source.license == "MIT"
+
+
+def test_catalog_rejects_checksum_mismatch(tmp_path):
+    root = tmp_path / "signatures"
+    entries = _matrix_entries(root)
+    entries[0]["sha256"] = "0" * 64
+    _write_catalog(root, entries)
+
+    with pytest.raises(ValueError, match="checksum mismatch"):
+        load_catalog(root)
+
+
+def test_catalog_rejects_unlisted_signature(tmp_path):
+    root = tmp_path / "signatures"
+    unlisted = root / "files" / "unlisted.sig"
+    entries = _matrix_entries(root)
+    unlisted.write_bytes(b"unlisted")
+    _write_catalog(root, entries)
+
+    with pytest.raises(ValueError, match="inventory mismatch"):
+        load_catalog(root)
+
+
+def test_catalog_rejects_unsupported_architecture(tmp_path):
+    root = tmp_path / "signatures"
+    entries = _matrix_entries(root)
+    entries[0]["target"]["architectures"] = ["unsupported"]
+    _write_catalog(root, entries)
+
+    with pytest.raises(ValueError, match="unsupported target architectures"):
+        load_catalog(root)
+
+
+def test_catalog_rejects_incomplete_target_matrix(tmp_path):
+    root = tmp_path / "signatures"
+    entries = _matrix_entries(root)
+    missing = entries.pop()
+    Path(root / str(missing["path"])).unlink()
+    _write_catalog(root, entries)
+
+    with pytest.raises(ValueError, match="Incomplete signature target matrix"):
+        load_catalog(root)
+
+
+def test_catalog_accepts_complete_linux_system_library_matrix(tmp_path):
+    root = tmp_path / "signatures"
+    entries = _matrix_entries(root)
+    linux_entries = []
+    for entry in entries:
+        if entry["target"]["platforms"] == ["linux"]:
+            entry["library"]["target_scope"] = "linux"
+            linux_entries.append(entry)
+        else:
+            Path(root / str(entry["path"])).unlink()
+    _write_catalog(root, linux_entries)
 
     candidates = load_catalog(root)
 
-    assert len(candidates) == 1
-    candidate = candidates[0]
-    assert candidate.architecture == "x86"
-    assert candidate.bitness == 64
-    assert candidate.library_family == "OpenSSL"
-    assert candidate.artifact == "libssl"
-    assert candidate.package_version == "1.1.0g-2ubuntu4"
-    assert candidate.repository_commit == "b" * 40
+    assert len(candidates) == 2
+    assert {candidate.library.target_scope for candidate in candidates} == {"linux"}
+
+
+def test_catalog_rejects_target_outside_declared_scope(tmp_path):
+    root = tmp_path / "signatures"
+    entries = _matrix_entries(root)
+    for entry in entries:
+        entry["library"]["target_scope"] = "linux"
+    _write_catalog(root, entries)
+
+    with pytest.raises(ValueError, match="outside library target scope"):
+        load_catalog(root)
 
 
 def test_exact_version_selects_one_effect_when_other_versions_conflict(tmp_path):
     exact = _candidate(tmp_path, "exact.sig", version="1.2.3")
     other = _candidate(tmp_path, "other.sig", version="1.2.4")
-    results = {
-        exact.path: _probe(exact, (0x1000, "parse")),
-        other.path: _probe(other, (0x1000, "parse_other")),
-    }
+    probed: list[SignatureCandidate] = []
+
+    def probe(candidate: SignatureCandidate) -> ProbeResult:
+        probed.append(candidate)
+        if candidate != exact:
+            raise AssertionError("non-exact version must not be probed")
+        return _probe(candidate, (0x1000, "parse"))
 
     selected = select_signatures(
         _identity("OpenSSL 1.2.3"),
         (exact, other),
-        lambda candidate: results[candidate.path],
+        probe,
     )
 
     assert len(selected) == 1
     assert selected[0].probe.candidate == exact
     assert selected[0].reason == "exact_version"
     assert selected[0].confidence == 100
+    assert probed == [exact]
 
 
 def test_conflicting_versions_without_exact_evidence_are_rejected(tmp_path):
     first = _candidate(tmp_path, "first.sig", version="1.2.3")
     second = _candidate(tmp_path, "second.sig", version="1.2.4")
-    results = {
-        first.path: _probe(first, (0x1000, "parse")),
-        second.path: _probe(second, (0x1000, "parse_other")),
-    }
 
     selected = select_signatures(
-        _identity("linked with OpenSSL"),
+        _identity("linked runtime"),
         (first, second),
-        lambda candidate: results[candidate.path],
+        lambda candidate: _probe(
+            candidate,
+            (0x1000, "parse" if candidate == first else "parse_other"),
+        ),
     )
 
     assert selected == ()
@@ -126,35 +284,112 @@ def test_equivalent_versions_select_deterministically(tmp_path):
 
     assert len(selected) == 1
     assert selected[0].probe.candidate == first
-    assert selected[0].reason == "effect_equivalent"
-    assert selected[0].confidence == 80
+    assert selected[0].reason == "library_evidence_and_probe"
+    assert selected[0].confidence == 90
+
+
+def test_distinct_artifacts_in_one_library_family_are_both_selected(tmp_path):
+    crypto = _candidate(tmp_path, "crypto.sig", artifact="libcrypto")
+    tls = _candidate(tmp_path, "tls.sig", artifact="libssl")
+
+    selected = select_signatures(
+        _identity("OpenSSL 1.2.3"),
+        (crypto, tls),
+        lambda candidate: _probe(
+            candidate,
+            (0x1000 if candidate == crypto else 0x2000, candidate.artifact),
+        ),
+    )
+
+    assert {item.probe.candidate for item in selected} == {crypto, tls}
+
+
+def test_archive_extension_does_not_split_version_alternatives(tmp_path):
+    exact = _candidate(tmp_path, "exact.sig", artifact="libssl.a")
+    legacy = _candidate(
+        tmp_path,
+        "legacy.sig",
+        artifact="libssl",
+        version="0.9.8",
+    )
+
+    selected = select_signatures(
+        _identity("OpenSSL 1.2.3"),
+        (legacy, exact),
+        lambda candidate: (
+            _probe(candidate, (0x1000, "SSL_new"))
+            if candidate == exact
+            else pytest.fail("legacy version must not be probed")
+        ),
+    )
+
+    assert tuple(item.probe.candidate for item in selected) == (exact,)
+
+
+def test_candidate_without_library_or_version_evidence_is_not_probed(tmp_path):
+    candidate = _candidate(tmp_path, "library.sig")
+
+    def unexpected_probe(item: SignatureCandidate) -> ProbeResult:
+        raise AssertionError(f"must not probe {item.relative_path}")
+
+    selected = select_signatures(
+        _identity("unrelated strings"),
+        (candidate,),
+        unexpected_probe,
+    )
+
+    assert selected == ()
+
+
+def test_version_only_does_not_establish_library_family(tmp_path):
+    candidate = _candidate(
+        tmp_path,
+        "library.sig",
+        family="brotli",
+        version="1.1.0",
+    )
+
+    selected = select_signatures(
+        _identity("api-ms-win-crt-runtime-l1-1-0.dll"),
+        (candidate,),
+        lambda item: pytest.fail(f"must not probe {item.relative_path}"),
+    )
+
+    assert selected == ()
+
+
+def test_exact_version_must_be_standalone_or_coupled_to_family(tmp_path):
+    exact = _candidate(tmp_path, "exact.sig", version="1.1.0")
+    other = _candidate(tmp_path, "other.sig", version="1.2.3")
+    identity = _identity("OpenSSL", "api-ms-win-crt-runtime-l1-1-0.dll")
+
+    selected = select_signatures(
+        identity,
+        (exact, other),
+        lambda candidate: _probe(candidate, (0x1000, "parse")),
+    )
+
+    assert len(selected) == 1
+    assert selected[0].probe.candidate == exact
+    assert selected[0].reason == "library_evidence_and_probe"
 
 
 def test_incompatible_candidate_is_not_probed(tmp_path):
     candidate = _candidate(tmp_path, "arm.sig", architecture="arm", bitness=32)
 
-    def unexpected_probe(candidate: SignatureCandidate) -> ProbeResult:
-        raise AssertionError(f"must not probe {candidate.relative_path}")
+    def unexpected_probe(item: SignatureCandidate) -> ProbeResult:
+        raise AssertionError(f"must not probe {item.relative_path}")
 
-    assert select_signatures(_identity("OpenSSL"), (candidate,), unexpected_probe) == ()
+    assert select_signatures(_identity(), (candidate,), unexpected_probe) == ()
 
 
-def test_target_compatibility_is_separate_from_family_evidence(tmp_path):
+def test_target_compatibility_is_independent_of_library_evidence(tmp_path):
     compatible = _candidate(tmp_path, "x86.sig")
     incompatible = _candidate(tmp_path, "arm.sig", architecture="arm", bitness=32)
 
     assert target_compatible_candidates(
         _identity("unrelated library"), (compatible, incompatible)
     ) == (compatible,)
-
-
-def test_missing_family_evidence_leaves_binary_unchanged(tmp_path):
-    candidate = _candidate(tmp_path, "openssl.sig")
-
-    def unexpected_probe(candidate: SignatureCandidate) -> ProbeResult:
-        raise AssertionError(f"must not probe {candidate.relative_path}")
-
-    assert select_signatures(_identity("unrelated library"), (candidate,), unexpected_probe) == ()
 
 
 def test_selection_is_stable_for_before_and_after_inputs(tmp_path):
@@ -170,10 +405,7 @@ def test_selection_is_stable_for_before_and_after_inputs(tmp_path):
             lambda candidate: _probe(candidate, (0x1000, "parse")),
         )
 
-    before = run(_identity("linked with OpenSSL"))
-    after = run(_identity("linked with OpenSSL"))
-
-    assert before == after
+    assert run(_identity("OpenSSL")) == run(_identity("OpenSSL"))
 
 
 @dataclass
@@ -197,11 +429,11 @@ class _Functions:
 
 
 class _Bytes:
-    def __init__(self, protected: set[int]):
-        self.protected = protected
+    def get_flags_at(self, address: int) -> int:
+        return address
 
-    def has_user_name_at(self, address: int) -> bool:
-        return address in self.protected
+    def is_code_at(self, address: int) -> bool:
+        return address == 0x1000
 
 
 class _Names:
@@ -210,6 +442,9 @@ class _Names:
 
     def get_all(self):
         return iter(sorted(self.functions.names.items()))
+
+    def delete(self, address: int) -> bool:
+        return self.functions.names.pop(address, None) is not None
 
 
 class _SignatureFiles:
@@ -244,18 +479,37 @@ class _SignatureFiles:
         return -1
 
 
+class _PlaceholderSignatureFiles(_SignatureFiles):
+    def apply(self, path: Path, probe_only: bool):
+        original = dict(self.functions.names)
+        self.functions.names[0x1000] = "unknown_libname_1"
+        result = SimpleNamespace(
+            functions=[
+                SimpleNamespace(
+                    addr=0x1000,
+                    name="unknown_libname_1",
+                    lib="library",
+                )
+            ]
+        )
+        if probe_only:
+            self.functions.names.clear()
+            self.functions.names.update(original)
+        return [result]
+
+
 def _database(
     *,
-    protected: set[int] | None = None,
+    protected: bool = False,
     restore_probe: bool = True,
     fail: bool = False,
     apply_name: str = "recognized",
 ):
-    functions = _Functions({0x1000: "sub_1000"})
-    return SimpleNamespace(
+    functions = _Functions({0x1000: "named" if protected else "sub_1000"})
+    database = SimpleNamespace(
         functions=functions,
         names=_Names(functions),
-        bytes=_Bytes(protected or set()),
+        bytes=_Bytes(),
         signature_files=_SignatureFiles(
             functions,
             restore_probe=restore_probe,
@@ -263,18 +517,24 @@ def _database(
             apply_name=apply_name,
         ),
     )
+    def automatic(db, address):
+        return not protected
+
+    return database, automatic
 
 
 def test_probe_rejects_signature_that_would_overwrite_protected_name(tmp_path):
     candidate = _candidate(tmp_path, "protected.sig")
-    session = _IdaSignatureSession(_database(protected={0x1000}))
+    database, automatic = _database(protected=True)
+    session = _IdaSignatureSession(database, automatic)
 
     assert session.probe(candidate).matches == ()
 
 
 def test_probe_fails_when_ida_does_not_restore_baseline(tmp_path):
     candidate = _candidate(tmp_path, "broken.sig")
-    session = _IdaSignatureSession(_database(restore_probe=False))
+    database, automatic = _database(restore_probe=False)
+    session = _IdaSignatureSession(database, automatic)
 
     with pytest.raises(RuntimeError, match="did not restore"):
         session.probe(candidate)
@@ -282,33 +542,99 @@ def test_probe_fails_when_ida_does_not_restore_baseline(tmp_path):
 
 def test_malformed_signature_fails_closed(tmp_path):
     candidate = _candidate(tmp_path, "malformed.sig")
-    session = _IdaSignatureSession(_database(fail=True))
+    database, automatic = _database(fail=True)
+    session = _IdaSignatureSession(database, automatic)
 
     with pytest.raises(RuntimeError, match="probe failed"):
         session.probe(candidate)
 
 
+def test_flair_placeholder_is_not_semantic_match():
+    result = SimpleNamespace(
+        functions=[
+            SimpleNamespace(addr=0x0800, name=None, lib="library"),
+            SimpleNamespace(addr=0x1000, name="unknown_libname_1", lib="library"),
+            SimpleNamespace(addr=0x2000, name="recognized", lib="library"),
+        ]
+    )
+
+    assert _matches(result) == (SignatureMatch(0x2000, "recognized", "library"),)
+
+
+def test_placeholder_only_signature_is_not_selected(tmp_path):
+    candidate = _candidate(tmp_path, "placeholder.sig")
+    database, automatic = _database()
+    database.signature_files = _PlaceholderSignatureFiles(database.functions)
+    session = _IdaSignatureSession(database, automatic)
+
+    assert session.probe(candidate).matches == ()
+
+
 def test_apply_must_equal_probe_mapping(tmp_path):
     candidate = _candidate(tmp_path, "mismatch.sig")
-    session = _IdaSignatureSession(_database(apply_name="different"))
+    database, automatic = _database(apply_name="different")
+    session = _IdaSignatureSession(database, automatic)
     selection = SignatureSelection(session.probe(candidate), "exact_version", 100)
 
-    with pytest.raises(RuntimeError, match="differs from probe"):
+    with pytest.raises(RuntimeError, match="introduced mappings absent"):
         session.apply(selection)
 
 
+def test_apply_may_omit_mapping_claimed_by_prior_signature(tmp_path):
+    candidate = _candidate(tmp_path, "second.sig")
+    database, automatic = _database()
+    session = _IdaSignatureSession(database, automatic)
+    selection = SignatureSelection(session.probe(candidate), "exact_version", 100)
+    session.claimed_addresses.add(0x1000)
+    database.signature_files.apply = lambda path, probe_only: [
+        SimpleNamespace(functions=[])
+    ]
+
+    application = session.apply(selection)
+
+    assert application.apply_matches == ()
+    assert application.function_matches == ()
+
+
+def test_non_function_code_match_is_valid_but_not_function_provenance(tmp_path):
+    candidate = _candidate(tmp_path, "labels.sig")
+    database, automatic = _database()
+    database.signature_files.apply = lambda path, probe_only: [
+        SimpleNamespace(
+            functions=[
+                SimpleNamespace(addr=0x1000, name="recognized", lib="library"),
+                SimpleNamespace(addr=0x1008, name="internal_label", lib="library"),
+            ]
+        )
+    ]
+    database.bytes.is_code_at = lambda address: address in {0x1000, 0x1008}
+    session = _IdaSignatureSession(database, automatic)
+    selection = SignatureSelection(session.probe(candidate), "exact_version", 100)
+
+    database.functions.names[0x1000] = "recognized"
+    database.names.get_all = lambda: iter(
+        [(0x1000, "recognized"), (0x1008, "internal_label")]
+    )
+    application = session.apply(selection)
+
+    assert len(application.apply_matches) == 2
+    assert application.function_matches == (
+        SignatureMatch(0x1000, "recognized", "library"),
+    )
+
+
 def test_binexport_is_generated_after_custom_flirt(monkeypatch, tmp_path):
-    from preprocessor.flirt import integration
+    from preprocessor.symbols import flirt
 
     events: list[str] = []
     applications = (SimpleNamespace(),)
     monkeypatch.setattr(
-        integration,
+        flirt,
         "apply_custom_signatures",
         lambda db, root: events.append("flirt") or applications,
     )
 
-    result = integration.prepare_database_artifacts(
+    result = flirt.prepare_database_artifacts(
         SimpleNamespace(),
         tmp_path / "signatures",
         lambda: events.append("binexport"),
@@ -316,3 +642,28 @@ def test_binexport_is_generated_after_custom_flirt(monkeypatch, tmp_path):
 
     assert result == applications
     assert events == ["flirt", "binexport"]
+
+
+def test_pdb_environment_uses_run_cache_and_restores_environment(monkeypatch, tmp_path):
+    monkeypatch.delenv("_NT_SYMBOL_PATH", raising=False)
+
+    with pdb_symbol_environment(tmp_path / "cache"):
+        assert os.environ["_NT_SYMBOL_PATH"] == (
+            f"srv*{(tmp_path / 'cache').resolve()}*{MICROSOFT_PUBLIC_SYMBOL_SERVER}"
+        )
+
+    assert "_NT_SYMBOL_PATH" not in os.environ
+
+
+def test_pdb_environment_preserves_existing_symbol_sources(monkeypatch, tmp_path):
+    monkeypatch.setenv("_NT_SYMBOL_PATH", "srv*/existing/cache*https://symbols.example")
+
+    with pdb_symbol_environment(tmp_path / "cache"):
+        assert os.environ["_NT_SYMBOL_PATH"] == (
+            "srv*/existing/cache*https://symbols.example;"
+            f"srv*{(tmp_path / 'cache').resolve()}*{MICROSOFT_PUBLIC_SYMBOL_SERVER}"
+        )
+
+    assert os.environ["_NT_SYMBOL_PATH"] == (
+        "srv*/existing/cache*https://symbols.example"
+    )

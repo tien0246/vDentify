@@ -58,7 +58,7 @@ Place in `preprocessor/assets/`:
 docker run --rm --platform linux/amd64 \
     -v /path/to/binaries:/data/input:ro \
     -v /path/to/output:/data/output \
-    -v "$PWD/third_party/sig-database:/data/flirt-signatures:ro" \
+    -v "$PWD/signatures:/data/signatures:ro" \
     patchpoc-preprocessor \
     --before /data/input/before_binary \
     --after /data/input/after_binary
@@ -78,14 +78,26 @@ produces both TRAP data and BinExport2 data:
 - Runs the two isolated database lifecycles concurrently
 - Applies deterministically selected custom FLIRT signatures after standard
   auto-analysis
+- Enables IDA's PDBIDA provider for exact local PDBs and Microsoft Symbol Server
+  downloads through a run-local cache
 - Calls the bundled BinExport plugin in the active IDA session
 - Publishes each BinExport atomically, then continues baseline TRAP extraction
 - Does not invoke `idat` or perform a separate IDA analysis pass
 
-The FLIRT catalog is the required `third_party/sig-database` submodule. Initialize
-it with `git submodule update --init --recursive`. The host mounts it read-only;
-its content hash participates in the preprocessing cache contract. FLIRT cannot be
-disabled and there is no environment or CLI setting for an alternate catalog.
+`signatures/` is a repository-owned database with an explicit `catalog.json`, SHA-256
+checksums, target tuples, library identity, source revision, license, and build
+provenance. The host mounts it read-only and its content hash participates in the
+preprocessing cache contract. Selection requires compatible target metadata and
+library-family evidence. Exact-version evidence can then disambiguate signatures
+within that family; probe/apply mappings are checked before BinExport and TRAP
+extraction. FLIRT cannot be disabled or redirected by runtime configuration.
+Portable library identities require Linux and Windows signatures for both x86-64
+and ARM64. Platform runtimes require both architectures for their declared
+operating system; they are never relabelled across incompatible ABIs.
+
+For PE inputs, PDB loading is separate from FLIRT. PDBIDA receives a symbol path of
+`srv*<run-cache>*https://msdl.microsoft.com/download/symbols`; IDA validates the
+CodeView identity before accepting a local or downloaded PDB.
 
 #### Step 2: Concurrent BinDiff
 
@@ -155,7 +167,7 @@ a successful build.
 
 ## Extractors
 
-The TRAP extractor uses specialized extractors ported from the `binary2codeql` submodule:
+The TRAP extractor uses specialized streaming extractors:
 
 | Extractor | Table | Description |
 |-----------|-------|-------------|
@@ -225,7 +237,7 @@ def extract_trap(
     comparison_key: str,
     role: str,
     ordinal: int,
-    flirt_signature_root: Path,
+    signature_database_root: Path,
     ready_marker: Path | None = None,
 ) -> Path:
     """Extract BinExport and complete TRAP data in one IDA session."""

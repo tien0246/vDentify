@@ -1,0 +1,1996 @@
+{
+  "schema_version": 1,
+  "libraries": [
+    {
+      "family": "bearssl",
+      "source_name": "BearSSL",
+      "source_url_template": "https://www.bearssl.org/bearssl-{version}.tar.gz",
+      "upstream_repository": "https://www.bearssl.org/gitweb/?p=BearSSL",
+      "release_limit": 30,
+      "available_stable_releases": 6,
+      "releases_checked_at": "2026-07-23",
+      "license": "MIT",
+      "toolchain": "zig-0.13.0",
+      "compile_flags": ["-O2", "-fno-lto", "-std=gnu99"],
+      "version_defines": {},
+      "platform_defines": {"linux": [], "windows": []},
+      "platform_include_headers": {"linux": [], "windows": []},
+      "include_directories": ["inc", "src"],
+      "generated_files": [],
+      "generation_commands": [],
+      "generation_tools": [],
+      "artifacts": [
+        {
+          "name": "libbearssl.a",
+          "required_sources": [],
+          "optional_sources": [],
+          "required_source_globs": ["src/**/*.c"],
+          "optional_source_globs": []
+        }
+      ],
+      "symbol_markers": ["br_ssl_client_init_full", "br_sha256_init"],
+      "string_markers": ["BearSSL"],
+      "versions": [
+        {"version": "0.6", "revision": "v0.6"},
+        {"version": "0.5", "revision": "v0.5"},
+        {"version": "0.4", "revision": "v0.4"},
+        {"version": "0.3", "revision": "0.3"},
+        {"version": "0.2", "revision": "0.2"},
+        {"version": "0.1", "revision": "0.1"}
+      ]
+    },
+    {
+      "family": "bzip2",
+      "source_name": "bzip2",
+      "source_url_template": "https://gitlab.com/bzip2/bzip2/-/archive/{revision}/bzip2-{revision}.tar.gz",
+      "upstream_repository": "https://gitlab.com/bzip2/bzip2",
+      "release_limit": 30,
+      "available_stable_releases": 10,
+      "releases_checked_at": "2026-07-23",
+      "license": "bzip2-1.0.6",
+      "toolchain": "zig-0.13.0",
+      "compile_flags": ["-O2", "-fno-lto", "-std=gnu99"],
+      "version_defines": {},
+      "platform_defines": {"linux": [], "windows": []},
+      "platform_include_headers": {"linux": [], "windows": []},
+      "include_directories": ["."],
+      "generated_files": [],
+      "generation_commands": [],
+      "generation_tools": [],
+      "artifacts": [
+        {
+          "name": "libbz2.a",
+          "required_sources": [
+            "blocksort.c",
+            "huffman.c",
+            "crctable.c",
+            "randtable.c",
+            "compress.c",
+            "decompress.c",
+            "bzlib.c"
+          ],
+          "optional_sources": [],
+          "required_source_globs": [],
+          "optional_source_globs": []
+        }
+      ],
+      "symbol_markers": ["BZ2_bzCompress", "BZ2_bzDecompress"],
+      "string_markers": ["bzip2"],
+      "versions": [
+        {"version": "1.0.8", "revision": "bzip2-1.0.8"},
+        {"version": "1.0.7", "revision": "bzip2-1.0.7"},
+        {"version": "1.0.6", "revision": "bzip2-1.0.6"},
+        {"version": "1.0.5", "revision": "bzip2-1.0.5"},
+        {"version": "1.0.4", "revision": "bzip2-1.0.4"},
+        {"version": "1.0.3", "revision": "bzip2-1.0.3"},
+        {"version": "1.0.2", "revision": "bzip2-1.0.2"},
+        {"version": "1.0.1", "revision": "bzip2-1.0.1"},
+        {"version": "0.9.5d", "revision": "bzip2-0.9.5d"},
+        {"version": "0.9.0c", "revision": "bzip2-0.9.0c"}
+      ]
+    },
+    {
+      "family": "zlib",
+      "source_name": "zlib",
+      "source_url_template": "https://github.com/madler/zlib/archive/refs/tags/{revision}.tar.gz",
+      "upstream_repository": "https://github.com/madler/zlib",
+      "release_limit": 30,
+      "available_stable_releases": 75,
+      "releases_checked_at": "2026-07-23",
+      "license": "Zlib",
+      "toolchain": "zig-0.13.0",
+      "compile_flags": [
+        "-O2",
+        "-fno-lto",
+        "-std=gnu99",
+        "-Wno-deprecated-non-prototype",
+        "-Wno-shift-negative-value"
+      ],
+      "version_defines": {},
+      "platform_defines": {
+        "linux": [
+          "HAVE_UNISTD_H",
+          "Z_HAVE_UNISTD_H"
+        ],
+        "windows": [
+          "HAVE_UNISTD_H",
+          "WIN32",
+          "Z_HAVE_UNISTD_H"
+        ]
+      },
+      "platform_include_headers": {
+        "linux": [
+          "unistd.h"
+        ],
+        "windows": []
+      },
+      "include_directories": [
+        "."
+      ],
+      "generated_files": [
+        {
+          "destination": "zconf.h",
+          "source": "zconf.h.in",
+          "exclude_line_prefixes": [
+            "#cmakedefine"
+          ]
+        }
+      ],
+      "generation_commands": [],
+      "generation_tools": [],
+      "artifacts": [
+        {
+          "name": "libz.a",
+          "required_sources": [
+            "adler32.c",
+            "compress.c",
+            "crc32.c",
+            "deflate.c",
+            "gzlib.c",
+            "gzread.c",
+            "gzwrite.c",
+            "infback.c",
+            "inffast.c",
+            "inflate.c",
+            "inftrees.c",
+            "trees.c",
+            "uncompr.c",
+            "zutil.c"
+          ],
+          "optional_sources": [
+            "gzclose.c",
+            "gzio.c"
+          ],
+          "required_source_globs": [],
+          "optional_source_globs": []
+        }
+      ],
+      "symbol_markers": [
+        "deflate",
+        "inflate",
+        "zlibVersion"
+      ],
+      "string_markers": [
+        "zlib"
+      ],
+      "versions": [
+        {"version": "1.3.2", "revision": "v1.3.2"},
+        {"version": "1.3.1.2", "revision": "v1.3.1.2"},
+        {"version": "1.3.1", "revision": "v1.3.1"},
+        {"version": "1.3", "revision": "v1.3"},
+        {"version": "1.2.13", "revision": "v1.2.13"},
+        {"version": "1.2.12", "revision": "v1.2.12"},
+        {"version": "1.2.11", "revision": "v1.2.11"},
+        {"version": "1.2.10", "revision": "v1.2.10"},
+        {"version": "1.2.9", "revision": "v1.2.9"},
+        {"version": "1.2.8", "revision": "v1.2.8"},
+        {"version": "1.2.7.3", "revision": "v1.2.7.3"},
+        {"version": "1.2.7.2", "revision": "v1.2.7.2"},
+        {"version": "1.2.7.1", "revision": "v1.2.7.1"},
+        {"version": "1.2.7", "revision": "v1.2.7"},
+        {"version": "1.2.6.1", "revision": "v1.2.6.1"},
+        {"version": "1.2.6", "revision": "v1.2.6"},
+        {"version": "1.2.5.3", "revision": "v1.2.5.3"},
+        {"version": "1.2.5.2", "revision": "v1.2.5.2"},
+        {"version": "1.2.5.1", "revision": "v1.2.5.1"},
+        {"version": "1.2.5", "revision": "v1.2.5"},
+        {"version": "1.2.4.5", "revision": "v1.2.4.5"},
+        {"version": "1.2.4.4", "revision": "v1.2.4.4"},
+        {"version": "1.2.4.3", "revision": "v1.2.4.3"},
+        {"version": "1.2.4.2", "revision": "v1.2.4.2"},
+        {"version": "1.2.4.1", "revision": "v1.2.4.1"},
+        {"version": "1.2.4", "revision": "v1.2.4"},
+        {"version": "1.2.3.9", "revision": "v1.2.3.9"},
+        {"version": "1.2.3.8", "revision": "v1.2.3.8"},
+        {"version": "1.2.3.7", "revision": "v1.2.3.7"},
+        {"version": "1.2.3.6", "revision": "v1.2.3.6"}
+      ]
+    },
+    {
+      "family": "brotli",
+      "source_name": "brotli",
+      "source_url_template": "https://github.com/google/brotli/archive/refs/tags/{revision}.tar.gz",
+      "upstream_repository": "https://github.com/google/brotli",
+      "release_limit": 30,
+      "available_stable_releases": 18,
+      "releases_checked_at": "2026-07-23",
+      "license": "MIT",
+      "toolchain": "zig-0.13.0",
+      "compile_flags": ["-O2", "-fno-lto"],
+      "version_defines": {},
+      "platform_defines": {"linux": [], "windows": []},
+      "platform_include_headers": {"linux": [], "windows": []},
+      "include_directories": [
+        ".",
+        "include",
+        "c/include",
+        "c/common",
+        "c/dec",
+        "c/enc",
+        "common",
+        "dec",
+        "enc"
+      ],
+      "generated_files": [],
+      "generation_commands": [],
+      "generation_tools": [],
+      "artifacts": [
+        {
+          "name": "libbrotli.a",
+          "required_sources": [],
+          "optional_sources": [],
+          "required_source_globs": [],
+          "optional_source_globs": [
+            "c/common/*.c",
+            "c/dec/*.c",
+            "c/enc/*.c",
+            "common/*.c",
+            "dec/*.c",
+            "enc/*.c",
+            "enc/*.cc"
+          ]
+        }
+      ],
+      "symbol_markers": ["BrotliDecoderDecompress", "BrotliEncoderCompress"],
+      "string_markers": ["brotli"],
+      "versions": [
+        {"version": "1.2.0", "revision": "v1.2.0"},
+        {"version": "1.1.0", "revision": "v1.1.0"},
+        {"version": "1.0.9", "revision": "v1.0.9"},
+        {"version": "1.0.8", "revision": "v1.0.8"},
+        {"version": "1.0.7", "revision": "v1.0.7"},
+        {"version": "1.0.6", "revision": "v1.0.6"},
+        {"version": "1.0.5", "revision": "v1.0.5"},
+        {"version": "1.0.4", "revision": "v1.0.4"},
+        {"version": "1.0.3", "revision": "v1.0.3"},
+        {"version": "1.0.2", "revision": "v1.0.2"},
+        {"version": "1.0.1", "revision": "v1.0.1"},
+        {"version": "1.0.0", "revision": "v1.0.0"},
+        {"version": "0.6.0", "revision": "v0.6.0"},
+        {"version": "0.5.2", "revision": "v0.5.2"},
+        {"version": "0.4.0", "revision": "v0.4.0"},
+        {"version": "0.3.0", "revision": "v0.3.0"},
+        {"version": "0.2.0", "revision": "v0.2.0"},
+        {"version": "0.1.0", "revision": "v0.1.0"}
+      ]
+    },
+    {
+      "family": "cjson",
+      "source_name": "cJSON",
+      "source_url_template": "https://github.com/DaveGamble/cJSON/archive/refs/tags/{revision}.tar.gz",
+      "upstream_repository": "https://github.com/DaveGamble/cJSON",
+      "release_limit": 30,
+      "available_stable_releases": 49,
+      "releases_checked_at": "2026-07-23",
+      "license": "MIT",
+      "toolchain": "zig-0.13.0",
+      "compile_flags": [
+        "-O2",
+        "-fno-lto",
+        "-std=gnu99"
+      ],
+      "version_defines": {},
+      "platform_defines": {
+        "linux": [],
+        "windows": []
+      },
+      "platform_include_headers": {
+        "linux": [],
+        "windows": []
+      },
+      "include_directories": [
+        "."
+      ],
+      "generated_files": [],
+      "generation_commands": [],
+      "generation_tools": [],
+      "artifacts": [
+        {
+          "name": "libcjson.a",
+          "required_sources": [
+            "cJSON.c"
+          ],
+          "optional_sources": [],
+          "required_source_globs": [],
+          "optional_source_globs": []
+        }
+      ],
+      "symbol_markers": [
+        "cJSON_Parse",
+        "cJSON_Print"
+      ],
+      "string_markers": [
+        "cJSON"
+      ],
+      "versions": [
+        {"version": "1.7.19", "revision": "v1.7.19"},
+        {"version": "1.7.18", "revision": "v1.7.18"},
+        {"version": "1.7.17", "revision": "v1.7.17"},
+        {"version": "1.7.16", "revision": "v1.7.16"},
+        {"version": "1.7.15", "revision": "v1.7.15"},
+        {"version": "1.7.14", "revision": "v1.7.14"},
+        {"version": "1.7.13", "revision": "v1.7.13"},
+        {"version": "1.7.12", "revision": "v1.7.12"},
+        {"version": "1.7.11", "revision": "v1.7.11"},
+        {"version": "1.7.10", "revision": "v1.7.10"},
+        {"version": "1.7.9", "revision": "v1.7.9"},
+        {"version": "1.7.8", "revision": "v1.7.8"},
+        {"version": "1.7.7", "revision": "v1.7.7"},
+        {"version": "1.7.6", "revision": "v1.7.6"},
+        {"version": "1.7.5", "revision": "v1.7.5"},
+        {"version": "1.7.4", "revision": "v1.7.4"},
+        {"version": "1.7.3", "revision": "v1.7.3"},
+        {"version": "1.7.2", "revision": "v1.7.2"},
+        {"version": "1.7.1", "revision": "v1.7.1"},
+        {"version": "1.7.0", "revision": "v1.7.0"},
+        {"version": "1.6.0", "revision": "v1.6.0"},
+        {"version": "1.5.9", "revision": "v1.5.9"},
+        {"version": "1.5.8", "revision": "v1.5.8"},
+        {"version": "1.5.7", "revision": "v1.5.7"},
+        {"version": "1.5.6", "revision": "v1.5.6"},
+        {"version": "1.5.5", "revision": "v1.5.5"},
+        {"version": "1.5.4", "revision": "v1.5.4"},
+        {"version": "1.5.3", "revision": "v1.5.3"},
+        {"version": "1.5.2", "revision": "v1.5.2"},
+        {"version": "1.5.1", "revision": "v1.5.1"}
+      ]
+    },
+    {
+      "family": "http-parser",
+      "source_name": "http-parser",
+      "source_url_template": "https://github.com/nodejs/http-parser/archive/refs/tags/{revision}.tar.gz",
+      "upstream_repository": "https://github.com/nodejs/http-parser",
+      "release_limit": 30,
+      "available_stable_releases": 26,
+      "releases_checked_at": "2026-07-23",
+      "license": "MIT",
+      "toolchain": "zig-0.13.0",
+      "compile_flags": ["-O2", "-fno-lto", "-std=gnu99"],
+      "version_defines": {},
+      "platform_defines": {"linux": [], "windows": []},
+      "platform_include_headers": {"linux": [], "windows": []},
+      "include_directories": ["."],
+      "generated_files": [],
+      "generation_commands": [
+        {
+          "destination": "http_parser.c",
+          "command": [
+            "ragel",
+            "-s",
+            "-G2",
+            "http_parser.rl",
+            "-o",
+            "http_parser.c"
+          ]
+        }
+      ],
+      "generation_tools": [
+        "ragel-6.10"
+      ],
+      "artifacts": [
+        {
+          "name": "libhttp-parser.a",
+          "required_sources": ["http_parser.c"],
+          "optional_sources": [],
+          "required_source_globs": [],
+          "optional_source_globs": []
+        }
+      ],
+      "symbol_markers": ["http_parser_execute", "http_parser_init"],
+      "string_markers": ["HTTP"],
+      "versions": [
+        {"version": "2.9.4", "revision": "v2.9.4"},
+        {"version": "2.9.3", "revision": "v2.9.3"},
+        {"version": "2.9.2", "revision": "v2.9.2"},
+        {"version": "2.9.1", "revision": "v2.9.1"},
+        {"version": "2.9.0", "revision": "v2.9.0"},
+        {"version": "2.8.1", "revision": "v2.8.1"},
+        {"version": "2.8.0", "revision": "v2.8.0"},
+        {"version": "2.7.1", "revision": "v2.7.1"},
+        {"version": "2.7.0", "revision": "v2.7.0"},
+        {"version": "2.6.2", "revision": "v2.6.2"},
+        {"version": "2.6.1", "revision": "v2.6.1"},
+        {"version": "2.6.0", "revision": "v2.6.0"},
+        {"version": "2.5.0", "revision": "v2.5.0"},
+        {"version": "2.5", "revision": "v2.5"},
+        {"version": "2.4.2", "revision": "v2.4.2"},
+        {"version": "2.4.1", "revision": "v2.4.1"},
+        {"version": "2.4", "revision": "v2.4"},
+        {"version": "2.3", "revision": "v2.3"},
+        {"version": "2.2.1", "revision": "v2.2.1"},
+        {"version": "2.2", "revision": "v2.2"},
+        {"version": "2.1", "revision": "v2.1"},
+        {"version": "2.0", "revision": "v2.0"},
+        {"version": "1.0", "revision": "v1.0"},
+        {"version": "0.3", "revision": "v0.3"},
+        {"version": "0.2", "revision": "v0.2"},
+        {"version": "0.1", "revision": "v0.1"}
+      ]
+    },
+    {
+      "family": "yyjson",
+      "source_name": "yyjson",
+      "source_url_template": "https://github.com/ibireme/yyjson/archive/refs/tags/{revision}.tar.gz",
+      "upstream_repository": "https://github.com/ibireme/yyjson",
+      "release_limit": 30,
+      "available_stable_releases": 14,
+      "releases_checked_at": "2026-07-23",
+      "license": "MIT",
+      "toolchain": "zig-0.13.0",
+      "compile_flags": ["-O2", "-fno-lto", "-std=gnu99"],
+      "version_defines": {},
+      "platform_defines": {"linux": [], "windows": []},
+      "platform_include_headers": {"linux": [], "windows": []},
+      "include_directories": ["src"],
+      "generated_files": [],
+      "generation_commands": [],
+      "generation_tools": [],
+      "artifacts": [
+        {
+          "name": "libyyjson.a",
+          "required_sources": ["src/yyjson.c"],
+          "optional_sources": [],
+          "required_source_globs": [],
+          "optional_source_globs": []
+        }
+      ],
+      "symbol_markers": ["yyjson_read", "yyjson_write"],
+      "string_markers": ["yyjson"],
+      "versions": [
+        {"version": "0.12.0", "revision": "0.12.0"},
+        {"version": "0.11.1", "revision": "0.11.1"},
+        {"version": "0.11.0", "revision": "0.11.0"},
+        {"version": "0.10.0", "revision": "0.10.0"},
+        {"version": "0.9.0", "revision": "0.9.0"},
+        {"version": "0.8.0", "revision": "0.8.0"},
+        {"version": "0.7.0", "revision": "0.7.0"},
+        {"version": "0.6.0", "revision": "0.6.0"},
+        {"version": "0.5.1", "revision": "0.5.1"},
+        {"version": "0.5.0", "revision": "0.5.0"},
+        {"version": "0.4.0", "revision": "0.4.0"},
+        {"version": "0.3.0", "revision": "0.3.0"},
+        {"version": "0.2.0", "revision": "0.2.0"},
+        {"version": "0.1.0", "revision": "0.1.0"}
+      ]
+    },
+    {
+      "family": "xxhash",
+      "source_name": "xxHash",
+      "source_url_template": "https://github.com/Cyan4973/xxHash/archive/refs/tags/{revision}.tar.gz",
+      "upstream_repository": "https://github.com/Cyan4973/xxHash",
+      "release_limit": 30,
+      "available_stable_releases": 17,
+      "releases_checked_at": "2026-07-23",
+      "license": "BSD-2-Clause",
+      "toolchain": "zig-0.13.0",
+      "compile_flags": ["-O2", "-fno-lto", "-std=gnu99"],
+      "version_defines": {},
+      "platform_defines": {"linux": [], "windows": []},
+      "platform_include_headers": {"linux": [], "windows": []},
+      "include_directories": ["."],
+      "generated_files": [],
+      "generation_commands": [],
+      "generation_tools": [],
+      "artifacts": [
+        {
+          "name": "libxxhash.a",
+          "required_sources": ["xxhash.c"],
+          "optional_sources": [],
+          "required_source_globs": [],
+          "optional_source_globs": []
+        }
+      ],
+      "symbol_markers": ["XXH32", "XXH64"],
+      "string_markers": ["xxHash"],
+      "versions": [
+        {"version": "0.8.3", "revision": "v0.8.3"},
+        {"version": "0.8.2", "revision": "v0.8.2"},
+        {"version": "0.8.1", "revision": "v0.8.1"},
+        {"version": "0.8.0", "revision": "v0.8.0"},
+        {"version": "0.7.4", "revision": "v0.7.4"},
+        {"version": "0.7.3", "revision": "v0.7.3"},
+        {"version": "0.7.2", "revision": "v0.7.2"},
+        {"version": "0.7.1", "revision": "v0.7.1"},
+        {"version": "0.7.0", "revision": "v0.7.0"},
+        {"version": "0.6.5", "revision": "v0.6.5"},
+        {"version": "0.6.4", "revision": "v0.6.4"},
+        {"version": "0.6.3", "revision": "v0.6.3"},
+        {"version": "0.6.2", "revision": "v0.6.2"},
+        {"version": "0.6.1", "revision": "v0.6.1"},
+        {"version": "0.6.0", "revision": "v0.6.0"},
+        {"version": "0.5.1", "revision": "v0.5.1"},
+        {"version": "0.5.0", "revision": "v0.5.0"}
+      ]
+    },
+    {
+      "family": "lua",
+      "source_name": "Lua",
+      "source_url_template": "https://www.lua.org/ftp/lua-{version}.tar.gz",
+      "upstream_repository": "https://www.lua.org/ftp/",
+      "release_limit": 30,
+      "available_stable_releases": 45,
+      "releases_checked_at": "2026-07-23",
+      "license": "MIT",
+      "toolchain": "zig-0.13.0",
+      "compile_flags": ["-O2", "-fno-lto", "-std=gnu99"],
+      "version_defines": {},
+      "platform_defines": {"linux": [], "windows": []},
+      "platform_include_headers": {"linux": [], "windows": []},
+      "include_directories": ["include", "src", "src/lib"],
+      "generated_files": [],
+      "generation_commands": [],
+      "generation_tools": [],
+      "artifacts": [
+        {
+          "name": "liblua.a",
+          "required_sources": [
+            "src/lapi.c",
+            "src/lcode.c",
+            "src/ldebug.c",
+            "src/ldo.c",
+            "src/ldump.c",
+            "src/lfunc.c",
+            "src/lgc.c",
+            "src/llex.c",
+            "src/lmem.c",
+            "src/lobject.c",
+            "src/lopcodes.c",
+            "src/lparser.c",
+            "src/lstate.c",
+            "src/lstring.c",
+            "src/ltable.c",
+            "src/ltm.c",
+            "src/lundump.c",
+            "src/lvm.c",
+            "src/lzio.c"
+          ],
+          "optional_sources": [
+            "src/lauxlib.c",
+            "src/lbaselib.c",
+            "src/lcorolib.c",
+            "src/lctype.c",
+            "src/ldblib.c",
+            "src/linit.c",
+            "src/liolib.c",
+            "src/lmathlib.c",
+            "src/loadlib.c",
+            "src/loslib.c",
+            "src/lstrlib.c",
+            "src/ltablib.c",
+            "src/lutf8lib.c",
+            "src/lib/lauxlib.c",
+            "src/lib/lbaselib.c",
+            "src/lib/ldblib.c",
+            "src/lib/liolib.c",
+            "src/lib/lmathlib.c",
+            "src/lib/loadlib.c",
+            "src/lib/lstrlib.c",
+            "src/lib/ltablib.c"
+          ],
+          "required_source_globs": [],
+          "optional_source_globs": []
+        }
+      ],
+      "symbol_markers": ["lua_newstate", "lua_pcall"],
+      "string_markers": ["Lua"],
+      "versions": [
+        {"version": "5.5.0", "revision": "5.5.0"},
+        {"version": "5.4.8", "revision": "5.4.8"},
+        {"version": "5.4.7", "revision": "5.4.7"},
+        {"version": "5.4.6", "revision": "5.4.6"},
+        {"version": "5.4.5", "revision": "5.4.5"},
+        {"version": "5.4.4", "revision": "5.4.4"},
+        {"version": "5.4.3", "revision": "5.4.3"},
+        {"version": "5.4.2", "revision": "5.4.2"},
+        {"version": "5.4.1", "revision": "5.4.1"},
+        {"version": "5.4.0", "revision": "5.4.0"},
+        {"version": "5.3.6", "revision": "5.3.6"},
+        {"version": "5.3.5", "revision": "5.3.5"},
+        {"version": "5.3.4", "revision": "5.3.4"},
+        {"version": "5.3.3", "revision": "5.3.3"},
+        {"version": "5.3.2", "revision": "5.3.2"},
+        {"version": "5.3.1", "revision": "5.3.1"},
+        {"version": "5.3.0", "revision": "5.3.0"},
+        {"version": "5.2.4", "revision": "5.2.4"},
+        {"version": "5.2.3", "revision": "5.2.3"},
+        {"version": "5.2.2", "revision": "5.2.2"},
+        {"version": "5.2.1", "revision": "5.2.1"},
+        {"version": "5.2.0", "revision": "5.2.0"},
+        {"version": "5.1.5", "revision": "5.1.5"},
+        {"version": "5.1.4", "revision": "5.1.4"},
+        {"version": "5.1.3", "revision": "5.1.3"},
+        {"version": "5.1.2", "revision": "5.1.2"},
+        {"version": "5.1.1", "revision": "5.1.1"},
+        {"version": "5.1", "revision": "5.1"},
+        {"version": "5.0.3", "revision": "5.0.3"},
+        {"version": "5.0.2", "revision": "5.0.2"}
+      ]
+    },
+    {
+      "family": "lz4",
+      "source_name": "lz4",
+      "source_url_template": "https://github.com/lz4/lz4/archive/refs/tags/{revision}.tar.gz",
+      "upstream_repository": "https://github.com/lz4/lz4",
+      "release_limit": 30,
+      "available_stable_releases": 31,
+      "releases_checked_at": "2026-07-23",
+      "license": "BSD-2-Clause",
+      "toolchain": "zig-0.13.0",
+      "compile_flags": ["-O2", "-fno-lto", "-std=gnu99"],
+      "version_defines": {},
+      "platform_defines": {"linux": [], "windows": []},
+      "platform_include_headers": {"linux": [], "windows": []},
+      "include_directories": [".", "lib"],
+      "generated_files": [],
+      "generation_commands": [],
+      "generation_tools": [],
+      "artifacts": [
+        {
+          "name": "liblz4.a",
+          "required_sources": [],
+          "optional_sources": [
+            "lib/lz4.c",
+            "lib/lz4file.c",
+            "lib/lz4frame.c",
+            "lib/lz4hc.c",
+            "lib/xxhash.c",
+            "lz4.c",
+            "lz4hc.c"
+          ],
+          "required_source_globs": [],
+          "optional_source_globs": []
+        }
+      ],
+      "symbol_markers": ["LZ4_compress_default", "LZ4_decompress_safe"],
+      "string_markers": ["LZ4"],
+      "versions": [
+        {"version": "1.10.0", "revision": "v1.10.0"},
+        {"version": "1.9.4", "revision": "v1.9.4"},
+        {"version": "1.9.3", "revision": "v1.9.3"},
+        {"version": "1.9.2", "revision": "v1.9.2"},
+        {"version": "1.9.1", "revision": "v1.9.1"},
+        {"version": "1.9.0", "revision": "v1.9.0"},
+        {"version": "1.8.3", "revision": "v1.8.3"},
+        {"version": "1.8.2", "revision": "v1.8.2"},
+        {"version": "1.8.1.2", "revision": "v1.8.1.2"},
+        {"version": "1.8.1", "revision": "v1.8.1"},
+        {"version": "1.8.0", "revision": "v1.8.0"},
+        {"version": "1.7.5", "revision": "v1.7.5"},
+        {"version": "1.7.4.2", "revision": "v1.7.4.2"},
+        {"version": "1.7.4", "revision": "v1.7.4"},
+        {"version": "1.7.3", "revision": "v1.7.3"},
+        {"version": "131", "revision": "r131"},
+        {"version": "130", "revision": "r130"},
+        {"version": "129", "revision": "r129"},
+        {"version": "128", "revision": "r128"},
+        {"version": "127", "revision": "r127"},
+        {"version": "126", "revision": "r126"},
+        {"version": "125", "revision": "r125"},
+        {"version": "124", "revision": "r124"},
+        {"version": "123", "revision": "r123"},
+        {"version": "122", "revision": "r122"},
+        {"version": "121", "revision": "r121"},
+        {"version": "120", "revision": "r120"},
+        {"version": "119", "revision": "r119"},
+        {"version": "118", "revision": "r118"},
+        {"version": "117", "revision": "r117"}
+      ]
+    },
+    {
+      "family": "libtommath",
+      "source_name": "libtommath",
+      "source_url_template": "https://github.com/libtom/libtommath/archive/refs/tags/{revision}.tar.gz",
+      "upstream_repository": "https://github.com/libtom/libtommath",
+      "release_limit": 30,
+      "available_stable_releases": 48,
+      "releases_checked_at": "2026-07-23",
+      "license": "Unlicense",
+      "toolchain": "zig-0.13.0",
+      "compile_flags": [
+        "-O2",
+        "-fno-lto",
+        "-std=gnu99",
+        "-Wno-deprecated-non-prototype"
+      ],
+      "version_defines": {},
+      "platform_defines": {"linux": [], "windows": []},
+      "platform_undefines": {"linux": [], "windows": []},
+      "platform_include_headers": {"linux": [], "windows": []},
+      "include_directories": ["."],
+      "generated_files": [],
+      "generation_commands": [],
+      "source_replacements": [
+        {
+          "path": "tommath.h",
+          "versions": [
+            "0.42.0", "0.41", "0.40", "0.39", "0.38", "0.37", "0.36",
+            "0.35", "0.34", "0.33", "0.32"
+          ],
+          "before": "#if defined(__x86_64__)",
+          "after": "#if defined(__x86_64__) && __SIZEOF_LONG__ == 8"
+        }
+      ],
+      "generation_tools": [],
+      "artifacts": [
+        {
+          "name": "libtommath.a",
+          "required_sources": [],
+          "optional_sources": [],
+          "required_source_globs": ["bn_*.c"],
+          "optional_source_globs": []
+        }
+      ],
+      "symbol_markers": ["mp_init", "mp_mul"],
+      "string_markers": ["tommath"],
+      "versions": [
+        {"version": "1.3.0", "revision": "v1.3.0"},
+        {"version": "1.2.1", "revision": "v1.2.1"},
+        {"version": "1.2.0", "revision": "v1.2.0"},
+        {"version": "1.1.0", "revision": "v1.1.0"},
+        {"version": "1.0.1", "revision": "v1.0.1"},
+        {"version": "1.0", "revision": "v1.0"},
+        {"version": "0.42.0", "revision": "v0.42.0"},
+        {"version": "0.41", "revision": "0.41"},
+        {"version": "0.40", "revision": "0.40"},
+        {"version": "0.39", "revision": "0.39"},
+        {"version": "0.38", "revision": "0.38"},
+        {"version": "0.37", "revision": "0.37"},
+        {"version": "0.36", "revision": "0.36"},
+        {"version": "0.35", "revision": "0.35"},
+        {"version": "0.34", "revision": "0.34"},
+        {"version": "0.33", "revision": "0.33"},
+        {"version": "0.32", "revision": "0.32"},
+        {"version": "0.31", "revision": "0.31"},
+        {"version": "0.30", "revision": "0.30"},
+        {"version": "0.29", "revision": "0.29"},
+        {"version": "0.28", "revision": "0.28"},
+        {"version": "0.27", "revision": "0.27"},
+        {"version": "0.26", "revision": "0.26"},
+        {"version": "0.25", "revision": "0.25"},
+        {"version": "0.24", "revision": "0.24"},
+        {"version": "0.23", "revision": "0.23"},
+        {"version": "0.22", "revision": "0.22"},
+        {"version": "0.21", "revision": "0.21"},
+        {"version": "0.20", "revision": "0.20"},
+        {"version": "0.19", "revision": "0.19"}
+      ]
+    },
+    {
+      "family": "libyaml",
+      "source_name": "libyaml",
+      "source_url_template": "https://github.com/yaml/libyaml/archive/refs/tags/{revision}.tar.gz",
+      "upstream_repository": "https://github.com/yaml/libyaml",
+      "release_limit": 30,
+      "available_stable_releases": 13,
+      "releases_checked_at": "2026-07-23",
+      "license": "MIT",
+      "toolchain": "zig-0.13.0",
+      "compile_flags": ["-O2", "-fno-lto", "-std=gnu99"],
+      "version_defines": {
+        "0.2.5": ["YAML_VERSION_MAJOR=0", "YAML_VERSION_MINOR=2", "YAML_VERSION_PATCH=5", "YAML_VERSION_STRING=\"0.2.5\""],
+        "0.2.4": ["YAML_VERSION_MAJOR=0", "YAML_VERSION_MINOR=2", "YAML_VERSION_PATCH=4", "YAML_VERSION_STRING=\"0.2.4\""],
+        "0.2.3": ["YAML_VERSION_MAJOR=0", "YAML_VERSION_MINOR=2", "YAML_VERSION_PATCH=3", "YAML_VERSION_STRING=\"0.2.3\""],
+        "0.2.2": ["YAML_VERSION_MAJOR=0", "YAML_VERSION_MINOR=2", "YAML_VERSION_PATCH=2", "YAML_VERSION_STRING=\"0.2.2\""],
+        "0.2.1": ["YAML_VERSION_MAJOR=0", "YAML_VERSION_MINOR=2", "YAML_VERSION_PATCH=1", "YAML_VERSION_STRING=\"0.2.1\""],
+        "0.1.7": ["YAML_VERSION_MAJOR=0", "YAML_VERSION_MINOR=1", "YAML_VERSION_PATCH=7", "YAML_VERSION_STRING=\"0.1.7\""],
+        "0.1.6": ["YAML_VERSION_MAJOR=0", "YAML_VERSION_MINOR=1", "YAML_VERSION_PATCH=6", "YAML_VERSION_STRING=\"0.1.6\""],
+        "0.1.5": ["YAML_VERSION_MAJOR=0", "YAML_VERSION_MINOR=1", "YAML_VERSION_PATCH=5", "YAML_VERSION_STRING=\"0.1.5\""],
+        "0.1.4": ["YAML_VERSION_MAJOR=0", "YAML_VERSION_MINOR=1", "YAML_VERSION_PATCH=4", "YAML_VERSION_STRING=\"0.1.4\""],
+        "0.1.3": ["YAML_VERSION_MAJOR=0", "YAML_VERSION_MINOR=1", "YAML_VERSION_PATCH=3", "YAML_VERSION_STRING=\"0.1.3\""],
+        "0.1.2": ["YAML_VERSION_MAJOR=0", "YAML_VERSION_MINOR=1", "YAML_VERSION_PATCH=2", "YAML_VERSION_STRING=\"0.1.2\""],
+        "0.1.1": ["YAML_VERSION_MAJOR=0", "YAML_VERSION_MINOR=1", "YAML_VERSION_PATCH=1", "YAML_VERSION_STRING=\"0.1.1\""],
+        "0.0.1": ["YAML_VERSION_MAJOR=0", "YAML_VERSION_MINOR=0", "YAML_VERSION_PATCH=1", "YAML_VERSION_STRING=\"0.0.1\""]
+      },
+      "platform_defines": {
+        "linux": ["YAML_DECLARE_STATIC"],
+        "windows": ["YAML_DECLARE_STATIC"]
+      },
+      "platform_include_headers": {"linux": [], "windows": []},
+      "include_directories": ["include", "src"],
+      "generated_files": [],
+      "generation_commands": [],
+      "generation_tools": [],
+      "artifacts": [
+        {
+          "name": "libyaml.a",
+          "required_sources": [],
+          "optional_sources": [],
+          "required_source_globs": ["src/*.c"],
+          "optional_source_globs": []
+        }
+      ],
+      "symbol_markers": ["yaml_parser_initialize", "yaml_emitter_initialize"],
+      "string_markers": ["yaml"],
+      "versions": [
+        {"version": "0.2.5", "revision": "0.2.5"},
+        {"version": "0.2.4", "revision": "0.2.4"},
+        {"version": "0.2.3", "revision": "0.2.3"},
+        {"version": "0.2.2", "revision": "0.2.2"},
+        {"version": "0.2.1", "revision": "0.2.1"},
+        {"version": "0.1.7", "revision": "0.1.7"},
+        {"version": "0.1.6", "revision": "0.1.6"},
+        {"version": "0.1.5", "revision": "0.1.5"},
+        {"version": "0.1.4", "revision": "0.1.4"},
+        {"version": "0.1.3", "revision": "0.1.3"},
+        {"version": "0.1.2", "revision": "0.1.2"},
+        {"version": "0.1.1", "revision": "0.1.1"},
+        {"version": "0.0.1", "revision": "0.0.1"}
+      ]
+    },
+    {
+      "family": "libstdc++",
+      "source_name": "Ubuntu libstdc++ development packages",
+      "source_url_template": "{source_locator}",
+      "upstream_repository": "https://launchpad.net/ubuntu/+source/gcc-defaults",
+      "release_limit": 30,
+      "available_stable_releases": 30,
+      "releases_checked_at": "2026-07-23",
+      "license": "GPL-3.0-or-later-with-GCC-exception",
+      "toolchain": "ubuntu-packages+ida-flair-9.3",
+      "targets": ["linux_x86_64", "linux_arm64"],
+      "build_system": "deb",
+      "compile_flags": [],
+      "version_defines": {},
+      "platform_defines": {"linux": [], "windows": []},
+      "platform_include_headers": {"linux": [], "windows": []},
+      "include_directories": [],
+      "generated_files": [],
+      "generation_commands": [],
+      "generation_tools": ["dpkg-deb"],
+      "artifacts": [
+        {
+          "name": "libstdc++.a",
+          "required_sources": [],
+          "optional_sources": [],
+          "required_source_globs": [],
+          "optional_source_globs": [],
+          "built_archive_glob": "usr/lib/gcc/*-linux-gnu/*/libstdc++.a"
+        }
+      ],
+      "symbol_markers": ["libstdc++.so.6", "GLIBCXX"],
+      "string_markers": ["GLIBCXX"],
+      "versions": [
+        {
+          "version": "15.3.0-2ubuntu1",
+          "revision": "15.3.0-2ubuntu1",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/869953828/libstdc++-15-dev_15.3.0-2ubuntu1_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/869820701/libstdc++-15-dev_15.3.0-2ubuntu1_arm64.deb"
+          }
+        },
+        {
+          "version": "16.1.0-3ubuntu1",
+          "revision": "16.1.0-3ubuntu1",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/869829856/libstdc++-16-dev_16.1.0-3ubuntu1_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/869797981/libstdc++-16-dev_16.1.0-3ubuntu1_arm64.deb"
+          }
+        },
+        {
+          "version": "14.4.0-1ubuntu1",
+          "revision": "14.4.0-1ubuntu1",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/866705532/libstdc++-14-dev_14.4.0-1ubuntu1_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/866683695/libstdc++-14-dev_14.4.0-1ubuntu1_arm64.deb"
+          }
+        },
+        {
+          "version": "14.3.0-16ubuntu1",
+          "revision": "14.3.0-16ubuntu1",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/865390745/libstdc++-14-dev_14.3.0-16ubuntu1_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/865362136/libstdc++-14-dev_14.3.0-16ubuntu1_arm64.deb"
+          }
+        },
+        {
+          "version": "15.3.0-1ubuntu1",
+          "revision": "15.3.0-1ubuntu1",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/865024687/libstdc++-15-dev_15.3.0-1ubuntu1_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/865003338/libstdc++-15-dev_15.3.0-1ubuntu1_arm64.deb"
+          }
+        },
+        {
+          "version": "16.1.0-2ubuntu1",
+          "revision": "16.1.0-2ubuntu1",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/865018543/libstdc++-16-dev_16.1.0-2ubuntu1_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/865001179/libstdc++-16-dev_16.1.0-2ubuntu1_arm64.deb"
+          }
+        },
+        {
+          "version": "16.1.0-1ubuntu2",
+          "revision": "16.1.0-1ubuntu2",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/860538833/libstdc++-16-dev_16.1.0-1ubuntu2_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/860519236/libstdc++-16-dev_16.1.0-1ubuntu2_arm64.deb"
+          }
+        },
+        {
+          "version": "15.2.0-17ubuntu1",
+          "revision": "15.2.0-17ubuntu1",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/860540213/libstdc++-15-dev_15.2.0-17ubuntu1_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/860519670/libstdc++-15-dev_15.2.0-17ubuntu1_arm64.deb"
+          }
+        },
+        {
+          "version": "16-20260322-1ubuntu1",
+          "revision": "16-20260322-1ubuntu1",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/852880600/libstdc++-16-dev_16-20260322-1ubuntu1_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/852859625/libstdc++-16-dev_16-20260322-1ubuntu1_arm64.deb"
+          }
+        },
+        {
+          "version": "15.2.0-16ubuntu1",
+          "revision": "15.2.0-16ubuntu1",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/852975899/libstdc++-15-dev_15.2.0-16ubuntu1_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/852934108/libstdc++-15-dev_15.2.0-16ubuntu1_arm64.deb"
+          }
+        },
+        {
+          "version": "14.3.0-14ubuntu1",
+          "revision": "14.3.0-14ubuntu1",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/852150243/libstdc++-14-dev_14.3.0-14ubuntu1_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/852114621/libstdc++-14-dev_14.3.0-14ubuntu1_arm64.deb"
+          }
+        },
+        {
+          "version": "13.4.0-10ubuntu1",
+          "revision": "13.4.0-10ubuntu1",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/853878586/libstdc++-13-dev_13.4.0-10ubuntu1_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/853811976/libstdc++-13-dev_13.4.0-10ubuntu1_arm64.deb"
+          }
+        },
+        {
+          "version": "12.5.0-9ubuntu1",
+          "revision": "12.5.0-9ubuntu1",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/854057338/libstdc++-12-dev_12.5.0-9ubuntu1_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/853988487/libstdc++-12-dev_12.5.0-9ubuntu1_arm64.deb"
+          }
+        },
+        {
+          "version": "11.5.0-11ubuntu2",
+          "revision": "11.5.0-11ubuntu2",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/854144837/libstdc++-11-dev_11.5.0-11ubuntu2_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/854137888/libstdc++-11-dev_11.5.0-11ubuntu2_arm64.deb"
+          }
+        },
+        {
+          "version": "16-20260315-1ubuntu1",
+          "revision": "16-20260315-1ubuntu1",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/851842637/libstdc++-16-dev_16-20260315-1ubuntu1_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/851805058/libstdc++-16-dev_16-20260315-1ubuntu1_arm64.deb"
+          }
+        },
+        {
+          "version": "13.4.0-7ubuntu1",
+          "revision": "13.4.0-7ubuntu1",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/852079753/libstdc++-13-dev_13.4.0-7ubuntu1_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/852022234/libstdc++-13-dev_13.4.0-7ubuntu1_arm64.deb"
+          }
+        },
+        {
+          "version": "15.2.0-15ubuntu2",
+          "revision": "15.2.0-15ubuntu2",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/851935656/libstdc++-15-dev_15.2.0-15ubuntu2_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/851893174/libstdc++-15-dev_15.2.0-15ubuntu2_arm64.deb"
+          }
+        },
+        {
+          "version": "14.3.0-13ubuntu1",
+          "revision": "14.3.0-13ubuntu1",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/851943448/libstdc++-14-dev_14.3.0-13ubuntu1_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/851883707/libstdc++-14-dev_14.3.0-13ubuntu1_arm64.deb"
+          }
+        },
+        {
+          "version": "15.2.0-15ubuntu1",
+          "revision": "15.2.0-15ubuntu1",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/850695110/libstdc++-15-dev_15.2.0-15ubuntu1_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/850675243/libstdc++-15-dev_15.2.0-15ubuntu1_arm64.deb"
+          }
+        },
+        {
+          "version": "16-20260308-1ubuntu1",
+          "revision": "16-20260308-1ubuntu1",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/850742253/libstdc++-16-dev_16-20260308-1ubuntu1_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/850728804/libstdc++-16-dev_16-20260308-1ubuntu1_arm64.deb"
+          }
+        },
+        {
+          "version": "11.5.0-10ubuntu1",
+          "revision": "11.5.0-10ubuntu1",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/849998200/libstdc++-11-dev_11.5.0-10ubuntu1_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/850001484/libstdc++-11-dev_11.5.0-10ubuntu1_arm64.deb"
+          }
+        },
+        {
+          "version": "11.5.0-1ubuntu1~24.04.1",
+          "revision": "11.5.0-1ubuntu1~24.04.1",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/843478865/libstdc++-11-dev_11.5.0-1ubuntu1~24.04.1_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/843466511/libstdc++-11-dev_11.5.0-1ubuntu1~24.04.1_arm64.deb"
+          }
+        },
+        {
+          "version": "11.4.0-1ubuntu1~22.04.3",
+          "revision": "11.4.0-1ubuntu1~22.04.3",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/843478159/libstdc++-11-dev_11.4.0-1ubuntu1~22.04.3_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/843466817/libstdc++-11-dev_11.4.0-1ubuntu1~22.04.3_arm64.deb"
+          }
+        },
+        {
+          "version": "14.3.0-12ubuntu1",
+          "revision": "14.3.0-12ubuntu1",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/847325247/libstdc++-14-dev_14.3.0-12ubuntu1_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/847266746/libstdc++-14-dev_14.3.0-12ubuntu1_arm64.deb"
+          }
+        },
+        {
+          "version": "16-20260226-1ubuntu1",
+          "revision": "16-20260226-1ubuntu1",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/849341964/libstdc++-16-dev_16-20260226-1ubuntu1_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/849320302/libstdc++-16-dev_16-20260226-1ubuntu1_arm64.deb"
+          }
+        },
+        {
+          "version": "15.2.0-14ubuntu1",
+          "revision": "15.2.0-14ubuntu1",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/849362475/libstdc++-15-dev_15.2.0-14ubuntu1_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/849335902/libstdc++-15-dev_15.2.0-14ubuntu1_arm64.deb"
+          }
+        },
+        {
+          "version": "12.5.0-8ubuntu1",
+          "revision": "12.5.0-8ubuntu1",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/849137549/libstdc++-12-dev_12.5.0-8ubuntu1_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/849079951/libstdc++-12-dev_12.5.0-8ubuntu1_arm64.deb"
+          }
+        },
+        {
+          "version": "9.5.0-1ubuntu1~22.04.1",
+          "revision": "9.5.0-1ubuntu1~22.04.1",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/843522558/libstdc++-9-dev_9.5.0-1ubuntu1~22.04.1_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/843720790/libstdc++-9-dev_9.5.0-1ubuntu1~22.04.1_arm64.deb"
+          }
+        },
+        {
+          "version": "14.2.0-4ubuntu2~24.04.1",
+          "revision": "14.2.0-4ubuntu2~24.04.1",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/843554386/libstdc++-14-dev_14.2.0-4ubuntu2~24.04.1_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/843479328/libstdc++-14-dev_14.2.0-4ubuntu2~24.04.1_arm64.deb"
+          }
+        },
+        {
+          "version": "10.5.0-4ubuntu2.1",
+          "revision": "10.5.0-4ubuntu2.1",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/843526827/libstdc++-10-dev_10.5.0-4ubuntu2.1_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/843511385/libstdc++-10-dev_10.5.0-4ubuntu2.1_arm64.deb"
+          }
+        }
+      ]
+    },
+    {
+      "family": "libc6",
+      "source_name": "Ubuntu glibc development packages",
+      "source_url_template": "{source_locator}",
+      "upstream_repository": "https://launchpad.net/ubuntu/+source/glibc",
+      "release_limit": 30,
+      "available_stable_releases": 30,
+      "releases_checked_at": "2026-07-23",
+      "license": "LGPL-2.1-or-later",
+      "toolchain": "ubuntu-packages+ida-flair-9.3",
+      "targets": ["linux_x86_64", "linux_arm64"],
+      "build_system": "deb",
+      "compile_flags": [],
+      "version_defines": {},
+      "platform_defines": {"linux": [], "windows": []},
+      "platform_include_headers": {"linux": [], "windows": []},
+      "include_directories": [],
+      "generated_files": [],
+      "generation_commands": [],
+      "generation_tools": ["dpkg-deb"],
+      "artifacts": [
+        {
+          "name": "libc.a",
+          "required_sources": [],
+          "optional_sources": [],
+          "required_source_globs": [],
+          "optional_source_globs": [],
+          "built_archive_glob": "usr/lib/*-linux-gnu/libc.a"
+        }
+      ],
+      "symbol_markers": ["libc.so.6", "glibc"],
+      "string_markers": ["GNU C Library"],
+      "versions": [
+        {
+          "version": "2.43-2ubuntu2",
+          "revision": "2.43-2ubuntu2",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/856100111/libc6-dev_2.43-2ubuntu2_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/856098181/libc6-dev_2.43-2ubuntu2_arm64.deb"
+          }
+        },
+        {
+          "version": "2.43-2ubuntu1",
+          "revision": "2.43-2ubuntu1",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/851030631/libc6-dev_2.43-2ubuntu1_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/851026222/libc6-dev_2.43-2ubuntu1_arm64.deb"
+          }
+        },
+        {
+          "version": "2.42-2ubuntu5",
+          "revision": "2.42-2ubuntu5",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/845394893/libc6-dev_2.42-2ubuntu5_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/845392241/libc6-dev_2.42-2ubuntu5_arm64.deb"
+          }
+        },
+        {
+          "version": "2.42-0ubuntu3.1",
+          "revision": "2.42-0ubuntu3.1",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/845402500/libc6-dev_2.42-0ubuntu3.1_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/845400096/libc6-dev_2.42-0ubuntu3.1_arm64.deb"
+          }
+        },
+        {
+          "version": "2.39-0ubuntu8.7",
+          "revision": "2.39-0ubuntu8.7",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/845401005/libc6-dev_2.39-0ubuntu8.7_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/845399804/libc6-dev_2.39-0ubuntu8.7_arm64.deb"
+          }
+        },
+        {
+          "version": "2.35-0ubuntu3.13",
+          "revision": "2.35-0ubuntu3.13",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/845403274/libc6-dev_2.35-0ubuntu3.13_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/845401221/libc6-dev_2.35-0ubuntu3.13_arm64.deb"
+          }
+        },
+        {
+          "version": "2.35-0ubuntu3.12",
+          "revision": "2.35-0ubuntu3.12",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/820794583/libc6-dev_2.35-0ubuntu3.12_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/820790969/libc6-dev_2.35-0ubuntu3.12_arm64.deb"
+          }
+        },
+        {
+          "version": "2.42-2ubuntu4",
+          "revision": "2.42-2ubuntu4",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/843982542/libc6-dev_2.42-2ubuntu4_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/843979887/libc6-dev_2.42-2ubuntu4_arm64.deb"
+          }
+        },
+        {
+          "version": "2.42-2ubuntu3",
+          "revision": "2.42-2ubuntu3",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/843897349/libc6-dev_2.42-2ubuntu3_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/843894938/libc6-dev_2.42-2ubuntu3_arm64.deb"
+          }
+        },
+        {
+          "version": "2.42-2ubuntu2",
+          "revision": "2.42-2ubuntu2",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/828086577/libc6-dev_2.42-2ubuntu2_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/828081999/libc6-dev_2.42-2ubuntu2_arm64.deb"
+          }
+        },
+        {
+          "version": "2.42-2ubuntu1",
+          "revision": "2.42-2ubuntu1",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/825729165/libc6-dev_2.42-2ubuntu1_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/825725589/libc6-dev_2.42-2ubuntu1_arm64.deb"
+          }
+        },
+        {
+          "version": "2.42-0ubuntu3",
+          "revision": "2.42-0ubuntu3",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/816492691/libc6-dev_2.42-0ubuntu3_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/816489250/libc6-dev_2.42-0ubuntu3_arm64.deb"
+          }
+        },
+        {
+          "version": "2.41-6ubuntu1.2",
+          "revision": "2.41-6ubuntu1.2",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/818593454/libc6-dev_2.41-6ubuntu1.2_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/818566687/libc6-dev_2.41-6ubuntu1.2_arm64.deb"
+          }
+        },
+        {
+          "version": "2.39-0ubuntu8.6",
+          "revision": "2.39-0ubuntu8.6",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/818581871/libc6-dev_2.39-0ubuntu8.6_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/818576716/libc6-dev_2.39-0ubuntu8.6_arm64.deb"
+          }
+        },
+        {
+          "version": "2.35-0ubuntu3.11",
+          "revision": "2.35-0ubuntu3.11",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/818596147/libc6-dev_2.35-0ubuntu3.11_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/818591624/libc6-dev_2.35-0ubuntu3.11_arm64.deb"
+          }
+        },
+        {
+          "version": "2.42-0ubuntu2",
+          "revision": "2.42-0ubuntu2",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/816466252/libc6-dev_2.42-0ubuntu2_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/816463295/libc6-dev_2.42-0ubuntu2_arm64.deb"
+          }
+        },
+        {
+          "version": "2.42-0ubuntu1",
+          "revision": "2.42-0ubuntu1",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/810574045/libc6-dev_2.42-0ubuntu1_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/810574489/libc6-dev_2.42-0ubuntu1_arm64.deb"
+          }
+        },
+        {
+          "version": "2.41-9ubuntu1",
+          "revision": "2.41-9ubuntu1",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/803647086/libc6-dev_2.41-9ubuntu1_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/803642510/libc6-dev_2.41-9ubuntu1_arm64.deb"
+          }
+        },
+        {
+          "version": "2.41-6ubuntu1.1",
+          "revision": "2.41-6ubuntu1.1",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/804131152/libc6-dev_2.41-6ubuntu1.1_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/804128600/libc6-dev_2.41-6ubuntu1.1_arm64.deb"
+          }
+        },
+        {
+          "version": "2.39-0ubuntu8.5",
+          "revision": "2.39-0ubuntu8.5",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/804130344/libc6-dev_2.39-0ubuntu8.5_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/804169356/libc6-dev_2.39-0ubuntu8.5_arm64.deb"
+          }
+        },
+        {
+          "version": "2.35-0ubuntu3.10",
+          "revision": "2.35-0ubuntu3.10",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/795474533/libc6-dev_2.35-0ubuntu3.10_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/795473302/libc6-dev_2.35-0ubuntu3.10_arm64.deb"
+          }
+        },
+        {
+          "version": "2.31-0ubuntu9.18",
+          "revision": "2.31-0ubuntu9.18",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/795475500/libc6-dev_2.31-0ubuntu9.18_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/795469998/libc6-dev_2.31-0ubuntu9.18_arm64.deb"
+          }
+        },
+        {
+          "version": "2.41-6ubuntu2",
+          "revision": "2.41-6ubuntu2",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/794621099/libc6-dev_2.41-6ubuntu2_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/794617029/libc6-dev_2.41-6ubuntu2_arm64.deb"
+          }
+        },
+        {
+          "version": "2.41-6ubuntu1",
+          "revision": "2.41-6ubuntu1",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/783050354/libc6-dev_2.41-6ubuntu1_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/783048022/libc6-dev_2.41-6ubuntu1_arm64.deb"
+          }
+        },
+        {
+          "version": "2.41-1ubuntu2",
+          "revision": "2.41-1ubuntu2",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/781977051/libc6-dev_2.41-1ubuntu2_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/781975882/libc6-dev_2.41-1ubuntu2_arm64.deb"
+          }
+        },
+        {
+          "version": "2.41-1ubuntu1",
+          "revision": "2.41-1ubuntu1",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/776838745/libc6-dev_2.41-1ubuntu1_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/776835822/libc6-dev_2.41-1ubuntu1_arm64.deb"
+          }
+        },
+        {
+          "version": "2.39-0ubuntu8.4",
+          "revision": "2.39-0ubuntu8.4",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/773665464/libc6-dev_2.39-0ubuntu8.4_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/773661127/libc6-dev_2.39-0ubuntu8.4_arm64.deb"
+          }
+        },
+        {
+          "version": "2.35-0ubuntu3.9",
+          "revision": "2.35-0ubuntu3.9",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/773667644/libc6-dev_2.35-0ubuntu3.9_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/773663853/libc6-dev_2.35-0ubuntu3.9_arm64.deb"
+          }
+        },
+        {
+          "version": "2.31-0ubuntu9.17",
+          "revision": "2.31-0ubuntu9.17",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/773669060/libc6-dev_2.31-0ubuntu9.17_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/773664062/libc6-dev_2.31-0ubuntu9.17_arm64.deb"
+          }
+        },
+        {
+          "version": "2.40-4ubuntu1",
+          "revision": "2.40-4ubuntu1",
+          "target_source_locators": {
+            "linux_x86_64": "https://launchpadlibrarian.net/763513353/libc6-dev_2.40-4ubuntu1_amd64.deb",
+            "linux_arm64": "https://launchpadlibrarian.net/763505463/libc6-dev_2.40-4ubuntu1_arm64.deb"
+          }
+        }
+      ]
+    },
+    {
+      "family": "openssl",
+      "source_name": "OpenSSL",
+      "source_url_template": "https://github.com/openssl/openssl/releases/download/openssl-{version}/openssl-{version}.tar.gz",
+      "upstream_repository": "https://github.com/openssl/openssl",
+      "release_limit": 30,
+      "available_stable_releases": 66,
+      "releases_checked_at": "2026-07-23",
+      "license": "Apache-2.0",
+      "toolchain": "zig-0.13.0",
+      "build_system": "configure_make",
+      "configure_command": ["perl", "Configure"],
+      "configure_options": [
+        "no-shared",
+        "no-tests",
+        "no-module",
+        "no-asm"
+      ],
+      "target_configurations": {
+        "linux_x86_64": ["linux-x86_64"],
+        "linux_arm64": ["linux-aarch64"],
+        "windows_x86_64": ["mingw64"],
+        "windows_arm64": ["mingwarm64"]
+      },
+      "make_targets": ["build_libs"],
+      "compile_flags": ["-O2", "-fno-lto"],
+      "version_defines": {},
+      "platform_defines": {"linux": [], "windows": []},
+      "platform_include_headers": {"linux": [], "windows": []},
+      "include_directories": [],
+      "generated_files": [],
+      "generation_commands": [],
+      "source_replacements": [
+        {
+          "path": "Configurations/10-main.conf",
+          "versions": ["3.5.7", "3.4.6", "3.0.21", "3.5.6", "3.4.5", "3.3.7", "3.0.20", "3.5.5", "3.4.4", "3.3.6", "3.0.19", "3.5.4", "3.4.3", "3.3.5", "3.2.6", "3.0.18", "3.5.3", "3.5.2", "3.5.1", "3.4.2", "3.3.4", "3.2.5", "3.0.17", "3.5.0"],
+          "before": "    \"mingw64\" => {\n        # As for uplink_arch. Applink makes it possible to use\n        # .dll compiled with one compiler with application compiled with\n        # another compiler. It's possible to engage Applink support in\n        # mingw64 build, but it's not done, because until mingw64\n        # supports structured exception handling, one can't seriously\n        # consider its binaries for using with non-mingw64 run-time\n        # environment. And as mingw64 is always consistent with itself,\n        # Applink is never engaged and can as well be omitted.\n        inherit_from     => [ \"mingw-common\" ],\n        cflags           => \"-m64\",\n        sys_id           => \"MINGW64\",\n        bn_ops           => add(\"SIXTY_FOUR_BIT\"),\n        asm_arch         => 'x86_64',\n        uplink_arch      => undef,\n        perlasm_scheme   => \"mingw64\",\n        shared_rcflag    => \"--target=pe-x86-64\",\n        multilib         => \"64\",\n    },\n",
+          "after": "    \"mingw64\" => {\n        # As for uplink_arch. Applink makes it possible to use\n        # .dll compiled with one compiler with application compiled with\n        # another compiler. It's possible to engage Applink support in\n        # mingw64 build, but it's not done, because until mingw64\n        # supports structured exception handling, one can't seriously\n        # consider its binaries for using with non-mingw64 run-time\n        # environment. And as mingw64 is always consistent with itself,\n        # Applink is never engaged and can as well be omitted.\n        inherit_from     => [ \"mingw-common\" ],\n        cflags           => \"-m64\",\n        sys_id           => \"MINGW64\",\n        bn_ops           => add(\"SIXTY_FOUR_BIT\"),\n        asm_arch         => 'x86_64',\n        uplink_arch      => undef,\n        perlasm_scheme   => \"mingw64\",\n        shared_rcflag    => \"--target=pe-x86-64\",\n        multilib         => \"64\",\n    },\n\n    \"mingwarm64\" => {\n        inherit_from     => [ \"mingw-common\" ],\n        cflags           => \"\",\n        sys_id           => \"MINGWARM64\",\n        bn_ops           => add(\"SIXTY_FOUR_BIT\"),\n        asm_arch         => 'aarch64',\n        uplink_arch      => 'armv8',\n        perlasm_scheme   => \"win64\",\n        shared_rcflag    => \"\",\n        multilib         => \"-arm64\",\n    },\n"
+        },
+        {
+          "path": "ssl/quic/quic_reactor.c",
+          "versions": ["3.6.1", "3.5.5"],
+          "before": "#if defined(OPENSSL_SYS_WINDOWS)\n/*\n",
+          "after": "#if defined(OPENSSL_SYS_WINDOWS)\n\n/* Work around for MinGW builds. */\n#if defined(__MINGW32__) && !defined(SIO_UDP_NETRESET)\n#define SIO_UDP_NETRESET _WSAIOW(IOC_VENDOR, 15)\n#endif\n\n/*\n"
+        }
+      ],
+      "generation_tools": ["make", "perl"],
+      "artifacts": [
+        {
+          "name": "libcrypto.a",
+          "required_sources": [],
+          "optional_sources": [],
+          "required_source_globs": [],
+          "optional_source_globs": [],
+          "built_archive_path": "libcrypto.a"
+        },
+        {
+          "name": "libssl.a",
+          "required_sources": [],
+          "optional_sources": [],
+          "required_source_globs": [],
+          "optional_source_globs": [],
+          "built_archive_path": "libssl.a"
+        }
+      ],
+      "symbol_markers": ["OPENSSL_init_crypto", "OPENSSL_version"],
+      "string_markers": ["OpenSSL"],
+      "versions": [
+        {"version": "4.0.1", "revision": "openssl-4.0.1"},
+        {"version": "3.6.3", "revision": "openssl-3.6.3"},
+        {"version": "3.5.7", "revision": "openssl-3.5.7"},
+        {"version": "3.4.6", "revision": "openssl-3.4.6"},
+        {"version": "3.0.21", "revision": "openssl-3.0.21"},
+        {"version": "4.0.0", "revision": "openssl-4.0.0"},
+        {"version": "3.6.2", "revision": "openssl-3.6.2"},
+        {"version": "3.5.6", "revision": "openssl-3.5.6"},
+        {"version": "3.4.5", "revision": "openssl-3.4.5"},
+        {"version": "3.3.7", "revision": "openssl-3.3.7"},
+        {"version": "3.0.20", "revision": "openssl-3.0.20"},
+        {"version": "3.6.1", "revision": "openssl-3.6.1"},
+        {"version": "3.5.5", "revision": "openssl-3.5.5"},
+        {"version": "3.4.4", "revision": "openssl-3.4.4"},
+        {"version": "3.3.6", "revision": "openssl-3.3.6"},
+        {"version": "3.0.19", "revision": "openssl-3.0.19"},
+        {"version": "3.6.0", "revision": "openssl-3.6.0"},
+        {"version": "3.5.4", "revision": "openssl-3.5.4"},
+        {"version": "3.4.3", "revision": "openssl-3.4.3"},
+        {"version": "3.3.5", "revision": "openssl-3.3.5"},
+        {"version": "3.2.6", "revision": "openssl-3.2.6"},
+        {"version": "3.0.18", "revision": "openssl-3.0.18"},
+        {"version": "3.5.3", "revision": "openssl-3.5.3"},
+        {"version": "3.5.2", "revision": "openssl-3.5.2"},
+        {"version": "3.5.1", "revision": "openssl-3.5.1"},
+        {"version": "3.4.2", "revision": "openssl-3.4.2"},
+        {"version": "3.3.4", "revision": "openssl-3.3.4"},
+        {"version": "3.2.5", "revision": "openssl-3.2.5"},
+        {"version": "3.0.17", "revision": "openssl-3.0.17"},
+        {"version": "3.5.0", "revision": "openssl-3.5.0"}
+      ]
+    },
+    {
+      "family": "libsodium",
+      "source_name": "libsodium",
+      "source_url_template": "https://download.libsodium.org/libsodium/releases/{source_locator}",
+      "upstream_repository": "https://github.com/jedisct1/libsodium",
+      "release_limit": 30,
+      "available_stable_releases": 37,
+      "releases_checked_at": "2026-07-23",
+      "license": "ISC",
+      "toolchain": "zig-0.13.0",
+      "build_system": "autotools",
+      "configure_options": [],
+      "compile_flags": ["-O2", "-fno-lto", "-fms-extensions"],
+      "version_defines": {},
+      "platform_defines": {
+        "linux": ["SODIUM_STATIC"],
+        "windows": ["SODIUM_STATIC", "_WIN32"]
+      },
+      "platform_include_headers": {"linux": [], "windows": []},
+      "include_directories": [],
+      "generated_files": [],
+      "generation_commands": [],
+      "source_replacements": [
+        {
+          "path": "src/libsodium/include/sodium/crypto_generichash_blake2b.h",
+          "versions": ["1.0.12", "1.0.11", "1.0.10", "1.0.9", "1.0.8", "1.0.7", "1.0.6", "1.0.5", "1.0.4", "1.0.3"],
+          "before": "typedef CRYPTO_ALIGN(64) struct crypto_generichash_blake2b_state {",
+          "after": "typedef struct CRYPTO_ALIGN(64) crypto_generichash_blake2b_state {"
+        },
+        {
+          "path": "src/libsodium/include/sodium/crypto_generichash_blake2b.h",
+          "versions": ["1.0.2", "1.0.1", "1.0.0", "0.7.1", "0.7.0", "0.6.1", "0.6.0", "0.5.0", "0.4.5", "0.4.4"],
+          "before": "CRYPTO_ALIGN(64) typedef struct crypto_generichash_blake2b_state {",
+          "after": "typedef struct CRYPTO_ALIGN(64) crypto_generichash_blake2b_state {"
+        },
+        {
+          "path": "src/libsodium/crypto_generichash/blake2/ref/blake2.h",
+          "versions": ["1.0.8", "1.0.7", "1.0.6"],
+          "before": "CRYPTO_ALIGN( 64 ) typedef struct blake2s_state_",
+          "after": "typedef struct CRYPTO_ALIGN( 64 ) blake2s_state_"
+        },
+        {
+          "path": "src/libsodium/crypto_generichash/blake2/ref/blake2.h",
+          "versions": ["1.0.8", "1.0.7", "1.0.6"],
+          "before": "CRYPTO_ALIGN( 64 ) typedef struct blake2b_state_",
+          "after": "typedef struct CRYPTO_ALIGN( 64 ) blake2b_state_"
+        },
+        {
+          "path": "src/libsodium/crypto_generichash/blake2/ref/blake2.h",
+          "versions": ["1.0.5", "1.0.4", "1.0.3", "1.0.2", "1.0.1"],
+          "before": "ALIGN( 64 ) typedef struct blake2s_state_",
+          "after": "typedef struct ALIGN( 64 ) blake2s_state_"
+        },
+        {
+          "path": "src/libsodium/crypto_generichash/blake2/ref/blake2.h",
+          "versions": ["1.0.5", "1.0.4", "1.0.3", "1.0.2", "1.0.1"],
+          "before": "ALIGN( 64 ) typedef struct blake2b_state_",
+          "after": "typedef struct ALIGN( 64 ) blake2b_state_"
+        },
+        {
+          "path": "src/libsodium/crypto_generichash/blake2/ref/blake2.h",
+          "versions": ["1.0.0", "0.7.1", "0.7.0", "0.6.1", "0.6.0", "0.5.0", "0.4.5", "0.4.4"],
+          "before": "ALIGN( 64 ) typedef struct __blake2s_state",
+          "after": "typedef struct ALIGN( 64 ) __blake2s_state"
+        },
+        {
+          "path": "src/libsodium/crypto_generichash/blake2/ref/blake2.h",
+          "versions": ["1.0.0", "0.7.1", "0.7.0", "0.6.1", "0.6.0", "0.5.0", "0.4.5", "0.4.4"],
+          "before": "ALIGN( 64 ) typedef struct __blake2b_state",
+          "after": "typedef struct ALIGN( 64 ) __blake2b_state"
+        },
+        {
+          "path": "src/libsodium/sodium/core.c",
+          "versions": ["1.0.11"],
+          "before": "#ifdef HAVE_PTHREAD\n# include <pthread.h>\n#elif defined(_WIN32)\n# include <windows.h>\n#endif",
+          "after": "#ifdef _WIN32\n# include <windows.h>\n#elif defined(HAVE_PTHREAD)\n# include <pthread.h>\n#endif"
+        },
+        {
+          "path": "src/libsodium/sodium/core.c",
+          "versions": ["1.0.11"],
+          "before": "#if defined(HAVE_PTHREAD) && !defined(__EMSCRIPTEN__)",
+          "after": "#if defined(HAVE_PTHREAD) && !defined(__EMSCRIPTEN__) && !defined(_WIN32)"
+        }
+      ],
+      "configured_replacements": [
+        {
+          "path": "src/libsodium/Makefile",
+          "versions": ["1.0.19"],
+          "targets": ["linux_arm64", "windows_arm64"],
+          "before": "libarmcrypto_la_CPPFLAGS = $(libsodium_la_CPPFLAGS) \\\n\t\n",
+          "after": "libarmcrypto_la_CPPFLAGS = $(libsodium_la_CPPFLAGS) \\\n\t-Xclang -target-feature -Xclang +crypto -Xclang -target-feature -Xclang +aes\n"
+        }
+      ],
+      "generation_tools": ["make"],
+      "artifacts": [
+        {
+          "name": "libsodium.a",
+          "required_sources": [],
+          "optional_sources": [],
+          "required_source_globs": [],
+          "optional_source_globs": [],
+          "built_archive_path": "src/libsodium/.libs/libsodium.a"
+        }
+      ],
+      "symbol_markers": ["sodium_init", "sodium_version_string"],
+      "string_markers": ["libsodium"],
+      "versions": [
+        {"version": "1.0.22", "revision": "1.0.22", "source_locator": "libsodium-1.0.22.tar.gz"},
+        {"version": "1.0.21", "revision": "1.0.21", "source_locator": "libsodium-1.0.21.tar.gz"},
+        {"version": "1.0.20", "revision": "1.0.20", "source_locator": "libsodium-1.0.20.tar.gz"},
+        {"version": "1.0.19", "revision": "1.0.19", "source_locator": "libsodium-1.0.19.tar.gz"},
+        {"version": "1.0.18", "revision": "1.0.18", "source_locator": "old/libsodium-1.0.18.tar.gz"},
+        {"version": "1.0.17", "revision": "1.0.17", "source_locator": "old/unsupported/libsodium-1.0.17.tar.gz"},
+        {"version": "1.0.16", "revision": "1.0.16", "source_locator": "old/unsupported/libsodium-1.0.16.tar.gz"},
+        {"version": "1.0.15", "revision": "1.0.15", "source_locator": "old/unsupported/libsodium-1.0.15.tar.gz"},
+        {"version": "1.0.14", "revision": "1.0.14", "source_locator": "old/unsupported/libsodium-1.0.14.tar.gz"},
+        {"version": "1.0.13", "revision": "1.0.13", "source_locator": "old/unsupported/libsodium-1.0.13.tar.gz"},
+        {"version": "1.0.12", "revision": "1.0.12", "source_locator": "old/unsupported/libsodium-1.0.12.tar.gz"},
+        {"version": "1.0.11", "revision": "1.0.11", "source_locator": "old/unsupported/libsodium-1.0.11.tar.gz"},
+        {"version": "1.0.10", "revision": "1.0.10", "source_locator": "old/unsupported/libsodium-1.0.10.tar.gz"},
+        {"version": "1.0.9", "revision": "1.0.9", "source_locator": "old/unsupported/libsodium-1.0.9.tar.gz"},
+        {"version": "1.0.8", "revision": "1.0.8", "source_locator": "old/unsupported/libsodium-1.0.8.tar.gz"},
+        {"version": "1.0.7", "revision": "1.0.7", "source_locator": "old/unsupported/libsodium-1.0.7.tar.gz"},
+        {"version": "1.0.6", "revision": "1.0.6", "source_locator": "old/unsupported/libsodium-1.0.6.tar.gz"},
+        {"version": "1.0.5", "revision": "1.0.5", "source_locator": "old/unsupported/libsodium-1.0.5.tar.gz"},
+        {"version": "1.0.4", "revision": "1.0.4", "source_locator": "old/unsupported/libsodium-1.0.4.tar.gz"},
+        {"version": "1.0.3", "revision": "1.0.3", "source_locator": "old/unsupported/libsodium-1.0.3.tar.gz"},
+        {"version": "1.0.2", "revision": "1.0.2", "source_locator": "old/unsupported/libsodium-1.0.2.tar.gz"},
+        {"version": "1.0.1", "revision": "1.0.1", "source_locator": "old/unsupported/libsodium-1.0.1.tar.gz"},
+        {"version": "1.0.0", "revision": "1.0.0", "source_locator": "old/unsupported/libsodium-1.0.0.tar.gz"},
+        {"version": "0.7.1", "revision": "0.7.1", "source_locator": "old/unsupported/libsodium-0.7.1.tar.gz"},
+        {"version": "0.7.0", "revision": "0.7.0", "source_locator": "old/unsupported/libsodium-0.7.0.tar.gz"},
+        {"version": "0.6.1", "revision": "0.6.1", "source_locator": "old/unsupported/libsodium-0.6.1.tar.gz"},
+        {"version": "0.6.0", "revision": "0.6.0", "source_locator": "old/unsupported/libsodium-0.6.0.tar.gz"},
+        {"version": "0.5.0", "revision": "0.5.0", "source_locator": "old/unsupported/libsodium-0.5.0.tar.gz"},
+        {"version": "0.4.5", "revision": "0.4.5", "source_locator": "old/unsupported/libsodium-0.4.5.tar.gz"},
+        {"version": "0.4.4", "revision": "0.4.4", "source_locator": "old/unsupported/libsodium-0.4.4.tar.gz"}
+      ]
+    },
+    {
+      "family": "mbedtls",
+      "source_name": "Mbed TLS",
+      "source_url_template": "https://github.com/Mbed-TLS/mbedtls/{source_locator}",
+      "upstream_repository": "https://github.com/Mbed-TLS/mbedtls",
+      "release_limit": 30,
+      "available_stable_releases": 49,
+      "releases_checked_at": "2026-07-23",
+      "license": "Apache-2.0",
+      "toolchain": "zig-0.13.0",
+      "build_system": "cmake",
+      "cmake_options": [
+        "-DENABLE_TESTING=OFF",
+        "-DENABLE_PROGRAMS=OFF",
+        "-DUSE_SHARED_MBEDTLS_LIBRARY=OFF",
+        "-DUSE_STATIC_MBEDTLS_LIBRARY=ON",
+        "-DMBEDTLS_FATAL_WARNINGS=OFF"
+      ],
+      "compile_flags": [],
+      "version_defines": {},
+      "platform_defines": {"linux": [], "windows": []},
+      "target_defines": {},
+      "platform_include_headers": {
+        "linux": [],
+        "windows": ["sys/time.h"]
+      },
+      "include_directories": [],
+      "generated_files": [
+        {
+          "destination": "library/psa_crypto_driver_wrappers.c",
+          "source": "scripts/data_files/driver_templates/psa_crypto_driver_wrappers.c.jinja",
+          "exclude_line_prefixes": []
+        }
+      ],
+      "generation_commands": [],
+      "source_replacements": [
+        {
+          "path": "library/aesce.c",
+          "versions": ["3.4.1", "3.4.0"],
+          "before": "#       pragma clang attribute push (__attribute__((target(\"crypto\"))), apply_to=function)",
+          "after": "#       pragma clang attribute push (__attribute__((target(\"aes\"))), apply_to=function)"
+        }
+      ],
+      "generation_tools": ["cmake"],
+      "artifacts": [
+        {
+          "name": "libmbedcrypto.a",
+          "required_sources": [],
+          "optional_sources": [],
+          "required_source_globs": [],
+          "optional_source_globs": [],
+          "built_archive_path": "library/libmbedcrypto.a"
+        },
+        {
+          "name": "libmbedx509.a",
+          "required_sources": [],
+          "optional_sources": [],
+          "required_source_globs": [],
+          "optional_source_globs": [],
+          "built_archive_path": "library/libmbedx509.a"
+        },
+        {
+          "name": "libmbedtls.a",
+          "required_sources": [],
+          "optional_sources": [],
+          "required_source_globs": [],
+          "optional_source_globs": [],
+          "built_archive_path": "library/libmbedtls.a"
+        }
+      ],
+      "symbol_markers": ["mbedtls_ssl_init", "mbedtls_x509_crt_init"],
+      "string_markers": ["Mbed TLS"],
+      "versions": [
+        {"version": "4.2.0", "revision": "mbedtls-4.2.0", "source_locator": "releases/download/mbedtls-4.2.0/mbedtls-4.2.0.tar.bz2"},
+        {"version": "4.1.1", "revision": "mbedtls-4.1.1", "source_locator": "releases/download/mbedtls-4.1.1/mbedtls-4.1.1.tar.bz2"},
+        {"version": "4.1.0", "revision": "mbedtls-4.1.0", "source_locator": "releases/download/mbedtls-4.1.0/mbedtls-4.1.0.tar.bz2"},
+        {"version": "4.0.0", "revision": "mbedtls-4.0.0", "source_locator": "releases/download/mbedtls-4.0.0/mbedtls-4.0.0.tar.bz2"},
+        {"version": "3.6.7", "revision": "v3.6.7", "source_locator": "releases/download/mbedtls-3.6.7/mbedtls-3.6.7.tar.bz2"},
+        {"version": "3.6.6", "revision": "v3.6.6", "source_locator": "releases/download/mbedtls-3.6.6/mbedtls-3.6.6.tar.bz2"},
+        {"version": "3.6.5", "revision": "v3.6.5", "source_locator": "releases/download/mbedtls-3.6.5/mbedtls-3.6.5.tar.bz2"},
+        {"version": "3.6.4", "revision": "v3.6.4", "source_locator": "releases/download/mbedtls-3.6.4/mbedtls-3.6.4.tar.bz2"},
+        {"version": "3.6.3.1", "revision": "v3.6.3.1", "source_locator": "releases/download/v3.6.3.1/mbedtls-3.6.3.1.tar.bz2"},
+        {"version": "3.6.3", "revision": "v3.6.3", "source_locator": "releases/download/mbedtls-3.6.3/mbedtls-3.6.3.tar.bz2"},
+        {"version": "3.6.2", "revision": "v3.6.2", "source_locator": "releases/download/mbedtls-3.6.2/mbedtls-3.6.2.tar.bz2"},
+        {"version": "3.6.1", "revision": "v3.6.1", "source_locator": "releases/download/mbedtls-3.6.1/mbedtls-3.6.1.tar.bz2"},
+        {"version": "3.6.0", "revision": "v3.6.0", "source_locator": "releases/download/v3.6.0/mbedtls-3.6.0.tar.bz2"},
+        {"version": "3.5.2", "revision": "v3.5.2", "source_locator": "archive/refs/tags/v3.5.2.tar.gz"},
+        {"version": "3.5.1", "revision": "v3.5.1", "source_locator": "archive/refs/tags/v3.5.1.tar.gz"},
+        {"version": "3.5.0", "revision": "v3.5.0", "source_locator": "archive/refs/tags/v3.5.0.tar.gz"},
+        {"version": "3.4.1", "revision": "v3.4.1", "source_locator": "archive/refs/tags/v3.4.1.tar.gz"},
+        {"version": "3.4.0", "revision": "v3.4.0", "source_locator": "archive/refs/tags/v3.4.0.tar.gz"},
+        {"version": "3.3.0", "revision": "v3.3.0", "source_locator": "archive/refs/tags/v3.3.0.tar.gz"},
+        {"version": "3.2.1", "revision": "v3.2.1", "source_locator": "archive/refs/tags/v3.2.1.tar.gz"},
+        {"version": "3.2.0", "revision": "v3.2.0", "source_locator": "archive/refs/tags/v3.2.0.tar.gz"},
+        {"version": "3.1.0", "revision": "v3.1.0", "source_locator": "archive/refs/tags/v3.1.0.tar.gz"},
+        {"version": "3.0.0", "revision": "v3.0.0", "source_locator": "archive/refs/tags/v3.0.0.tar.gz"},
+        {"version": "2.28.10", "revision": "v2.28.10", "source_locator": "releases/download/mbedtls-2.28.10/mbedtls-2.28.10.tar.bz2"},
+        {"version": "2.28.9", "revision": "v2.28.9", "source_locator": "releases/download/mbedtls-2.28.9/mbedtls-2.28.9.tar.bz2"},
+        {"version": "2.28.8", "revision": "v2.28.8", "source_locator": "releases/download/v2.28.8/mbedtls-2.28.8.tar.bz2"},
+        {"version": "2.28.7", "revision": "v2.28.7", "source_locator": "archive/refs/tags/v2.28.7.tar.gz"},
+        {"version": "2.28.6", "revision": "v2.28.6", "source_locator": "archive/refs/tags/v2.28.6.tar.gz"},
+        {"version": "2.28.5", "revision": "v2.28.5", "source_locator": "archive/refs/tags/v2.28.5.tar.gz"},
+        {"version": "2.28.4", "revision": "v2.28.4", "source_locator": "archive/refs/tags/v2.28.4.tar.gz"}
+      ]
+    },
+    {
+      "family": "mimalloc",
+      "source_name": "mimalloc",
+      "source_url_template": "https://github.com/microsoft/mimalloc/archive/refs/tags/{revision}.tar.gz",
+      "upstream_repository": "https://github.com/microsoft/mimalloc",
+      "release_limit": 30,
+      "available_stable_releases": 99,
+      "releases_checked_at": "2026-07-23",
+      "license": "MIT",
+      "toolchain": "zig-0.13.0",
+      "compile_flags": ["-O2", "-fno-lto", "-std=gnu11"],
+      "version_defines": {},
+      "platform_defines": {"linux": [], "windows": ["_TEB=TEB"]},
+      "platform_include_headers": {"linux": [], "windows": []},
+      "include_directories": ["include", "src"],
+      "generated_files": [],
+      "generation_commands": [],
+      "generation_tools": [],
+      "artifacts": [
+        {
+          "name": "libmimalloc.a",
+          "required_sources": ["src/static.c"],
+          "optional_sources": [],
+          "required_source_globs": [],
+          "optional_source_globs": []
+        }
+      ],
+      "symbol_markers": ["mi_malloc", "mi_free"],
+      "string_markers": ["mimalloc"],
+      "versions": [
+        {"version": "3.4.3", "revision": "v3.4.3"},
+        {"version": "3.4.2", "revision": "v3.4.2"},
+        {"version": "3.4.1", "revision": "v3.4.1"},
+        {"version": "3.4.0", "revision": "v3.4.0"},
+        {"version": "3.3.2", "revision": "v3.3.2"},
+        {"version": "3.3.1", "revision": "v3.3.1"},
+        {"version": "3.3.0", "revision": "v3.3.0"},
+        {"version": "3.2.8", "revision": "v3.2.8"},
+        {"version": "3.2.7", "revision": "v3.2.7"},
+        {"version": "3.2.6", "revision": "v3.2.6"},
+        {"version": "3.1.6", "revision": "v3.1.6"},
+        {"version": "3.1.5", "revision": "v3.1.5"},
+        {"version": "3.1.4", "revision": "v3.1.4"},
+        {"version": "3.0.12", "revision": "v3.0.12"},
+        {"version": "3.0.11", "revision": "v3.0.11"},
+        {"version": "3.0.10", "revision": "v3.0.10"},
+        {"version": "3.0.9", "revision": "v3.0.9"},
+        {"version": "3.0.8", "revision": "v3.0.8"},
+        {"version": "3.0.7", "revision": "v3.0.7"},
+        {"version": "3.0.3", "revision": "v3.0.3"},
+        {"version": "3.0.1", "revision": "v3.0.1"},
+        {"version": "2.4.1", "revision": "v2.4.1"},
+        {"version": "2.4.0", "revision": "v2.4.0"},
+        {"version": "2.3.2", "revision": "v2.3.2"},
+        {"version": "2.3.1", "revision": "v2.3.1"},
+        {"version": "2.3.0", "revision": "v2.3.0"},
+        {"version": "2.2.7", "revision": "v2.2.7"},
+        {"version": "2.2.6", "revision": "v2.2.6"},
+        {"version": "2.2.4", "revision": "v2.2.4"},
+        {"version": "2.2.3", "revision": "v2.2.3"}
+      ]
+    },
+    {
+      "family": "monocypher",
+      "source_name": "Monocypher",
+      "source_url_template": "https://github.com/LoupVaillant/Monocypher/archive/refs/tags/{revision}.tar.gz",
+      "upstream_repository": "https://github.com/LoupVaillant/Monocypher",
+      "release_limit": 30,
+      "available_stable_releases": 28,
+      "releases_checked_at": "2026-07-23",
+      "license": "BSD-2-Clause",
+      "toolchain": "zig-0.13.0",
+      "compile_flags": ["-O2", "-fno-lto", "-std=gnu99"],
+      "version_defines": {},
+      "platform_defines": {"linux": [], "windows": []},
+      "platform_include_headers": {"linux": [], "windows": []},
+      "include_directories": [".", "src", "src/optional"],
+      "generated_files": [],
+      "generation_commands": [],
+      "generation_tools": [],
+      "artifacts": [
+        {
+          "name": "libmonocypher.a",
+          "required_sources": [],
+          "optional_sources": [
+            "monocypher.c",
+            "sha512.c",
+            "src/monocypher.c",
+            "src/sha512.c",
+            "src/optional/monocypher-ed25519.c",
+            "src/optional/sha512.c"
+          ],
+          "required_source_globs": [],
+          "optional_source_globs": []
+        }
+      ],
+      "symbol_markers": ["crypto_aead_lock", "crypto_blake2b"],
+      "string_markers": ["Monocypher"],
+      "versions": [
+        {"version": "4.0.3", "revision": "4.0.3"},
+        {"version": "4.0.2", "revision": "4.0.2"},
+        {"version": "4.0.1", "revision": "4.0.1"},
+        {"version": "4.0.0", "revision": "4.0.0"},
+        {"version": "3.1.3", "revision": "3.1.3"},
+        {"version": "3.1.2", "revision": "3.1.2"},
+        {"version": "3.1.1", "revision": "3.1.1"},
+        {"version": "3.1.0", "revision": "3.1.0"},
+        {"version": "3.0.0", "revision": "3.0.0"},
+        {"version": "2.0.7", "revision": "2.0.7"},
+        {"version": "2.0.6", "revision": "2.0.6"},
+        {"version": "2.0.5", "revision": "2.0.5"},
+        {"version": "2.0.4", "revision": "2.0.4"},
+        {"version": "2.0.3", "revision": "2.0.3"},
+        {"version": "2.0.2", "revision": "2.0.2"},
+        {"version": "2.0.1", "revision": "2.0.1"},
+        {"version": "2.0.0", "revision": "2.0.0"},
+        {"version": "1.1.2", "revision": "1.1.2"},
+        {"version": "1.1.1", "revision": "1.1.1"},
+        {"version": "1.1.0", "revision": "1.1.0"},
+        {"version": "1.0.1", "revision": "1.0.1"},
+        {"version": "1.0", "revision": "1.0"},
+        {"version": "0.8", "revision": "0.8"},
+        {"version": "0.7", "revision": "0.7"},
+        {"version": "0.6", "revision": "0.6"},
+        {"version": "0.5", "revision": "0.5"},
+        {"version": "0.4", "revision": "0.4"},
+        {"version": "0.3", "revision": "0.3"}
+      ]
+    },
+    {
+      "family": "zstd",
+      "source_name": "zstd",
+      "source_url_template": "https://github.com/facebook/zstd/archive/refs/tags/{revision}.tar.gz",
+      "upstream_repository": "https://github.com/facebook/zstd",
+      "release_limit": 30,
+      "available_stable_releases": 54,
+      "releases_checked_at": "2026-07-23",
+      "license": "BSD-3-Clause",
+      "toolchain": "zig-0.13.0",
+      "compile_flags": ["-O2", "-fno-lto", "-std=gnu99"],
+      "version_defines": {},
+      "platform_defines": {"linux": [], "windows": []},
+      "platform_include_headers": {"linux": [], "windows": []},
+      "include_directories": [
+        "lib",
+        "lib/common",
+        "lib/compress",
+        "lib/decompress",
+        "lib/dictBuilder"
+      ],
+      "generated_files": [],
+      "generation_commands": [],
+      "generation_tools": [],
+      "artifacts": [
+        {
+          "name": "libzstd.a",
+          "required_sources": [],
+          "optional_sources": [],
+          "required_source_globs": [
+            "lib/common/*.c",
+            "lib/compress/*.c",
+            "lib/decompress/*.c",
+            "lib/dictBuilder/*.c"
+          ],
+          "optional_source_globs": []
+        }
+      ],
+      "symbol_markers": ["ZSTD_compress", "ZSTD_decompress"],
+      "string_markers": ["Zstandard"],
+      "versions": [
+        {"version": "1.5.7", "revision": "v1.5.7"},
+        {"version": "1.5.6", "revision": "v1.5.6"},
+        {"version": "1.5.5", "revision": "v1.5.5"},
+        {"version": "1.5.4", "revision": "v1.5.4"},
+        {"version": "1.5.2", "revision": "v1.5.2"},
+        {"version": "1.5.1", "revision": "v1.5.1"},
+        {"version": "1.5.0", "revision": "v1.5.0"},
+        {"version": "1.4.10", "revision": "v1.4.10"},
+        {"version": "1.4.9", "revision": "v1.4.9"},
+        {"version": "1.4.8", "revision": "v1.4.8"},
+        {"version": "1.4.7", "revision": "v1.4.7"},
+        {"version": "1.4.5", "revision": "v1.4.5"},
+        {"version": "1.4.4", "revision": "v1.4.4"},
+        {"version": "1.4.3", "revision": "v1.4.3"},
+        {"version": "1.4.2", "revision": "v1.4.2"},
+        {"version": "1.4.1", "revision": "v1.4.1"},
+        {"version": "1.4.0", "revision": "v1.4.0"},
+        {"version": "1.3.8", "revision": "v1.3.8"},
+        {"version": "1.3.7", "revision": "v1.3.7"},
+        {"version": "1.3.6", "revision": "v1.3.6"},
+        {"version": "1.3.5", "revision": "v1.3.5"},
+        {"version": "1.3.4", "revision": "v1.3.4"},
+        {"version": "1.3.3", "revision": "v1.3.3"},
+        {"version": "1.3.2", "revision": "v1.3.2"},
+        {"version": "1.3.1", "revision": "v1.3.1"},
+        {"version": "1.3.0", "revision": "v1.3.0"},
+        {"version": "1.2.0", "revision": "v1.2.0"},
+        {"version": "1.1.4", "revision": "v1.1.4"},
+        {"version": "1.1.3", "revision": "v1.1.3"},
+        {"version": "1.1.2", "revision": "v1.1.2"}
+      ]
+    },
+    {
+      "family": "utf8proc",
+      "source_name": "utf8proc",
+      "source_url_template": "https://github.com/JuliaStrings/utf8proc/archive/refs/tags/{revision}.tar.gz",
+      "upstream_repository": "https://github.com/JuliaStrings/utf8proc",
+      "release_limit": 30,
+      "available_stable_releases": 24,
+      "releases_checked_at": "2026-07-23",
+      "license": "MIT",
+      "toolchain": "zig-0.13.0",
+      "compile_flags": ["-O2", "-fno-lto", "-std=gnu99"],
+      "version_defines": {},
+      "platform_defines": {
+        "linux": ["UTF8PROC_STATIC"],
+        "windows": ["UTF8PROC_STATIC", "UTF8PROC_EXPORTS"]
+      },
+      "platform_include_headers": {"linux": [], "windows": []},
+      "include_directories": ["."],
+      "generated_files": [],
+      "generation_commands": [],
+      "generation_tools": [],
+      "artifacts": [
+        {
+          "name": "libutf8proc.a",
+          "required_sources": ["utf8proc.c"],
+          "optional_sources": [],
+          "required_source_globs": [],
+          "optional_source_globs": []
+        }
+      ],
+      "symbol_markers": ["utf8proc_map", "utf8proc_iterate"],
+      "string_markers": ["utf8proc"],
+      "versions": [
+        {"version": "2.11.3", "revision": "v2.11.3"},
+        {"version": "2.11.2", "revision": "v2.11.2"},
+        {"version": "2.11.1", "revision": "v2.11.1"},
+        {"version": "2.11.0", "revision": "v2.11.0"},
+        {"version": "2.10.0", "revision": "v2.10.0"},
+        {"version": "2.9.0", "revision": "v2.9.0"},
+        {"version": "2.8.0", "revision": "v2.8.0"},
+        {"version": "2.7.0", "revision": "v2.7.0"},
+        {"version": "2.6.1", "revision": "v2.6.1"},
+        {"version": "2.6.0", "revision": "v2.6.0"},
+        {"version": "2.5.0", "revision": "v2.5.0"},
+        {"version": "2.4.0", "revision": "v2.4.0"},
+        {"version": "2.3.0", "revision": "v2.3.0"},
+        {"version": "2.2.0", "revision": "v2.2.0"},
+        {"version": "2.1.1", "revision": "v2.1.1"},
+        {"version": "2.1.0", "revision": "v2.1.0"},
+        {"version": "2.1", "revision": "v2.1"},
+        {"version": "2.0.2", "revision": "v2.0.2"},
+        {"version": "2.0.1", "revision": "v2.0.1"},
+        {"version": "2.0", "revision": "v2.0"},
+        {"version": "1.3.1", "revision": "v1.3.1"},
+        {"version": "1.3", "revision": "v1.3"},
+        {"version": "1.2", "revision": "v1.2"},
+        {"version": "1.1.6", "revision": "v1.1.6"}
+      ]
+    }
+  ]
+}

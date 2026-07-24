@@ -96,7 +96,7 @@ RUN pip install --no-cache-dir -r /app/requirements.txt
 COPY preprocessor/scripts/ /app/scripts/
 COPY preprocessor/pipeline/ /app/pipeline/
 COPY preprocessor/extractor/ /app/extractor/
-COPY preprocessor/flirt/ /app/flirt/
+COPY preprocessor/symbols/ /app/symbols/
 COPY preprocessor/codeql-pack/ /app/codeql-pack/
 COPY preprocessor/__init__.py /app/__init__.py
 

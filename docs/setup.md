@@ -16,7 +16,7 @@
 ### 1. Clone the Repository
 
 ```bash
-git clone --recurse-submodules https://github.com/your-org/patchpoc.git
+git clone https://github.com/your-org/patchpoc.git
 cd patchpoc
 ```
 
@@ -83,6 +83,12 @@ The `preprocessor/assets/` directory must contain:
 > `keygen.py` during build and does not mount or copy a host license file.
 
 ### 6. Build Docker Images
+
+Verify the repository-owned signature database before building:
+
+```bash
+uv run python -m tools.signatures.catalog verify
+```
 
 ```bash
 # Build the preprocessing container (includes IDA Pro)

@@ -24,7 +24,7 @@ logging.basicConfig(
     datefmt="%Y-%m-%d %H:%M:%S",
 )
 logger = logging.getLogger("preprocess")
-FLIRT_SIGNATURE_ROOT = Path("/data/flirt-signatures")
+SIGNATURE_DATABASE_ROOT = Path("/data/signatures")
 
 # Add pipeline module to path
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -124,8 +124,11 @@ def main():
     if not after_binary.exists():
         logger.error(f"After binary not found: {after_binary}")
         sys.exit(1)
-    if not FLIRT_SIGNATURE_ROOT.is_dir():
-        logger.error(f"Required FLIRT signature catalog not found: {FLIRT_SIGNATURE_ROOT}")
+    if not (SIGNATURE_DATABASE_ROOT / "catalog.json").is_file():
+        logger.error(
+            "Required signature database catalog not found: %s",
+            SIGNATURE_DATABASE_ROOT / "catalog.json",
+        )
         sys.exit(1)
 
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -178,7 +181,7 @@ def main():
                 comparison_key,
                 "before",
                 0,
-                FLIRT_SIGNATURE_ROOT,
+                SIGNATURE_DATABASE_ROOT,
                 before_marker,
             ),
             before_marker,
@@ -193,7 +196,7 @@ def main():
                 comparison_key,
                 "after",
                 1,
-                FLIRT_SIGNATURE_ROOT,
+                SIGNATURE_DATABASE_ROOT,
                 after_marker,
             ),
             after_marker,

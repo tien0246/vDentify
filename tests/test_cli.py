@@ -266,16 +266,17 @@ class TestRunPreprocessing:
     """Test Docker preprocessing command construction."""
 
     @pytest.fixture(autouse=True)
-    def required_flirt_catalog(self, monkeypatch, tmp_path):
-        signatures = tmp_path / "flirt-signatures"
+    def required_signature_database(self, monkeypatch, tmp_path):
+        signatures = tmp_path / "signatures"
         signatures.mkdir()
+        (signatures / "catalog.json").write_text("{}", encoding="utf-8")
         (signatures / "library_1.0_amd64.sig").write_bytes(b"signature")
         monkeypatch.setattr(
-            "patchpoc.preprocessing.docker.FLIRT_SIGNATURE_ROOT", signatures
+            "patchpoc.preprocessing.docker.SIGNATURE_DATABASE_ROOT", signatures
         )
         monkeypatch.setattr(
-            "patchpoc.preprocessing.docker._signature_catalog_hash",
-            lambda root: "sha256:test-flirt-catalog",
+            "patchpoc.preprocessing.docker._signature_database_hash",
+            lambda root: "sha256:test-signature-database",
         )
 
     @patch("patchpoc.preprocessing.docker.subprocess.run")
@@ -305,7 +306,7 @@ class TestRunPreprocessing:
         # Single input mount (both in same dir)
         assert "-v" in cmd
         volume_args = [cmd[i + 1] for i in range(len(cmd)) if cmd[i] == "-v"]
-        assert len(volume_args) == 3  # input + output + FLIRT catalog
+        assert len(volume_args) == 3  # input + output + signature database
         assert "/data/input/vuln_bin" in " ".join(cmd)
         assert "/data/input/patched_bin" in " ".join(cmd)
 
@@ -330,7 +331,7 @@ class TestRunPreprocessing:
 
         cmd = mock_run.call_args[0][0]
         volume_args = [cmd[i + 1] for i in range(len(cmd)) if cmd[i] == "-v"]
-        assert len(volume_args) == 4  # before:ro + after:ro + output + FLIRT catalog
+        assert len(volume_args) == 4  # before:ro + after:ro + output + signature database
         assert "/data/input_before/vuln_bin" in " ".join(cmd)
         assert "/data/input_after/patched_bin" in " ".join(cmd)
 
