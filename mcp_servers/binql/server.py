@@ -499,10 +499,10 @@ def _query_instruction_fingerprints(
 @mcp.tool()
 def compare_function_evidence_batch(
     candidates: list[dict[str, str | float]],
-    hunk_offset: int | None = None,
-    hunk_limit: int | None = None,
-    context_lines: int | None = None,
-    hunk_line_limit: int | None = None,
+    hunk_offset: int = 0,
+    hunk_limit: int = 20,
+    context_lines: int = 3,
+    hunk_line_limit: int = 120,
 ) -> str:
     """Build compact paired evidence for a candidate batch.
 
@@ -519,10 +519,6 @@ def compare_function_evidence_batch(
                 "error": f"candidates exceeds maximum {MAX_BATCH_CANDIDATES}",
             }
         )
-    hunk_offset = 0 if hunk_offset is None else hunk_offset
-    hunk_limit = 20 if hunk_limit is None else hunk_limit
-    context_lines = 3 if context_lines is None else context_lines
-    hunk_line_limit = 120 if hunk_line_limit is None else hunk_line_limit
     if min(hunk_offset, hunk_limit, context_lines, hunk_line_limit) < 0:
         return json.dumps({"status": "failure", "error": "limits must be non-negative"})
     if hunk_limit == 0 or hunk_line_limit == 0:
@@ -1169,12 +1165,10 @@ def read_memory(role: InputRole, address: str, length: int) -> str:
 def get_address_references(
     role: InputRole,
     address: str,
-    offset: int | None = None,
-    limit: int | None = None,
+    offset: int = 0,
+    limit: int = 100,
 ) -> str:
     """Return IR references to a hexadecimal address or extracted symbol."""
-    offset = 0 if offset is None else offset
-    limit = 100 if limit is None else limit
     if offset < 0 or limit < 1 or limit > MAX_PAGE_SIZE:
         return json.dumps({"status": "failure", "error": "invalid pagination"})
     try:
@@ -1252,13 +1246,11 @@ def get_address_references(
 def get_microcode_slice(
     role: InputRole,
     function_name_or_address: str,
-    offset: int | None = None,
-    limit: int | None = None,
-    start_address: str | None = None,
+    offset: int = 0,
+    limit: int = 100,
+    start_address: str = "",
 ) -> str:
     """Return bounded top-level Hex-Rays microcode instructions for one function."""
-    offset = 0 if offset is None else offset
-    limit = 100 if limit is None else limit
     if offset < 0 or limit < 1 or limit > MAX_PAGE_SIZE:
         return json.dumps({"status": "failure", "error": "invalid pagination"})
     try:
@@ -1442,14 +1434,11 @@ def _assembly_line(instruction: dict, include_address: bool) -> str:
 def get_assembly_diff(
     before_function: str,
     after_function: str,
-    context_lines: int | None = None,
-    hunk_limit: int | None = None,
-    hunk_offset: int | None = None,
+    context_lines: int = 3,
+    hunk_limit: int = 10,
+    hunk_offset: int = 0,
 ) -> str:
     """Return paginated assembly hunks for one paired function on demand."""
-    context_lines = 3 if context_lines is None else context_lines
-    hunk_limit = 10 if hunk_limit is None else hunk_limit
-    hunk_offset = 0 if hunk_offset is None else hunk_offset
     if context_lines < 0 or context_lines > 20:
         return json.dumps({"status": "failure", "error": "invalid context_lines"})
     if hunk_limit < 1:
@@ -1613,12 +1602,10 @@ def get_code_slice(
 def get_function_types(
     role: InputRole,
     function_name_or_address: str,
-    offset: int | None = None,
-    limit: int | None = None,
+    offset: int = 0,
+    limit: int = 100,
 ) -> str:
     """Return typed return, argument, and local-variable metadata."""
-    offset = 0 if offset is None else offset
-    limit = 100 if limit is None else limit
     if offset < 0 or limit < 1 or limit > MAX_PAGE_SIZE:
         return json.dumps({"status": "failure", "error": "invalid pagination"})
     query = f"""
@@ -1683,16 +1670,14 @@ def get_function_types(
 def trace_value_flow(
     role: InputRole,
     function_name_or_address: str,
-    offset: int | None = None,
-    limit: int | None = None,
+    offset: int = 0,
+    limit: int = 100,
 ) -> str:
     """Return typed microcode def-use edges for one function.
 
     Full operand trees are required. The response never substitutes pseudocode
     or call adjacency when detailed microcode is unavailable.
     """
-    offset = 0 if offset is None else offset
-    limit = 100 if limit is None else limit
     if offset < 0 or limit < 1 or limit > MAX_PAGE_SIZE:
         return json.dumps({"status": "failure", "error": "invalid pagination"})
     status_query = f"""
