@@ -35,65 +35,51 @@ export interface ThemePalette {
   disabled: string
 }
 
-const darkPalette: ThemePalette = {
-  background: "#11110f",
-  surface: "#181816",
-  surfaceRaised: "#22221f",
-  border: "#38372f",
-  borderFocus: "#e6b85c",
-  text: "#f1efe8",
-  textMuted: "#aaa69b",
-  accent: "#e6b85c",
-  accentText: "#17150f",
-  success: "#83c092",
-  warning: "#e6b85c",
-  error: "#e67e80",
-  info: "#a7c080",
-  selection: "#302b20",
-  disabled: "#777268",
+const macchiatoPalette: ThemePalette = {
+  background: "#24273a",
+  surface: "#1e2030",
+  surfaceRaised: "#363a4f",
+  border: "#494d64",
+  borderFocus: "#c6a0f6",
+  text: "#cad3f5",
+  textMuted: "#a5adcb",
+  accent: "#c6a0f6",
+  accentText: "#181926",
+  success: "#a6da95",
+  warning: "#eed49f",
+  error: "#ed8796",
+  info: "#8aadf4",
+  selection: "#494d64",
+  disabled: "#6e738d",
 }
 
-// Everforest Light-inspired — same warm, gold-accented identity as the dark
-// palette above, re-tuned for contrast on a cream background instead of a
-// naive color inversion.
-//
-// First pass: the pale original (accent/success/warning/error/info all near
-// a 2:1 contrast ratio) was hard to read, so every one got pushed dark for
-// contrast. That overshot — pushed dark *and* already fairly desaturated,
-// they landed close enough to black that on real hardware (a reduced
-// 256-color terminal palette, or just the eye's reduced hue discrimination
-// near-black) they all read as "mostly black", exactly the semantic color
-// coding they exist for. The fix keeps the same ~4.5–6:1 contrast band but
-// picks distinctly *saturated* mid-tones instead of muted near-black ones,
-// so red/green/amber/teal stay visually distinct from black and from each
-// other, not just technically-passing hex values.
-const lightPalette: ThemePalette = {
-  background: "#fffbef",
-  surface: "#f8f5e4",
-  surfaceRaised: "#f2efdf",
-  border: "#e0dcc7",
-  borderFocus: "#a05a00",
-  text: "#332e26",
-  textMuted: "#40453a",
-  accent: "#a05a00",
-  accentText: "#fffbef",
-  success: "#2a7d2a",
-  warning: "#a05a00",
-  error: "#a83232",
-  info: "#157a70",
-  selection: "#f0e6b8",
-  disabled: "#5b5946",
+const lattePalette: ThemePalette = {
+  background: "#eff1f5",
+  surface: "#e6e9ef",
+  surfaceRaised: "#ccd0da",
+  border: "#acb0be",
+  borderFocus: "#8839ef",
+  text: "#4c4f69",
+  textMuted: "#6c6f85",
+  accent: "#8839ef",
+  accentText: "#eff1f5",
+  success: "#40a02b",
+  warning: "#df8e1d",
+  error: "#d20f39",
+  info: "#1e66f5",
+  selection: "#bcc0cc",
+  disabled: "#9ca0b0",
 }
 
 const [themeMode, setThemeMode] = createSignal<ThemeMode>("dark")
-const [theme, setTheme] = createStore<ThemePalette>({ ...darkPalette })
+const [theme, setTheme] = createStore<ThemePalette>({ ...macchiatoPalette })
 
 export { theme, themeMode }
 
 export function toggleTheme(): void {
   const next: ThemeMode = themeMode() === "dark" ? "light" : "dark"
   setThemeMode(next)
-  setTheme(next === "dark" ? darkPalette : lightPalette)
+  setTheme(next === "dark" ? macchiatoPalette : lattePalette)
 }
 
 export type StatusTone = "success" | "warning" | "error" | "info" | "muted"
