@@ -7,6 +7,7 @@ from patchpoc.config.llm_config import (
     get_config_value,
     get_llm,
     load_llm_config,
+    override_model,
 )
 
 __all__ = [
@@ -16,4 +17,5 @@ __all__ = [
     "get_config_value",
     "get_llm",
     "load_llm_config",
+    "override_model",
 ]

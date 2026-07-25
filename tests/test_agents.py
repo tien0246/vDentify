@@ -111,6 +111,7 @@ def test_llm_usage_includes_every_completed_call():
         "total_tokens": 210,
         "cached_prompt_tokens": 100,
         "reasoning_tokens": 7,
+        "failed_calls": 0,
     }
 
 

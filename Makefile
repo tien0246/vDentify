@@ -1,7 +1,8 @@
 .PHONY: install dev-install clean test lint format type-check run help \
 	docker-build-preprocessor docker-build-diff docker-build-binql \
 	docker-build-all docker-up docker-down docker-logs preprocess analyze \
-	check check-all lint-fix tui-install tui tui-test tui-typecheck tui-build
+	check check-all lint-fix tui-install tui tui-test tui-typecheck tui-build \
+	bench-sync bench-qualify bench-build bench-run bench-evaluate bench-report
 
 help:
 	@echo "Available commands:"
@@ -33,6 +34,14 @@ help:
 	@echo "    make docker-up                  - Start MCP server containers"
 	@echo "    make docker-down                - Stop Docker containers"
 	@echo "    make docker-logs                - View Docker container logs"
+	@echo ""
+	@echo "  Benchmark:"
+	@echo "    make bench-sync                                      - Fetch and verify the pinned ARVO database"
+	@echo "    make bench-qualify                                   - Re-qualify ARVO into cases and a split"
+	@echo "    make bench-build SPLIT=gold                          - Build both revisions and derive oracles"
+	@echo "    make bench-run SPLIT=gold MODEL=<id>                 - Preprocess once, then run trials"
+	@echo "    make bench-evaluate SPLIT=gold MODEL=<id>            - Score trials against oracles"
+	@echo "    make bench-report SPLIT=gold MODEL=<id>              - Aggregate with bootstrap intervals"
 	@echo ""
 	@echo "  Analysis:"
 	@echo "    make preprocess VULN=<path> PATCHED=<path>           - Run preprocessing"
@@ -132,6 +141,38 @@ docker-logs:
 
 OUTPUT ?= ./output
 COUNT ?= 10
+
+# Benchmark targets. The workspace holds the pinned dataset, the built case
+# binaries with their oracles, and the per-trial state; keep it out of the repo.
+BENCH_WORKSPACE ?= ./benchmark-workspace
+SPLIT ?= gold
+LIMIT ?= 0
+
+bench-sync:
+	uv run patchpoc-benchmark --workspace "$(BENCH_WORKSPACE)" sync
+
+bench-qualify:
+	uv run patchpoc-benchmark --workspace "$(BENCH_WORKSPACE)" qualify --git-verify
+
+bench-build:
+	uv run patchpoc-benchmark --workspace "$(BENCH_WORKSPACE)" build \
+		--split "$(SPLIT)" --limit "$(LIMIT)"
+
+bench-run:
+	@test -n "$(MODEL)" || { echo "Usage: make bench-run MODEL=<identifier>"; exit 1; }
+	uv run patchpoc-benchmark --workspace "$(BENCH_WORKSPACE)" run \
+		--split "$(SPLIT)" --limit "$(LIMIT)" --model "$(MODEL)" --count "$(COUNT)"
+
+bench-evaluate:
+	@test -n "$(MODEL)" || { echo "Usage: make bench-evaluate MODEL=<identifier>"; exit 1; }
+	uv run patchpoc-benchmark --workspace "$(BENCH_WORKSPACE)" evaluate \
+		--split "$(SPLIT)" --limit "$(LIMIT)" --model "$(MODEL)"
+
+bench-report:
+	@test -n "$(MODEL)" || { echo "Usage: make bench-report MODEL=<identifier>"; exit 1; }
+	uv run patchpoc-benchmark --workspace "$(BENCH_WORKSPACE)" report \
+		--split "$(SPLIT)" --model "$(MODEL)"
+
 # Analysis targets
 preprocess:
 	@test -n "$(VULN)" || { echo "Usage: make preprocess VULN=<path> PATCHED=<path>"; exit 1; }

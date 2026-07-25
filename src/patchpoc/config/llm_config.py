@@ -297,6 +297,34 @@ class AppConfig(BaseModel):
 _config: AppConfig | None = None
 
 
+def override_model(model: str) -> AppConfig:
+    """Force the model for this process, overriding the ``.env`` value.
+
+    Per-agent overrides are cleared at the same time. A caller that names one
+    model is asserting that the whole run used it, and leaving
+    ``PATCHPOC_LLM_AGENT_MODELS`` in place would let part of the run go to a
+    different model while still being reported under this name.
+
+    Returns the updated configuration so the caller can record what it resolved.
+    """
+    global _config
+
+    if not model.strip():
+        raise ValueError("Model override must be a non-empty identifier")
+    if _config is None:
+        raise RuntimeError("Load the configuration before overriding the model")
+
+    _config = _config.model_copy(
+        update={
+            "llm": _config.llm.model_copy(
+                update={"model": model, "agent_models": {}}
+            )
+        }
+    )
+    logger.info("Model overridden on the command line: %s", model)
+    return _config
+
+
 def load_llm_config(env_path: Path | None = None) -> AppConfig:
     """Load application configuration exclusively from a ``.env`` file."""
     global _config

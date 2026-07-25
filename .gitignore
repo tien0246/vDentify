@@ -30,6 +30,10 @@ benchmark/artifacts/
 benchmark/reports/current/
 .signature-work/
 
+# Benchmark workspace: pinned dataset, built case binaries, oracles, trials
+benchmark-workspace/
+arvo.db
+
 # IDA Pro assets (large binaries, symlinked from idapro-docker)
 preprocessor/assets
 input/

@@ -165,6 +165,7 @@ class LLMUsageSummary:
     total_tokens: int = 0
     cached_prompt_tokens: int = 0
     reasoning_tokens: int = 0
+    failed_calls: int = 0
 
 
 _llm_usage = LLMUsageSummary()
@@ -320,6 +321,9 @@ def get_llm_usage_summary() -> dict[str, int]:
             "total_tokens": _llm_usage.total_tokens,
             "cached_prompt_tokens": _llm_usage.cached_prompt_tokens,
             "reasoning_tokens": _llm_usage.reasoning_tokens,
+            # A call that failed and was retried by the framework. Counted
+            # separately from `calls`, which records completions.
+            "failed_calls": _llm_usage.failed_calls,
         }
 
 
@@ -856,6 +860,8 @@ def _log_call_completed(call_key: str | None, response: Any = None,
 def _log_call_failed(call_key: str | None, error: Any = None) -> None:
     """Fail the exact LLM operation started by this synchronous call."""
     _clear_stream_buffers(call_key)
+    with _llm_usage_lock:
+        _llm_usage.failed_calls += 1
     try:
         start = _call_starts.pop(call_key, None) if call_key else None
         elapsed = time.time() - start if start else 0.0

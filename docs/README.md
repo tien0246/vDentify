@@ -22,6 +22,9 @@ PatchPOC analyzes two ELF x86_64 binaries (vulnerable and patched versions) to l
 - **[MCP Servers](mcp-servers.md)** - Diff and BinQL tool APIs
 - **[Pydantic Schemas](schemas.md)** - All output model definitions and validation rules
 
+### Evaluation
+- **[Research Benchmark](benchmark.md)** - ARVO-derived static-only benchmark: qualification, deterministic selection, two-revision builds, oracles, and scoring
+
 ### Contributing
 - **[Development Guide](development.md)** - Testing, linting, adding agents/tools, debugging
 

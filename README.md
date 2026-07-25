@@ -237,6 +237,34 @@ Detects and classifies:
 - Race Condition (CWE-362)
 - And other CWE classifications
 
+## Research Benchmark
+
+`patchpoc-benchmark` measures the pipeline against real security patches drawn
+from [ARVO](https://github.com/n132/ARVO-Meta), an OSS-Fuzz-derived reproduction
+dataset. It is static-only: the agent never sees a PoC, sanitizer output, crash
+log, CVE, or advisory, and every binary is stripped.
+
+A case is a `(repository, fix_commit, fuzz_target)` triple. Both revisions are
+built from one container with clang `-O2 -g`, no sanitizer, and the standalone
+fuzzing engine, so the only difference between the two binaries is the patch.
+The oracle — function ranges, a DWARF line map, and the changed instruction
+ranges — is derived from the unstripped build and never enters an agent
+workspace.
+
+```bash
+make bench-sync                                   # fetch and verify the pinned arvo.db
+make bench-qualify                                # re-qualify, deduplicate, select
+make bench-build SPLIT=gold LIMIT=10              # build revisions, derive oracles
+make bench-run SPLIT=gold MODEL=<identifier>      # preprocess once, then run trials
+make bench-evaluate SPLIT=gold MODEL=<identifier>
+make bench-report SPLIT=gold MODEL=<identifier>
+```
+
+Results are reported as a macro average over projects before a micro average,
+with bootstrap 95% intervals. CVSS and case-level precision are deliberately not
+scored. Builds need Linux x86_64 with Docker. See
+**[docs/benchmark.md](docs/benchmark.md)**.
+
 ## Tech Stack
 
 - **CrewAI** - Multi-agent orchestration

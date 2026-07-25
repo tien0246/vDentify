@@ -212,13 +212,18 @@ from patchpoc.tools.codeql_builder import (  # noqa: E402
 )
 
 
-def _to_mcp_path(host_path: Path, output_dir: Path) -> str:
-    """Translate a host output path to the MCP container-visible /data/output path."""
+def _to_mcp_path(host_path: Path, artifacts_dir: Path) -> str:
+    """Translate a host artifact path to the MCP container-visible /data/output path.
+
+    ``artifacts_dir`` is whatever directory is mounted at ``/data/output`` in the
+    MCP containers. It is the preprocessing artifact root, which may differ from
+    the trial output directory when artifacts are shared across runs.
+    """
     resolved_host = host_path.resolve()
-    resolved_output = output_dir.resolve()
+    resolved_artifacts = artifacts_dir.resolve()
 
     try:
-        rel = resolved_host.relative_to(resolved_output)
+        rel = resolved_host.relative_to(resolved_artifacts)
     except ValueError:
         return str(resolved_host)
 
@@ -450,17 +455,25 @@ def run_analysis(
     output_dir: Path,
     count: int = 10,
     audit_all: bool = False,
-    env_file: Path | None = None,
     expand_depth: int | None = None,
+    artifacts_dir: Path | None = None,
+    model: str | None = None,
 ) -> object:
     """Run evidence-first per-candidate analysis and final correlation.
 
     Args:
-        output_dir: Directory containing preprocessing outputs.
+        output_dir: Directory this run writes its audit, checkpoints, evidence
+            artifacts, metrics, and report into.
         count: Number of candidate functions to analyze.
         audit_all: When True, audit ALL changed functions (overrides count).
         expand_depth: Frontier-expansion rounds after the initial pass; None uses
             the ``expand_frontier_depth`` config value (default 1). 0 disables it.
+        artifacts_dir: Directory holding preprocessing artifacts. Defaults to
+            ``output_dir``. Separating the two lets several runs share one
+            expensive preprocessing result while keeping their own state.
+        model: Overrides the model configured in ``.env`` and clears any
+            per-agent model overrides, so the whole run demonstrably uses one
+            model. The resolved model is recorded in the run metrics.
 
     Returns:
         Analysis result (CrewOutput or dict).
@@ -473,7 +486,16 @@ def run_analysis(
     )
     from patchpoc.tools.mcp import create_mcp_connection
 
-    load_llm_config(env_file)
+    artifacts_root = artifacts_dir or output_dir
+
+    from patchpoc.config.llm_config import get_config, override_model
+
+    load_llm_config()
+    if model:
+        override_model(model)
+    resolved_model = get_config().llm.resolve_model()
+    logger.info("Analysis model: %s", resolved_model)
+
     configure_audit(output_dir)
     register_llm_logging_hooks()
     reset_tool_call_counter()
@@ -497,7 +519,7 @@ def run_analysis(
 
         from patchpoc.preprocessing.artifacts import PreprocessingArtifacts
 
-        artifacts = PreprocessingArtifacts(output_dir)
+        artifacts = PreprocessingArtifacts(artifacts_root)
         vuln_export = artifacts.before_binexport
         patched_export = artifacts.after_binexport
         if not mcp.diff_tools:
@@ -523,17 +545,17 @@ def run_analysis(
             _preflight_check(mcp)
 
         inputs: _AnalysisInputs = {
-            "diff_path": _to_mcp_path(output_dir / "diff.BinDiff", output_dir),
-            "vuln_export": _to_mcp_path(output_dir / "inputs" / "before", output_dir),
-            "patched_export": _to_mcp_path(output_dir / "inputs" / "after", output_dir),
+            "diff_path": _to_mcp_path(artifacts.diff_file, artifacts_root),
+            "vuln_export": _to_mcp_path(artifacts.before_dir, artifacts_root),
+            "patched_export": _to_mcp_path(artifacts.after_dir, artifacts_root),
             "count": candidate_count,
             "audit_all": audit_all,
         }
 
         if vuln_export is not None:
-            inputs["vuln_export"] = _to_mcp_path(vuln_export, output_dir)
+            inputs["vuln_export"] = _to_mcp_path(vuln_export, artifacts_root)
         if patched_export is not None:
-            inputs["patched_export"] = _to_mcp_path(patched_export, output_dir)
+            inputs["patched_export"] = _to_mcp_path(patched_export, artifacts_root)
 
         with _runtime_scope(
             "candidate-selection", "system", "Selecting deterministic candidates"
@@ -555,6 +577,16 @@ def run_analysis(
         logger.info(
             "Deterministic DiffCheckResult built via MCP: %d candidates",
             len(prebuilt_diff_result.candidate_functions),
+        )
+
+        # The ranked candidate list and the unmatched-function list are the
+        # deterministic localization output of the run. They are recorded before
+        # any LLM stage so that ranking quality can be measured independently of
+        # what the agents later concluded.
+        diff_candidates_path = output_dir / "diff-candidates.json"
+        diff_candidates_path.write_text(
+            json.dumps(prebuilt_diff_result.model_dump(mode="json"), indent=2),
+            encoding="utf-8",
         )
 
         # The evidence-first pipeline requires focused tool calls. There is one
@@ -1118,6 +1150,10 @@ def run_analysis(
             pipeline.run(analyze_candidate)
             metrics_path = output_dir / "analysis-metrics.json"
             execution_metrics = pipeline.metrics_summary()
+            # Record the model that actually served this run from the first
+            # write onward, so a caller can prove the results belong to the
+            # model it asked for rather than to whatever .env happened to hold.
+            execution_metrics["model"] = resolved_model
             metrics_path.write_text(
                 json.dumps(execution_metrics, indent=2, sort_keys=True),
                 encoding="utf-8",
@@ -1432,6 +1468,7 @@ def run_analysis(
         from patchpoc.agents.llm_hooks import get_llm_usage_summary
 
         execution_metrics["llm_usage"] = get_llm_usage_summary()
+        execution_metrics["model"] = resolved_model
         metrics_path.write_text(
             json.dumps(execution_metrics, indent=2, sort_keys=True),
             encoding="utf-8",
@@ -1590,6 +1627,18 @@ Examples:
         help="Output directory (default: ./output)",
     )
     parser.add_argument(
+        "--artifacts-dir", type=Path, default=None,
+        help="Directory holding preprocessing artifacts to reuse read-only. "
+             "Defaults to --output; set it to share one preprocessing result "
+             "across several runs that keep separate state",
+    )
+    parser.add_argument(
+        "--model", type=str, default=None,
+        help="Override the model configured in .env and clear per-agent model "
+             "overrides, so the whole run demonstrably uses one model. The "
+             "resolved model is recorded in analysis-metrics.json",
+    )
+    parser.add_argument(
         "--count", type=int, default=10,
         help="Number of candidate functions to analyze (default: 10)",
     )
@@ -1639,7 +1688,7 @@ def execute(
 
     # Apply log_level from config if available
     from patchpoc.config.llm_config import load_llm_config, get_config_value
-    load_llm_config(args.env_file)
+    load_llm_config()
     config_log_level = get_config_value("log_level", "INFO")
     logging.getLogger().setLevel(getattr(logging, config_log_level.upper(), logging.INFO))
 
@@ -1647,6 +1696,11 @@ def execute(
         logging.getLogger().setLevel(logging.DEBUG)
 
     total_start = time.time()
+
+    # Preprocessing artifacts default to living in the output directory. When a
+    # separate artifacts directory is given, preprocessing reads and writes there
+    # and only the analysis state stays under --output.
+    artifacts_dir = (args.artifacts_dir or args.output).resolve()
 
     # Phase 1: Docker preprocessing
     logger.info("=" * 60)
@@ -1662,10 +1716,11 @@ def execute(
             data={
                 "skip_preprocessing": args.skip_preprocessing,
                 "output_dir": str(args.output),
+                "artifacts_dir": str(artifacts_dir),
             },
         ):
             run_preprocessing(
-                args.before, args.after, args.output,
+                args.before, args.after, artifacts_dir,
                 docker_image=args.docker_image,
                 skip_docker=args.skip_preprocessing,
             )
@@ -1689,8 +1744,8 @@ def execute(
         logger.info("=" * 60)
         with _runtime_scope("mcp-startup", "system", "Starting MCP servers"):
             if not start_mcp_servers(
-                docker_compose_file=args.compose_file,
-                output_dir=args.output.resolve(),
+                docker_compose_file=None,
+                output_dir=artifacts_dir,
             ):
                 logger.error("Failed to start MCP servers. Start manually: make docker-up")
                 raise ExecutionError(
@@ -1707,8 +1762,9 @@ def execute(
         result = run_analysis(
             args.output, count=args.count,
             audit_all=args.audit_all,
-            env_file=args.env_file,
             expand_depth=args.expand_depth,
+            artifacts_dir=artifacts_dir,
+            model=args.model,
         )
     except KeyboardInterrupt:
         logger.info("Analysis interrupted by user")
