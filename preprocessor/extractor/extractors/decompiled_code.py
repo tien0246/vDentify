@@ -37,6 +37,10 @@ class DecompiledCodeExtractor(BaseExtractor):
     def extract(self):
         logging.info(f"Extracting decompiled code from {self.source_file}")
 
+        total_functions = len(self.context["function_addresses"])
+        completed_functions = 0
+        next_progress_milestone = 10
+
         for func in self.iter_functions():
             func_id = self.trap.define_label(
                 self.eid('func', func.start_ea)
@@ -57,6 +61,12 @@ class DecompiledCodeExtractor(BaseExtractor):
                     status="failure",
                     error_kind=type(error).__name__,
                     message=str(error),
+                )
+                completed_functions += 1
+                next_progress_milestone = self._log_progress(
+                    completed_functions,
+                    total_functions,
+                    next_progress_milestone,
                 )
                 continue
 
@@ -148,6 +158,28 @@ class DecompiledCodeExtractor(BaseExtractor):
             instructions.clear()
             node_ids.clear()
             del expression, instruction, pseudocode
+            completed_functions += 1
+            next_progress_milestone = self._log_progress(
+                completed_functions,
+                total_functions,
+                next_progress_milestone,
+            )
+
+    def _log_progress(self, completed, total, next_milestone):
+        if total == 0:
+            return next_milestone
+
+        completed_percent = completed * 100 // total
+        while next_milestone <= completed_percent:
+            logging.info(
+                "Pseudocode extraction from %s: %d%% (%d/%d functions)",
+                self.source_file,
+                next_milestone,
+                completed,
+                total,
+            )
+            next_milestone += 10
+        return next_milestone
 
     def _write_analysis_status(
         self, func, func_id, *, status, error_kind, message

@@ -262,6 +262,20 @@ def apply_custom_signatures(db, signature_root: Path) -> tuple[FlirtApplication,
     session = _IdaSignatureSession(db)
     selections = select_signatures(identity, target_candidates, session.probe)
     applications = tuple(session.apply(selection) for selection in selections)
+    for application in applications:
+        candidate = application.candidate
+        logger.info(
+            "Applied custom FLIRT signature %s: library=%s, artifact=%s, "
+            "version=%s, matches=%d, function_matches=%d, reason=%s, confidence=%d",
+            candidate.relative_path,
+            candidate.library_family,
+            candidate.artifact,
+            candidate.package_version,
+            len(application.apply_matches),
+            len(application.function_matches),
+            application.selection_reason,
+            application.confidence,
+        )
     logger.info(
         "Applied %d custom FLIRT signatures: target=%s/%s-bit %s, "
         "%d target-compatible, %d catalog entries",

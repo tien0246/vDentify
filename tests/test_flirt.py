@@ -1,6 +1,7 @@
 """Deterministic native-symbol catalog and FLIRT selection tests."""
 
 import json
+import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -12,6 +13,7 @@ from preprocessor.symbols.catalog import file_sha256, load_catalog
 from preprocessor.symbols.flirt import _IdaSignatureSession, _matches
 from preprocessor.symbols.models import (
     BinaryIdentity,
+    FlirtApplication,
     ProbeResult,
     SignatureCandidate,
     SignatureLibrary,
@@ -642,6 +644,53 @@ def test_binexport_is_generated_after_custom_flirt(monkeypatch, tmp_path):
 
     assert result == applications
     assert events == ["flirt", "binexport"]
+
+
+def test_applied_signature_details_are_logged(monkeypatch, tmp_path, caplog):
+    from preprocessor.symbols import flirt
+
+    candidate = _candidate(tmp_path, "openssl.sig")
+    match = SignatureMatch(0x1000, "recognized", "OpenSSL")
+    application = FlirtApplication(
+        candidate=candidate,
+        probe_matches=(match,),
+        apply_matches=(match,),
+        function_matches=(match,),
+        selection_reason="exact_version",
+        confidence=100,
+    )
+
+    monkeypatch.setattr(flirt, "load_catalog", lambda root: (candidate,))
+    monkeypatch.setattr(flirt, "_binary_identity", lambda db: _identity("openssl"))
+    monkeypatch.setattr(
+        flirt,
+        "target_compatible_candidates",
+        lambda identity, candidates: candidates,
+    )
+    monkeypatch.setattr(
+        flirt,
+        "select_signatures",
+        lambda identity, candidates, probe: (SimpleNamespace(),),
+    )
+    monkeypatch.setattr(
+        flirt,
+        "_IdaSignatureSession",
+        lambda db: SimpleNamespace(
+            probe=lambda candidate: None,
+            apply=lambda selection: application,
+        ),
+    )
+
+    with caplog.at_level(logging.INFO):
+        assert flirt.apply_custom_signatures(SimpleNamespace(), tmp_path) == (application,)
+
+    assert "Applied custom FLIRT signature openssl.sig" in caplog.text
+    assert "library=OpenSSL" in caplog.text
+    assert "artifact=libssl" in caplog.text
+    assert "version=1.2.3" in caplog.text
+    assert "matches=1" in caplog.text
+    assert "reason=exact_version" in caplog.text
+    assert "confidence=100" in caplog.text
 
 
 def test_pdb_environment_uses_run_cache_and_restores_environment(monkeypatch, tmp_path):

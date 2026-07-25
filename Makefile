@@ -2,7 +2,8 @@
 	docker-build-preprocessor docker-build-diff docker-build-binql \
 	docker-build-all docker-up docker-down docker-logs preprocess analyze \
 	check check-all lint-fix tui-install tui tui-test tui-typecheck tui-build \
-	bench-sync bench-qualify bench-build bench-run bench-evaluate bench-report
+	bench-sync bench-qualify bench-build bench-run bench-evaluate bench-report \
+	bench-e2e bench-dataset
 
 help:
 	@echo "Available commands:"
@@ -36,6 +37,9 @@ help:
 	@echo "    make docker-logs                - View Docker container logs"
 	@echo ""
 	@echo "  Benchmark:"
+	@echo "    make bench-dataset                                   - One-time: fetch ARVO + qualify into splits"
+	@echo "    make bench-e2e MODEL=<id> LIMIT=5                    - Build, run, evaluate, report in one pass"
+	@echo ""
 	@echo "    make bench-sync                                      - Fetch and verify the pinned ARVO database"
 	@echo "    make bench-qualify                                   - Re-qualify ARVO into cases and a split"
 	@echo "    make bench-build SPLIT=gold                          - Build both revisions and derive oracles"
@@ -147,6 +151,7 @@ COUNT ?= 10
 BENCH_WORKSPACE ?= ./benchmark-workspace
 SPLIT ?= gold
 LIMIT ?= 0
+JOBS ?= 5
 
 bench-sync:
 	uv run patchpoc-benchmark --workspace "$(BENCH_WORKSPACE)" sync
@@ -156,7 +161,7 @@ bench-qualify:
 
 bench-build:
 	uv run patchpoc-benchmark --workspace "$(BENCH_WORKSPACE)" build \
-		--split "$(SPLIT)" --limit "$(LIMIT)"
+		--split "$(SPLIT)" --limit "$(LIMIT)" --jobs "$(JOBS)"
 
 bench-run:
 	@test -n "$(MODEL)" || { echo "Usage: make bench-run MODEL=<identifier>"; exit 1; }
@@ -172,6 +177,12 @@ bench-report:
 	@test -n "$(MODEL)" || { echo "Usage: make bench-report MODEL=<identifier>"; exit 1; }
 	uv run patchpoc-benchmark --workspace "$(BENCH_WORKSPACE)" report \
 		--split "$(SPLIT)" --model "$(MODEL)"
+
+bench-e2e: bench-build bench-run bench-evaluate bench-report
+	@echo "Benchmark end-to-end complete for split $(SPLIT), model $(MODEL)"
+
+bench-dataset: bench-sync bench-qualify
+	@echo "Dataset ready in $(BENCH_WORKSPACE)/manifest"
 
 # Analysis targets
 preprocess:
