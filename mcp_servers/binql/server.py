@@ -499,10 +499,10 @@ def _query_instruction_fingerprints(
 @mcp.tool()
 def compare_function_evidence_batch(
     candidates: list[dict[str, str | float]],
-    hunk_offset: int = 0,
-    hunk_limit: int = 20,
-    context_lines: int = 3,
-    hunk_line_limit: int = 120,
+    hunk_offset: int,
+    hunk_limit: int,
+    context_lines: int,
+    hunk_line_limit: int,
 ) -> str:
     """Build compact paired evidence for a candidate batch.
 
@@ -1165,8 +1165,8 @@ def read_memory(role: InputRole, address: str, length: int) -> str:
 def get_address_references(
     role: InputRole,
     address: str,
-    offset: int = 0,
-    limit: int = 100,
+    offset: int,
+    limit: int,
 ) -> str:
     """Return IR references to a hexadecimal address or extracted symbol."""
     if offset < 0 or limit < 1 or limit > MAX_PAGE_SIZE:
@@ -1246,9 +1246,9 @@ def get_address_references(
 def get_microcode_slice(
     role: InputRole,
     function_name_or_address: str,
-    offset: int = 0,
-    limit: int = 100,
-    start_address: str = "",
+    offset: int,
+    limit: int,
+    start_address: str,
 ) -> str:
     """Return bounded top-level Hex-Rays microcode instructions for one function."""
     if offset < 0 or limit < 1 or limit > MAX_PAGE_SIZE:
@@ -1434,9 +1434,9 @@ def _assembly_line(instruction: dict, include_address: bool) -> str:
 def get_assembly_diff(
     before_function: str,
     after_function: str,
-    context_lines: int = 3,
-    hunk_limit: int = 10,
-    hunk_offset: int = 0,
+    context_lines: int,
+    hunk_limit: int,
+    hunk_offset: int,
 ) -> str:
     """Return paginated assembly hunks for one paired function on demand."""
     if context_lines < 0 or context_lines > 20:
@@ -1602,8 +1602,8 @@ def get_code_slice(
 def get_function_types(
     role: InputRole,
     function_name_or_address: str,
-    offset: int = 0,
-    limit: int = 100,
+    offset: int,
+    limit: int,
 ) -> str:
     """Return typed return, argument, and local-variable metadata."""
     if offset < 0 or limit < 1 or limit > MAX_PAGE_SIZE:
@@ -1670,8 +1670,8 @@ def get_function_types(
 def trace_value_flow(
     role: InputRole,
     function_name_or_address: str,
-    offset: int = 0,
-    limit: int = 100,
+    offset: int,
+    limit: int,
 ) -> str:
     """Return typed microcode def-use edges for one function.
 

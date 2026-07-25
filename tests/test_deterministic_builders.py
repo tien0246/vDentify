@@ -63,43 +63,54 @@ def binql_server():
     return server
 
 
-def test_agent_tool_schemas_use_concrete_defaults(binql_server):
-    expected_defaults = {
+def test_agent_tool_schemas_require_concrete_arguments(binql_server):
+    from crewai_tools.adapters.mcp_adapter import CrewAIToolAdapter
+    from mcp.types import Tool
+
+    expected_types = {
         "compare_function_evidence_batch": {
-            "hunk_offset": 0,
-            "hunk_limit": 20,
-            "context_lines": 3,
-            "hunk_line_limit": 120,
+            "hunk_offset": "integer",
+            "hunk_limit": "integer",
+            "context_lines": "integer",
+            "hunk_line_limit": "integer",
         },
-        "get_address_references": {"offset": 0, "limit": 100},
+        "get_address_references": {"offset": "integer", "limit": "integer"},
         "get_microcode_slice": {
-            "offset": 0,
-            "limit": 100,
-            "start_address": "",
+            "offset": "integer",
+            "limit": "integer",
+            "start_address": "string",
         },
         "get_assembly_diff": {
-            "context_lines": 3,
-            "hunk_limit": 10,
-            "hunk_offset": 0,
+            "context_lines": "integer",
+            "hunk_limit": "integer",
+            "hunk_offset": "integer",
         },
-        "get_function_types": {"offset": 0, "limit": 100},
-        "trace_value_flow": {"offset": 0, "limit": 100},
+        "get_function_types": {"offset": "integer", "limit": "integer"},
+        "trace_value_flow": {"offset": "integer", "limit": "integer"},
     }
 
     async def load_schemas():
         return {
             name: (await binql_server.mcp.get_tool(name)).parameters
-            for name in expected_defaults
+            for name in expected_types
         }
 
     schemas = asyncio.run(load_schemas())
-    for tool_name, defaults in expected_defaults.items():
+    for tool_name, parameter_types in expected_types.items():
+        schema = schemas[tool_name]
         properties = schemas[tool_name]["properties"]
-        for parameter, default in defaults.items():
-            assert properties[parameter] == {
-                "default": default,
-                "type": "integer" if type(default) is int else "string",
-            }
+        for parameter, parameter_type in parameter_types.items():
+            assert properties[parameter] == {"type": parameter_type}
+            assert parameter in schema["required"]
+
+        adapted = CrewAIToolAdapter().adapt(
+            lambda arguments: SimpleNamespace(content=[]),
+            Tool(name=tool_name, inputSchema=schema),
+        )
+        adapted_schema = adapted.args_schema.model_json_schema()
+        for parameter, parameter_type in parameter_types.items():
+            assert adapted_schema["properties"][parameter]["type"] == parameter_type
+            assert parameter in adapted_schema["required"]
 
 
 def test_function_context_exposes_custom_flirt_provenance(binql_server, monkeypatch):
@@ -204,6 +215,9 @@ class TestCompactEvidenceBatch:
                         "confidence": 0.9,
                     },
                 ],
+                hunk_offset=0,
+                hunk_limit=20,
+                context_lines=3,
                 hunk_line_limit=3,
             )
         )
@@ -244,7 +258,11 @@ class TestCompactEvidenceBatch:
                         "similarity": 0.9,
                         "confidence": 1.0,
                     }
-                ]
+                ],
+                hunk_offset=0,
+                hunk_limit=20,
+                context_lines=3,
+                hunk_line_limit=120,
             )
         )
 
@@ -266,8 +284,8 @@ class TestCompactEvidenceBatch:
         results = iter([[], []])
         monkeypatch.setattr(binql_server, "_run_json_query", lambda query: next(results))
 
-        types = json.loads(binql_server.get_function_types("before", "copy_field"))
-        flow = json.loads(binql_server.trace_value_flow("before", "copy_field"))
+        types = json.loads(binql_server.get_function_types("before", "copy_field", 0, 100))
+        flow = json.loads(binql_server.trace_value_flow("before", "copy_field", 0, 100))
 
         assert types["status"] == "success"
         assert types["offset"] == 0
@@ -310,7 +328,7 @@ class TestCompactEvidenceBatch:
         )
         monkeypatch.setattr(binql_server, "_run_json_query", lambda query: next(results))
 
-        flow = json.loads(binql_server.trace_value_flow("before", "copy_field"))
+        flow = json.loads(binql_server.trace_value_flow("before", "copy_field", 0, 100))
 
         assert flow["status"] == "success"
         assert flow["function_name"] == "copy_field"
@@ -358,7 +376,7 @@ class TestCompactEvidenceBatch:
             lambda query: [["helper", "0x2000", "success", "", "", "top_level"]],
         )
 
-        flow = json.loads(binql_server.trace_value_flow("after", "helper"))
+        flow = json.loads(binql_server.trace_value_flow("after", "helper", 0, 100))
 
         assert flow["status"] == "unsupported"
         assert flow["edges"] == []
@@ -381,7 +399,7 @@ class TestCompactEvidenceBatch:
             ],
         )
 
-        flow = json.loads(binql_server.trace_value_flow("before", "broken"))
+        flow = json.loads(binql_server.trace_value_flow("before", "broken", 0, 100))
 
         assert flow["status"] == "unavailable"
         assert flow["reason"] == "microcode generation failed"
@@ -534,7 +552,9 @@ class TestBoundedBinaryEvidenceTools:
             ],
         )
 
-        result = json.loads(binql_server.get_address_references("before", "0x2000"))
+        result = json.loads(
+            binql_server.get_address_references("before", "0x2000", 0, 100)
+        )
 
         assert result["status"] == "success"
         assert result["total"] == 3
@@ -554,7 +574,7 @@ class TestBoundedBinaryEvidenceTools:
         monkeypatch.setattr(binql_server, "_run_json_query", lambda query: next(results))
 
         result = json.loads(
-            binql_server.get_address_references("after", "qword_2AA000")
+            binql_server.get_address_references("after", "qword_2AA000", 0, 100)
         )
 
         assert result["status"] == "success"
@@ -577,7 +597,7 @@ class TestBoundedBinaryEvidenceTools:
 
         monkeypatch.setattr(binql_server, "_query_assembly", query)
 
-        result = json.loads(binql_server.get_assembly_diff("f", "f"))
+        result = json.loads(binql_server.get_assembly_diff("f", "f", 3, 10, 0))
 
         assert result["status"] == "success"
         assert len(result["hunks"]) == 1
@@ -599,7 +619,7 @@ class TestBoundedBinaryEvidenceTools:
 
         monkeypatch.setattr(binql_server, "_query_assembly", query)
 
-        result = json.loads(binql_server.get_assembly_diff("f", "f", hunk_limit=21))
+        result = json.loads(binql_server.get_assembly_diff("f", "f", 3, 21, 0))
 
         assert result["status"] == "success"
         assert len(result["hunks"][0]["before"]) == 121
@@ -665,7 +685,7 @@ class TestBoundedBinaryEvidenceTools:
 
         monkeypatch.setattr(binql_server, "_run_json_query", run_query)
 
-        result = json.loads(binql_server.get_microcode_slice("before", "f", 1, 1))
+        result = json.loads(binql_server.get_microcode_slice("before", "f", 1, 1, ""))
 
         assert result["status"] == "success"
         assert result["total"] == 2
@@ -673,10 +693,10 @@ class TestBoundedBinaryEvidenceTools:
         assert result["instructions"][0]["opcode"] == "ret"
         assert result["microcode"]["detail"] == "full"
 
-    def test_microcode_slice_accepts_null_start_address(self, binql_server, monkeypatch):
+    def test_microcode_slice_accepts_empty_start_address(self, binql_server, monkeypatch):
         monkeypatch.setattr(binql_server, "_run_json_query", lambda query: [])
 
-        result = json.loads(binql_server.get_microcode_slice("before", "f"))
+        result = json.loads(binql_server.get_microcode_slice("before", "f", 0, 100, ""))
 
         assert result["status"] == "success"
 
@@ -704,7 +724,7 @@ class TestBoundedBinaryEvidenceTools:
 
         monkeypatch.setattr(binql_server, "_run_json_query", run_query)
 
-        result = json.loads(binql_server.get_microcode_slice("before", "f"))
+        result = json.loads(binql_server.get_microcode_slice("before", "f", 0, 100, ""))
 
         assert result["status"] == "success"
         assert result["total"] == 1
@@ -734,7 +754,7 @@ class TestBoundedBinaryEvidenceTools:
             ],
         )
 
-        result = json.loads(binql_server.get_microcode_slice("before", "f"))
+        result = json.loads(binql_server.get_microcode_slice("before", "f", 0, 100, ""))
 
         assert result["status"] == "success"
         assert result["microcode"]["status"] == "failure"

@@ -800,6 +800,9 @@ def run_analysis(
                         binql_tools_by_name["get_assembly_diff"],
                         before_function=selector,
                         after_function=paired_selector,
+                        context_lines=3,
+                        hunk_limit=10,
+                        hunk_offset=0,
                     )
                 elif work_order.kind == "microcode_slice":
                     raw = call_tool(
@@ -808,6 +811,7 @@ def run_analysis(
                         function_name_or_address=selector,
                         offset=0,
                         limit=200,
+                        start_address="",
                     )
                 elif work_order.kind == "memory":
                     raw = call_tool(
