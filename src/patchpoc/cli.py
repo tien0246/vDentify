@@ -1619,14 +1619,6 @@ Examples:
         help="Auto-start MCP servers via docker-compose before analysis",
     )
     parser.add_argument(
-        "--env-file", type=Path, default=Path(".env"),
-        help="Path to the project .env configuration file (default: .env)",
-    )
-    parser.add_argument(
-        "--compose-file", type=Path, default=Path("docker-compose.yml"),
-        help="Path to docker-compose.yml used by --start-servers",
-    )
-    parser.add_argument(
         "--output-json", type=Path, default=None,
         help="Path to write the final report as JSON",
     )
