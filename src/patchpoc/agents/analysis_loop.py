@@ -37,7 +37,6 @@ class QualityScore:
     has_call_chains: float = 0.0     # fraction with non-empty call_chain
     has_source_sink: float = 0.0     # fraction with source_function AND sink_function
     has_root_cause: float = 0.0      # fraction with root_cause > 20 chars
-    has_cve_match: bool = False      # at least one finding has cve_id set
     has_verification: float = 0.0    # fraction with verified=True
     has_exploit_prim: float = 0.0    # fraction with non-empty exploitation_primitive
     score: float = 0.0               # composite 0.0–1.0
@@ -51,28 +50,21 @@ class QualityScore:
             f"avg_conf={self.avg_confidence:.2f}, "
             f"chains={self.has_call_chains:.0%}, "
             f"src_sink={self.has_source_sink:.0%}, "
-            f"root_cause={self.has_root_cause:.0%}, "
-            f"cve_match={'✓' if self.has_cve_match else '✗'})"
+            f"root_cause={self.has_root_cause:.0%})"
         )
 
 
 def score_report(
     report: VulnerabilityReport,
-    has_cve: bool = False,
-    expected_cve_id: str = "",
     verified_direct_edges: frozenset[tuple[str, str, str, str, str]] | None = None,
     static_evidence_ids: frozenset[str] | None = None,
 ) -> QualityScore:
     """Score a VulnerabilityReport on completeness and evidence quality.
 
-    Weights are designed for both blind and CVE-enriched static analysis. What
-    matters is whether the agent:
+    What matters is whether the agent:
       1. Actually *verified* the vulnerability (not just labelled the diff)
       2. Traced a CodeQL-supported direct call chain
       3. Provided a substantive root cause explanation
-
-    CVE ID matching is a trivial sanity check (the agent was *told* the CVE)
-    so it receives near-zero weight.
     """
     qs = QualityScore()
     findings = report.findings or []
@@ -98,12 +90,6 @@ def score_report(
     qs.has_root_cause = sum(
         1 for f in findings if len(f.root_cause or "") > 20
     ) / len(findings)
-    if expected_cve_id:
-        qs.has_cve_match = any(f.cve_id == expected_cve_id for f in findings)
-    elif has_cve:
-        qs.has_cve_match = any(f.cve_id for f in findings)
-    else:
-        qs.has_cve_match = False
     qs.has_verification = sum(
         1 for f in findings
         if _has_corroborated_verification(
@@ -122,10 +108,8 @@ def score_report(
     w_root = 0.20       # detailed root cause explanation
     w_conf = 0.10       # agent self-assessed confidence
     w_count = 0.10      # having findings at all
-    w_cve = 0.00        # CVE correlation never changes static evidence quality
 
     count_score = min(qs.findings_count / 3.0, 1.0)
-    cve_score = 1.0 if qs.has_cve_match else (0.0 if has_cve else 1.0)
 
     qs.score = (
         w_verify * qs.has_verification
@@ -133,7 +117,6 @@ def score_report(
         + w_root * qs.has_root_cause
         + w_conf * qs.avg_confidence
         + w_count * count_score
-        + w_cve * cve_score
     )
     return qs
 
@@ -275,21 +258,10 @@ def _has_supported_call_chain(finding: Any) -> bool:
     return actual_pairs == expected_pairs
 
 
-def _synchronize_report_cve(report: VulnerabilityReport, cve_id: str) -> None:
-    if not cve_id:
-        report.cve_id = None
-        report.cve_correlation = None
-        for finding in report.findings:
-            finding.cve_id = None
-        return
-    report.cve_id = cve_id
-
-
-def finalize_cvss(report: VulnerabilityReport, *, expected_cve_id: str = "") -> None:
-    """Synchronize CVE metadata and deterministically recompute finding scores."""
+def finalize_cvss(report: VulnerabilityReport) -> None:
+    """Deterministically recompute finding scores."""
     from patchpoc.cvss import calculate_cvss31, severity_for_score
 
-    _synchronize_report_cve(report, expected_cve_id)
     for finding in report.findings:
         finding.cvss_estimate = calculate_cvss31(finding.cvss_metrics)
         finding.severity = severity_for_score(finding.cvss_estimate)
@@ -326,7 +298,6 @@ def finalize_tool_provenance(
 def finalize_quality(
     report: VulnerabilityReport,
     *,
-    expected_cve_id: str = "",
     verified_direct_edges: frozenset[tuple[str, str, str, str, str]] = frozenset(),
     static_evidence_ids: frozenset[str] = frozenset(),
     acceptance_threshold: float = 0.7,
@@ -334,8 +305,6 @@ def finalize_quality(
     """Score a finalized report against its static evidence."""
     quality = score_report(
         report,
-        has_cve=bool(expected_cve_id),
-        expected_cve_id=expected_cve_id,
         verified_direct_edges=verified_direct_edges,
         static_evidence_ids=static_evidence_ids,
     )
@@ -357,7 +326,6 @@ def finalize_result(
     result: Any,
     report: VulnerabilityReport,
     *,
-    expected_cve_id: str = "",
     verified_direct_edges: frozenset[tuple[str, str, str, str, str]] = frozenset(),
     value_flow_functions: frozenset[tuple[str, str, str]] = frozenset(),
     static_evidence_ids: frozenset[str] = frozenset(),
@@ -365,7 +333,7 @@ def finalize_result(
     acceptance_threshold: float = 0.7,
 ) -> tuple[int, int]:
     """Apply the final evidence gate and synchronize all result representations."""
-    finalize_cvss(report, expected_cve_id=expected_cve_id)
+    finalize_cvss(report)
     path_downgraded, data_flow_downgraded = finalize_tool_provenance(
         report,
         verified_direct_edges=verified_direct_edges,
@@ -375,7 +343,6 @@ def finalize_result(
     )
     finalize_quality(
         report,
-        expected_cve_id=expected_cve_id,
         verified_direct_edges=verified_direct_edges,
         static_evidence_ids=static_evidence_ids,
         acceptance_threshold=acceptance_threshold,

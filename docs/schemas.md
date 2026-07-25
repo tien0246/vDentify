@@ -109,7 +109,6 @@ A classified vulnerability finding.
 | `function_address` | `str` | - | Hex address of the function |
 | `vulnerability_type` | `str` | - | e.g., Buffer Overflow, Use-After-Free |
 | `cwe_id` | `str` | - | CWE identifier (e.g., CWE-120, CWE-416) |
-| `cve_id` | `str \| None` | `None` | Associated CVE ID if known |
 | `root_cause` | `str` | - | Specific coding error enabling the vulnerability |
 | `severity` | `SeverityLevel` | - | Severity classification |
 | `cvss_estimate` | `float` | `0.0 ≤ x ≤ 10.0` | Estimated CVSS 3.1 score |
@@ -151,7 +150,6 @@ A single vulnerability in the final report.
 | `function_address` | `str` | Hex address |
 | `vulnerability_type` | `str` | Vulnerability class |
 | `cwe_id` | `str` | CWE identifier |
-| `cve_id` | `str \| None` | Associated CVE ID |
 | `root_cause` | `str` | Root cause description |
 | `patch_description` | `PatchDescription` | What changed and how it fixes |
 | `severity` | `SeverityLevel` | Severity classification |
@@ -168,13 +166,11 @@ The final structured output of the entire pipeline.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `cve_id` | `str \| None` | `None` | Associated CVE ID for this analysis |
 | `executive_summary` | `str` | - | High-level summary of all findings |
 | `binary_info` | `str` | - | Target binary metadata |
 | `total_findings` | `int` | - | Number of vulnerabilities found |
 | `findings` | `list[VulnerabilityReportEntry]` | - | Detailed vulnerability entries |
 | `overall_risk_assessment` | `str` | - | Overall risk evaluation |
-| `cve_correlation` | `str \| null` | `null` | Correlation with a supplied CVE advisory |
 | `recommendations` | `list[str]` | `[]` | Remediation recommendations |
 
 ---

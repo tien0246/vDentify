@@ -102,10 +102,7 @@ def _extract_data(result: Any) -> dict:
 # ── Section renderers ───────────────────────────────────────────────────
 
 def _render_header(console: Console, data: dict, elapsed: float | None) -> None:
-    cve = data.get("cve_id", "")
     title_parts = ["[bold bright_white]PatchPOC Analysis Report[/bold bright_white]"]
-    if cve:
-        title_parts.append(f"[bright_cyan]{cve}[/bright_cyan]")
 
     meta_cols = []
     findings = data.get("findings", [])
@@ -245,10 +242,6 @@ def _render_finding_detail(console: Console, i: int, f: dict) -> None:
     cwe = f.get("cwe_id", "")
     if cwe:
         lines.append(_kv("CWE", f"[bold]{escape(cwe)}[/bold]"))
-    cve_id = f.get("cve_id", "")
-    if cve_id:
-        lines.append(_kv("CVE", f"[bold]{escape(cve_id)}[/bold]"))
-
     cvss = f.get("cvss_estimate", 0)
     if isinstance(cvss, (int, float)):
         _bar(cvss)
@@ -342,20 +335,6 @@ def _render_risk(console: Console, data: dict) -> None:
         title="[bold]⚠️  Overall Risk Assessment[/bold]",
         title_align="left",
         border_style="yellow",
-        padding=(1, 2),
-    ))
-
-
-def _render_cve_correlation(console: Console, data: dict) -> None:
-    correlation = data.get("cve_correlation", "")
-    if not correlation:
-        return
-    console.print()
-    console.print(Panel(
-        correlation,
-        title="[bold]🔗 CVE Correlation[/bold]",
-        title_align="left",
-        border_style="bright_blue",
         padding=(1, 2),
     ))
 
@@ -459,7 +438,6 @@ def format_report(
     for i, f in enumerate(findings, 1):
         _render_finding_detail(console, i, f)
     _render_risk(console, data)
-    _render_cve_correlation(console, data)
     _render_recommendations(console, data)
     _render_usage(console, execution_metrics)
     _render_footer(console, elapsed)

@@ -79,26 +79,8 @@ class TestCLIArgParsing:
         args = _parse_args(["--vuln", "/tmp/v", "--patched", "/tmp/p"])
         assert args.before == Path("/tmp/v")
         assert args.after == Path("/tmp/p")
-        assert args.cve is None
         assert args.output == Path("./output")
         assert args.count == 10
-
-    def test_cve_optional(self):
-        args = _parse_args(["--vuln", "/tmp/v", "--patched", "/tmp/p"])
-        assert args.cve is None
-
-    def test_cve_provided(self):
-        args = _parse_args(
-            [
-                "--vuln",
-                "/tmp/v",
-                "--patched",
-                "/tmp/p",
-                "--cve",
-                "CVE-2024-1234",
-            ]
-        )
-        assert args.cve == "CVE-2024-1234"
 
     def test_count_default(self):
         args = _parse_args(["--vuln", "/tmp/v", "--patched", "/tmp/p"])
@@ -214,8 +196,6 @@ class TestCLIArgParsing:
                 "/tmp/v",
                 "--patched",
                 "/tmp/p",
-                "--cve",
-                "CVE-2023-9999",
                 "--output",
                 "/tmp/out",
                 "--count",
@@ -231,7 +211,6 @@ class TestCLIArgParsing:
         )
         assert args.before == Path("/tmp/v")
         assert args.after == Path("/tmp/p")
-        assert args.cve == "CVE-2023-9999"
         assert args.output == Path("/tmp/out")
         assert args.count == 5
         assert args.skip_preprocessing is True

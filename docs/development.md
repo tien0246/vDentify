@@ -96,7 +96,7 @@ terminals; interaction and clipboard tests cover focus, selection, scroll, filte
 event names, groups, categories, and statuses synchronized with `tui/src/protocol.ts`.
 Messages and operation previews are intentionally bounded and stripped of terminal control
 sequences. New event data must be JSON-serializable and must describe a generic capability
-or piece of evidence, never a specific binary, product, CVE, function, crash, or filename.
+or piece of evidence, never a specific binary, product, advisory, function, crash, or filename.
 
 ### Event sink and context
 
@@ -165,7 +165,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from crewai import Agent
 
-def create_codeql_query_agent(tools=None, **kwargs) -> "Agent":
+def create_candidate_analyst(tools, **kwargs) -> "Agent":
     from crewai import Agent  # Deferred import
     return Agent(...)
 ```
@@ -178,7 +178,7 @@ The old codebase used BAML for structured LLM outputs. The new architecture uses
 task = Task(
     description="...",
     agent=agent,
-    output_pydantic=CodeQLQueryResult,  # CrewAI validates output
+    output_pydantic=CandidateInvestigation,  # CrewAI validates output
 )
 ```
 

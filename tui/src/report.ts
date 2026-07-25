@@ -21,7 +21,6 @@ export interface FindingView {
   functionAddress?: string
   vulnerabilityType?: string
   cweId?: string
-  cveId?: string
   cvssEstimate?: number
   confidence?: number
   featureContext?: string
@@ -40,11 +39,9 @@ export interface ReportView {
    * reuses the same finding-card rendering but isn't the run's final report
    * and shouldn't be treated as one (e.g. for run-level summary display). */
   isFullReport: boolean
-  cveId?: string
   executiveSummary?: string
   binaryInfo?: string
   overallRiskAssessment?: string
-  cveCorrelation?: string
   recommendations: string[]
   findings: FindingView[]
   qualityScore?: number
@@ -90,7 +87,6 @@ function normalizeFinding(value: unknown): FindingView | undefined {
     functionAddress: str(finding.function_address),
     vulnerabilityType: str(finding.vulnerability_type),
     cweId: str(finding.cwe_id),
-    cveId: str(finding.cve_id),
     cvssEstimate: num(finding.cvss_estimate),
     confidence: num(finding.confidence),
     featureContext: str(finding.feature_context),
@@ -116,11 +112,9 @@ function normalizeReport(data: Record<string, unknown>): ReportView {
   const quality = record(data.analysis_quality)
   return {
     isFullReport: true,
-    cveId: str(data.cve_id),
     executiveSummary: str(data.executive_summary),
     binaryInfo: str(data.binary_info),
     overallRiskAssessment: str(data.overall_risk_assessment),
-    cveCorrelation: str(data.cve_correlation),
     recommendations: strArray(data.recommendations),
     findings: normalizeFindings(data.findings),
     qualityScore: quality ? num(quality.score) : undefined,

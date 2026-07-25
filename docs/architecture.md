@@ -88,10 +88,10 @@ INPUT: V_vuln + V_patched (ELF x86_64 binaries)
 
 ## Agent Context
 
-Agents exchange only validated Pydantic task outputs. CVE intelligence and
-deterministic binary context are fetched before the relevant crew stage and
-injected through typed inputs. Agents do not read or write persistent context
-files, which prevents stale output from an earlier run contaminating analysis.
+Agents exchange only validated Pydantic task outputs. Deterministic binary context
+is gathered before the relevant crew stage and injected through typed inputs.
+Agents do not read or write persistent context files, which prevents stale output
+from an earlier run contaminating analysis.
 
 ## OpenTUI Runtime
 
@@ -150,13 +150,6 @@ round. Report scopes are `report:correlation` and `report:writer`, followed by e
 finalization scopes. A `ContextVar`-backed event context carries these identities safely
 through nested stages and concurrent candidate threads. The frontend never synthesizes a
 candidate or scope ID.
-
-## 1-Day Analysis Focus
-
-PatchPOC is designed for **1-day vulnerability analysis** - analyzing patches for
-vulnerabilities where public exploits typically do not yet exist. Web search
-queries target vendor advisories, CVE descriptions, function documentation,
-and source code context rather than exploit databases or PoC repositories.
 
 ## Design Principles
 
@@ -264,25 +257,21 @@ patchpoc/
 │   ├── config/
 │   │   └── llm_config.py            # Multi-backend LLM configuration
 │   ├── agents/                      # CrewAI multi-agent pipeline
-│   │   ├── codeql_query.py          # CodeQL Query Agent
-│   │   ├── deep_code_analyst.py     # Code Analysis Agent
-│   │   ├── vuln_analysis.py         # Vulnerability Analysis Agent
+│   │   ├── candidate_analyst.py     # Candidate investigation + classification
+│   │   ├── candidate_pipeline.py    # Per-candidate state machine
+│   │   ├── vuln_analysis.py         # Cross-candidate finding correlation
 │   │   ├── report_writer.py         # Report Writer Agent
-│   │   ├── crew.py                  # Crew assembly + bypass logic
+│   │   ├── crew.py                  # Active crew assembly
 │   │   └── tasks/                   # Task definitions
-│   │       ├── codeql_query_task.py
-│   │       ├── deep_analysis_task.py
-│   │       ├── vuln_analysis_task.py
 │   │       └── report_writing_task.py
 │   ├── preprocessing/               # Docker/artifact orchestration
-│   └── tools/                       # MCP, CVE, web, deterministic builders
+│   └── tools/                       # MCP and deterministic builders
 ├── knowledge/                       # Human references and CodeQL documentation
 ├── tests/                           # Pytest suite
 │   ├── test_deterministic_builders.py # Extraction, analysis, chain tests
 │   ├── test_models.py               # Pydantic model tests
 │   ├── test_config.py               # LLM config tests
 │   ├── test_cli.py                  # CLI argument parsing tests
-│   ├── test_cve_server.py           # CVE intelligence server tests
 │   └── test_knowledge_loader.py     # Knowledge base loader tests
 ├── pyproject.toml                   # Project metadata + dependencies
 ├── docker-compose.yml               # Service orchestration

@@ -158,11 +158,9 @@ once, in one of two forms:
 
 The report writer then maps the correlated `VulnAnalysisResult` into a
 `VulnerabilityReport`, preserving each finding's fields and `correlated_from` list.
-CVE intelligence (fetched deterministically only at this stage) may be associated
-when code evidence agrees with the advisory.
 
 **Output:** `VulnerabilityReport` (executive summary, binary info, findings, risk
-assessment, CVE correlation, recommendations, diagnostics, quality score).
+assessment, recommendations, diagnostics, quality score).
 
 ---
 
@@ -196,9 +194,6 @@ stage compares that scoped reference with the static evidence.
 The local `knowledge/cwe-catalog.json` is generated from MITRE's CWE Comprehensive
 View. Refresh it with `uv run python tools/update_cwe_catalog.py`; analysis never
 performs a runtime network request.
-
-Files under `knowledge/vuln-patterns/` are human research notes. They are not agent
-decision tables and are not included in model prompts.
 
 ## Per-Agent LLM Configuration
 

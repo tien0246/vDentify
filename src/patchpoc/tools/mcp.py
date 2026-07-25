@@ -4,7 +4,6 @@ Manages connections to two MCP servers:
 - Diff Server (BinDiff query)
 - BinQL Server (CodeQL database query)
 
-CVE intelligence is handled directly by patchpoc.tools.cve (no MCP).
 
 Uses CrewAI's MCPServerAdapter with streamable-http transport.
 """

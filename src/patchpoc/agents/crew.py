@@ -305,9 +305,6 @@ def create_evidence_report_crew(
     correlation_task = Task(
         description="""Correlate the supplied code-only candidate assessments.
 
-CVE context is optional and is introduced only in this stage:
-{cve_context}
-
 Every candidate finding must appear in your output exactly once, in one of two forms:
 
 1. STANDALONE — copied through unchanged. Preserve vulnerability_type, cwe_id,
@@ -335,9 +332,7 @@ Do not manufacture a cross-function story from adjacency, similar names, or a sh
 CWE alone — merge only on connected verified call-edge evidence. A merge whose
 component functions are not connected by verified direct call edges will be rejected.
 Preserve CVSS31Metrics so code can calculate the score; correlation must not
-replace a local temporal sequence with a source-to-sink narrative. Associate {cve_id}
-only when code evidence agrees with the advisory; advisory disagreement belongs in
-correlation text and must not rewrite the code-derived classification. An empty finding
+replace a local temporal sequence with a source-to-sink narrative. An empty finding
 list is valid. Findings with verified=false are suspected vulnerabilities whose evidence
 is incomplete; retain them, but do not describe them as confirmed or aggregate them into
 confirmed risk.

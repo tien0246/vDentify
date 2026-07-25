@@ -204,7 +204,6 @@ python mcp_servers/binql/server.py     # Port 8892
 | `PATCHPOC_LLM_MODEL` | required | Model name; optional `provider/` prefix |
 | `PATCHPOC_LLM_BASE_URL` | required | OpenAI-compatible API endpoint |
 | `PATCHPOC_LLM_API_KEY` | required | API credential |
-| `PATCHPOC_GITHUB_TOKEN` | empty | Optional GitHub API credential |
 | `PATCHPOC_MCP_DIFF_SERVER_URL` | `http://localhost:8891` | Diff MCP endpoint |
 | `PATCHPOC_MCP_BINQL_SERVER_URL` | `http://localhost:8892` | BinQL MCP endpoint |
 

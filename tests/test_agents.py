@@ -122,81 +122,22 @@ class _FakeAgent:
 
 
 def test_active_security_prompts_do_not_embed_cwe_decision_tables():
-    from patchpoc.agents.deep_code_analyst import BACKSTORY as DEEP_BACKSTORY
-    from patchpoc.agents.tasks.deep_analysis_task import DESCRIPTION as DEEP_TASK
+    from patchpoc.agents.candidate_analyst import (
+        create_candidate_analyst,
+        create_candidate_classifier,
+    )
     from patchpoc.agents.tasks.report_writing_task import DESCRIPTION as REPORT_TASK
-    from patchpoc.agents.tasks.vuln_analysis_task import DESCRIPTION as VULN_TASK
-    from patchpoc.agents.vuln_analysis import BACKSTORY as VULN_BACKSTORY
 
-    prompts = "\n".join((
-        DEEP_BACKSTORY,
-        DEEP_TASK,
-        VULN_BACKSTORY,
-        VULN_TASK,
-        REPORT_TASK,
-    ))
+    with (
+        patch("crewai.Agent", _FakeAgent),
+        patch("patchpoc.agents.candidate_analyst.get_llm", return_value="fake-llm"),
+    ):
+        analyst = create_candidate_analyst([], max_iter=10, verbose=False)
+        classifier = create_candidate_classifier(max_iter=10, verbose=False)
+
+    prompts = "\n".join((analyst.backstory, classifier.backstory, REPORT_TASK))
     assert re.search(r"CWE-\d+", prompts) is None
     assert "KNOWLEDGE BASE" not in prompts
-
-
-class TestVulnAnalysisAgent:
-    """Tests for create_vuln_analysis_agent()."""
-
-    @patch("crewai.Agent", _FakeAgent)
-    @patch("patchpoc.agents.vuln_analysis.get_llm", return_value="fake-llm")
-    def test_does_not_inject_pattern_mapping(self, mock_llm):
-        from patchpoc.agents.vuln_analysis import create_vuln_analysis_agent
-
-        agent = create_vuln_analysis_agent()
-        assert "KNOWLEDGE BASE" not in agent.backstory
-        assert "Do not assign CWE from a patch shape" in agent.backstory
-
-    @patch("crewai.Agent", _FakeAgent)
-    @patch("patchpoc.agents.vuln_analysis.get_llm", return_value="fake-llm")
-    def test_no_cve_tools_parameter(self, mock_llm):
-        from patchpoc.agents.vuln_analysis import create_vuln_analysis_agent
-
-        # CVE tools are no longer injected — CVE intelligence is pre-fetched
-        # by the analysis loop via patchpoc.tools.cve (no MCP).
-        agent = create_vuln_analysis_agent()
-        assert agent.tools == []
-
-    @patch("crewai.Agent", _FakeAgent)
-    @patch("patchpoc.agents.vuln_analysis.get_llm", return_value="fake-llm")
-    def test_backstory_contains_cve_intelligence(self, mock_llm):
-        from patchpoc.agents.vuln_analysis import create_vuln_analysis_agent
-
-        agent = create_vuln_analysis_agent()
-        assert "CVE INTELLIGENCE" in agent.backstory
-
-    @patch("crewai.Agent", _FakeAgent)
-    @patch("patchpoc.agents.vuln_analysis.get_llm", return_value="fake-llm")
-    def test_backstory_contains_cvss_methodology(self, mock_llm):
-        from patchpoc.agents.vuln_analysis import create_vuln_analysis_agent
-
-        agent = create_vuln_analysis_agent()
-        assert "CVSS 3.1" in agent.backstory
-
-
-class TestCodeqlQueryAgent:
-    """Tests for create_codeql_query_agent()."""
-
-    @patch("crewai.Agent", _FakeAgent)
-    @patch("patchpoc.agents.codeql_query.get_llm", return_value="fake-llm")
-    def test_creates_agent(self, mock_llm):
-        from patchpoc.agents.codeql_query import create_codeql_query_agent, ROLE
-
-        agent = create_codeql_query_agent()
-        assert agent.role == ROLE
-
-    @patch("crewai.Agent", _FakeAgent)
-    @patch("patchpoc.agents.codeql_query.get_llm", return_value="fake-llm")
-    def test_binql_tools_injected(self, mock_llm):
-        from patchpoc.agents.codeql_query import create_codeql_query_agent
-
-        tools = [MagicMock()]
-        agent = create_codeql_query_agent(binql_mcp_tools=tools)
-        assert len(agent.tools) == 1
 
 
 class TestReportWriterAgent:
@@ -217,63 +158,6 @@ class TestReportWriterAgent:
 
         agent = create_report_writer_agent()
         assert agent.tools == []
-
-
-class TestDeepCodeAnalystAgent:
-    """Tests for create_deep_code_analyst_agent()."""
-
-    @patch("crewai.Agent", _FakeAgent)
-    @patch("patchpoc.agents.deep_code_analyst.get_llm", return_value="fake-llm")
-    def test_does_not_inject_pattern_mapping(self, mock_llm):
-        from patchpoc.agents.deep_code_analyst import create_deep_code_analyst_agent
-
-        agent = create_deep_code_analyst_agent()
-        assert "KNOWLEDGE BASE" not in agent.backstory
-        assert "do not select a pre-written vulnerability pattern" in agent.backstory
-
-    @patch("crewai.Agent", _FakeAgent)
-    @patch("patchpoc.agents.deep_code_analyst.get_llm", return_value="fake-llm")
-    def test_creates_agent_with_correct_role(self, mock_llm):
-        from patchpoc.agents.deep_code_analyst import create_deep_code_analyst_agent, ROLE
-
-        agent = create_deep_code_analyst_agent()
-        assert agent.role == ROLE
-        assert agent.role == "Deep Binary Security Analyst"
-
-    @patch("crewai.Agent", _FakeAgent)
-    @patch("patchpoc.agents.deep_code_analyst.get_llm", return_value="fake-llm")
-    def test_binql_tools_injected(self, mock_llm):
-        from patchpoc.agents.deep_code_analyst import create_deep_code_analyst_agent
-
-        tools = [MagicMock(), MagicMock(), MagicMock()]
-        agent = create_deep_code_analyst_agent(binql_mcp_tools=tools)
-        assert len(agent.tools) == 3
-
-    @patch("crewai.Agent", _FakeAgent)
-    @patch("patchpoc.agents.deep_code_analyst.get_llm", return_value="fake-llm")
-    def test_backstory_contains_cross_function_reasoning(self, mock_llm):
-        from patchpoc.agents.deep_code_analyst import create_deep_code_analyst_agent
-
-        agent = create_deep_code_analyst_agent()
-        assert "CROSS-FUNCTION REASONING" in agent.backstory
-
-    @patch("crewai.Agent", _FakeAgent)
-    @patch("patchpoc.agents.deep_code_analyst.get_llm", return_value="fake-llm")
-    def test_disables_delegation(self, mock_llm):
-        from patchpoc.agents.deep_code_analyst import create_deep_code_analyst_agent
-
-        agent = create_deep_code_analyst_agent()
-        assert agent.allow_delegation is False
-
-    @patch("crewai.Agent", _FakeAgent)
-    @patch("patchpoc.agents.deep_code_analyst.get_llm", return_value="fake-llm")
-    def test_backstory_uses_focused_research(self, mock_llm):
-        from patchpoc.agents.deep_code_analyst import create_deep_code_analyst_agent
-
-        agent = create_deep_code_analyst_agent()
-        assert "FOCUSED EVIDENCE RESEARCH" in agent.backstory
-        assert "UPWARD TRACING" not in agent.backstory
-        assert "DOWNWARD TRACING" not in agent.backstory
 
 
 class TestCandidateClassifierAgent:

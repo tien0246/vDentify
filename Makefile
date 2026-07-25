@@ -36,9 +36,9 @@ help:
 	@echo ""
 	@echo "  Analysis:"
 	@echo "    make preprocess VULN=<path> PATCHED=<path>           - Run preprocessing"
-	@echo "    make analyze OUTPUT=<dir> [CVE=<cve-id>]             - Run multi-agent analysis"
-	@echo "    make run VULN=<path> PATCHED=<path> [CVE=<cve-id>]  - Full pipeline"
-	@echo "    make tui VULN=<path> PATCHED=<path> [CVE=<cve-id>]  - Full pipeline in OpenTUI"
+	@echo "    make analyze OUTPUT=<dir>                             - Run multi-agent analysis"
+	@echo "    make run VULN=<path> PATCHED=<path>                  - Full pipeline"
+	@echo "    make tui VULN=<path> PATCHED=<path>                  - Full pipeline in OpenTUI"
 
 uv-install:
 	@command -v uv >/dev/null 2>&1 || { \
@@ -155,15 +155,15 @@ preprocess:
 		--output /data/output
 
 analyze:
-	@test -n "$(OUTPUT)" || { echo "Usage: make analyze OUTPUT=<dir> [CVE=<cve-id>]"; exit 1; }
-	uv run patchpoc --vuln dummy --patched dummy --output "$(OUTPUT)" --count "$(COUNT)" --skip-preprocessing --start-servers $(if $(CVE),--cve "$(CVE)")
+	@test -n "$(OUTPUT)" || { echo "Usage: make analyze OUTPUT=<dir>"; exit 1; }
+	uv run patchpoc --vuln dummy --patched dummy --output "$(OUTPUT)" --count "$(COUNT)" --skip-preprocessing --start-servers
 
 run:
-	@test -n "$(VULN)" || { echo "Usage: make run VULN=<path> PATCHED=<path> [CVE=<cve-id>]"; exit 1; }
-	@test -n "$(PATCHED)" || { echo "Usage: make run VULN=<path> PATCHED=<path> [CVE=<cve-id>]"; exit 1; }
-	uv run patchpoc --vuln "$(VULN)" --patched "$(PATCHED)" --output "$(OUTPUT)" --count "$(COUNT)" --start-servers $(if $(CVE),--cve "$(CVE)")
+	@test -n "$(VULN)" || { echo "Usage: make run VULN=<path> PATCHED=<path>"; exit 1; }
+	@test -n "$(PATCHED)" || { echo "Usage: make run VULN=<path> PATCHED=<path>"; exit 1; }
+	uv run patchpoc --vuln "$(VULN)" --patched "$(PATCHED)" --output "$(OUTPUT)" --count "$(COUNT)" --start-servers
 
 tui:
-	@test -n "$(VULN)" || { echo "Usage: make tui VULN=<path> PATCHED=<path> [CVE=<cve-id>]"; exit 1; }
-	@test -n "$(PATCHED)" || { echo "Usage: make tui VULN=<path> PATCHED=<path> [CVE=<cve-id>]"; exit 1; }
-	uv run patchpoc-tui --vuln "$(VULN)" --patched "$(PATCHED)" --output "$(OUTPUT)" --count "$(COUNT)" --start-servers $(if $(CVE),--cve "$(CVE)")
+	@test -n "$(VULN)" || { echo "Usage: make tui VULN=<path> PATCHED=<path>"; exit 1; }
+	@test -n "$(PATCHED)" || { echo "Usage: make tui VULN=<path> PATCHED=<path>"; exit 1; }
+	uv run patchpoc-tui --vuln "$(VULN)" --patched "$(PATCHED)" --output "$(OUTPUT)" --count "$(COUNT)" --start-servers

@@ -227,7 +227,6 @@ class AppConfig(BaseModel):
     # MCP servers
     mcp_diff_server_url: str = "http://localhost:8891"
     mcp_binql_server_url: str = "http://localhost:8892"
-    github_token: str | None = None
 
     # Agent settings
     agent_max_iterations: int = Field(default=0, ge=0)
@@ -275,7 +274,6 @@ class AppConfig(BaseModel):
         optional_app_fields = {
             "PATCHPOC_MCP_DIFF_SERVER_URL": "mcp_diff_server_url",
             "PATCHPOC_MCP_BINQL_SERVER_URL": "mcp_binql_server_url",
-            "PATCHPOC_GITHUB_TOKEN": "github_token",
             "PATCHPOC_AGENT_MAX_ITERATIONS": "agent_max_iterations",
             "PATCHPOC_AGENT_VERBOSE": "agent_verbose",
             "PATCHPOC_CANDIDATE_FUNCTION_COUNT": "candidate_function_count",

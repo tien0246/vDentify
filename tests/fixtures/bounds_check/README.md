@@ -1,6 +1,6 @@
 # Bounds-Check Fixture
 
-This fixture provides a small code-only patch with no CVE metadata. The before
+This fixture provides a small code-only patch. The before
 binary copies an externally supplied length into a fixed-size stack buffer. The
 after binary rejects lengths larger than the destination.
 

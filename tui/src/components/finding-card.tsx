@@ -7,7 +7,7 @@ export interface FindingCardProps {
 }
 
 function identityPrefix(finding: FindingView): string {
-  return [finding.functionAddress, finding.cweId, finding.cveId].filter(Boolean).join("  ·  ")
+  return [finding.functionAddress, finding.cweId].filter(Boolean).join("  ·  ")
 }
 
 function callChainLine(finding: FindingView): string {

@@ -1,8 +1,5 @@
 """Task definitions for the PatchPOC agent pipeline."""
 
-from patchpoc.agents.tasks.codeql_query_task import create_codeql_query_task
-from patchpoc.agents.tasks.deep_analysis_task import create_deep_analysis_task
-from patchpoc.agents.tasks.vuln_analysis_task import create_vuln_analysis_task
 from patchpoc.agents.tasks.report_writing_task import create_report_writing_task
 
 # Shared output constraint appended to every task description that uses output_json.
@@ -39,11 +36,7 @@ list means there is no prior-iteration feedback.
 """
 
 __all__ = [
-    "create_codeql_query_task",
-    "create_deep_analysis_task",
-    "create_vuln_analysis_task",
     "create_report_writing_task",
-    # Shared constants
     "JSON_OUTPUT_CONSTRAINT",
     "ITERATION_FEEDBACK_CONTRACT",
 ]

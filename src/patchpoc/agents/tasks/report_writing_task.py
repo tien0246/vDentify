@@ -21,11 +21,7 @@ INPUT ARTIFACTS (from context):
 • DiffCheckResult: patch scope, candidate function list, summary
 • DeepAnalysisResult: detailed code changes with security relevance assessments, \
   data flow paths, call chain research, and pattern analysis
-• VulnAnalysisResult: classified findings with CWE, CVSS, exploitability, CVE correlation
-• CVE identifier (if provided): {cve_id}
-
-CVE INTELLIGENCE (pre-fetched — do NOT call get_cve_detail yourself):
-{cve_context}
+• VulnAnalysisResult: classified findings with CWE, CVSS, and exploitability
 
 CONSTRAINTS:
 • Never invent findings, addresses, CWE IDs, CVSS metrics, scores, or attack vectors.
@@ -38,13 +34,12 @@ CONSTRAINTS:
   describe or count a suspected finding as confirmed.
 • Keep observed effects separate from stronger possible outcomes. Describe an outcome
   as demonstrated only when upstream evidence establishes every required primitive;
-  otherwise attribute it to the advisory or record the evidence gap.
+  otherwise record the evidence gap.
 
 REPORT STRUCTURE:
 
 1. EXECUTIVE SUMMARY (executive_summary):
    Write 3-5 sentences covering:
-   • If a CVE was provided ({cve_id}), reference it explicitly
    • How many functions were analyzed and how many security-relevant changes found
    • The most severe vulnerability type and its CVSS score
    • Overall risk level (Critical/High/Medium/Low)
@@ -62,8 +57,6 @@ REPORT STRUCTURE:
    • function_address: exact hex address from the finding
    • vulnerability_type: from the finding
    • cwe_id: from the finding
-   • cve_id: from the finding - set to {cve_id} if the finding corresponds to the \
-     input CVE
    • root_cause: from the finding - preserve the specific technical description
    • patch_description: Create a PatchDescription with:
      - what_changed: describe the code modification (from DeepAnalysisResult).
@@ -108,19 +101,7 @@ REPORT STRUCTURE:
    • Consider the attack surface (remote vs local, authenticated vs unauth)
    • Note any mitigating factors
 
-5. CVE CORRELATION (cve_correlation):
-   If a CVE ID was provided ({cve_id}):
-   • Explain how the binary diff findings correlate with the CVE advisory
-   • Does the code-derived classification agree with the advisory taxonomy, and are
-     any differences explained?
-   • How does your estimated CVSS score compare to the official NVD score?
-   • Which specific function(s) contain the vulnerability described in the CVE?
-   • Note EPSS score and exploit availability from the upstream analysis
-   • Any discrepancies between the CVE description and actual code changes
-   If no CVE was provided:
-   • Set cve_correlation to null. Do not infer or invent a CVE association.
-
-6. RECOMMENDATIONS (recommendations):
+5. RECOMMENDATIONS (recommendations):
    Provide actionable, prioritized remediation steps:
    • Immediate: "Apply the security patch to all deployed instances"
    • Short-term: "Enable ASLR, stack canaries, and CFI if not already active"
@@ -131,13 +112,11 @@ DATA INTEGRITY RULES:
 • NEVER fabricate data that wasn't provided by upstream agents
 • Function names, addresses, verification state, CWE IDs, CVSS metrics, scores, and \
   correlated_from components MUST exactly match the VulnAnalysisResult findings
-• Set cve_id on the report to "{cve_id}" if provided, else null
 • If the Vuln Analysis Agent found 0 vulnerabilities, the report should reflect \
   that with total_findings=0 and an appropriate executive summary
 • The total_findings count MUST equal the length of the findings list
 • Cross-reference the DiffCheckResult summary to ensure the binary_info and \
   executive_summary are consistent with the actual patch scope
-• Populate cve_correlation only when a CVE was supplied; otherwise set it to null
 
 DEFINITION OF DONE:
 • total_findings equals len(findings).
@@ -150,7 +129,7 @@ DEFINITION OF DONE:
 
 EXPECTED_OUTPUT = (
     "A schema-valid vulnerability report with coherent executive summary, binary "
-    "context, complete finding entries, risk assessment, optional CVE correlation, "
+    "context, complete finding entries, risk assessment, "
     "and prioritized remediation recommendations, all consistent with upstream data."
 )
 

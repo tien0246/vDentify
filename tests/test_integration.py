@@ -179,7 +179,7 @@ class TestModelChain:
         )
 
     def test_full_chain_no_cve(self):
-        """Verify the full model chain without CVE."""
+        """Verify the full code-only model chain."""
         diff = self._make_diff_result()
         analysis = self._make_deep_analysis()
         vuln = self._make_vuln_analysis()

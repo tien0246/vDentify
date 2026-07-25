@@ -3,7 +3,6 @@
 import pytest
 
 from patchpoc.schemas.models import (
-    CVEContext,
     CVSS31Metrics,
     CallEdgeEvidence,
     CandidateInvestigation,
@@ -66,44 +65,6 @@ def test_candidate_assessment_schema_has_no_bug_class_examples():
     assert "CWE-120" not in schema
     assert "memcpy" not in schema
     assert "Use-After-Free" not in schema
-
-
-class TestCVEContext:
-    def test_minimal(self):
-        ctx = CVEContext(cve_id="CVE-2024-1234")
-        assert ctx.cve_id == "CVE-2024-1234"
-        assert ctx.description == ""
-        assert ctx.cvss_score is None
-        assert ctx.cwes == []
-        assert ctx.references == []
-        assert ctx.epss_score is None
-        assert ctx.in_cisa_kev is False
-        assert ctx.has_public_exploits is False
-        assert ctx.exploit_count == 0
-        assert ctx.priority_rating is None
-
-    def test_full(self):
-        ctx = CVEContext(
-            cve_id="CVE-2024-1234",
-            description="A buffer overflow in parse_header()",
-            cvss_score=9.8,
-            cvss_severity="CRITICAL",
-            cvss_vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
-            cwes=["CWE-122", "CWE-787"],
-            references=["https://nvd.nist.gov/vuln/detail/CVE-2024-1234"],
-            epss_score=0.95,
-            epss_percentile=0.99,
-            in_cisa_kev=True,
-            has_public_exploits=True,
-            exploit_count=5,
-            priority_rating="A+",
-        )
-        assert ctx.cvss_score == 9.8
-        assert len(ctx.cwes) == 2
-        assert "CWE-122" in ctx.cwes
-        assert ctx.epss_score == 0.95
-        assert ctx.in_cisa_kev is True
-        assert ctx.priority_rating == "A+"
 
 
 class TestCandidateFunction:
@@ -247,7 +208,6 @@ class TestVulnerabilityFinding:
             function_address="0x401500",
             vulnerability_type="Buffer Overflow",
             cwe_id="CWE-120",
-            cve_id="CVE-2024-1234",
             root_cause="Missing length validation on user input",
             severity=SeverityLevel.HIGH,
             cvss_estimate=8.1,
@@ -258,24 +218,7 @@ class TestVulnerabilityFinding:
         )
         assert finding.severity == SeverityLevel.HIGH
         assert finding.cvss_estimate == 8.1
-        assert finding.cve_id == "CVE-2024-1234"
         assert len(finding.attack_vectors) == 2
-
-    def test_finding_without_cve(self):
-        finding = VulnerabilityFinding(
-            function_name="parse_packet",
-            function_address="0x401500",
-            vulnerability_type="Buffer Overflow",
-            cwe_id="CWE-120",
-            root_cause="Missing length validation on user-supplied input",
-            severity=SeverityLevel.HIGH,
-            cvss_estimate=8.1,
-            cvss_metrics=TEST_CVSS,
-            exploitability="Remote code execution via crafted packet",
-            attack_vectors=["Network"],
-            confidence=0.9,
-        )
-        assert finding.cve_id is None
 
     def test_static_primitive_does_not_require_verified_call_chain(self):
         finding = VulnerabilityFinding(
@@ -429,7 +372,6 @@ class TestVulnerabilityReport:
 
     def test_full_report(self):
         report = VulnerabilityReport(
-            cve_id="CVE-2024-1234",
             executive_summary="1 high-severity vulnerability found in parse_packet",
             binary_info="ELF x86_64, dynamically linked",
             total_findings=1,
@@ -439,7 +381,6 @@ class TestVulnerabilityReport:
                     function_address="0x401500",
                     vulnerability_type="Buffer Overflow",
                     cwe_id="CWE-120",
-                    cve_id="CVE-2024-1234",
                     root_cause="Missing bounds check on input buffer length",
                     patch_description=PatchDescription(
                         what_changed="Added length validation before memcpy",
@@ -453,14 +394,10 @@ class TestVulnerabilityReport:
                 )
             ],
             overall_risk_assessment="High risk - remote code execution possible",
-            cve_correlation="Findings match CVE-2024-1234 advisory description",
             recommendations=["Update to patched version immediately"],
         )
         assert report.total_findings == 1
-        assert report.cve_id == "CVE-2024-1234"
         assert report.findings[0].cwe_id == "CWE-120"
-        assert report.findings[0].cve_id == "CVE-2024-1234"
-        assert report.cve_correlation != ""
         assert len(report.recommendations) == 1
 
     def test_empty_report(self):
@@ -667,7 +604,7 @@ class TestPatchDescription:
 
 
 class TestVulnerabilityReportEntry:
-    def test_entry_without_cve(self):
+    def test_valid_entry(self):
         entry = VulnerabilityReportEntry(
             function_name="fn",
             function_address="0x0",
@@ -684,7 +621,6 @@ class TestVulnerabilityReportEntry:
             exploitability="DoS via crafted input",
             attack_vectors=["Local"],
         )
-        assert entry.cve_id is None
         assert entry.severity == SeverityLevel.MEDIUM
 
 
@@ -741,40 +677,6 @@ class TestFieldValidation:
                 confidence=0.5,
             )
             assert f.cwe_id == cwe
-
-    def test_invalid_cve_format(self):
-        with pytest.raises(Exception, match="CVE"):
-            VulnerabilityFinding(
-                function_name="fn",
-                function_address="0x0",
-                vulnerability_type="Buffer Overflow",
-                cwe_id="CWE-120",
-                cve_id="cve-2024-1234",  # lowercase
-                root_cause="Missing bounds check on buffer input",
-                severity=SeverityLevel.HIGH,
-                cvss_estimate=8.0,
-                cvss_metrics=TEST_CVSS,
-                exploitability="Remote code execution possible",
-                attack_vectors=["Network"],
-                confidence=0.9,
-            )
-
-    def test_empty_cve_becomes_none(self):
-        f = VulnerabilityFinding(
-            function_name="fn",
-            function_address="0x0",
-            vulnerability_type="Buffer Overflow",
-            cwe_id="CWE-120",
-            cve_id="",  # empty string → None
-            root_cause="Missing bounds check on buffer input",
-            severity=SeverityLevel.HIGH,
-            cvss_estimate=8.0,
-            cvss_metrics=TEST_CVSS,
-            exploitability="Remote code execution possible",
-            attack_vectors=["Network"],
-            confidence=0.9,
-        )
-        assert f.cve_id is None
 
     def test_root_cause_too_short(self):
         with pytest.raises(Exception):

@@ -1,4 +1,4 @@
-"""Tests for report finalization: quality scoring, tool-evidence gating, CVE sync."""
+"""Tests for report finalization: quality scoring and tool-evidence gating."""
 
 from types import SimpleNamespace
 
@@ -7,7 +7,6 @@ import pytest
 from patchpoc.agents.analysis_loop import (
     QualityScore,
     _enforce_tool_provenance,
-    _synchronize_report_cve,
     finalize_result,
     score_report,
 )
@@ -110,12 +109,10 @@ def _observed_flow(entry: VulnerabilityReportEntry):
 
 def _make_report(
     findings: list[VulnerabilityReportEntry] | None = None,
-    cve_id: str | None = None,
 ) -> VulnerabilityReport:
     if findings is None:
         findings = [_make_entry()]
     return VulnerabilityReport(
-        cve_id=cve_id,
         executive_summary="Test summary",
         binary_info="Test binary",
         total_findings=len(findings),
@@ -385,35 +382,6 @@ class TestToolEvidenceRegistry:
             "the allowed values are 'before' and 'after'.",
         ),)
 
-    def test_cve_match_is_not_applicable_to_blind_diff(self):
-        entry = _make_entry()
-        entry.cve_id = "CVE-2025-1234"
-        report = _make_report(findings=[entry], cve_id="CVE-2025-1234")
-
-        with_cve = score_report(report, has_cve=True)
-        without_cve = score_report(report, has_cve=False)
-        assert with_cve.has_cve_match
-        assert not without_cve.has_cve_match
-
-    def test_missing_cve_does_not_change_static_analysis_score(self):
-        report = _make_report()  # no cve_id on findings
-        with_cve = score_report(report, has_cve=True)
-        without_cve = score_report(report, has_cve=False)
-        assert with_cve.score == without_cve.score
-
-    def test_wrong_cve_does_not_count_as_match(self):
-        entry = _make_entry()
-        entry.cve_id = "CVE-2025-9999"
-        report = _make_report(findings=[entry])
-
-        qs = score_report(
-            report,
-            has_cve=True,
-            expected_cve_id="CVE-2025-1234",
-        )
-
-        assert not qs.has_cve_match
-
     def test_score_str_format(self):
         qs = QualityScore(
             findings_count=2,
@@ -421,7 +389,6 @@ class TestToolEvidenceRegistry:
             has_call_chains=1.0,
             has_source_sink=0.5,
             has_root_cause=1.0,
-            has_cve_match=True,
             has_verification=0.5,
             has_exploit_prim=0.5,
             score=0.82,
@@ -429,7 +396,6 @@ class TestToolEvidenceRegistry:
         s = str(qs)
         assert "quality=0.82" in s
         assert "findings=2" in s
-        assert "cve_match=✓" in s
         assert "verified=50%" in s
         assert "exploit_prim=50%" in s
 
@@ -492,36 +458,6 @@ class TestToolEvidenceRegistry:
             _make_report(findings=[entry])
 
 
-class TestCveSynchronization:
-    def test_blind_diff_clears_agent_invented_cve_context(self):
-        entry = _make_entry()
-        entry.cve_id = "CVE-2025-9999"
-        report = _make_report(findings=[entry], cve_id="CVE-2025-9999")
-        report.cve_correlation = "Agent-invented correlation"
-
-        _synchronize_report_cve(report, "")
-
-        assert report.cve_id is None
-        assert report.cve_correlation is None
-        assert report.findings[0].cve_id is None
-
-    def test_input_cve_is_not_assigned_to_unmatched_finding(self):
-        report = _make_report(findings=[_make_entry()])
-
-        _synchronize_report_cve(report, "CVE-2025-1234")
-
-        assert report.cve_id == "CVE-2025-1234"
-        assert report.findings[0].cve_id is None
-
-    def test_multiple_findings_are_not_all_assigned_to_input_cve(self):
-        report = _make_report(findings=[_make_entry(), _make_entry(func_name="other")])
-
-        _synchronize_report_cve(report, "CVE-2025-1234")
-
-        assert report.cve_id == "CVE-2025-1234"
-        assert all(finding.cve_id is None for finding in report.findings)
-
-
 class TestFinalizeResult:
     """finalize_result applies the evidence gate and syncs all representations."""
 
@@ -535,9 +471,7 @@ class TestFinalizeResult:
 
         # No tool-collected provenance is supplied, so the verified claim and the
         # source/sink labels cannot be corroborated and must be downgraded.
-        path_downgraded, data_flow_downgraded = finalize_result(
-            result, report, expected_cve_id=""
-        )
+        path_downgraded, data_flow_downgraded = finalize_result(result, report)
 
         assert path_downgraded == 1
         assert data_flow_downgraded == 1

@@ -1,5 +1,4 @@
 from patchpoc.schemas.models import (
-    CVEContext,
     CandidateFunction,
     CandidateAssessment,
     CandidateAssessmentBundle,
@@ -31,7 +30,6 @@ from patchpoc.schemas.models import (
 )
 
 __all__ = [
-    "CVEContext",
     "CandidateFunction",
     "CandidateAssessment",
     "CandidateAssessmentBundle",

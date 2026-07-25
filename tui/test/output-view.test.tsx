@@ -18,7 +18,6 @@ test("renders a full VulnerabilityReport as formatted panels, not raw JSON", asy
           {
             path: "tui-result.json",
             value: {
-              cve_id: "CVE-2024-1234",
               executive_summary: "A critical buffer overflow was confirmed in parse_record.",
               binary_info: "libfoo.so, x86_64",
               overall_risk_assessment: "High risk of remote code execution.",
@@ -53,7 +52,6 @@ test("renders a full VulnerabilityReport as formatted panels, not raw JSON", asy
   destroy = () => setup.renderer.destroy()
   await setup.renderOnce()
   const frame = setup.captureCharFrame()
-  expect(frame).toContain("CVE-2024-1234")
   expect(frame).toContain("Executive Summary")
   expect(frame).toContain("parse_record")
   expect(frame).toContain("Buffer Overflow")
@@ -61,7 +59,7 @@ test("renders a full VulnerabilityReport as formatted panels, not raw JSON", asy
   expect(frame).toContain("Root cause")
   expect(frame).toContain("Call chain")
   expect(frame).toContain("Patch description")
-  expect(frame).not.toContain('{"cve_id"')
+  expect(frame).not.toContain('{"executive_summary"')
 })
 
 test("shows the confirmed/suspected count even when every finding is unverified", async () => {

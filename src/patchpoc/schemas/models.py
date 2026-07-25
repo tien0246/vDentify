@@ -15,56 +15,6 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
 
-# --- CVE Input Context ---
-
-
-class CVEContext(BaseModel):
-    """CVE information provided as input to enrich vulnerability analysis."""
-
-    cve_id: str = Field(description="CVE identifier, e.g., CVE-2024-1234")
-    description: str = Field(default="", description="CVE description from NVD")
-    cvss_score: Optional[float] = Field(
-        default=None, ge=0.0, le=10.0, description="Official CVSS 3.1 base score"
-    )
-    cvss_severity: Optional[str] = Field(
-        default=None, description="Official severity: CRITICAL, HIGH, MEDIUM, LOW"
-    )
-    cvss_vector: Optional[str] = Field(
-        default=None, description="CVSS vector string"
-    )
-    cwes: list[str] = Field(
-        default_factory=list, description="CWE identifiers from NVD"
-    )
-    references: list[str] = Field(
-        default_factory=list, description="Reference URLs (advisories, patches)"
-    )
-    epss_score: Optional[float] = Field(
-        default=None,
-        ge=0.0,
-        le=1.0,
-        description="EPSS exploitation probability score (0.0-1.0)",
-    )
-    epss_percentile: Optional[float] = Field(
-        default=None,
-        ge=0.0,
-        le=1.0,
-        description="EPSS percentile ranking",
-    )
-    in_cisa_kev: bool = Field(
-        default=False, description="Whether CVE is in CISA KEV catalog"
-    )
-    has_public_exploits: bool = Field(
-        default=False, description="Whether public PoCs or exploits exist"
-    )
-    exploit_count: int = Field(
-        default=0, description="Number of known public exploits"
-    )
-    priority_rating: Optional[str] = Field(
-        default=None,
-        description="Patching priority rating: A+ (critical) to D (low)",
-    )
-
-
 # --- Diff Check Agent Output ---
 
 
@@ -616,9 +566,6 @@ class VulnerabilityFinding(BaseModel):
         description="Evidence-derived weakness classification",
     )
     cwe_id: str = Field(description="CWE identifier selected after taxonomy comparison")
-    cve_id: Optional[str] = Field(
-        default=None, description="Associated CVE ID if known"
-    )
     root_cause: str = Field(
         min_length=10,
         description="Specific coding error enabling the vulnerability",
@@ -724,13 +671,6 @@ class VulnerabilityFinding(BaseModel):
             raise ValueError(f"Invalid CWE format: {v!r} (expected CWE-NNN)")
         return v
 
-    @field_validator("cve_id")
-    @classmethod
-    def validate_cve_format(cls, v: str | None) -> str | None:
-        if v is not None and v != "" and not re.match(r"^CVE-\d{4}-\d{4,}$", v):
-            raise ValueError(f"Invalid CVE format: {v!r} (expected CVE-YYYY-NNNNN)")
-        return v or None
-
     @model_validator(mode="after")
     def validate_exploitation_evidence(self):
         if self.verified:
@@ -789,7 +729,6 @@ class VulnerabilityReportEntry(BaseModel):
     function_address: str
     vulnerability_type: str = Field(min_length=3)
     cwe_id: str
-    cve_id: Optional[str] = Field(default=None, description="Associated CVE ID")
     root_cause: str = Field(min_length=10)
     patch_description: PatchDescription
     severity: SeverityLevel
@@ -873,13 +812,6 @@ class VulnerabilityReportEntry(BaseModel):
             raise ValueError(f"Invalid CWE format: {v!r} (expected CWE-NNN)")
         return v
 
-    @field_validator("cve_id")
-    @classmethod
-    def validate_cve_format(cls, v: str | None) -> str | None:
-        if v is not None and v != "" and not re.match(r"^CVE-\d{4}-\d{4,}$", v):
-            raise ValueError(f"Invalid CVE format: {v!r} (expected CVE-YYYY-NNNNN)")
-        return v or None
-
     @model_validator(mode="after")
     def validate_exploitation_evidence(self):
         if self.verified:
@@ -931,9 +863,6 @@ class AnalysisQuality(BaseModel):
 class VulnerabilityReport(BaseModel):
     """Structured report completed by deterministic provenance and quality gates."""
 
-    cve_id: Optional[str] = Field(
-        default=None, description="Associated CVE ID for this analysis"
-    )
     executive_summary: str = Field(
         description="High-level summary of all findings"
     )
@@ -941,10 +870,6 @@ class VulnerabilityReport(BaseModel):
     total_findings: int
     findings: list[VulnerabilityReportEntry]
     overall_risk_assessment: str
-    cve_correlation: Optional[str] = Field(
-        default=None,
-        description="How findings correlate with the input CVE advisory",
-    )
     recommendations: list[str] = Field(default_factory=list)
     analysis_diagnostics: SkipJsonSchema[list[AnalysisDiagnostic]] = Field(
         default_factory=list,

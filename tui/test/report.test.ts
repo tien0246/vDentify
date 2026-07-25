@@ -5,11 +5,9 @@ import { detectInvestigation, detectReport } from "../src/report"
 describe("detectReport", () => {
   test("normalizes a full VulnerabilityReport artifact", () => {
     const report = detectReport({
-      cve_id: "CVE-2024-1234",
       executive_summary: "One critical buffer overflow was confirmed.",
       binary_info: "libfoo.so, x86_64",
       overall_risk_assessment: "High risk of remote code execution.",
-      cve_correlation: "Matches known CVE-2024-1234 advisory.",
       recommendations: ["Patch libfoo to 2.1.0", "Add bounds checks"],
       analysis_quality: { score: 0.82, acceptance_threshold: 0.6, meets_threshold: true },
       findings: [
@@ -18,7 +16,6 @@ describe("detectReport", () => {
           function_address: "0x401000",
           vulnerability_type: "Buffer Overflow",
           cwe_id: "CWE-787",
-          cve_id: "CVE-2024-1234",
           root_cause: "Missing length check before memcpy.",
           patch_description: { what_changed: "Added bounds check", how_it_fixes: "Prevents overflow" },
           severity: "critical",
@@ -35,7 +32,6 @@ describe("detectReport", () => {
       ],
     })
     expect(report).not.toBeNull()
-    expect(report!.cveId).toBe("CVE-2024-1234")
     expect(report!.executiveSummary).toContain("critical buffer overflow")
     expect(report!.recommendations).toEqual(["Patch libfoo to 2.1.0", "Add bounds checks"])
     expect(report!.qualityScore).toBe(0.82)

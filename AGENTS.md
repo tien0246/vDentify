@@ -6,7 +6,7 @@ Application code lives in `src/patchpoc/`; extraction is in `preprocessor/`, and
 
 ## Core Engineering Rules
 
-- Keep all analysis generic. Never special-case a CVE, product, function name, PoC, file suffix, or one observed crash. Model capabilities and evidence, not known answers.
+- Keep all analysis generic. Never special-case an advisory, product, function name, PoC, file suffix, or one observed crash. Model capabilities and evidence, not known answers.
 - Use `ida_domain` APIs. Do not invoke `idat`, `idat64`, or another IDA headless CLI. Check library documentation and source before implementing manual dispatch.
 - Prefer explicit typed APIs and concrete contracts. Do not add `hasattr`/`isinstance` fallback chains unless handling an unavoidable external boundary; document why when used.
 - Do not create schema entities, QL classes, fields, or `toString()` methods without extracted data and a query use case. Keep identities unique, normalize relationships, avoid duplicate keys, and hide internal state.
@@ -22,7 +22,7 @@ Application code lives in `src/patchpoc/`; extraction is in `preprocessor/`, and
 - `make lint`, `make type-check`, and `make check`: run Ruff, mypy, then the full suite.
 - `make docker-build-all`: build preprocessing and MCP images from root-owned schemas.
 - `make docker-up`: start Diff MCP on `:8891` and BinQL MCP on `:8892`.
-- `make run VULN=<file> PATCHED=<file> [CVE=<id>]`: execute the full pipeline.
+- `make run VULN=<file> PATCHED=<file>`: execute the full pipeline.
 
 ## Style & Testing
 

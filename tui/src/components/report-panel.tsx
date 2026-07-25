@@ -30,9 +30,6 @@ export function ReportPanel(props: ReportPanelProps) {
   return (
     <box flexDirection="column" flexShrink={0}>
       <box flexDirection="column" flexShrink={0} marginBottom={1} border borderColor={theme.accent} padding={1}>
-        <text visible={Boolean(props.report.cveId)} fg={theme.accent}>
-          {props.report.cveId ?? ""}
-        </text>
         <text visible={!noFindings()} fg={theme.textMuted}>
           {`${confirmed().length} confirmed  ·  ${suspected().length} suspected${
             counts().length > 0 ? `   (${counts()})` : ""
@@ -87,19 +84,6 @@ export function ReportPanel(props: ReportPanelProps) {
       >
         <text fg={theme.warning}>{props.report.overallRiskAssessment ? "Overall Risk Assessment" : ""}</text>
         <text fg={theme.text}>{props.report.overallRiskAssessment ?? ""}</text>
-      </box>
-
-      <box
-        visible={Boolean(props.report.cveCorrelation)}
-        flexDirection="column"
-        flexShrink={0}
-        marginBottom={1}
-        border
-        borderColor={theme.info}
-        padding={1}
-      >
-        <text fg={theme.info}>{props.report.cveCorrelation ? "CVE Correlation" : ""}</text>
-        <text fg={theme.text}>{props.report.cveCorrelation ?? ""}</text>
       </box>
 
       <box

@@ -36,8 +36,6 @@ class _AnalysisInputs(TypedDict):
     vuln_export: str
     patched_export: str
     count: int | None
-    cve_id: str
-    cve_context: str
     audit_all: bool
 
 
@@ -391,7 +389,7 @@ def _validate_report_provenance(
 
 
 # Evidence fields a standalone report finding must inherit verbatim from its source
-# candidate finding. Excludes cve_id/severity/cvss_estimate (set deterministically in
+# candidate finding. Excludes severity/cvss_estimate (set deterministically in
 # finalize_result), patch_description (report-only narrative), and correlated_from.
 _PRESERVED_STANDALONE_FIELDS = (
     "vulnerability_type",
@@ -451,7 +449,6 @@ from patchpoc.preprocessing import run_preprocessing, start_mcp_servers  # noqa:
 def run_analysis(
     output_dir: Path,
     count: int = 10,
-    cve_id: str | None = None,
     audit_all: bool = False,
     env_file: Path | None = None,
     expand_depth: int | None = None,
@@ -461,7 +458,6 @@ def run_analysis(
     Args:
         output_dir: Directory containing preprocessing outputs.
         count: Number of candidate functions to analyze.
-        cve_id: CVE identifier for vulnerability enrichment.
         audit_all: When True, audit ALL changed functions (overrides count).
         expand_depth: Frontier-expansion rounds after the initial pass; None uses
             the ``expand_frontier_depth`` config value (default 1). 0 disables it.
@@ -531,8 +527,6 @@ def run_analysis(
             "vuln_export": _to_mcp_path(output_dir / "inputs" / "before", output_dir),
             "patched_export": _to_mcp_path(output_dir / "inputs" / "after", output_dir),
             "count": candidate_count,
-            "cve_id": cve_id or "",
-            "cve_context": "(No CVE ID provided — classify from code-level evidence only.)",
             "audit_all": audit_all,
         }
 
@@ -1374,16 +1368,6 @@ def run_analysis(
                 encoding="utf-8",
             )
 
-        cve_context = "(No CVE ID provided.)"
-        if cve_id:
-            from patchpoc.tools.cve import get_cve_detail
-
-            cve_payload = get_cve_detail(
-                cve_id,
-                github_token=get_config_value("github_token"),
-            )
-            cve_context = json.dumps(cve_payload, sort_keys=True)
-
         with _runtime_scope(
             "report:correlation", "report", "Preparing finding correlation"
         ):
@@ -1399,10 +1383,7 @@ def run_analysis(
 
         with _runtime_scope("report:writer", "report", "Writing final report"):
             with audit_scope(stage="finalization"):
-                result = cast(Any, report_crew.kickoff(inputs={
-                    "cve_id": cve_id or "",
-                    "cve_context": cve_context,
-                }))
+                result = cast(Any, report_crew.kickoff())
         if result.pydantic is None:
             raise RuntimeError("Report writer produced no typed VulnerabilityReport")
         from patchpoc.agents.llm_hooks import (
@@ -1486,7 +1467,7 @@ def run_analysis(
             "finalization",
             "Recomputing deterministic CVSS scores",
         ):
-            finalize_cvss(result.pydantic, expected_cve_id=cve_id or "")
+            finalize_cvss(result.pydantic)
         with _runtime_scope(
             "finalization:tool-provenance",
             "finalization",
@@ -1504,7 +1485,6 @@ def run_analysis(
         ):
             finalize_quality(
                 result.pydantic,
-                expected_cve_id=cve_id or "",
                 verified_direct_edges=run_verified_direct_edges,
                 static_evidence_ids=static_evidence_ids,
                 acceptance_threshold=acceptance_threshold,
@@ -1584,17 +1564,14 @@ def build_parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
-  # Full pipeline with CVE enrichment
-  patchpoc --vuln ./bins/vuln --patched ./bins/patched --cve CVE-2024-1234
-
-  # Analyze without CVE (all patches analyzed)
+  # Full pipeline
   patchpoc --vuln ./bins/vuln --patched ./bins/patched
 
   # Audit ALL changed functions (comprehensive)
   patchpoc --vuln ./bins/vuln --patched ./bins/patched --audit-all
 
   # Skip preprocessing (use pre-computed outputs)
-  patchpoc --vuln ./bins/vuln --patched ./bins/patched --cve CVE-2024-1234 --skip-preprocessing --output ./precomputed/
+  patchpoc --vuln ./bins/vuln --patched ./bins/patched --skip-preprocessing --output ./precomputed/
 
   # Analyze more functions
   patchpoc --before ./bins/before --after ./bins/after --count 20
@@ -1607,11 +1584,6 @@ Examples:
     parser.add_argument(
         "--after", "--patched", dest="after", type=Path, required=True,
         help="Path to the binary after the change",
-    )
-    parser.add_argument(
-        "--cve", type=str, default=None,
-        help="CVE identifier for the vulnerability (e.g., CVE-2024-1234). "
-             "If omitted, all patches are analyzed without CVE enrichment.",
     )
     parser.add_argument(
         "--output", type=Path, default=Path("./output"),
@@ -1682,11 +1654,6 @@ def execute(
     if args.verbose:
         logging.getLogger().setLevel(logging.DEBUG)
 
-    if args.cve:
-        logger.info("Analyzing CVE: %s", args.cve)
-    else:
-        logger.info("No CVE specified - analyzing all patches without CVE enrichment")
-
     total_start = time.time()
 
     # Phase 1: Docker preprocessing
@@ -1746,7 +1713,7 @@ def execute(
 
     try:
         result = run_analysis(
-            args.output, count=args.count, cve_id=args.cve,
+            args.output, count=args.count,
             audit_all=args.audit_all,
             env_file=args.env_file,
             expand_depth=args.expand_depth,

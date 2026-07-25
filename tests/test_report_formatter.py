@@ -20,7 +20,6 @@ def _make_finding(**overrides) -> dict:
         "function_address": "0x402a1b0",
         "vulnerability_type": "Stack-based Buffer Overflow",
         "cwe_id": "CWE-121",
-        "cve_id": "CVE-2025-1234",
         "root_cause": "memcpy without bounds check",
         "severity": "critical",
         "cvss_estimate": 9.8,
@@ -41,13 +40,11 @@ def _make_finding(**overrides) -> dict:
 
 def _make_report_data(**overrides) -> dict:
     base = {
-        "cve_id": "CVE-2025-1234",
         "executive_summary": "Found critical buffer overflow.",
         "binary_info": "ELF x86_64 executable",
         "total_findings": 1,
         "findings": [_make_finding()],
         "overall_risk_assessment": "Critical risk due to RCE.",
-        "cve_correlation": "Matches CVE description.",
         "recommendations": ["Apply patch immediately."],
     }
     base.update(overrides)
@@ -112,7 +109,7 @@ class TestFormatReportWithPydantic:
         result = SimpleNamespace(pydantic=FakeModel(), json_dict=None, raw="")
         output = _capture_report(result)
         assert "PatchPOC Analysis Report" in output
-        assert "CVE-2025-1234" in output
+        assert "PatchPOC Analysis Report" in output
 
     def test_renders_executive_summary(self):
         data = _make_report_data()
@@ -218,12 +215,10 @@ class TestFormatReportEdgeCases:
             source_function=None,
             sink_function=None,
             call_chain=[],
-            cve_id="",
             patch_description={},
         )
         data = _make_report_data(
             findings=[finding],
-            cve_correlation="",
             recommendations=[],
         )
         # Should not raise

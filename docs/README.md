@@ -19,11 +19,8 @@ PatchPOC analyzes two ELF x86_64 binaries (vulnerable and patched versions) to l
 ### Technical Reference
 - **[Agent Pipeline](agents.md)** - 5 agents, their roles, tools, and context dependencies
 - **[Docker Preprocessing](preprocessing.md)** - IDA, BinExport, BinDiff, CodeQL pipeline
-- **[MCP Servers](mcp-servers.md)** - Diff, BinQL, CVE Crawler tool APIs
+- **[MCP Servers](mcp-servers.md)** - Diff and BinQL tool APIs
 - **[Pydantic Schemas](schemas.md)** - All output model definitions and validation rules
-
-### Evaluation
-- **[Benchmark & Evaluation](benchmark.md)** - 52-CVE dataset, metrics, CWE hierarchy matching, results
 
 ### Contributing
 - **[Development Guide](development.md)** - Testing, linting, adding agents/tools, debugging
@@ -35,7 +32,7 @@ PatchPOC analyzes two ELF x86_64 binaries (vulnerable and patched versions) to l
 ### Full Pipeline
 
 ```bash
-patchpoc --vuln ./vuln_binary --patched ./patched_binary --cve CVE-2024-1234
+patchpoc --vuln ./vuln_binary --patched ./patched_binary
 ```
 
 ### Architecture Diagram
