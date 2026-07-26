@@ -17,6 +17,7 @@ dependencies = [
     "python-dotenv>=1.0.0",
     "httpx>=0.28.0",
     "mcp>=1.26.0",
+    "pyelftools>=0.31",
 ]
 
 [project.scripts]
@@ -31,11 +32,7 @@ Repository = "https://github.com/anhhung04/patchpoc.git"
 Issues = "https://github.com/anhhung04/patchpoc/issues"
 
 [project.optional-dependencies]
-benchmark = [
-    "pyelftools>=0.31",
-]
 dev = [
-    "pyelftools>=0.31",
     "pytest>=8.3.0",
     "pytest-asyncio>=0.24.0",
     "pytest-cov>=5.0.0",

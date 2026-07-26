@@ -38,6 +38,11 @@ class BaseExtractor:
     def eid(self, kind, *parts):
         return (self.source_file, kind, *parts)
 
+    def function_at(self, address):
+        if address is None or not self.db.is_valid_ea(address):
+            return None
+        return self.functions.get_at(address)
+
     def iter_functions(self):
         """Yield fresh function wrappers without retaining them globally."""
         for address in sorted(self.context["function_addresses"]):

@@ -40,7 +40,7 @@ from patchpoc.benchmark.evaluate import (
     score_trial,
 )
 from patchpoc.benchmark.git import GitError, ensure_commit
-from patchpoc.benchmark.manifest import merge_jsonl, read_jsonl
+from patchpoc.benchmark.manifest import merge_jsonl, read_jsonl, write_jsonl
 from patchpoc.benchmark.models import BenchmarkCase, RejectedRecord, SplitName
 from patchpoc.benchmark.prepare import (
     CaseBuildRecord,
@@ -231,13 +231,34 @@ def run_build_stage(
     records = [record for record, _ in outcomes]
     rejected = [rejection for _, rejection in outcomes if rejection is not None]
 
-    merge_jsonl(
-        workspace.manifest_dir / BUILD_REJECTED_FILENAME,
-        rejected,
-        RejectedRecord,
-        lambda entry: (entry.case_id, entry.reason),
-    )
+    write_build_rejections(workspace, records, rejected)
     return records, rejected
+
+
+def read_build_rejections(workspace: BenchmarkWorkspace) -> dict[str, RejectedRecord]:
+    """Cases a previous build stage rejected, keyed by case."""
+    path = workspace.manifest_dir / BUILD_REJECTED_FILENAME
+    if not path.is_file():
+        return {}
+    return {entry.case_id: entry for entry in read_jsonl(path, RejectedRecord)}
+
+
+def write_build_rejections(
+    workspace: BenchmarkWorkspace,
+    records: Sequence[CaseBuildRecord],
+    rejected: Sequence[RejectedRecord],
+) -> None:
+    resolved = {record.case_id for record in records if record.ok}
+    entries = {
+        case_id: entry
+        for case_id, entry in read_build_rejections(workspace).items()
+        if case_id not in resolved
+    }
+    entries.update({entry.case_id: entry for entry in rejected})
+    write_jsonl(
+        workspace.manifest_dir / BUILD_REJECTED_FILENAME,
+        [entries[case_id] for case_id in sorted(entries)],
+    )
 
 
 def build_dataset_summary(

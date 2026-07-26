@@ -2707,6 +2707,7 @@ dependencies = [
     { name = "mcp" },
     { name = "openai" },
     { name = "pydantic" },
+    { name = "pyelftools" },
     { name = "python-dotenv" },
     { name = "rich" },
 ]
@@ -2716,13 +2717,9 @@ all = [
     { name = "python-bindiff" },
     { name = "python-binexport" },
 ]
-benchmark = [
-    { name = "pyelftools" },
-]
 dev = [
     { name = "black" },
     { name = "mypy" },
-    { name = "pyelftools" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "pytest-cov" },
@@ -2747,8 +2744,7 @@ requires-dist = [
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.11.0" },
     { name = "openai", specifier = ">=1.68.0" },
     { name = "pydantic", specifier = ">=2.9.0" },
-    { name = "pyelftools", marker = "extra == 'benchmark'", specifier = ">=0.31" },
-    { name = "pyelftools", marker = "extra == 'dev'", specifier = ">=0.31" },
+    { name = "pyelftools", specifier = ">=0.31" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.3.0" },
     { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=0.24.0" },
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=5.0.0" },
@@ -2761,7 +2757,7 @@ requires-dist = [
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.6.0" },
     { name = "starlette", marker = "extra == 'mcp-servers'", specifier = ">=0.41.0" },
 ]
-provides-extras = ["benchmark", "dev", "mcp-servers", "all"]
+provides-extras = ["dev", "mcp-servers", "all"]
 
 [[package]]
 name = "pathable"

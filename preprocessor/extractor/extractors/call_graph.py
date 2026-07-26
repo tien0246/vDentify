@@ -27,7 +27,7 @@ class CallGraphExtractor(BaseExtractor):
                 insn.ea,
                 flags=XrefsFlags.CODE | XrefsFlags.NOFLOW,
             ):
-                callee_func = self.functions.get_at(xref.to_ea)
+                callee_func = self.function_at(xref.to_ea)
                 callee_id = None
                 if (
                     callee_func

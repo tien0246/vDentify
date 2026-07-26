@@ -90,7 +90,7 @@ class InstructionExtractor(BaseExtractor):
                             op_val_str = hex(value)
                             if is_address:
                                 op_address_id = self.address_id(value)
-                                callee_func = self.db.functions.get_at(value)
+                                callee_func = self.function_at(value)
                                 if (
                                     callee_func
                                     and callee_func.start_ea
@@ -119,7 +119,7 @@ class InstructionExtractor(BaseExtractor):
                                 op_displacement_str = str(displacement)
 
                             if self.instructions.is_call_instruction(insn) and addr is not None:
-                                callee_func = self.db.functions.get_at(addr)
+                                callee_func = self.function_at(addr)
                                 if (
                                     callee_func
                                     and callee_func.start_ea

@@ -181,6 +181,15 @@ def command_qualify(args: argparse.Namespace) -> int:
         result.stats.merged_records,
     )
 
+    build_rejected = stages.read_build_rejections(workspace)
+    if build_rejected:
+        before = len(cases)
+        cases = tuple(case for case in cases if case.case_id not in build_rejected)
+        rejected.extend(build_rejected.values())
+        logger.info(
+            "Excluding %d cases a previous build rejected", before - len(cases)
+        )
+
     pinned = _load_pinned_splits(workspace, args.repin)
 
     if args.git_verify:

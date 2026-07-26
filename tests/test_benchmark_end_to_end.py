@@ -450,6 +450,100 @@ def test_build_stage_preserves_case_order_when_parallel(populated) -> None:
     ]
 
 
+def test_a_build_rejection_is_recorded_for_the_next_qualification(populated) -> None:
+    """Some exclusions are only knowable after a build.
+
+    Feeding them back is what keeps the published split equal to the set that
+    can actually be analysed; otherwise a rejected case keeps its slot and gold
+    holds fewer usable cases than it claims.
+    """
+    from patchpoc.benchmark.models import RejectedRecord
+    from patchpoc.benchmark.stages import read_build_rejections, write_build_rejections
+
+    workspace, cases = populated
+    rejected = RejectedRecord(
+        local_ids=cases[0].arvo_local_ids,
+        case_id=cases[0].case_id,
+        project=cases[0].project,
+        reason="sanitizer_instrumented",
+        detail="links the address sanitizer runtime",
+    )
+    write_build_rejections(workspace, [], [rejected])
+
+    stored = read_build_rejections(workspace)
+    assert set(stored) == {cases[0].case_id}
+    assert stored[cases[0].case_id].reason == "sanitizer_instrumented"
+
+
+def test_a_case_that_builds_after_a_fix_stops_being_rejected(populated) -> None:
+    """A rejection states a fact about the current code, not a permanent verdict."""
+    from patchpoc.benchmark.models import RejectedRecord
+    from patchpoc.benchmark.prepare import CaseBuildRecord
+    from patchpoc.benchmark.stages import read_build_rejections, write_build_rejections
+
+    workspace, cases = populated
+    case = cases[0]
+    write_build_rejections(
+        workspace,
+        [],
+        [
+            RejectedRecord(
+                local_ids=case.arvo_local_ids,
+                case_id=case.case_id,
+                project=case.project,
+                reason="preprocessing_failed",
+                detail="TRAP extraction failed",
+            )
+        ],
+    )
+    assert case.case_id in read_build_rejections(workspace)
+
+    # The extractor is fixed and the case now builds.
+    succeeded = CaseBuildRecord(
+        case_id=case.case_id,
+        project=case.project,
+        fuzz_target=case.fuzz_target,
+        image="n132/arvo:1-fix",
+        ok=True,
+        affected_functions=("target",),
+    )
+    write_build_rejections(workspace, [succeeded], [])
+
+    assert case.case_id not in read_build_rejections(workspace)
+
+
+def test_rejections_for_other_cases_survive_a_partial_rebuild(populated) -> None:
+    from patchpoc.benchmark.models import RejectedRecord
+    from patchpoc.benchmark.prepare import CaseBuildRecord
+    from patchpoc.benchmark.stages import read_build_rejections, write_build_rejections
+
+    workspace, cases = populated
+    entries = [
+        RejectedRecord(
+            local_ids=case.arvo_local_ids,
+            case_id=case.case_id,
+            project=case.project,
+            reason="sanitizer_instrumented",
+            detail="forced by the project build script",
+        )
+        for case in cases
+    ]
+    write_build_rejections(workspace, [], entries)
+
+    fixed = CaseBuildRecord(
+        case_id=cases[0].case_id,
+        project=cases[0].project,
+        fuzz_target=cases[0].fuzz_target,
+        image="n132/arvo:1-fix",
+        ok=True,
+    )
+    write_build_rejections(workspace, [fixed], [])
+
+    remaining = read_build_rejections(workspace)
+    assert cases[0].case_id not in remaining
+    assert cases[1].case_id in remaining
+
+
 def test_reporting_before_evaluating_is_refused(populated) -> None:
     workspace, _ = populated
     from patchpoc.benchmark.stages import StageError

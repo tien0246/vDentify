@@ -348,7 +348,7 @@ class DecompiledCodeExtractor(BaseExtractor):
                         "pseudocode_call_targets", expression_id,
                         target_address,
                     )
-                target_function = self.functions.get_at(callee.obj_ea)
+                target_function = self.function_at(callee.obj_ea)
                 if (
                     target_function is not None and
                     target_function.start_ea
