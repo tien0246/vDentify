@@ -241,6 +241,10 @@ class AppConfig(BaseModel):
     expand_frontier_depth: int = Field(default=1, ge=0)
     expand_max_new_functions: int = Field(default=15, gt=0)
 
+    # Benchmark
+    benchmark_concurrency: int = Field(default=1, gt=0)
+    benchmark_mcp_base_port: int = Field(default=18891, ge=1024, le=65534)
+
     # Logging
     log_level: str = "INFO"
 
@@ -283,6 +287,8 @@ class AppConfig(BaseModel):
             "PATCHPOC_LOOP_ACCEPT_THRESHOLD": "loop_accept_threshold",
             "PATCHPOC_EXPAND_FRONTIER_DEPTH": "expand_frontier_depth",
             "PATCHPOC_EXPAND_MAX_NEW_FUNCTIONS": "expand_max_new_functions",
+            "PATCHPOC_BENCHMARK_CONCURRENCY": "benchmark_concurrency",
+            "PATCHPOC_BENCHMARK_MCP_BASE_PORT": "benchmark_mcp_base_port",
             "PATCHPOC_LOG_LEVEL": "log_level",
         }
         for env_key, field_name in optional_app_fields.items():

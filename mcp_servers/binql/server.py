@@ -561,11 +561,23 @@ def compare_function_evidence_batch(
         after_context = after_matches[0] if after_matches else None
         if before_selector and before_context is None:
             return json.dumps(
-                {"status": "failure", "error": f"before selector not found: {before_selector}"}
+                {
+                    "status": "failure",
+                    "error_code": "function_selector_not_found",
+                    "role": "before",
+                    "selector": before_selector,
+                    "error": f"before selector not found: {before_selector}",
+                }
             )
         if after_selector and after_context is None:
             return json.dumps(
-                {"status": "failure", "error": f"after selector not found: {after_selector}"}
+                {
+                    "status": "failure",
+                    "error_code": "function_selector_not_found",
+                    "role": "after",
+                    "selector": after_selector,
+                    "error": f"after selector not found: {after_selector}",
+                }
             )
 
         before_digest = (

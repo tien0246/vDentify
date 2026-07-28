@@ -8,6 +8,7 @@ from patchpoc.benchmark.language import (
     classify_dwarf_language,
     classify_paths,
     combine,
+    is_native_source_language,
 )
 
 
@@ -38,6 +39,13 @@ def test_a_cpp_header_alone_makes_it_cpp() -> None:
 def test_touching_both_languages_is_mixed_not_c() -> None:
     # A patch spanning the boundary cannot have its effect attributed to C.
     assert classify_paths(["src/a.c", "src/b.cc"]) == "mixed"
+
+
+def test_all_c_family_classifications_are_supported() -> None:
+    assert is_native_source_language("c")
+    assert is_native_source_language("c++")
+    assert is_native_source_language("mixed")
+    assert not is_native_source_language("unknown")
 
 
 def test_non_source_files_carry_no_language() -> None:

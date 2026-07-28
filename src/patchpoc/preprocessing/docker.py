@@ -125,6 +125,15 @@ def run_preprocessing(
         "--name",
         container_name,
     ]
+    memory_mb = os.getenv("PATCHPOC_PREPROCESS_MEMORY_MB")
+    if memory_mb:
+        cmd.extend(["--memory", f"{int(memory_mb)}m"])
+    for variable in (
+        "PATCHPOC_CODEQL_RAM_MB",
+        "PATCHPOC_CODEQL_DISK_CACHE_MB",
+    ):
+        if value := os.getenv(variable):
+            cmd.extend(["-e", f"{variable}={int(value)}"])
     if after_path.parent == input_dir:
         cmd.extend([
             "-v", f"{input_dir}:/data/input:ro",
@@ -187,12 +196,19 @@ def run_preprocessing(
 def start_mcp_servers(
     docker_compose_file: Path | None = None,
     output_dir: Path | None = None,
+    *,
+    project_name: str | None = None,
+    diff_port: int = 8891,
+    binql_port: int = 8892,
 ) -> bool:
     """Start MCP servers via docker-compose.
 
     Args:
         docker_compose_file: Path to docker-compose.yml.
         output_dir: Host output directory mounted into the MCP containers.
+        project_name: Optional isolated Compose project name.
+        diff_port: Host port for the Diff MCP server.
+        binql_port: Host port for the BinQL MCP server.
     Returns:
         True if servers started successfully.
     """
@@ -206,19 +222,21 @@ def start_mcp_servers(
     compose_env["PATCHPOC_OUTPUT_DIR"] = str(
         (output_dir or Path("output")).expanduser().resolve()
     )
+    compose_env["PATCHPOC_MCP_DIFF_PORT"] = str(diff_port)
+    compose_env["PATCHPOC_MCP_BINQL_PORT"] = str(binql_port)
+    command = ["docker", "compose", "-f", str(compose_file)]
+    if project_name:
+        command.extend(["--project-name", project_name])
+    command.extend([
+        "up",
+        "-d",
+        "--wait",
+        "diff-server",
+        "binql-server",
+    ])
     try:
         subprocess.run(
-            [
-                "docker",
-                "compose",
-                "-f",
-                str(compose_file),
-                "up",
-                "-d",
-                "--wait",
-                "diff-server",
-                "binql-server",
-            ],
+            command,
             check=True,
             capture_output=True,
             text=True,
@@ -229,3 +247,38 @@ def start_mcp_servers(
     except subprocess.CalledProcessError as e:
         logger.error("Failed to start MCP servers: %s", e.stderr)
         return False
+
+
+def stop_mcp_servers(
+    docker_compose_file: Path | None = None,
+    *,
+    project_name: str,
+) -> bool:
+    """Stop one explicitly named Compose project."""
+    compose_file = docker_compose_file or Path("docker-compose.yml")
+    if not compose_file.exists():
+        logger.warning("docker-compose.yml not found at %s", compose_file)
+        return False
+    result = subprocess.run(
+        [
+            "docker",
+            "compose",
+            "-f",
+            str(compose_file),
+            "--project-name",
+            project_name,
+            "down",
+            "--remove-orphans",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        logger.error(
+            "Failed to stop MCP Compose project %s: %s",
+            project_name,
+            result.stderr,
+        )
+        return False
+    return True

@@ -2,8 +2,7 @@
 	docker-build-preprocessor docker-build-diff docker-build-binql \
 	docker-build-all docker-up docker-down docker-logs preprocess analyze \
 	check check-all lint-fix tui-install tui tui-test tui-typecheck tui-build \
-	bench-sync bench-qualify bench-build bench-run bench-evaluate bench-report \
-	bench-e2e bench-dataset
+	bench-sync bench-build bench-run bench-evaluate bench-report bench-e2e
 
 help:
 	@echo "Available commands:"
@@ -37,15 +36,12 @@ help:
 	@echo "    make docker-logs                - View Docker container logs"
 	@echo ""
 	@echo "  Benchmark:"
-	@echo "    make bench-dataset                                   - One-time: fetch ARVO + qualify into splits"
-	@echo "    make bench-e2e MODEL=<id> LIMIT=5                    - Build, run, evaluate, report in one pass"
-	@echo ""
-	@echo "    make bench-sync                                      - Fetch and verify the pinned ARVO database"
-	@echo "    make bench-qualify                                   - Re-qualify ARVO into cases and a split"
-	@echo "    make bench-build SPLIT=gold                          - Build both revisions and derive oracles"
-	@echo "    make bench-run SPLIT=gold MODEL=<id>                 - Preprocess once, then run trials"
-	@echo "    make bench-evaluate SPLIT=gold MODEL=<id>            - Score trials against oracles"
-	@echo "    make bench-report SPLIT=gold MODEL=<id>              - Aggregate with bootstrap intervals"
+	@echo "    make bench-sync                                      - Fetch official AIxCC C/C++ metadata"
+	@echo "    make bench-build                                     - Build binary pairs and hidden oracles"
+	@echo "    make bench-run                                       - Run cases concurrently using .env"
+	@echo "    make bench-evaluate                                  - Score completed cases"
+	@echo "    make bench-report                                    - Render JSON and Markdown reports"
+	@echo "    make bench-e2e                                       - Run the complete benchmark"
 	@echo ""
 	@echo "  Analysis:"
 	@echo "    make preprocess VULN=<path> PATCHED=<path>           - Run preprocessing"
@@ -149,40 +145,32 @@ COUNT ?= 10
 # Benchmark targets. The workspace holds the pinned dataset, the built case
 # binaries with their oracles, and the per-trial state; keep it out of the repo.
 BENCH_WORKSPACE ?= ./benchmark-workspace
-SPLIT ?= gold
-LIMIT ?= 0
-JOBS ?= 5
+PROJECT ?=
+CHALLENGE ?=
+BENCH_FILTERS = $(if $(PROJECT),--project "$(PROJECT)") $(if $(CHALLENGE),--challenge "$(CHALLENGE)")
 
 bench-sync:
 	uv run patchpoc-benchmark --workspace "$(BENCH_WORKSPACE)" sync
 
-bench-qualify:
-	uv run patchpoc-benchmark --workspace "$(BENCH_WORKSPACE)" qualify --git-verify
-
 bench-build:
-	uv run patchpoc-benchmark --workspace "$(BENCH_WORKSPACE)" build \
-		--split "$(SPLIT)" --limit "$(LIMIT)" --jobs "$(JOBS)"
+	uv run patchpoc-benchmark --workspace "$(BENCH_WORKSPACE)" build $(BENCH_FILTERS)
 
 bench-run:
-	@test -n "$(MODEL)" || { echo "Usage: make bench-run MODEL=<identifier>"; exit 1; }
-	uv run patchpoc-benchmark --workspace "$(BENCH_WORKSPACE)" run \
-		--split "$(SPLIT)" --limit "$(LIMIT)" --model "$(MODEL)" --count "$(COUNT)"
+	uv run patchpoc-benchmark --workspace "$(BENCH_WORKSPACE)" run $(BENCH_FILTERS)
 
 bench-evaluate:
-	@test -n "$(MODEL)" || { echo "Usage: make bench-evaluate MODEL=<identifier>"; exit 1; }
-	uv run patchpoc-benchmark --workspace "$(BENCH_WORKSPACE)" evaluate \
-		--split "$(SPLIT)" --limit "$(LIMIT)" --model "$(MODEL)"
+	uv run patchpoc-benchmark --workspace "$(BENCH_WORKSPACE)" evaluate
 
 bench-report:
-	@test -n "$(MODEL)" || { echo "Usage: make bench-report MODEL=<identifier>"; exit 1; }
-	uv run patchpoc-benchmark --workspace "$(BENCH_WORKSPACE)" report \
-		--split "$(SPLIT)" --model "$(MODEL)"
+	uv run patchpoc-benchmark --workspace "$(BENCH_WORKSPACE)" report
 
-bench-e2e: bench-build bench-run bench-evaluate bench-report
-	@echo "Benchmark end-to-end complete for split $(SPLIT), model $(MODEL)"
-
-bench-dataset: bench-sync bench-qualify
-	@echo "Dataset ready in $(BENCH_WORKSPACE)/manifest"
+bench-e2e:
+	$(MAKE) bench-sync
+	$(MAKE) bench-build
+	$(MAKE) bench-run
+	$(MAKE) bench-evaluate
+	$(MAKE) bench-report
+	@echo "AIxCC C/C++ benchmark complete"
 
 # Analysis targets
 preprocess:

@@ -25,7 +25,7 @@ services:
       - HOST=0.0.0.0
       - PATCHPOC_OUTPUT_ROOT=/data/output
     ports:
-      - "127.0.0.1:8891:8891"
+      - "127.0.0.1:${PATCHPOC_MCP_DIFF_PORT:-8891}:8891"
     volumes:
       - ${PATCHPOC_OUTPUT_DIR:-./output}:/data/output:ro
     healthcheck:
@@ -50,7 +50,7 @@ services:
       - CODEQL_BINARY_PATH=/opt/codeql
       - PATCHPOC_OUTPUT_ROOT=/data/output
     ports:
-      - "127.0.0.1:8892:8892"
+      - "127.0.0.1:${PATCHPOC_MCP_BINQL_PORT:-8892}:8892"
     volumes:
       - ${PATCHPOC_OUTPUT_DIR:-./output}:/data/output
     healthcheck:

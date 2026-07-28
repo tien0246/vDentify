@@ -458,6 +458,8 @@ def run_analysis(
     expand_depth: int | None = None,
     artifacts_dir: Path | None = None,
     model: str | None = None,
+    mcp_diff_url: str | None = None,
+    mcp_binql_url: str | None = None,
 ) -> object:
     """Run evidence-first per-candidate analysis and final correlation.
 
@@ -474,6 +476,8 @@ def run_analysis(
         model: Overrides the model configured in ``.env`` and clears any
             per-agent model overrides, so the whole run demonstrably uses one
             model. The resolved model is recorded in the run metrics.
+        mcp_diff_url: Explicit Diff MCP endpoint for this run.
+        mcp_binql_url: Explicit BinQL MCP endpoint for this run.
 
     Returns:
         Analysis result (CrewOutput or dict).
@@ -514,7 +518,10 @@ def run_analysis(
     candidate_concurrency = int(get_config_value("candidate_concurrency", 1))
 
     # Connect to MCP servers and run crew with tools
-    with create_mcp_connection() as mcp:
+    with create_mcp_connection(
+        diff_url=mcp_diff_url,
+        binql_url=mcp_binql_url,
+    ) as mcp:
         logger.info("MCP server connections:\n%s", mcp.summary())
 
         from patchpoc.preprocessing.artifacts import PreprocessingArtifacts
@@ -734,7 +741,10 @@ def run_analysis(
         from patchpoc.tools.mcp import MCPWorkerPool
 
         worker_pool = MCPWorkerPool(
-            lambda: create_mcp_connection(enabled_servers=("binql",))
+            lambda: create_mcp_connection(
+                binql_url=mcp_binql_url,
+                enabled_servers=("binql",),
+            )
         )
 
         def worker_binql_tools() -> list:
@@ -1668,6 +1678,23 @@ Examples:
         help="Auto-start MCP servers via docker-compose before analysis",
     )
     parser.add_argument(
+        "--compose-project-name",
+        default=None,
+        help="Compose project name used to isolate auto-started MCP services",
+    )
+    parser.add_argument(
+        "--mcp-diff-port",
+        type=int,
+        default=None,
+        help="Host port for the auto-started Diff MCP server",
+    )
+    parser.add_argument(
+        "--mcp-binql-port",
+        type=int,
+        default=None,
+        help="Host port for the auto-started BinQL MCP server",
+    )
+    parser.add_argument(
         "--output-json", type=Path, default=None,
         help="Path to write the final report as JSON",
     )
@@ -1701,6 +1728,22 @@ def execute(
     # separate artifacts directory is given, preprocessing reads and writes there
     # and only the analysis state stays under --output.
     artifacts_dir = (args.artifacts_dir or args.output).resolve()
+    mcp_diff_port = (
+        args.mcp_diff_port if args.mcp_diff_port is not None else 8891
+    )
+    mcp_binql_port = (
+        args.mcp_binql_port if args.mcp_binql_port is not None else 8892
+    )
+    mcp_diff_url = (
+        f"http://127.0.0.1:{mcp_diff_port}"
+        if args.mcp_diff_port is not None
+        else None
+    )
+    mcp_binql_url = (
+        f"http://127.0.0.1:{mcp_binql_port}"
+        if args.mcp_binql_port is not None
+        else None
+    )
 
     # Phase 1: Docker preprocessing
     logger.info("=" * 60)
@@ -1738,19 +1781,25 @@ def execute(
         )
 
     # Phase 1.5: Start MCP servers if requested
+    mcp_startup_elapsed = 0.0
     if args.start_servers:
         logger.info("=" * 60)
         logger.info("[Phase 1.5] Starting MCP Servers")
         logger.info("=" * 60)
+        mcp_startup_started = time.time()
         with _runtime_scope("mcp-startup", "system", "Starting MCP servers"):
             if not start_mcp_servers(
                 docker_compose_file=None,
                 output_dir=artifacts_dir,
+                project_name=args.compose_project_name,
+                diff_port=mcp_diff_port,
+                binql_port=mcp_binql_port,
             ):
                 logger.error("Failed to start MCP servers. Start manually: make docker-up")
                 raise ExecutionError(
                     "Failed to start MCP servers. Start manually: make docker-up"
                 )
+        mcp_startup_elapsed = time.time() - mcp_startup_started
 
     # Phase 2: Multi-agent analysis
     logger.info("=" * 60)
@@ -1765,6 +1814,8 @@ def execute(
             expand_depth=args.expand_depth,
             artifacts_dir=artifacts_dir,
             model=args.model,
+            mcp_diff_url=mcp_diff_url,
+            mcp_binql_url=mcp_binql_url,
         )
     except KeyboardInterrupt:
         logger.info("Analysis interrupted by user")
@@ -1787,6 +1838,25 @@ def execute(
     if metrics_path.is_file():
         try:
             execution_metrics = json.loads(metrics_path.read_text(encoding="utf-8"))
+            from patchpoc.agents.llm_hooks import (
+                get_llm_usage_summary,
+                get_tool_call_count,
+            )
+
+            execution_metrics["phases"] = {
+                "preprocessing_seconds": phase1_elapsed,
+                "mcp_startup_seconds": mcp_startup_elapsed,
+                "analysis_seconds": phase2_elapsed,
+                "total_seconds": total_elapsed,
+            }
+            execution_metrics["totals"] = {
+                "tool_calls": get_tool_call_count(),
+            }
+            execution_metrics["llm_usage"] = get_llm_usage_summary()
+            metrics_path.write_text(
+                json.dumps(execution_metrics, indent=2, sort_keys=True),
+                encoding="utf-8",
+            )
         except (OSError, ValueError) as error:
             logger.warning("Could not read execution metrics from %s: %s", metrics_path, error)
     if runtime.render_final_report:

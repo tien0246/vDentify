@@ -155,7 +155,13 @@ def test_max_new_zero_returns_empty():
 def _batch_responder(kwargs):
     after = kwargs["candidates"][0]["after_function"]
     if after == "0xbad":  # not a CodeQL function (e.g. a PLT stub)
-        return {"status": "failure", "error": f"after selector not found: {after}"}
+        return {
+            "status": "failure",
+            "error_code": "function_selector_not_found",
+            "role": "after",
+            "selector": after,
+            "error": f"after selector not found: {after}",
+        }
     if after == "0xoffline":
         return {"status": "failure", "error": "CodeQL database is offline"}
     return {

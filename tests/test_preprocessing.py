@@ -597,3 +597,31 @@ class TestStartMCPServers:
         assert mock_run.call_args.kwargs["env"]["PATCHPOC_OUTPUT_DIR"] == str(
             output.resolve()
         )
+
+    @patch("patchpoc.preprocessing.docker.subprocess.run")
+    def test_isolates_compose_project_and_host_ports(self, mock_run, tmp_path):
+        from patchpoc.preprocessing import start_mcp_servers
+
+        compose = tmp_path / "docker-compose.yml"
+        compose.write_text("services: {}", encoding="utf-8")
+
+        assert start_mcp_servers(
+            compose,
+            output_dir=tmp_path / "case",
+            project_name="patchpoc-benchmark-2",
+            diff_port=19001,
+            binql_port=19002,
+        )
+
+        command = mock_run.call_args.args[0]
+        environment = mock_run.call_args.kwargs["env"]
+        assert command[:6] == [
+            "docker",
+            "compose",
+            "-f",
+            str(compose),
+            "--project-name",
+            "patchpoc-benchmark-2",
+        ]
+        assert environment["PATCHPOC_MCP_DIFF_PORT"] == "19001"
+        assert environment["PATCHPOC_MCP_BINQL_PORT"] == "19002"

@@ -1,425 +1,763 @@
-"""Two-revision builds inside the ARVO reproduction container.
-
-Both sides of a case are built from one image with one configuration, so the
-only difference between the two binaries is the patch itself. The configuration
-is clang, ``-O2 -g``, no sanitizer, and the standalone fuzzing engine, which
-keeps the binary close to a release build and free of instrumentation an analysis
-would otherwise have to see through.
-
-Three properties of the OSS-Fuzz ``compile`` contract shape this module, all
-confirmed against real ARVO images rather than assumed:
-
-* With ``FUZZING_ENGINE=none``, ``compile`` builds no engine at all and still
-  links ``$LIB_FUZZING_ENGINE``, which does not exist in the image. The engine
-  archive is therefore assembled here from the image's own
-  ``StandaloneFuzzTargetMain.c``, at the baked-in path, so that a ``build.sh``
-  hard-coding ``-lFuzzingEngine`` also resolves.
-* ``compile`` overwrites ``CXXFLAGS`` with ``$CFLAGS $CXXFLAGS_EXTRA``. Passing
-  ``CXXFLAGS`` has no effect; the optimization and debug level must come from
-  ``CFLAGS``.
-* ``FUZZING_LANGUAGE`` is mandatory in recent images and ignored by older ones,
-  so it is always set.
-
-A project whose ``build.sh`` refuses ``SANITIZER=none`` fails the build. That is
-a real dataset limitation, recorded as ``build_failed`` rather than worked around
-per project.
-"""
+"""Build AIxCC source pairs and derive hidden binary oracles."""
 
 from __future__ import annotations
 
+import hashlib
 import logging
+import os
 import shutil
 import subprocess
 import tempfile
-from dataclasses import dataclass
+import threading
+import time
+from collections.abc import Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Protocol, cast
 
-from pydantic import BaseModel, ConfigDict, Field
+from elftools.elf.dynamic import DynamicSection
+from elftools.elf.elffile import ELFFile
+from pydantic import BaseModel, ConfigDict
 
-from patchpoc.benchmark.models import BenchmarkCase, Language, RejectionReason
+from patchpoc.benchmark.dataset import load_cases
+from patchpoc.benchmark.diffmap import changed_lines_by_path, parse_unified_diff
+from patchpoc.benchmark.language import classify_paths, is_native_source_language
+from patchpoc.benchmark.models import BenchmarkCase, BuildRecord
+from patchpoc.benchmark.oracle import (
+    BinaryOracle,
+    OracleError,
+    extract_oracle,
+    file_digest,
+    strip_binary,
+    verify_stripped,
+)
+from patchpoc.benchmark.workspace import BenchmarkWorkspace
 
 logger = logging.getLogger(__name__)
 
-_STRICT = ConfigDict(extra="forbid", strict=True, frozen=True)
-
-ARVO_IMAGE_PREFIX = "n132/arvo"
-ARVO_IMAGE_SUFFIX = "fix"
-
-# ``-pthread`` is required, not cosmetic. OSS-Fuzz's real engine archives are
-# linked by ``compile_<engine>``, which supplies the threading libraries the C++
-# runtime needs; a hand-assembled standalone archive records no such dependency,
-# so a static libc++ fails to resolve ``pthread_getspecific`` at the final link.
-# ``-pthread`` is a driver flag valid at both compile and link time, so it reaches
-# the link wherever the project passes its flags through.
-BUILD_CFLAGS = "-O2 -g -pthread"
-BUILD_TIMEOUT_SECONDS = 5400
-PULL_TIMEOUT_SECONDS = 3600
-
-# Exit codes the in-container script uses to distinguish its own preconditions
-# from a genuine compile failure.
-EXIT_NO_REPOSITORY = 3
-EXIT_NO_TARGET = 4
-EXIT_NO_ENGINE_SOURCE = 5
-
-# libFuzzer-only entry points that some targets reference from a custom mutator.
-# The benchmark never fuzzes, so a linkable definition is all that is required.
-_ENGINE_STUBS = """
-#include <stddef.h>
-size_t LLVMFuzzerMutate(unsigned char *data, size_t size, size_t max_size) {
-    (void)data; (void)max_size;
-    return size;
-}
-"""
-
-# Built once per container run. `set -u` is deliberately not used: the image's
-# own scripts reference unset variables.
-_BUILD_SCRIPT = r"""
-set -e
-
-REVISION="$1"
-FUZZ_TARGET="$2"
-
-# A private or moved submodule would otherwise make git wait for credentials
-# forever, stalling an unattended run instead of failing the case.
-export GIT_TERMINAL_PROMPT=0
-export GIT_ASKPASS=/bin/true
-export GIT_SSH_COMMAND="ssh -o BatchMode=yes -o StrictHostKeyChecking=no"
-
-ENGINE_SOURCE=/src/libfuzzer/standalone/StandaloneFuzzTargetMain.c
-if [ ! -f "$ENGINE_SOURCE" ]; then
-    echo "PATCHPOC_ERROR: standalone engine source missing at $ENGINE_SOURCE" >&2
-    exit 5
-fi
-
-# Locate the checkout holding this revision by asking each repository, so no
-# project name, directory name, or path layout is assumed.
-SRCDIR=""
-for candidate in /src/*/; do
-    if [ -e "$candidate/.git" ] && \
-       git -C "$candidate" cat-file -e "${REVISION}^{commit}" 2>/dev/null; then
-        SRCDIR="$candidate"
-        break
-    fi
-done
-if [ -z "$SRCDIR" ]; then
-    echo "PATCHPOC_ERROR: no repository under /src contains $REVISION" >&2
-    exit 3
-fi
-echo "PATCHPOC_SRCDIR=$SRCDIR"
-
-git -C "$SRCDIR" checkout --quiet --force "$REVISION"
-timeout 900 git -C "$SRCDIR" submodule update --init --recursive --quiet 2>/dev/null || \
-    echo "PATCHPOC_NOTE: submodule update skipped" >&2
-
-# Assemble the standalone engine at the path compile links unconditionally.
-"${CC:-clang}" -O2 -g -c "$ENGINE_SOURCE" -o /tmp/patchpoc_engine_main.o
-cat > /tmp/patchpoc_engine_stubs.c <<'PATCHPOC_STUBS'
-__PATCHPOC_STUBS__
-PATCHPOC_STUBS
-"${CC:-clang}" -O2 -g -c /tmp/patchpoc_engine_stubs.c -o /tmp/patchpoc_engine_stubs.o
-mkdir -p "$(dirname "${LIB_FUZZING_ENGINE:-/usr/lib/libFuzzingEngine.a}")"
-ar rcs "${LIB_FUZZING_ENGINE:-/usr/lib/libFuzzingEngine.a}" \
-    /tmp/patchpoc_engine_main.o /tmp/patchpoc_engine_stubs.o
-
-compile
-
-if [ ! -f "$OUT/$FUZZ_TARGET" ]; then
-    echo "PATCHPOC_ERROR: $OUT/$FUZZ_TARGET was not produced" >&2
-    ls -1 "$OUT" >&2 || true
-    exit 4
-fi
-cp "$OUT/$FUZZ_TARGET" /patchpoc-binary
-echo "PATCHPOC_BUILD_OK"
-"""
+_STRICT = ConfigDict(extra="forbid", frozen=True)
+_TOOLING_LOCKS: dict[str, threading.Lock] = {}
+_TOOLING_LOCKS_GUARD = threading.Lock()
+_REPOSITORY_LOCKS: dict[str, threading.Lock] = {}
+_REPOSITORY_LOCKS_GUARD = threading.Lock()
+_IMAGE_LOCKS: dict[str, threading.Lock] = {}
+_IMAGE_LOCKS_GUARD = threading.Lock()
 
 
 class BuildError(RuntimeError):
-    """Raised when the build harness itself cannot run."""
+    """Raised when a case cannot produce a sound binary pair."""
 
 
-class BuildOutcome(BaseModel):
-    """Result of building one side of one case."""
+class SourceMappingUnsupported(BuildError):
+    """Raised when no built ELF preserves the oracle source provenance."""
+
+
+class _NeededTag(Protocol):
+    needed: str
+
+
+class CaseOracle(BaseModel):
+    """Ground truth kept outside the PatchPOC run directory."""
 
     model_config = _STRICT
 
-    role: str = Field(pattern=r"^(before|after)$")
-    revision: str = Field(min_length=1)
-    ok: bool
-    image: str = Field(min_length=1)
-    image_digest: str = Field(default="")
-    binary_sha256: str = Field(default="")
-    source_dir: str = Field(default="", description="Checkout used inside the container")
-    reason: RejectionReason | None = None
-    detail: str = Field(default="")
-    log_tail: str = Field(default="")
-    duration_seconds: float = Field(default=0.0, ge=0.0)
+    case_id: str
+    kind: str
+    vulnerability_id: str = ""
+    expected_cwes: tuple[str, ...] = ()
+    before: BinaryOracle
+    after: BinaryOracle
 
 
-@dataclass(frozen=True)
-class BuildConfig:
-    """The single build configuration applied to both revisions of every case."""
-
-    cflags: str = BUILD_CFLAGS
-    sanitizer: str = "none"
-    fuzzing_engine: str = "none"
-    architecture: str = "x86_64"
-    image_suffix: str = ARVO_IMAGE_SUFFIX
-    timeout_seconds: int = BUILD_TIMEOUT_SECONDS
-
-    def environment(self, language: Language) -> dict[str, str]:
-        """Environment overrides handed to ``compile``.
-
-        ``CXXFLAGS`` is absent on purpose: ``compile`` derives it from ``CFLAGS``
-        and would discard anything passed here.
-        """
-        return {
-            "SANITIZER": self.sanitizer,
-            "FUZZING_ENGINE": self.fuzzing_engine,
-            "FUZZING_LANGUAGE": "c++" if language == "c++" else "c",
-            "ARCHITECTURE": self.architecture,
-            "CFLAGS": self.cflags,
-        }
-
-    def fingerprint(self) -> dict[str, str]:
-        """Configuration identity recorded alongside every built binary."""
-        return {
-            "cflags": self.cflags,
-            "sanitizer": self.sanitizer,
-            "fuzzing_engine": self.fuzzing_engine,
-            "architecture": self.architecture,
-            "image_suffix": self.image_suffix,
-        }
+def _run(
+    command: Sequence[str],
+    *,
+    cwd: Path | None = None,
+    log_path: Path | None = None,
+) -> subprocess.CompletedProcess[str]:
+    completed = subprocess.run(
+        list(command),
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    if log_path is not None:
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        log_path.write_text(
+            f"$ {' '.join(command)}\n\n{completed.stdout}{completed.stderr}",
+            encoding="utf-8",
+        )
+    if completed.returncode != 0:
+        detail = (completed.stderr or completed.stdout).strip()
+        raise BuildError(f"{' '.join(command[:3])} failed: {detail[-2000:]}")
+    return completed
 
 
-def image_for_case(case: BenchmarkCase, config: BuildConfig | None = None) -> str:
-    """Container image for a case.
-
-    A multi-label case merges several ARVO records; the lowest record id is used
-    so the chosen image is a deterministic function of the case.
-    """
-    suffix = (config or BuildConfig()).image_suffix
-    return f"{ARVO_IMAGE_PREFIX}:{min(case.arvo_local_ids)}-{suffix}"
+def _repo_key(url: str) -> str:
+    return hashlib.sha256(url.encode()).hexdigest()[:16]
 
 
-def build_script() -> str:
-    """The in-container build script with its stub source inlined."""
-    return _BUILD_SCRIPT.replace("__PATCHPOC_STUBS__", _ENGINE_STUBS.strip())
+def _ensure_bare_repository(cache_root: Path, url: str) -> Path:
+    repository = cache_root / f"{_repo_key(url)}.git"
+    if repository.is_dir():
+        return repository
+    repository.parent.mkdir(parents=True, exist_ok=True)
+    _run(["git", "init", "--bare", str(repository)])
+    _run(["git", "--git-dir", str(repository), "remote", "add", "origin", url])
+    return repository
 
 
-def docker_command(
-    image: str,
-    revision: str,
-    fuzz_target: str,
-    language: Language,
-    export_dir: Path,
-    config: BuildConfig,
-    container_name: str = "",
-) -> list[str]:
-    """Assemble the ``docker run`` invocation for one revision.
+def _repository_lock(path: Path) -> threading.Lock:
+    key = str(path.resolve())
+    with _REPOSITORY_LOCKS_GUARD:
+        return _REPOSITORY_LOCKS.setdefault(key, threading.Lock())
 
-    ``container_name`` lets the caller stop the container if the client is
-    killed by a timeout. ``--rm`` only reaps a container that stops, and a
-    timeout kills the client rather than the container, so without a name the
-    build would keep running on the daemon side unreachable.
-    """
-    command = [
-        "docker",
-        "run",
-        "--rm",
-        "--platform",
-        "linux/amd64",
-        "-v",
-        f"{export_dir.resolve()}:/patchpoc-out",
-        "--entrypoint",
-        "/bin/bash",
-    ]
-    if container_name:
-        command.extend(["--name", container_name])
-    for name, value in sorted(config.environment(language).items()):
-        command.extend(["-e", f"{name}={value}"])
-    command.extend(
+
+def _image_lock(project: str) -> threading.Lock:
+    with _IMAGE_LOCKS_GUARD:
+        return _IMAGE_LOCKS.setdefault(project, threading.Lock())
+
+
+def _helper_supports_option(helper: Path, command: str, option: str) -> bool:
+    completed = subprocess.run(
+        ["python3", str(helper), command, "--help"],
+        cwd=helper.parent.parent,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    if completed.returncode != 0:
+        raise BuildError(
+            f"could not inspect AIxCC helper capabilities for {command}: "
+            f"{completed.stderr.strip()}"
+        )
+    return option in f"{completed.stdout}\n{completed.stderr}"
+
+
+def _restore_source_ownership(source: Path, image: str) -> None:
+    _run(
         [
+            "docker",
+            "run",
+            "--rm",
+            "--platform",
+            "linux/amd64",
+            "--entrypoint",
+            "/bin/chown",
+            "-v",
+            f"{source.resolve()}:/source",
             image,
-            "-c",
-            f"{build_script()}\ncp /patchpoc-binary /patchpoc-out/binary\n",
-            "patchpoc-build",
-            revision,
-            fuzz_target,
+            "-R",
+            f"{os.getuid()}:{os.getgid()}",
+            "/source",
         ]
     )
-    return command
 
 
-def pull_image(image: str, *, timeout: int = PULL_TIMEOUT_SECONDS) -> str:
-    """Pull an image and return its resolved digest."""
-    pull = subprocess.run(
-        ["docker", "pull", "--platform", "linux/amd64", "--quiet", image],
+def _fetch(repository: Path, ref: str) -> str:
+    if not ref:
+        raise BuildError("empty git reference")
+    completed = _run(
+        [
+            "git",
+            "--git-dir",
+            str(repository),
+            "fetch",
+            "--depth",
+            "1",
+            "origin",
+            ref,
+        ]
+    )
+    del completed
+    return _run(
+        ["git", "--git-dir", str(repository), "rev-parse", "FETCH_HEAD"]
+    ).stdout.strip()
+
+
+def _add_worktree(repository: Path, commit: str, destination: Path) -> None:
+    _run(
+        [
+            "git",
+            "--git-dir",
+            str(repository),
+            "worktree",
+            "add",
+            "--detach",
+            str(destination),
+            commit,
+        ]
+    )
+
+
+def _remove_worktree(repository: Path, destination: Path) -> None:
+    subprocess.run(
+        [
+            "git",
+            "--git-dir",
+            str(repository),
+            "worktree",
+            "remove",
+            "--force",
+            str(destination),
+        ],
         capture_output=True,
         text=True,
-        timeout=timeout,
         check=False,
     )
-    if pull.returncode != 0:
-        raise BuildError(f"docker pull {image} failed: {pull.stderr.strip()}")
-
-    from patchpoc.benchmark.provenance import docker_image_digest
-
-    return docker_image_digest(image)
 
 
-def stop_container(name: str) -> None:
-    """Stop a named build container, if it is still running.
+def _ensure_tooling(workspace: BenchmarkWorkspace, case: BenchmarkCase) -> Path:
+    key = _repo_key(f"{case.fuzz_tooling_url}@{case.fuzz_tooling_ref}")
+    destination = workspace.tooling_cache / key
+    with _tooling_lock(destination):
+        if destination.is_dir():
+            _ensure_lfs_assets(destination)
+            return destination
+        partial = destination.with_name(f"{destination.name}.partial")
+        shutil.rmtree(partial, ignore_errors=True)
+        _run(
+            [
+                "git",
+                "clone",
+                "--depth",
+                "1",
+                "--branch",
+                case.fuzz_tooling_ref,
+                case.fuzz_tooling_url,
+                str(partial),
+            ]
+        )
+        partial.rename(destination)
+        _ensure_lfs_assets(destination)
+    return destination
 
-    A ``docker run`` client killed by a timeout leaves the container compiling
-    on the daemon side. Over a long build that would accumulate containers each
-    burning a core and filling disk.
-    """
-    removal = subprocess.run(
-        ["docker", "rm", "--force", name],
+
+def _ensure_lfs_assets(tooling: Path) -> None:
+    marker = tooling / ".patchpoc-lfs-ready"
+    if marker.is_file():
+        return
+    completed = subprocess.run(
+        ["git", "-C", str(tooling), "lfs", "version"],
         capture_output=True,
         text=True,
-        timeout=300,
         check=False,
     )
-    if removal.returncode == 0:
-        logger.warning("Stopped timed-out build container %s", name)
+    if completed.returncode != 0:
+        raise BuildError(
+            "AIxCC fuzz tooling contains Git LFS assets; install git-lfs "
+            "before building benchmark cases"
+        )
+    _run(["git", "-C", str(tooling), "lfs", "pull"])
+    marker.touch()
 
 
-def remove_image(image: str) -> None:
-    """Delete a local image; ARVO images are large and accumulate quickly."""
-    removal = subprocess.run(
-        ["docker", "image", "rm", "--force", image],
-        capture_output=True,
-        text=True,
-        timeout=600,
-        check=False,
-    )
-    if removal.returncode != 0:
-        logger.debug("Could not remove image %s: %s", image, removal.stderr.strip())
+def _tooling_lock(path: Path) -> threading.Lock:
+    key = str(path.resolve())
+    with _TOOLING_LOCKS_GUARD:
+        return _TOOLING_LOCKS.setdefault(key, threading.Lock())
 
 
-def _classify(exit_code: int, stderr: str) -> tuple[RejectionReason, str]:
-    """Map an in-container exit code to a rejection reason."""
-    if exit_code == EXIT_NO_REPOSITORY:
-        return "unknown_commit", "No repository in the image contains the revision"
-    if exit_code == EXIT_NO_TARGET:
-        return "build_failed", "compile succeeded but the fuzz target was not produced"
-    if exit_code == EXIT_NO_ENGINE_SOURCE:
-        return "build_failed", "The image carries no standalone fuzzing engine source"
-    return "build_failed", f"compile exited {exit_code}"
+def _binary_name(harness: str) -> str:
+    return harness.split("@", 1)[0]
 
 
-def _source_dir(stdout: str) -> str:
-    for line in stdout.splitlines():
-        if line.startswith("PATCHPOC_SRCDIR="):
-            return line.split("=", 1)[1].strip()
-    return ""
+def _elf_artifacts(tooling: Path, project: str, harness: str) -> tuple[Path, ...]:
+    """Return the harness and its locally built ELF dependencies."""
+    output_root = tooling / "build" / "out" / project
+    build_root = tooling / "build"
+    preferred = output_root / _binary_name(harness)
+    if not preferred.is_file():
+        return ()
+
+    candidates = [preferred]
+    pending = [preferred]
+    indexed_names: dict[str, tuple[Path, ...]] = {}
+    while pending:
+        artifact = pending.pop()
+        try:
+            with artifact.open("rb") as handle:
+                elf = ELFFile(handle)
+                dynamic = next(
+                    (
+                        section
+                        for section in elf.iter_sections()
+                        if isinstance(section, DynamicSection)
+                    ),
+                    None,
+                )
+                needed = (
+                    tuple(
+                        cast(_NeededTag, tag).needed
+                        for tag in dynamic.iter_tags()
+                        if tag.entry.d_tag == "DT_NEEDED"
+                    )
+                    if dynamic is not None
+                    else ()
+                )
+        except (OSError, ValueError):
+            continue
+
+        for name in needed:
+            matches = indexed_names.get(name)
+            if matches is None:
+                matches = tuple(
+                    path
+                    for path in build_root.rglob(name)
+                    if path.is_file()
+                )
+                indexed_names[name] = matches
+            for dependency in matches:
+                if dependency not in candidates:
+                    candidates.append(dependency)
+                    pending.append(dependency)
+    return tuple(candidates)
 
 
-def build_revision(
-    *,
+def _select_artifact(
+    tooling: Path,
     case: BenchmarkCase,
-    role: str,
-    revision: str,
+    changed_lines: Mapping[str, frozenset[int]],
+) -> Path:
+    """Select the ELF containing the declared source locations."""
+    failures: list[str] = []
+    for artifact in _elf_artifacts(tooling, case.project, case.harness):
+        try:
+            oracle = extract_oracle(artifact, role="before", changed_lines=changed_lines)
+        except (OSError, OracleError, ValueError) as error:
+            failures.append(f"{artifact.name}: {error}")
+            continue
+        if oracle.changed_functions and is_native_source_language(
+            oracle.source_language
+        ):
+            return artifact
+        failures.append(
+            f"{artifact.name}: language={oracle.source_language}, "
+            f"functions={len(oracle.changed_functions)}"
+        )
+    detail = "; ".join(failures[-8:])
+    raise SourceMappingUnsupported(
+        "source locations do not map to a C-family ELF artifact"
+        + (f": {detail}" if detail else "")
+    )
+
+
+def _build_harness(
+    workspace: BenchmarkWorkspace,
+    case: BenchmarkCase,
+    *,
+    source: Path,
+    source_key: str,
     destination: Path,
-    image: str,
-    image_digest: str = "",
-    config: BuildConfig | None = None,
-    log_tail_lines: int = 60,
-) -> BuildOutcome:
-    """Build one revision of a case and copy the unstripped binary out."""
-    if role not in ("before", "after"):
-        raise ValueError(f"role must be before or after, got {role!r}")
-    if not revision:
-        raise BuildError(f"{case.case_id} has no {role} revision to build")
+    log_path: Path,
+    changed_lines: Mapping[str, frozenset[int]] | None = None,
+) -> None:
+    changed_line_items = (
+        ()
+        if changed_lines is None
+        else tuple(sorted(changed_lines.items()))
+    )
+    cache_key = hashlib.sha256(
+        "\x1f".join(
+            (
+                case.fuzz_tooling_url,
+                case.fuzz_tooling_ref,
+                case.project,
+                source_key,
+                case.harness,
+                    "\x1e".join(
+                        f"{path}:{','.join(str(line) for line in sorted(lines))}"
+                        for path, lines in changed_line_items
+                    ),
+            )
+        ).encode()
+    ).hexdigest()
+    cached = workspace.binary_cache / cache_key
+    if cached.is_file():
+        shutil.copy2(cached, destination)
+        return
 
-    settings = config or BuildConfig()
-    destination.parent.mkdir(parents=True, exist_ok=True)
+    tooling = _ensure_tooling(workspace, case)
+    image_tag = hashlib.sha256(
+        f"{case.fuzz_tooling_ref}\x1f{case.project}".encode()
+    ).hexdigest()[:16]
+    helper = tooling / "infra" / "helper.py"
+    if not helper.is_file():
+        raise BuildError(f"AIxCC fuzz tooling has no helper.py: {tooling}")
 
-    import time
+    supports_image_tag = _helper_supports_option(
+        helper, "build_image", "--docker_image_tag"
+    )
+    supports_fuzzer_tag = _helper_supports_option(
+        helper, "build_fuzzers", "--docker_image_tag"
+    )
+    supports_tag = supports_image_tag and supports_fuzzer_tag
+    image_arguments = ["--docker_image_tag", image_tag] if supports_tag else []
+    build_lock = _tooling_lock(tooling) if supports_tag else _image_lock(case.project)
+    image = (
+        f"aixcc-afc/{case.project}:{image_tag}"
+        if supports_tag
+        else f"aixcc-afc/{case.project}"
+    )
+
+    with build_lock:
+        marker = tooling / f".patchpoc-image-{case.project}-{image_tag}"
+        if not marker.is_file():
+            _run(
+                [
+                    "python3",
+                    str(helper),
+                    "build_image",
+                    "--no-pull",
+                    "--architecture",
+                    "x86_64",
+                    *image_arguments,
+                    case.project,
+                ],
+                cwd=tooling,
+                log_path=log_path.with_suffix(".image.log"),
+            )
+            marker.touch()
+
+        try:
+            _run(
+                [
+                    "python3",
+                    str(helper),
+                    "build_fuzzers",
+                    "--clean",
+                    "--architecture",
+                    "x86_64",
+                    *image_arguments,
+                    case.project,
+                    str(source.resolve()),
+                ],
+                cwd=tooling,
+                log_path=log_path,
+            )
+        finally:
+            if not supports_tag:
+                _restore_source_ownership(source, image)
+        if changed_lines is not None:
+            produced = _select_artifact(tooling, case, changed_lines)
+        else:
+            produced = tooling / "build" / "out" / case.project / _binary_name(
+                case.harness
+            )
+            if not produced.is_file():
+                raise BuildError(
+                    f"build produced no {case.harness!r} binary under "
+                    f"{tooling / 'build' / 'out' / case.project}"
+                )
+        cached.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(produced, cached)
+        cached.chmod(0o755)
+        shutil.copy2(cached, destination)
+
+
+def _location_lines(case: BenchmarkCase) -> dict[str, frozenset[int]]:
+    result: dict[str, set[int]] = {}
+    for location in case.locations:
+        result.setdefault(location.path, set()).update(
+            range(location.start_line, location.end_line + 1)
+        )
+    return {path: frozenset(lines) for path, lines in result.items()}
+
+
+def _diff_lines(
+    patch: str,
+) -> tuple[dict[str, frozenset[int]], dict[str, frozenset[int]]]:
+    changes = parse_unified_diff(patch)
+    before = changed_lines_by_path(changes, "before")
+    after = changed_lines_by_path(changes, "after")
+    return before, after
+
+
+def _merge_changed_lines(
+    *mappings: Mapping[str, frozenset[int]],
+) -> dict[str, frozenset[int]]:
+    merged: dict[str, set[int]] = {}
+    for mapping in mappings:
+        for path, lines in mapping.items():
+            merged.setdefault(path, set()).update(lines)
+    return {path: frozenset(lines) for path, lines in merged.items()}
+
+
+def _prepare_sources(
+    workspace: BenchmarkWorkspace,
+    case: BenchmarkCase,
+    temporary: Path,
+) -> tuple[Path, Path, str, str, Mapping[str, frozenset[int]], Mapping[str, frozenset[int]]]:
+    repository = _ensure_bare_repository(workspace.source_cache, case.repository_url)
+    challenge_commit = _fetch(repository, case.challenge_commit)
+    before_source = temporary / "before"
+    after_source = temporary / "after"
+    _add_worktree(repository, challenge_commit, before_source)
+
+    try:
+        if case.kind == "vulnerability":
+            _add_worktree(repository, challenge_commit, after_source)
+            patch_path = workspace.root / case.patch_file
+            patch = patch_path.read_text(encoding="utf-8")
+            _run(
+                [
+                    "git",
+                    "-C",
+                    str(after_source),
+                    "apply",
+                    "--whitespace=nowarn",
+                    str(patch_path),
+                ]
+            )
+            patch_before, patch_after = _diff_lines(patch)
+            location_lines = _location_lines(case)
+            if not location_lines:
+                raise BuildError(f"{case.case_id} has no AIxCC source locations")
+            changed_paths = set(patch_before) | set(patch_after)
+            if not is_native_source_language(classify_paths(changed_paths)):
+                raise BuildError("patch has no C-family source changes")
+            return (
+                before_source,
+                after_source,
+                challenge_commit,
+                case.patch_sha256,
+                _merge_changed_lines(location_lines, patch_before),
+                patch_after,
+            )
+
+        base_commit = _fetch(repository, case.base_ref)
+        _add_worktree(repository, base_commit, after_source)
+        patch = _run(
+            [
+                "git",
+                "--git-dir",
+                str(repository),
+                "diff",
+                "--no-ext-diff",
+                "--unified=0",
+                base_commit,
+                challenge_commit,
+                "--",
+            ]
+        ).stdout
+        base_lines, delta_lines = _diff_lines(patch)
+        changed_paths = set(base_lines) | set(delta_lines)
+        if not is_native_source_language(classify_paths(changed_paths)):
+            raise BuildError("delta has no C-family source changes")
+        return (
+            before_source,
+            after_source,
+            challenge_commit,
+            base_commit,
+            delta_lines,
+            base_lines,
+        )
+    except Exception:
+        _remove_worktree(repository, before_source)
+        if after_source.exists():
+            _remove_worktree(repository, after_source)
+        raise
+
+
+def build_case(
+    workspace: BenchmarkWorkspace,
+    case: BenchmarkCase,
+    *,
+    force: bool = False,
+) -> BuildRecord:
+    """Build, strip, and validate one AIxCC case."""
+    build_dir = workspace.case_build_dir(case.case_id)
+    record_path = build_dir / "build.json"
+    if record_path.is_file() and not force:
+        cached_record = BuildRecord.model_validate_json(
+            record_path.read_text(encoding="utf-8")
+        )
+        if cached_record.ok or (
+            cached_record.failure_stage == SourceMappingUnsupported.__name__
+        ):
+            return cached_record
+    if force:
+        shutil.rmtree(build_dir, ignore_errors=True)
+    build_dir.mkdir(parents=True, exist_ok=True)
+    before_pending = build_dir / ".before.pending"
+    after_pending = build_dir / ".after.pending"
+    oracle_pending = build_dir / ".oracle.json.pending"
+    record_pending = build_dir / ".build.json.pending"
 
     started = time.monotonic()
-    with tempfile.TemporaryDirectory(prefix="patchpoc-build-") as staging:
-        export_dir = Path(staging)
-        export_dir.chmod(0o777)
-        container_name = f"patchpoc-build-{case.case_id}-{role}"
-        command = docker_command(
-            image,
-            revision,
-            case.fuzz_target,
-            case.language,
-            export_dir,
-            settings,
-            container_name,
+    try:
+        with tempfile.TemporaryDirectory(prefix=f"patchpoc-{case.case_id}-") as raw:
+            temporary = Path(raw)
+            repository = workspace.source_cache / (
+                f"{_repo_key(case.repository_url)}.git"
+            )
+            with _repository_lock(repository):
+                (
+                    before_source,
+                    after_source,
+                    before_key,
+                    after_key,
+                    before_lines,
+                    after_lines,
+                ) = _prepare_sources(workspace, case, temporary)
+                try:
+                    before_unstripped = build_dir / "before.unstripped"
+                    after_unstripped = build_dir / "after.unstripped"
+                    selection_lines = _merge_changed_lines(
+                        before_lines, after_lines
+                    )
+                    _build_harness(
+                        workspace,
+                        case,
+                        source=before_source,
+                        source_key=before_key,
+                        destination=before_unstripped,
+                        log_path=build_dir / "before-build.log",
+                        changed_lines=selection_lines,
+                    )
+                    _build_harness(
+                        workspace,
+                        case,
+                        source=after_source,
+                        source_key=after_key,
+                        destination=after_unstripped,
+                        log_path=build_dir / "after-build.log",
+                        changed_lines=selection_lines,
+                    )
+                finally:
+                    _remove_worktree(repository, before_source)
+                    _remove_worktree(repository, after_source)
+
+        before_oracle = extract_oracle(
+            before_unstripped, role="before", changed_lines=before_lines
         )
-        try:
-            completed = subprocess.run(
-                command,
-                capture_output=True,
-                text=True,
-                timeout=settings.timeout_seconds,
-                check=False,
-            )
-        except subprocess.TimeoutExpired:
-            stop_container(container_name)
-            return BuildOutcome(
-                role=role,
-                revision=revision,
-                ok=False,
-                image=image,
-                image_digest=image_digest,
-                reason="build_failed",
-                detail=f"build exceeded {settings.timeout_seconds}s",
-                duration_seconds=time.monotonic() - started,
-            )
-
-        duration = time.monotonic() - started
-        log_tail = "\n".join(
-            (completed.stdout + completed.stderr).splitlines()[-log_tail_lines:]
+        after_oracle = extract_oracle(
+            after_unstripped, role="after", changed_lines=after_lines
         )
-
-        if completed.returncode != 0:
-            reason, detail = _classify(completed.returncode, completed.stderr)
-            return BuildOutcome(
-                role=role,
-                revision=revision,
-                ok=False,
-                image=image,
-                image_digest=image_digest,
-                source_dir=_source_dir(completed.stdout),
-                reason=reason,
-                detail=detail,
-                log_tail=log_tail,
-                duration_seconds=duration,
+        source_languages = {
+            before_oracle.source_language,
+            after_oracle.source_language,
+        }
+        if not any(
+            is_native_source_language(language) for language in source_languages
+        ):
+            raise BuildError(
+                "oracle locations have no C-family compilation unit: "
+                f"before={before_oracle.source_language}, "
+                f"after={after_oracle.source_language}"
             )
-
-        produced = export_dir / "binary"
-        if not produced.is_file():
-            return BuildOutcome(
-                role=role,
-                revision=revision,
-                ok=False,
-                image=image,
-                image_digest=image_digest,
-                reason="build_failed",
-                detail="the container did not export a binary",
-                log_tail=log_tail,
-                duration_seconds=duration,
+        changed_functions = tuple(
+            sorted(
+                {
+                    *before_oracle.changed_functions,
+                    *after_oracle.changed_functions,
+                }
             )
+        )
+        if not changed_functions:
+            raise BuildError("AIxCC source locations map to no binary function")
+        if before_oracle.text.sha256 == after_oracle.text.sha256:
+            raise BuildError("before and after .text sections are identical")
 
-        shutil.copy2(produced, destination)
-        destination.chmod(0o755)
+        strip_binary(before_unstripped, before_pending)
+        strip_binary(after_unstripped, after_pending)
+        before_strip = verify_stripped(before_pending, before_oracle.text)
+        after_strip = verify_stripped(after_pending, after_oracle.text)
+        if not before_strip.ok or not after_strip.ok:
+            raise BuildError("strip verification failed")
 
-    from patchpoc.benchmark.oracle import file_digest
+        oracle = CaseOracle(
+            case_id=case.case_id,
+            kind=case.kind,
+            vulnerability_id=case.vulnerability_id,
+            expected_cwes=case.expected_cwes,
+            before=before_oracle,
+            after=after_oracle,
+        )
+        oracle_pending.write_text(
+            oracle.model_dump_json(indent=2) + "\n", encoding="utf-8"
+        )
+        record = BuildRecord(
+            case_id=case.case_id,
+            ok=True,
+            before_sha256=file_digest(before_pending),
+            after_sha256=file_digest(after_pending),
+            before_unstripped_sha256=file_digest(before_unstripped),
+            after_unstripped_sha256=file_digest(after_unstripped),
+            affected_functions=changed_functions,
+            duration_seconds=time.monotonic() - started,
+        )
+        record_pending.write_text(
+            record.model_dump_json(indent=2) + "\n", encoding="utf-8"
+        )
+        before_pending.replace(build_dir / "before")
+        after_pending.replace(build_dir / "after")
+        oracle_pending.replace(build_dir / "oracle.json")
+        record_pending.replace(record_path)
+        before_unstripped.unlink()
+        after_unstripped.unlink()
+    except Exception as error:
+        record = BuildRecord(
+            case_id=case.case_id,
+            ok=False,
+            duration_seconds=time.monotonic() - started,
+            failure_stage=type(error).__name__,
+            detail=str(error),
+        )
+        if isinstance(error, SourceMappingUnsupported):
+            logger.warning(
+                "Excluding %s because source provenance is unavailable: %s",
+                case.case_id,
+                error,
+            )
+        else:
+            logger.error("Build failed for %s: %s", case.case_id, error)
+        record_path.write_text(
+            record.model_dump_json(indent=2) + "\n", encoding="utf-8"
+        )
+    finally:
+        for pending in (
+            before_pending,
+            after_pending,
+            oracle_pending,
+            record_pending,
+        ):
+            pending.unlink(missing_ok=True)
+    return record
 
-    return BuildOutcome(
-        role=role,
-        revision=revision,
-        ok=True,
-        image=image,
-        image_digest=image_digest,
-        binary_sha256=file_digest(destination),
-        source_dir=_source_dir(completed.stdout),
-        log_tail=log_tail,
-        duration_seconds=duration,
-    )
+
+def build_cases(
+    workspace: BenchmarkWorkspace,
+    cases: Sequence[BenchmarkCase],
+    *,
+    jobs: int = 1,
+    force: bool = False,
+) -> tuple[BuildRecord, ...]:
+    workspace.ensure()
+
+    def worker(case: BenchmarkCase) -> BuildRecord:
+        return build_case(workspace, case, force=force)
+
+    if jobs <= 1:
+        return tuple(worker(case) for case in cases)
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        return tuple(pool.map(worker, cases))
+
+
+def load_oracle(workspace: BenchmarkWorkspace, case_id: str) -> CaseOracle:
+    path = workspace.case_build_dir(case_id) / "oracle.json"
+    return CaseOracle.model_validate_json(path.read_text(encoding="utf-8"))
+
+
+def load_build_records(workspace: BenchmarkWorkspace) -> tuple[BuildRecord, ...]:
+    records = []
+    for case in load_cases(workspace):
+        path = workspace.case_build_dir(case.case_id) / "build.json"
+        if path.is_file():
+            records.append(BuildRecord.model_validate_json(path.read_text(encoding="utf-8")))
+    return tuple(records)

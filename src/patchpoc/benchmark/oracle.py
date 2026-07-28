@@ -104,6 +104,22 @@ class BinaryOracle(BaseModel):
     text: SectionDigest
     functions: tuple[FunctionRange, ...] = Field(default=())
     line_map_size: int = Field(ge=0, description="Number of DWARF line-map rows")
+    changed_path_count: int = Field(
+        default=0, ge=0, description="Changed source paths supplied to the oracle"
+    )
+    mapped_path_count: int = Field(
+        default=0, ge=0, description="Changed paths resolved into the DWARF line map"
+    )
+    covered_path_count: int = Field(
+        default=0,
+        ge=0,
+        description="Changed paths that resolved to at least one instruction range",
+    )
+    function_covered_path_count: int = Field(
+        default=0,
+        ge=0,
+        description="Changed paths whose instruction ranges map to a named function",
+    )
     compiled_files: tuple[str, ...] = Field(
         default=(), description="Source paths present in the DWARF line program"
     )
@@ -222,14 +238,7 @@ _SANITIZER_MARKERS: dict[str, tuple[str, ...]] = {
 
 
 def detect_sanitizers(path: Path) -> tuple[str, ...]:
-    """Return the sanitizer runtimes linked into an unstripped binary.
-
-    The benchmark builds without sanitizers so the analysed code resembles a
-    release build. A project build script that forces instrumentation anyway
-    would otherwise pass unnoticed: the binary still compiles, still strips, and
-    still yields an oracle, but every memory access carries a redzone check and
-    the function count is dominated by runtime code.
-    """
+    """Return sanitizer runtimes linked into an unstripped binary."""
     found: set[str] = set()
     with path.open("rb") as handle:
         elf = ELFFile(handle)
@@ -263,8 +272,8 @@ def read_line_rows_and_languages(
     """Read line rows plus the ``DW_AT_language`` of the units that compiled each file.
 
     A header appears in every unit that includes it, so a path maps to a set of
-    language codes rather than one. That is what makes the check meaningful: a
-    header compiled into both a C and a C++ unit is not a C-only change.
+    language codes rather than one. This lets the oracle distinguish C, C++,
+    and mixed C-family changes.
     """
     rows: list[LineRow] = []
     languages: dict[str, set[int]] = {}
@@ -449,14 +458,34 @@ def match_source_path(changed_path: str, compiled_paths: Iterable[str]) -> str:
         for compiled, value in normalized.items()
         if value and (value.endswith(f"/{target}") or target.endswith(f"/{value}"))
     }
-    if not candidates:
-        return ""
+    if len(candidates) == 1:
+        return candidates.pop()
     if len(candidates) > 1:
         raise MappingAmbiguous(
             f"{changed_path} matches {len(candidates)} compiled files: "
             f"{', '.join(sorted(candidates))}"
         )
-    return candidates.pop()
+
+    folded_target = target.casefold()
+    folded_candidates = {
+        compiled
+        for compiled, value in normalized.items()
+        if value
+        and (
+            value.casefold() == folded_target
+            or value.casefold().endswith(f"/{folded_target}")
+            or folded_target.endswith(f"/{value.casefold()}")
+        )
+    }
+    if not folded_candidates:
+        return ""
+    if len(folded_candidates) > 1:
+        raise MappingAmbiguous(
+            f"{changed_path} case-insensitively matches "
+            f"{len(folded_candidates)} compiled files: "
+            f"{', '.join(sorted(folded_candidates))}"
+        )
+    return folded_candidates.pop()
 
 
 def coalesce_ranges(
@@ -512,6 +541,7 @@ def extract_oracle(
     unresolved: list[str] = []
     uncovered: list[str] = []
     matched: list[str] = []
+    function_covered_paths = 0
     for changed_path, lines in sorted(changed_lines.items()):
         compiled = match_source_path(changed_path, index)
         if not compiled:
@@ -532,6 +562,11 @@ def extract_oracle(
             continue
         matched.append(compiled)
         extents.extend(line_extents)
+        if any(
+            address_range.function
+            for address_range in coalesce_ranges(line_extents, functions)
+        ):
+            function_covered_paths += 1
 
     changed_ranges = coalesce_ranges(extents, functions)
     return BinaryOracle(
@@ -540,6 +575,10 @@ def extract_oracle(
         text=text,
         functions=functions,
         line_map_size=len(rows),
+        changed_path_count=len(changed_lines),
+        mapped_path_count=len(changed_lines) - len(unresolved),
+        covered_path_count=len(changed_lines) - len(unresolved) - len(uncovered),
+        function_covered_path_count=function_covered_paths,
         compiled_files=tuple(sorted(index)),
         changed_ranges=changed_ranges,
         changed_functions=tuple(

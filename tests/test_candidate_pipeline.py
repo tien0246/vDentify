@@ -798,6 +798,49 @@ def test_evidence_builder_sends_explicit_batch_limits():
     assert received["hunk_line_limit"] == 120
 
 
+def test_evidence_builder_splits_large_candidate_sets_into_query_batches():
+    from patchpoc.schemas.models import CandidateFunction
+    from patchpoc.tools.codeql_builder import build_deterministic_evidence_bundle
+
+    batch_sizes: list[int] = []
+
+    def run(**kwargs):
+        requests = kwargs["candidates"]
+        batch_sizes.append(len(requests))
+        return json.dumps(
+            {
+                "status": "success",
+                "candidates": [
+                    {
+                        "candidate_id": request["candidate_id"],
+                        "similarity": request["similarity"],
+                        "confidence": request["confidence"],
+                        "changed_evidence": ["pseudocode"],
+                    }
+                    for request in requests
+                ],
+            }
+        )
+
+    tool = SimpleNamespace(name="compare_function_evidence_batch", run=run)
+    candidates = [
+        CandidateFunction(
+            primary_name=f"before_{index}",
+            primary_address=hex(0x1000 + index),
+            secondary_name=f"after_{index}",
+            secondary_address=hex(0x2000 + index),
+            similarity=0.9,
+            confidence=1.0,
+        )
+        for index in range(205)
+    ]
+
+    bundle = build_deterministic_evidence_bundle([tool], candidates)
+
+    assert batch_sizes == [100, 100, 5]
+    assert len(bundle.candidates) == 205
+
+
 def test_evidence_builder_excludes_semantic_noops():
     from patchpoc.schemas.models import CandidateFunction
     from patchpoc.tools.codeql_builder import build_deterministic_evidence_bundle
@@ -840,3 +883,61 @@ def test_evidence_builder_excludes_semantic_noops():
 
     assert [item.candidate_id for item in bundle.candidates] == ["changed"]
     assert [item.candidate_id for item in bundle.semantic_noops] == ["same"]
+
+
+def test_evidence_builder_skips_unmatched_symbols_without_internal_functions():
+    from patchpoc.schemas.models import CandidateFunction, UnmatchedFunction
+    from patchpoc.tools.codeql_builder import build_deterministic_evidence_bundle
+
+    calls = []
+
+    def run(**kwargs):
+        requests = kwargs["candidates"]
+        calls.append(requests)
+        request = requests[0]
+        if request["before_function"] == "0x9000":
+            return json.dumps(
+                {
+                    "status": "failure",
+                    "error_code": "function_selector_not_found",
+                    "role": "before",
+                    "selector": "0x9000",
+                    "error": "before selector not found: 0x9000",
+                }
+            )
+        return json.dumps(
+            {
+                "status": "success",
+                "candidates": [
+                    {
+                        "candidate_id": request["candidate_id"],
+                        "similarity": request["similarity"],
+                        "confidence": request["confidence"],
+                        "changed_evidence": ["pseudocode"],
+                    }
+                ],
+            }
+        )
+
+    tool = SimpleNamespace(name="compare_function_evidence_batch", run=run)
+    matched = CandidateFunction(
+        primary_name="before_name",
+        primary_address="0x1000",
+        secondary_name="after_name",
+        secondary_address="0x1100",
+        similarity=0.9,
+        confidence=1.0,
+    )
+    external = UnmatchedFunction(
+        name="external_symbol",
+        address="0x9000",
+        binary="vulnerable",
+    )
+
+    bundle = build_deterministic_evidence_bundle([tool], [matched], [external])
+
+    assert len(calls) == 2
+    assert [candidate["before_function"] for candidate in calls[0]] == ["0x1000"]
+    assert calls[1][0]["before_function"] == "0x9000"
+    assert len(bundle.candidates) == 1
+    assert bundle.candidates[0].before is None

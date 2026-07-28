@@ -3,6 +3,7 @@
 import json
 import logging
 import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,7 +11,11 @@ from types import SimpleNamespace
 import pytest
 
 from preprocessor.symbols.catalog import file_sha256, load_catalog
-from preprocessor.symbols.flirt import _IdaSignatureSession, _matches
+from preprocessor.symbols.flirt import (
+    _IdaSignatureSession,
+    _IsolatedSignatureProbe,
+    _matches,
+)
 from preprocessor.symbols.models import (
     BinaryIdentity,
     FlirtApplication,
@@ -525,10 +530,24 @@ def _database(
     return database, automatic
 
 
+def _session(database, automatic):
+    def probe_provider(candidate):
+        results = database.signature_files.apply(candidate.path, probe_only=True)
+        if len(results) != 1:
+            raise RuntimeError("unexpected test probe result count")
+        return tuple(
+            SignatureMatch(match.addr, match.name, match.lib)
+            for match in results[0].functions
+            if match.name is not None and match.lib is not None
+        )
+
+    return _IdaSignatureSession(database, probe_provider, automatic)
+
+
 def test_probe_rejects_signature_that_would_overwrite_protected_name(tmp_path):
     candidate = _candidate(tmp_path, "protected.sig")
     database, automatic = _database(protected=True)
-    session = _IdaSignatureSession(database, automatic)
+    session = _session(database, automatic)
 
     assert session.probe(candidate).matches == ()
 
@@ -536,19 +555,74 @@ def test_probe_rejects_signature_that_would_overwrite_protected_name(tmp_path):
 def test_probe_fails_when_ida_does_not_restore_baseline(tmp_path):
     candidate = _candidate(tmp_path, "broken.sig")
     database, automatic = _database(restore_probe=False)
-    session = _IdaSignatureSession(database, automatic)
+    session = _session(database, automatic)
 
-    with pytest.raises(RuntimeError, match="did not restore"):
+    with pytest.raises(RuntimeError, match="modified the active"):
         session.probe(candidate)
 
 
 def test_malformed_signature_fails_closed(tmp_path):
     candidate = _candidate(tmp_path, "malformed.sig")
     database, automatic = _database(fail=True)
-    session = _IdaSignatureSession(database, automatic)
+    session = _session(database, automatic)
 
     with pytest.raises(RuntimeError, match="probe failed"):
         session.probe(candidate)
+
+
+def test_isolated_probe_saves_one_baseline_and_uses_a_worker(
+    monkeypatch,
+    tmp_path,
+):
+    from preprocessor.symbols import flirt
+
+    candidate = _candidate(tmp_path, "isolated.sig")
+    saved_paths: list[str] = []
+    monkeypatch.setitem(
+        sys.modules,
+        "ida_loader",
+        SimpleNamespace(
+            DBFL_COMP=2,
+            save_database=lambda path, flags: saved_paths.append(path) or True,
+        ),
+    )
+
+    commands: list[list[str]] = []
+
+    def run_worker(command, *, capture_output, text):
+        commands.append(command)
+        output_path = Path(command[command.index("--output") + 1])
+        output_path.write_text(
+            json.dumps(
+                {
+                    "matches": [
+                        {
+                            "address": 0x1000,
+                            "name": "recognized",
+                            "library_name": "library",
+                        }
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(flirt.subprocess, "run", run_worker)
+    probe = _IsolatedSignatureProbe()
+    assert saved_paths == []
+
+    assert probe.probe(candidate) == (
+        SignatureMatch(0x1000, "recognized", "library"),
+    )
+    assert probe.probe(candidate) == (
+        SignatureMatch(0x1000, "recognized", "library"),
+    )
+    probe.close()
+
+    assert len(saved_paths) == 1
+    assert len(commands) == 2
+    assert all("flirt_probe.py" in command[1] for command in commands)
 
 
 def test_flair_placeholder_is_not_semantic_match():
@@ -567,7 +641,7 @@ def test_placeholder_only_signature_is_not_selected(tmp_path):
     candidate = _candidate(tmp_path, "placeholder.sig")
     database, automatic = _database()
     database.signature_files = _PlaceholderSignatureFiles(database.functions)
-    session = _IdaSignatureSession(database, automatic)
+    session = _session(database, automatic)
 
     assert session.probe(candidate).matches == ()
 
@@ -575,7 +649,7 @@ def test_placeholder_only_signature_is_not_selected(tmp_path):
 def test_apply_must_equal_probe_mapping(tmp_path):
     candidate = _candidate(tmp_path, "mismatch.sig")
     database, automatic = _database(apply_name="different")
-    session = _IdaSignatureSession(database, automatic)
+    session = _session(database, automatic)
     selection = SignatureSelection(session.probe(candidate), "exact_version", 100)
 
     with pytest.raises(RuntimeError, match="introduced mappings absent"):
@@ -585,7 +659,7 @@ def test_apply_must_equal_probe_mapping(tmp_path):
 def test_apply_may_omit_mapping_claimed_by_prior_signature(tmp_path):
     candidate = _candidate(tmp_path, "second.sig")
     database, automatic = _database()
-    session = _IdaSignatureSession(database, automatic)
+    session = _session(database, automatic)
     selection = SignatureSelection(session.probe(candidate), "exact_version", 100)
     session.claimed_addresses.add(0x1000)
     database.signature_files.apply = lambda path, probe_only: [
@@ -610,7 +684,7 @@ def test_non_function_code_match_is_valid_but_not_function_provenance(tmp_path):
         )
     ]
     database.bytes.is_code_at = lambda address: address in {0x1000, 0x1008}
-    session = _IdaSignatureSession(database, automatic)
+    session = _session(database, automatic)
     selection = SignatureSelection(session.probe(candidate), "exact_version", 100)
 
     database.functions.names[0x1000] = "recognized"
@@ -675,10 +749,15 @@ def test_applied_signature_details_are_logged(monkeypatch, tmp_path, caplog):
     monkeypatch.setattr(
         flirt,
         "_IdaSignatureSession",
-        lambda db: SimpleNamespace(
+        lambda db, probe_provider: SimpleNamespace(
             probe=lambda candidate: None,
             apply=lambda selection: application,
         ),
+    )
+    monkeypatch.setattr(
+        flirt,
+        "_IsolatedSignatureProbe",
+        lambda: SimpleNamespace(probe=lambda candidate: (), close=lambda: None),
     )
 
     with caplog.at_level(logging.INFO):

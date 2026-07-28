@@ -11,7 +11,7 @@ import json
 import hashlib
 import logging
 import re
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
     from patchpoc.schemas.models import (
@@ -23,10 +23,48 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("patchpoc")
 
+_COMPACT_EVIDENCE_BATCH_SIZE = 100
+
+
+class FunctionSelectorNotFound(RuntimeError):
+    """An unmatched BinDiff entry has no internal function on its binary side."""
+
+    def __init__(self, *, role: str, selector: str) -> None:
+        self.role = role
+        self.selector = selector
+        super().__init__(f"{role} selector not found: {selector}")
+
 
 def _candidate_id(before_address: str, after_address: str) -> str:
     identity = f"{before_address}\0{after_address}".encode("utf-8")
     return hashlib.sha256(identity).hexdigest()[:24]
+
+
+def _collect_compact_evidence(batch_tool, requests: list[dict[str, str | float]]) -> list[dict]:
+    if not requests:
+        return []
+    collected: list[dict] = []
+    for start in range(0, len(requests), _COMPACT_EVIDENCE_BATCH_SIZE):
+        batch = requests[start : start + _COMPACT_EVIDENCE_BATCH_SIZE]
+        payload = parse_json_payload(
+            call_tool(
+                batch_tool,
+                candidates=batch,
+                hunk_offset=0,
+                hunk_limit=20,
+                context_lines=3,
+                hunk_line_limit=120,
+            )
+        )
+        if payload.get("status") != "success":
+            if payload.get("error_code") == "function_selector_not_found":
+                raise FunctionSelectorNotFound(
+                    role=str(payload["role"]),
+                    selector=str(payload["selector"]),
+                )
+            raise RuntimeError(payload.get("error", "Compact evidence collection failed"))
+        collected.extend(cast(list[dict], payload["candidates"]))
+    return collected
 
 
 def build_deterministic_evidence_bundle(
@@ -34,7 +72,14 @@ def build_deterministic_evidence_bundle(
     candidate_functions: list["CandidateFunction"],
     unmatched_functions: list["UnmatchedFunction"] | None = None,
 ) -> "EvidenceBundle":
-    """Collect compact evidence for every candidate with one MCP batch call."""
+    """Collect compact evidence for functions backed by internal CodeQL entities.
+
+    Matched pairs are collected in bounded query batches. BinDiff can report
+    imports, PLT entries, and other external symbols as unmatched functions, so
+    those entries are probed independently. An unmatched entry remains in
+    ``DiffCheckResult`` metadata but enters the evidence bundle only when its
+    selector resolves.
+    """
     from patchpoc.schemas.models import EvidenceBundle
 
     batch_tool = next(
@@ -56,30 +101,35 @@ def build_deterministic_evidence_bundle(
             "similarity": candidate.similarity,
             "confidence": candidate.confidence,
         })
+    collected_candidates = _collect_compact_evidence(batch_tool, requests)
+
     for unmatched in unmatched_functions or []:
         before_address = unmatched.address if unmatched.binary == "vulnerable" else ""
         after_address = unmatched.address if unmatched.binary == "patched" else ""
-        requests.append({
+        unmatched_request: dict[str, str | float] = {
             "candidate_id": _candidate_id(before_address, after_address),
             "before_function": before_address,
             "after_function": after_address,
             "similarity": 0.0,
             "confidence": 1.0,
-        })
-    if not requests:
+        }
+        try:
+            collected_candidates.extend(
+                _collect_compact_evidence(batch_tool, [unmatched_request])
+            )
+        except FunctionSelectorNotFound:
+            logger.info(
+                "Skipping unmatched %s function without an internal CodeQL "
+                "entity: %s@%s",
+                unmatched.binary,
+                unmatched.name,
+                unmatched.address,
+            )
+
+    if not collected_candidates:
         return EvidenceBundle(candidates=[])
 
-    payload = parse_json_payload(call_tool(
-        batch_tool,
-        candidates=requests,
-        hunk_offset=0,
-        hunk_limit=20,
-        context_lines=3,
-        hunk_line_limit=120,
-    ))
-    if payload.get("status") != "success":
-        raise RuntimeError(payload.get("error", "Compact evidence collection failed"))
-    collected = EvidenceBundle.model_validate({"candidates": payload["candidates"]})
+    collected = EvidenceBundle.model_validate({"candidates": collected_candidates})
     source_candidate_digest = hashlib.sha256(
         json.dumps(
             [
@@ -274,24 +324,12 @@ def resolve_unmatched_candidates(
     individually so one such address cannot abort a whole frontier round, and the
     resulting evidence is returned directly (no second batch query for the survivors).
 
-    Only a genuine "selector not found" is treated as unresolvable and skipped; any
-    other failure (MCP transport, CodeQL error, ambiguous resolution) is re-raised so
-    it is surfaced rather than silently mistaken for an absent function.
+    Resolution policy is implemented by ``build_deterministic_evidence_bundle`` so
+    initial selection and frontier expansion use the same contract.
     """
     resolved: list[FunctionEvidencePair] = []
     for unmatched in unmatched_functions:
-        try:
-            bundle = build_deterministic_evidence_bundle(binql_tools, [], [unmatched])
-        except RuntimeError as error:
-            if "selector not found" in str(error):
-                logger.info(
-                    "Frontier expansion: skipping unresolvable %s function %s@%s",
-                    unmatched.binary,
-                    unmatched.name,
-                    unmatched.address,
-                )
-                continue
-            raise
+        bundle = build_deterministic_evidence_bundle(binql_tools, [], [unmatched])
         resolved.extend(bundle.candidates)
     return resolved
 

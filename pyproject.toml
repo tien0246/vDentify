@@ -18,6 +18,7 @@ dependencies = [
     "httpx>=0.28.0",
     "mcp>=1.26.0",
     "pyelftools>=0.31",
+    "PyYAML>=6.0",
 ]
 
 [project.scripts]
@@ -80,6 +81,10 @@ disallow_untyped_defs = false
 
 [[tool.mypy.overrides]]
 module = "elftools.*"
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "yaml"
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

@@ -239,30 +239,33 @@ Detects and classifies:
 
 ## Research Benchmark
 
-`patchpoc-benchmark` measures the pipeline against real security patches drawn
-from [ARVO](https://github.com/n132/ARVO-Meta), an OSS-Fuzz-derived reproduction
-dataset. It is static-only: the agent never sees a PoC, sanitizer output, crash
-log, CVE, or advisory, and every binary is stripped.
+`patchpoc-benchmark` measures the pipeline against official
+[AIxCC](https://archive.aicyberchallenge.com/challenges/) native challenges. It
+is static-only: the agent never sees AIxCC metadata, patch files, source
+locations, PoVs, sanitizer output, CVEs, or advisories.
 
-A case is a `(repository, fix_commit, fuzz_target)` triple. Both revisions are
-built from one container with clang `-O2 -g`, no sanitizer, and the standalone
-fuzzing engine, so the only difference between the two binaries is the patch.
-The oracle — function ranges, a DWARF line map, and the changed instruction
-ranges — is derived from the unstripped build and never enters an agent
+The unit is a `(challenge, vulnerability, harness)` binary pair. Vulnerable
+source is patched with the official AIxCC `good_patch`; delta challenges without
+declared vulnerabilities provide negative controls by comparing the delta with
+its base. Both sides are built through the challenge's pinned OSS-Fuzz tooling
+using its default compiler, fuzzing engine, and sanitizer configuration. The
+oracle is derived from unstripped binaries and remains outside the agent
 workspace.
 
 ```bash
-make bench-sync                                   # fetch and verify the pinned arvo.db
-make bench-qualify                                # re-qualify, deduplicate, select
-make bench-build SPLIT=gold LIMIT=10              # build revisions, derive oracles
-make bench-run SPLIT=gold MODEL=<identifier>      # preprocess once, then run trials
-make bench-evaluate SPLIT=gold MODEL=<identifier>
-make bench-report SPLIT=gold MODEL=<identifier>
+make bench-sync                                   # fetch official AIxCC metadata
+make bench-build                                  # build native C/C++ cases in parallel
+make bench-run                                    # run concurrently using .env (4 slots)
+make bench-evaluate
+make bench-report
 ```
 
-Results are reported as a macro average over projects before a micro average,
-with bootstrap 95% intervals. CVSS and case-level precision are deliberately not
-scored. Builds need Linux x86_64 with Docker. See
+Reports include dataset/build yield, detection precision/recall/F1/MCC,
+localization Recall@1/5/10 and MRR, exact CWE and CWE-family scores, evidence
+quality, token/tool usage, phase time and disk usage. Specificity and
+false-positive rate include the negative sample count and 95% confidence
+intervals. No model flag or gold/silver split is used. Builds need Linux x86_64
+with Docker. See
 **[docs/benchmark.md](docs/benchmark.md)**.
 
 ## Tech Stack

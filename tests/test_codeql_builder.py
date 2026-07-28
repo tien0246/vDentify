@@ -3,7 +3,11 @@
 from pathlib import Path
 from unittest.mock import patch
 
-from preprocessor.pipeline.codeql_builder import CodeQLInput, build_codeql_database
+from preprocessor.pipeline.codeql_builder import (
+    CodeQLInput,
+    _codeql_resource_args,
+    build_codeql_database,
+)
 
 
 def _input(tmp_path: Path, role: str) -> CodeQLInput:
@@ -52,3 +56,13 @@ def test_imports_all_roles_once_into_shared_dataset(
     assert (output / "trap" / "binary" / "after").resolve() == inputs[1].trap_dir
     assert (output / "trap" / "binary" / "before").is_symlink()
     assert (output / "trap" / "binary" / "after").is_symlink()
+
+
+def test_explicit_resource_budget_overrides_host_capacity(monkeypatch, tmp_path):
+    monkeypatch.setenv("PATCHPOC_CODEQL_RAM_MB", "4096")
+    monkeypatch.setenv("PATCHPOC_CODEQL_DISK_CACHE_MB", "8192")
+
+    assert _codeql_resource_args(tmp_path / "database") == [
+        "--ram=4096",
+        "--max-disk-cache=8192",
+    ]

@@ -98,6 +98,18 @@ def test_matching_is_still_component_bounded_in_both_directions() -> None:
     assert match_source_path("parse.c", ["src/reparse.c"]) == ""
 
 
+def test_unique_metadata_casing_difference_matches() -> None:
+    assert (
+        match_source_path("HTMLParser.c", ["/src/libxml2/HTMLparser.c"])
+        == "/src/libxml2/HTMLparser.c"
+    )
+
+
+def test_ambiguous_case_insensitive_match_is_an_error() -> None:
+    with pytest.raises(MappingAmbiguous, match="case-insensitively"):
+        match_source_path("src/PARSER.c", ["/src/parser.c", "/src/Parser.c"])
+
+
 def test_two_compiled_paths_that_both_suffix_match_are_ambiguous() -> None:
     # The same file reached through two different build-relative paths.
     compiled = ["util.c", "lib/util.c"]
@@ -468,11 +480,6 @@ def test_an_uninstrumented_build_reports_no_sanitizer(built_pair) -> None:
     _compiler() is None, reason="needs a Linux toolchain that emits ELF"
 )
 def test_an_address_sanitized_build_is_detected(tmp_path: Path) -> None:
-    """A project build script can force a sanitizer despite SANITIZER=none.
-
-    ffmpeg does exactly this: its target linked 1703 runtime functions and
-    56,957 __asan_report call sites while the build asked for none.
-    """
     from patchpoc.benchmark.oracle import detect_sanitizers
 
     compiler = _compiler()

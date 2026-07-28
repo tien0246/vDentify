@@ -23,7 +23,7 @@ PatchPOC analyzes two ELF x86_64 binaries (vulnerable and patched versions) to l
 - **[Pydantic Schemas](schemas.md)** - All output model definitions and validation rules
 
 ### Evaluation
-- **[Research Benchmark](benchmark.md)** - ARVO-derived static-only benchmark: qualification, deterministic selection, two-revision builds, oracles, and scoring
+- **[Research Benchmark](benchmark.md)** - Official AIxCC native C benchmark, binary oracles, CWE/family scoring, and cost metrics
 
 ### Contributing
 - **[Development Guide](development.md)** - Testing, linting, adding agents/tools, debugging

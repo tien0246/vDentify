@@ -268,6 +268,47 @@ class TestCompactEvidenceBatch:
 
         assert result["candidates"][0]["changed_evidence"] == ["assembly"]
 
+    def test_missing_internal_function_returns_typed_selector_error(
+        self, binql_server, monkeypatch
+    ):
+        monkeypatch.setattr(binql_server, "_configured_database_path", lambda: "/data/db")
+        monkeypatch.setattr(
+            binql_server,
+            "_query_function_context_batch",
+            lambda database_path, selectors: {"before": [], "after": []},
+        )
+        monkeypatch.setattr(
+            binql_server,
+            "_query_instruction_fingerprints",
+            lambda selectors: {},
+        )
+
+        result = json.loads(
+            binql_server.compare_function_evidence_batch(
+                [
+                    {
+                        "candidate_id": "external",
+                        "before_function": "0x9000",
+                        "after_function": "",
+                        "similarity": 0.0,
+                        "confidence": 1.0,
+                    }
+                ],
+                hunk_offset=0,
+                hunk_limit=20,
+                context_lines=3,
+                hunk_line_limit=120,
+            )
+        )
+
+        assert result == {
+            "status": "failure",
+            "error_code": "function_selector_not_found",
+            "role": "before",
+            "selector": "0x9000",
+            "error": "before selector not found: 0x9000",
+        }
+
     @staticmethod
     def _context(name, address, code):
         return {
@@ -1103,10 +1144,48 @@ class TestDeterministicCandidateOrdering:
             )
 
         assert [item["primary_address"] for item in via_mcp] == [
+            "0x30",
             "0x40",
             "0x10",
-            "0x20",
         ]
         assert json.loads(mcp_payload)["matched_functions"][0]["primary_address"] == "0x40"
         assert call_tool.call_args.kwargs["count"] is None
         assert call_tool.call_args.kwargs["max_similarity"] == 1.0
+
+    def test_stable_pair_identity_precedes_inferred_correspondence(self):
+        from patchpoc.tools.diff_builder import candidate_order_key
+
+        candidates = [
+            {
+                "primary_name": "sub_1000",
+                "secondary_name": "sub_9000",
+                "primary_address": "0x1000",
+                "secondary_address": "0x9000",
+                "similarity": 0.99,
+                "confidence": 0.99,
+            },
+            {
+                "primary_name": "parse",
+                "secondary_name": "parse",
+                "primary_address": "0x2000",
+                "secondary_address": "0x3000",
+                "similarity": 0.55,
+                "confidence": 0.9,
+            },
+            {
+                "primary_name": "sub_4000",
+                "secondary_name": "sub_4000",
+                "primary_address": "0x4000",
+                "secondary_address": "0x4000",
+                "similarity": 0.6,
+                "confidence": 0.8,
+            },
+        ]
+
+        ordered = sorted(candidates, key=candidate_order_key)
+
+        assert [candidate["primary_address"] for candidate in ordered] == [
+            "0x2000",
+            "0x4000",
+            "0x1000",
+        ]

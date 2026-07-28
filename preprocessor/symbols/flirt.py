@@ -1,7 +1,11 @@
 """ida-domain adapter for deterministic FLIRT probing and application."""
 
+import json
 import logging
 import re
+import subprocess
+import sys
+import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
@@ -126,8 +130,14 @@ def _has_automatic_name(db, address: int) -> bool:
 
 
 class _IdaSignatureSession:
-    def __init__(self, db, automatic_name_predicate=_has_automatic_name):
+    def __init__(
+        self,
+        db,
+        probe_provider: Callable[[SignatureCandidate], tuple[SignatureMatch, ...]],
+        automatic_name_predicate=_has_automatic_name,
+    ):
         self.db = db
+        self.probe_provider = probe_provider
         self.baseline_state = _function_state(db)
         self.baseline_name_state = _database_name_state(db)
         self.baseline_names = {
@@ -142,30 +152,27 @@ class _IdaSignatureSession:
 
     def probe(self, candidate: SignatureCandidate) -> ProbeResult:
         try:
-            results = self.db.signature_files.apply(candidate.path, probe_only=True)
+            reported_matches = self.probe_provider(candidate)
         except Exception as error:
             raise RuntimeError(
                 f"FLIRT probe failed for {candidate.relative_path}: {error}"
             ) from error
-        if len(results) != 1:
-            raise RuntimeError(
-                f"FLIRT probe returned {len(results)} results for one signature: "
-                f"{candidate.relative_path}"
-            )
         if _function_state(self.db) != self.baseline_state:
             raise RuntimeError(
-                f"FLIRT probe did not restore the function baseline: {candidate.relative_path}"
+                f"Isolated FLIRT probe modified the active function baseline: "
+                f"{candidate.relative_path}"
             )
         if _database_name_state(self.db) != self.baseline_name_state:
             raise RuntimeError(
-                f"FLIRT probe did not restore the name baseline: {candidate.relative_path}"
+                f"Isolated FLIRT probe modified the active name baseline: "
+                f"{candidate.relative_path}"
             )
         if self.db.signature_files.get_index(candidate.path) != -1:
             raise RuntimeError(
-                f"FLIRT probe left the signature applied: {candidate.relative_path}"
+                f"Isolated FLIRT probe modified the active signature state: "
+                f"{candidate.relative_path}"
             )
 
-        reported_matches = _reported_matches(results[0])
         for match in reported_matches:
             if (
                 match.address not in self.baseline_names
@@ -254,13 +261,83 @@ class _IdaSignatureSession:
         )
 
 
+class _IsolatedSignatureProbe:
+    """Probe signatures against a saved baseline without using IDA undo."""
+
+    def __init__(self):
+        self._temporary_directory: tempfile.TemporaryDirectory[str] | None = None
+        self._database_path: Path | None = None
+
+    def _prepare(self) -> tuple[tempfile.TemporaryDirectory[str], Path]:
+        if self._temporary_directory is not None and self._database_path is not None:
+            return self._temporary_directory, self._database_path
+        temporary_directory = tempfile.TemporaryDirectory(
+            prefix="patchpoc-flirt-probe-"
+        )
+        database_path = Path(temporary_directory.name) / "baseline.i64"
+        import ida_loader
+
+        if not ida_loader.save_database(str(database_path), ida_loader.DBFL_COMP):
+            temporary_directory.cleanup()
+            raise RuntimeError("Could not save the baseline IDA database for FLIRT probing")
+        self._temporary_directory = temporary_directory
+        self._database_path = database_path
+        return temporary_directory, database_path
+
+    def close(self) -> None:
+        if self._temporary_directory is not None:
+            self._temporary_directory.cleanup()
+            self._temporary_directory = None
+            self._database_path = None
+
+    def probe(self, candidate: SignatureCandidate) -> tuple[SignatureMatch, ...]:
+        temporary_directory, database_path = self._prepare()
+        result_path = Path(temporary_directory.name) / "probe-result.json"
+        result_path.unlink(missing_ok=True)
+        command = [
+            sys.executable,
+            str(Path(__file__).with_name("flirt_probe.py")),
+            "--database",
+            str(database_path),
+            "--signature",
+            str(candidate.path),
+            "--output",
+            str(result_path),
+        ]
+        result = subprocess.run(command, capture_output=True, text=True)
+        if result.returncode != 0:
+            detail = result.stderr.strip() or result.stdout.strip()
+            raise RuntimeError(
+                f"FLIRT probe failed for {candidate.relative_path}: {detail}"
+            )
+        try:
+            payload = json.loads(result_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as error:
+            raise RuntimeError(
+                f"FLIRT probe returned invalid output for {candidate.relative_path}: "
+                f"{error}"
+            ) from error
+        return tuple(
+            SignatureMatch(
+                address=match["address"],
+                name=match["name"],
+                library_name=match["library_name"],
+            )
+            for match in payload["matches"]
+        )
+
+
 def apply_custom_signatures(db, signature_root: Path) -> tuple[FlirtApplication, ...]:
     """Apply only target-compatible, collision-free catalog signatures."""
     candidates = load_catalog(signature_root)
     identity = _binary_identity(db)
     target_candidates = target_compatible_candidates(identity, candidates)
-    session = _IdaSignatureSession(db)
-    selections = select_signatures(identity, target_candidates, session.probe)
+    isolated_probe = _IsolatedSignatureProbe()
+    try:
+        session = _IdaSignatureSession(db, isolated_probe.probe)
+        selections = select_signatures(identity, target_candidates, session.probe)
+    finally:
+        isolated_probe.close()
     applications = tuple(session.apply(selection) for selection in selections)
     for application in applications:
         candidate = application.candidate

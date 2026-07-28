@@ -24,15 +24,29 @@ CODEQL_MEMORY_FRACTION = 0.75
 CODEQL_DISK_CACHE_FRACTION = 0.50
 
 
+def _positive_resource_value(name: str) -> int | None:
+    value = os.getenv(name)
+    if value is None:
+        return None
+    parsed = int(value)
+    if parsed <= 0:
+        raise ValueError(f"{name} must be a positive integer")
+    return parsed
+
+
 def _codeql_resource_args(output_db_path: Path) -> list[str]:
     """Size CodeQL below the container's memory and filesystem limits."""
     page_size = os.sysconf("SC_PAGE_SIZE")
     physical_pages = os.sysconf("SC_PHYS_PAGES")
-    ram_mb = int(
-        page_size * physical_pages * CODEQL_MEMORY_FRACTION / (1024 * 1024)
-    )
+    ram_mb = _positive_resource_value("PATCHPOC_CODEQL_RAM_MB")
+    if ram_mb is None:
+        ram_mb = int(
+            page_size * physical_pages * CODEQL_MEMORY_FRACTION / (1024 * 1024)
+        )
     free_disk_mb = shutil.disk_usage(output_db_path.parent).free // (1024 * 1024)
-    disk_cache_mb = int(free_disk_mb * CODEQL_DISK_CACHE_FRACTION)
+    disk_cache_mb = _positive_resource_value("PATCHPOC_CODEQL_DISK_CACHE_MB")
+    if disk_cache_mb is None:
+        disk_cache_mb = int(free_disk_mb * CODEQL_DISK_CACHE_FRACTION)
     return [f"--ram={ram_mb}", f"--max-disk-cache={disk_cache_mb}"]
 
 

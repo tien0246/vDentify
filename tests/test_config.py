@@ -179,6 +179,8 @@ class TestAppConfig:
         assert cfg.candidate_concurrency == 1
         assert cfg.expand_frontier_depth == 1
         assert cfg.loop_accept_threshold == 0.7
+        assert cfg.benchmark_concurrency == 1
+        assert cfg.benchmark_mcp_base_port == 18891
 
     def test_from_env(self):
         raw = {
@@ -193,6 +195,8 @@ class TestAppConfig:
             "PATCHPOC_CANDIDATE_CONCURRENCY": "3",
             "PATCHPOC_EXPAND_FRONTIER_DEPTH": "2",
             "PATCHPOC_LOOP_ACCEPT_THRESHOLD": "0.8",
+            "PATCHPOC_BENCHMARK_CONCURRENCY": "4",
+            "PATCHPOC_BENCHMARK_MCP_BASE_PORT": "19891",
         }
         cfg = AppConfig.from_env(raw)
         assert cfg.llm.model == "anthropic/claude-sonnet-4"
@@ -205,6 +209,8 @@ class TestAppConfig:
         assert cfg.candidate_concurrency == 3
         assert cfg.expand_frontier_depth == 2
         assert cfg.loop_accept_threshold == 0.8
+        assert cfg.benchmark_concurrency == 4
+        assert cfg.benchmark_mcp_base_port == 19891
 
 
 class TestBuildLlm:

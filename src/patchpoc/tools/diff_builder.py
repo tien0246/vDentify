@@ -18,8 +18,9 @@ logger = logging.getLogger("patchpoc")
 
 CANDIDATE_ORDERING_CONTRACT = (
     "eligible candidates have confidence >= min_confidence and similarity < 1.0; "
-    "rank by similarity ascending, confidence descending, primary address ascending, "
-    "then secondary address ascending; deduplicate by the address pair before limiting"
+    "rank stable function identities before inferred correspondences; rank stable "
+    "identities by similarity ascending and inferred correspondences by similarity "
+    "times confidence descending; deduplicate by the address pair before limiting"
 )
 
 
@@ -30,11 +31,29 @@ def _address_value(value: object) -> int:
         return 2**64 - 1
 
 
-def candidate_order_key(candidate: dict) -> tuple[float, float, int, int]:
+def _has_stable_pair_identity(candidate: dict) -> bool:
+    primary_name = str(candidate.get("primary_name", "")).strip()
+    secondary_name = str(candidate.get("secondary_name", "")).strip()
+    same_name = (
+        bool(primary_name)
+        and primary_name != "unknown"
+        and primary_name == secondary_name
+    )
+    primary_address = _address_value(candidate.get("primary_address"))
+    secondary_address = _address_value(candidate.get("secondary_address"))
+    same_address = primary_address != 2**64 - 1 and primary_address == secondary_address
+    return same_name or same_address
+
+
+def candidate_order_key(candidate: dict) -> tuple[int, float, float, int, int]:
     """Return the canonical deterministic candidate ordering key."""
+    similarity = float(candidate.get("similarity", 1.0))
+    confidence = float(candidate.get("confidence", 0.0))
+    stable_identity = _has_stable_pair_identity(candidate)
     return (
-        float(candidate.get("similarity", 1.0)),
-        -float(candidate.get("confidence", 0.0)),
+        0 if stable_identity else 1,
+        similarity if stable_identity else -(similarity * confidence),
+        -confidence,
         _address_value(candidate.get("primary_address")),
         _address_value(candidate.get("secondary_address")),
     )

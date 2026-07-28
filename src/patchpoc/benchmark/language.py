@@ -1,9 +1,4 @@
-"""Determining the language of the code a patch actually changes.
-
-ARVO's ``language`` column records the OSS-Fuzz *project* setting, not the
-language of the patched file. curl, libarchive, lcms, and net-snmp are all C
-projects that ARVO labels ``c++``, so filtering on that column would both admit
-C++ patches and discard most real C ones.
+"""Determine the language of code changed by an AIxCC case.
 
 Two signals are used instead, in order of authority:
 
@@ -11,8 +6,7 @@ Two signals are used instead, in order of authority:
   for the code that was actually built. This is definitive but only available
   after a build.
 * The changed source paths, classified by their standard language extensions.
-  This is available at qualification time, before anything is built, so it is
-  what keeps a C++ case out of the candidate pool in the first place.
+  This is available before a build and keeps C++ cases out of the manifest.
 
 The extension table below is a general mapping of the conventional C and C++
 suffixes, not a rule about any particular project.
@@ -24,6 +18,7 @@ from collections.abc import Iterable
 from typing import Literal
 
 SourceLanguage = Literal["c", "c++", "mixed", "unknown"]
+NATIVE_SOURCE_LANGUAGES = frozenset({"c", "c++", "mixed"})
 
 # Unambiguously C.
 C_SOURCE_SUFFIXES = frozenset({".c"})
@@ -103,6 +98,11 @@ def classify_paths(paths: Iterable[str]) -> SourceLanguage:
     if saw_c:
         return "c"
     return "unknown"
+
+
+def is_native_source_language(language: SourceLanguage) -> bool:
+    """Return whether a change contains C-family source code."""
+    return language in NATIVE_SOURCE_LANGUAGES
 
 
 def is_source_path(path: str) -> bool:
