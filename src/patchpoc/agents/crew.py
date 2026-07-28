@@ -15,10 +15,12 @@ in ``patchpoc.cli`` / ``patchpoc.tools`` before these crews run.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
 import sys
+from collections import Counter
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -133,7 +135,9 @@ def create_candidate_investigation_crew(
         description=f"""Investigate exactly candidate {evidence.candidate_id}.
 
 Use the supplied compact FunctionEvidencePair. Changed hunks are evidence; unchanged
-or omitted code is not. Full code must be requested with get_code_slice. Use typed
+or omitted code is not. Request only the smallest unresolved pseudocode range with
+get_code_slice; do not page through an entire function when the changed hunk already
+identifies the relevant region. Use typed
 and value-flow tools only for a concrete unresolved question. Use get_callers or
 get_callees to discover all one-hop neighbors of a function. Expand only a relevant
 neighbor in the next step; do not infer a chain from the returned adjacency alone.
@@ -208,6 +212,7 @@ def create_candidate_classification_crew(
         max_iter=_agent_max_iterations(),
         verbose=_agent_verbose(),
     )
+    classification_evidence = _classification_evidence(evidence)
     evidence_task = Task(
         description="Deterministic compact evidence for the investigated candidate.",
         expected_output="FunctionEvidencePair",
@@ -215,8 +220,8 @@ def create_candidate_classification_crew(
     )
     evidence_task.output = TaskOutput(
         description=evidence_task.description,
-        raw=evidence.model_dump_json(),
-        pydantic=evidence,
+        raw=classification_evidence.model_dump_json(),
+        pydantic=classification_evidence,
         agent="Deterministic Evidence Builder",
     )
     investigation_task = Task(
@@ -265,6 +270,51 @@ source-to-sink chain. Preserve uncertainty and all unresolved EvidenceRequests.
         task_callback=_task_completion_callback,
     )
     return crew, classification_task
+
+
+def _classification_evidence(evidence: Any) -> Any:
+    """Replace raw value-flow tables with a content-addressed classification manifest."""
+    compact_items = []
+    for item in evidence.targeted_evidence:
+        if item.request.kind != "value_flow":
+            compact_items.append(item)
+            continue
+        payload = item.payload
+        edge_columns = payload.get("edge_columns", [])
+        provenance_counts: Counter[str] = Counter()
+        if "provenance" in edge_columns:
+            provenance_index = edge_columns.index("provenance")
+            provenance_counts.update(
+                str(edge[provenance_index])
+                for edge in payload.get("edges", [])
+                if len(edge) > provenance_index
+            )
+        encoded = json.dumps(
+            payload,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        compact_items.append(
+            item.model_copy(
+                update={
+                    "payload": {
+                        "status": payload.get("status", ""),
+                        "role": payload.get("role", item.request.role),
+                        "function_name": payload.get("function_name", ""),
+                        "function_address": payload.get("function_address", ""),
+                        "offset": payload.get("offset", 0),
+                        "total": payload.get("total", 0),
+                        "has_more": payload.get("has_more", False),
+                        "edge_count": len(payload.get("edges", [])),
+                        "instruction_count": len(payload.get("instructions", [])),
+                        "operand_count": len(payload.get("operands", [])),
+                        "provenance_counts": dict(sorted(provenance_counts.items())),
+                        "content_digest": hashlib.sha256(encoded).hexdigest(),
+                    }
+                }
+            )
+        )
+    return evidence.model_copy(update={"targeted_evidence": compact_items})
 
 
 def create_evidence_report_crew(

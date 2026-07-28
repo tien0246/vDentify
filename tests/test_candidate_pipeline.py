@@ -16,6 +16,7 @@ from patchpoc.schemas.models import (
     CandidateRunMetrics,
     CandidateState,
     CallEdgeEvidence,
+    CodeDiffHunk,
     CVSS31Metrics,
     EvidenceRequest,
     FunctionEvidencePair,
@@ -173,6 +174,72 @@ def test_investigation_cache_is_scoped_to_targeted_evidence(tmp_path):
 
     candidate.similarity = 0.75
     assert resumed.get(candidate) is None
+
+
+def test_work_order_deduplication_preserves_distinct_code_ranges():
+    first = EvidenceRequest(
+        kind="code_slice",
+        role="before",
+        function_name_or_address="0x1000",
+        start_line=1,
+        line_count=40,
+        reason="Inspect the first unresolved operation in this function.",
+    )
+    second = first.model_copy(update={"start_line": 81})
+
+    assert CandidatePipeline._dedupe_requests([first, second]) == [first, second]
+
+
+def test_work_order_deduplication_reuses_completed_immutable_evidence():
+    request = EvidenceRequest(
+        kind="value_flow",
+        role="before",
+        function_name_or_address="0x1000",
+        reason="Verify whether the changed value reaches the sensitive operation.",
+    )
+    candidate = _candidate()
+    candidate.targeted_evidence = [
+        TargetedEvidence(request=request, payload={"status": "success", "edges": []})
+    ]
+
+    assert CandidatePipeline._dedupe_requests([request], candidate) == []
+
+
+def test_work_order_deduplication_canonicalizes_candidate_name_and_address():
+    candidate = _scoped_candidate()
+    by_name = EvidenceRequest(
+        kind="value_flow",
+        role="before",
+        function_name_or_address="copy_field",
+        reason="Inspect the candidate flow using its recovered function name.",
+    )
+    by_address = by_name.model_copy(
+        update={"function_name_or_address": "0x00001000"}
+    )
+
+    assert CandidatePipeline._dedupe_requests([by_name, by_address], candidate) == [
+        by_address
+    ]
+
+
+def test_truncated_hunk_requests_only_its_pseudocode_window():
+    candidate = _scoped_candidate()
+    candidate.diff_hunks = [
+        CodeDiffHunk(
+            before_start=300,
+            before_end=340,
+            after_start=305,
+            after_end=345,
+            lines=["-omitted"],
+            truncated=True,
+        )
+    ]
+
+    requests = CandidatePipeline._derive_work_orders(candidate, _rejected())
+    code_request = next(request for request in requests if request.kind == "code_slice")
+
+    assert code_request.start_line == 290
+    assert code_request.line_count == 60
 
 
 def test_unclassified_candidate_can_request_evidence_before_rejection(tmp_path):

@@ -137,10 +137,16 @@ def run_case(
     before = build_dir / "before"
     after = build_dir / "after"
     run_dir = workspace.case_run_dir(case.case_id)
+    analysis_dir = run_dir / "analysis"
     record_path = run_dir / "run.json"
     report_path = run_dir / "report.json"
+    restart_analysis = force
     if record_path.is_file() and not force:
-        return RunRecord.model_validate_json(record_path.read_text(encoding="utf-8"))
+        existing_record = RunRecord.model_validate_json(
+            record_path.read_text(encoding="utf-8")
+        )
+        if existing_record.status == "complete":
+            restart_analysis = True
     build_record_path = build_dir / "build.json"
     oracle_path = build_dir / "oracle.json"
     build_record = (
@@ -166,9 +172,26 @@ def run_case(
             record.model_dump_json(indent=2) + "\n", encoding="utf-8"
         )
         return record
-    if force:
+
+    artifacts = PreprocessingArtifacts(run_dir)
+    try:
+        preprocessing_ready = artifacts.is_complete()
+    except RuntimeError as error:
+        logger.warning(
+            "Cannot reuse preprocessing artifacts for %s: %s",
+            case.case_id,
+            error,
+        )
+        preprocessing_ready = False
+
+    if restart_analysis and preprocessing_ready:
+        shutil.rmtree(analysis_dir, ignore_errors=True)
+        report_path.unlink(missing_ok=True)
+        record_path.unlink(missing_ok=True)
+    elif restart_analysis:
         shutil.rmtree(run_dir, ignore_errors=True)
     run_dir.mkdir(parents=True, exist_ok=True)
+    analysis_dir.mkdir(parents=True, exist_ok=True)
 
     command = [
         *patchpoc_command,
@@ -177,11 +200,16 @@ def run_case(
         "--after",
         str(after),
         "--output",
+        str(analysis_dir),
+        "--artifacts-dir",
         str(run_dir),
         "--start-servers",
         "--output-json",
         str(report_path),
     ]
+    if preprocessing_ready:
+        command.append("--skip-preprocessing")
+        logger.info("Reusing preprocessing artifacts for case %s", case.case_id)
     process_env = os.environ.copy()
     if runtime is not None:
         command.extend([
@@ -222,14 +250,13 @@ def run_case(
         if runtime is not None:
             stop_mcp_servers(project_name=runtime.compose_project)
     duration = time.monotonic() - started
-    metrics_path = run_dir / "analysis-metrics.json"
+    metrics_path = analysis_dir / "analysis-metrics.json"
     model = ""
     if metrics_path.is_file():
         try:
             model = str(json.loads(metrics_path.read_text(encoding="utf-8")).get("model") or "")
         except (OSError, ValueError):
             pass
-    artifacts = PreprocessingArtifacts(run_dir)
     try:
         preprocessing_success = artifacts.is_complete()
     except RuntimeError as error:

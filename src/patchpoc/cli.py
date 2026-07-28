@@ -778,8 +778,8 @@ def run_analysis(
                         binql_tools_by_name["get_code_slice"],
                         role=work_order.role,
                         function_name_or_address=selector,
-                        start_line=1,
-                        line_count=200,
+                        start_line=work_order.start_line,
+                        line_count=work_order.line_count,
                     )
                 elif work_order.kind == "type_context":
                     raw = call_tool(

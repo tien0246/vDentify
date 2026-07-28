@@ -24,7 +24,8 @@ def create_candidate_analyst(tools: list, max_iter: int, verbose: bool) -> "Agen
         backstory=(
             "You analyze one candidate at a time. Diff hunks and graph deltas are "
             "primary evidence. Full pseudocode remains outside the prompt. Use "
-            "get_code_slice for omitted code, get_function_types for controllability, "
+            "get_code_slice for the smallest omitted range that resolves a concrete "
+            "question, get_function_types for controllability, "
             "trace_value_flow for typed microcode def-use evidence, and verify_call_chain for an "
             "ordered reachability chain. Treat only assembly_direct_xref provenance "
             "as direct machine-level verification; preserve Hex-Rays-only edges as "

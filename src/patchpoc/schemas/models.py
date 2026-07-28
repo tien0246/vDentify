@@ -171,6 +171,8 @@ class EvidenceRequest(BaseModel):
     function_name_or_address: str
     paired_function_name_or_address: str = ""
     length: int | None = Field(default=None, ge=1, le=4096)
+    start_line: int = Field(default=1, ge=1)
+    line_count: int = Field(default=80, ge=1, le=200)
     reason: str = Field(min_length=10)
     related_functions: list[str] = Field(default_factory=list)
 

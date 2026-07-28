@@ -373,39 +373,40 @@ class TestCompactEvidenceBatch:
 
         assert flow["status"] == "success"
         assert flow["function_name"] == "copy_field"
+        assert flow["instruction_columns"] == [
+            "id",
+            "block",
+            "index",
+            "address",
+            "opcode",
+            "text",
+        ]
+        assert flow["instructions"] == [
+            [0, 1, 4, "0x1010", "MOV", "mov x1.8, r0.8"],
+            [1, 1, 7, "0x1018", "STX", "stx r0.8, cs.2, x2.8"],
+        ]
+        assert flow["operand_columns"] == [
+            "id",
+            "instruction_id",
+            "index",
+            "role",
+            "type",
+            "size",
+            "text",
+        ]
+        assert flow["operands"] == [
+            [0, 0, 2, "dest", "REGISTER", 8, "r0.8"],
+            [1, 1, 0, "left", "REGISTER", 8, "r0.8"],
+        ]
+        assert flow["edge_columns"] == [
+            "source_operand_id",
+            "sink_operand_id",
+            "storage_kind",
+            "storage_key",
+            "provenance",
+        ]
         assert flow["edges"] == [
-            {
-                "source": {
-                    "operand_index": 2,
-                    "operand_role": "dest",
-                    "operand_type": "REGISTER",
-                    "size": 8,
-                    "text": "r0.8",
-                    "instruction": {
-                        "block": 1,
-                        "index": 4,
-                        "address": "0x1010",
-                        "opcode": "MOV",
-                        "text": "mov x1.8, r0.8",
-                    },
-                },
-                "sink": {
-                    "operand_index": 0,
-                    "operand_role": "left",
-                    "operand_type": "REGISTER",
-                    "size": 8,
-                    "text": "r0.8",
-                    "instruction": {
-                        "block": 1,
-                        "index": 7,
-                        "address": "0x1018",
-                        "opcode": "STX",
-                        "text": "stx r0.8, cs.2, x2.8",
-                    },
-                },
-                "storage": {"kind": "register", "key": "0"},
-                "provenance": "microcode_same_block_def_use",
-            }
+            [0, 1, "register", "0", "microcode_same_block_def_use"]
         ]
 
     def test_trace_value_flow_reports_top_level_microcode_as_unsupported(
@@ -683,9 +684,12 @@ class TestBoundedBinaryEvidenceTools:
         result = json.loads(binql_server.get_code_slice("before", "0x1010", 1, 20))
 
         assert result["status"] == "success"
-        assert result["selector"] == "0x1010"
         assert result["resolved_by"] == "instruction_address"
         assert result["function_name"] == "containing_function"
+        assert result["code"] == "1\tline one\n2\tline two"
+        assert result["returned_lines"] == 2
+        assert result["next_start_line"] == 0
+        assert "lines" not in result
         assert "selectedInstruction.getFunction() = f" in captured_query
 
     def test_code_slice_reports_function_entry_resolution(
@@ -701,6 +705,20 @@ class TestBoundedBinaryEvidenceTools:
 
         assert result["status"] == "success"
         assert result["resolved_by"] == "function_entry"
+
+    def test_code_slice_rejects_a_range_beyond_the_function(
+        self, binql_server, monkeypatch
+    ):
+        monkeypatch.setattr(
+            binql_server,
+            "_run_json_query",
+            lambda query: [["function", "0x1000", "line one\nline two"]],
+        )
+
+        result = json.loads(binql_server.get_code_slice("before", "function", 3, 20))
+
+        assert result["status"] == "failure"
+        assert result["remediation"] == "Retry with start_line between 1 and 2."
 
     def test_microcode_slice_is_paginated(self, binql_server, monkeypatch):
         def run_query(query):

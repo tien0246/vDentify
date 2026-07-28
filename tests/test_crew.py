@@ -50,6 +50,61 @@ def test_zero_agent_iterations_means_unbounded(monkeypatch):
     assert crew._agent_max_iterations() == sys.maxsize
 
 
+def test_classification_evidence_references_raw_value_flow():
+    from patchpoc.agents.crew import _classification_evidence
+    from patchpoc.schemas.models import (
+        EvidenceRequest,
+        FunctionEvidencePair,
+        TargetedEvidence,
+    )
+
+    request = EvidenceRequest(
+        kind="value_flow",
+        role="before",
+        function_name_or_address="copy_field",
+        reason="Classify the demonstrated microcode def-use relationship.",
+    )
+    evidence = FunctionEvidencePair(
+        candidate_id="candidate",
+        similarity=0.5,
+        confidence=0.9,
+        targeted_evidence=[
+            TargetedEvidence(
+                request=request,
+                payload={
+                    "status": "success",
+                    "role": "before",
+                    "function_name": "copy_field",
+                    "function_address": "0x1000",
+                    "offset": 0,
+                    "total": 1,
+                    "has_more": False,
+                    "instructions": [[0, 1, 2, "0x1010", "MOV", "mov r0, r1"]],
+                    "operands": [[0, 0, 0, "dest", "REGISTER", 8, "r0"]],
+                    "edge_columns": [
+                        "source_operand_id",
+                        "sink_operand_id",
+                        "storage_kind",
+                        "storage_key",
+                        "provenance",
+                    ],
+                    "edges": [[0, 0, "register", "0", "microcode_def_use"]],
+                },
+            )
+        ],
+    )
+
+    compact = _classification_evidence(evidence)
+    payload = compact.targeted_evidence[0].payload
+
+    assert payload["edge_count"] == 1
+    assert payload["instruction_count"] == 1
+    assert payload["operand_count"] == 1
+    assert payload["provenance_counts"] == {"microcode_def_use": 1}
+    assert len(payload["content_digest"]) == 64
+    assert "edges" not in payload
+
+
 class TestTaskCompletionCallback:
     """Tests for _task_completion_callback()."""
 

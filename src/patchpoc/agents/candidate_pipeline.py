@@ -919,14 +919,21 @@ class CandidatePipeline:
     ) -> list[EvidenceRequest]:
         before_selector = candidate.before.function_address if candidate.before is not None else ""
         requests: list[EvidenceRequest] = []
-        if before_selector and (
-            candidate.has_more_diff_hunks or any(hunk.truncated for hunk in candidate.diff_hunks)
-        ):
+        truncated_hunks = [hunk for hunk in candidate.diff_hunks if hunk.truncated]
+        if before_selector and truncated_hunks:
+            first_hunk = truncated_hunks[0]
+            start_line = max(1, first_hunk.before_start - 10)
+            line_count = min(
+                200,
+                max(1, first_hunk.before_end - start_line + 10),
+            )
             requests.append(
                 EvidenceRequest(
                     kind="code_slice",
                     role="before",
                     function_name_or_address=before_selector,
+                    start_line=start_line,
+                    line_count=line_count,
                     reason="The compact diff omits code needed to verify the proposed root cause.",
                 )
             )
@@ -979,7 +986,7 @@ class CandidatePipeline:
                         reason="The proposed direct transition must be verified.",
                     )
                 )
-        return CandidatePipeline._dedupe_requests(requests)
+        return CandidatePipeline._dedupe_requests(requests, candidate)
 
     @staticmethod
     def _normalize_requests(
@@ -989,6 +996,21 @@ class CandidatePipeline:
         """Normalize agent requests against deterministic candidate identity."""
         normalized: list[EvidenceRequest] = []
         for request in requests:
+            if candidate is not None:
+                for side in (candidate.before, candidate.after):
+                    if (
+                        side is not None
+                        and request.role == side.role
+                        and side.function_address
+                        and request.function_name_or_address
+                        in {side.function_name, side.function_address}
+                    ):
+                        request = request.model_copy(
+                            update={
+                                "function_name_or_address": side.function_address
+                            }
+                        )
+                        break
             if (
                 request.kind == "assembly_diff"
                 and candidate is not None
@@ -1039,20 +1061,46 @@ class CandidatePipeline:
     ) -> list[EvidenceRequest]:
         requests = CandidatePipeline._normalize_requests(requests, candidate)
         unique: dict[
-            tuple[str, str, str, tuple[str, ...], str, int | None],
+            tuple[str, str, str, tuple[str, ...], str, int | None, int, int],
             EvidenceRequest,
         ] = {}
+        completed_requests = CandidatePipeline._normalize_requests(
+            [
+                evidence.request
+                for evidence in (
+                    candidate.targeted_evidence if candidate is not None else []
+                )
+                if evidence.payload.get("status")
+                in {"success", "unavailable", "unsupported"}
+            ],
+            candidate,
+        )
+        completed = {
+            CandidatePipeline._request_key(request)
+            for request in completed_requests
+        }
         for request in requests:
-            key = (
-                request.kind,
-                request.role,
-                request.function_name_or_address,
-                tuple(request.related_functions),
-                request.paired_function_name_or_address,
-                request.length,
-            )
+            key = CandidatePipeline._request_key(request)
+            if key in completed:
+                continue
             unique[key] = request
         return list(unique.values())
+
+    @staticmethod
+    def _request_key(
+        request: EvidenceRequest,
+    ) -> tuple[str, str, str, tuple[str, ...], str, int | None, int, int]:
+        """Identify an immutable evidence query independently of its rationale."""
+        return (
+            request.kind,
+            request.role,
+            request.function_name_or_address,
+            tuple(request.related_functions),
+            request.paired_function_name_or_address,
+            request.length,
+            request.start_line,
+            request.line_count,
+        )
 
     def _checkpoint(self) -> None:
         with self._state_lock:

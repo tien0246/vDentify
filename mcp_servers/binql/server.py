@@ -1541,7 +1541,7 @@ def get_code_slice(
     start_line: int,
     line_count: int,
 ) -> str:
-    """Return pseudocode for a function name, entry address, or owned instruction."""
+    """Return a compact, numbered pseudocode range for one function."""
     if start_line < 1 or line_count < 1:
         return json.dumps(
             {
@@ -1585,24 +1585,43 @@ def get_code_slice(
         else:
             resolved_by = "function_name"
         lines = code.splitlines()
+        if start_line > len(lines) and lines:
+            return json.dumps(
+                {
+                    "status": "failure",
+                    "error": (
+                        f"start_line {start_line} exceeds function length {len(lines)}"
+                    ),
+                    "remediation": (
+                        f"Retry with start_line between 1 and {len(lines)}."
+                    ),
+                }
+            )
         start_index = min(start_line - 1, len(lines))
         selected = lines[start_index : start_index + line_count]
-        numbered = [
-            {"line": start_index + index + 1, "text": text} for index, text in enumerate(selected)
-        ]
+        end_line = start_index + len(selected)
+        numbered_code = "\n".join(
+            f"{start_index + index + 1}\t{text}"
+            for index, text in enumerate(selected)
+        )
+        content_digest = hashlib.sha256(code.encode("utf-8")).hexdigest()
+        slice_digest = hashlib.sha256(numbered_code.encode("utf-8")).hexdigest()
         return json.dumps(
             {
                 "status": "success",
                 "role": role,
-                "selector": function_name_or_address,
                 "resolved_by": resolved_by,
                 "function_name": name,
                 "function_address": address,
                 "start_line": start_index + 1,
-                "end_line": start_index + len(selected),
+                "end_line": end_line,
+                "returned_lines": len(selected),
                 "total_lines": len(lines),
-                "has_more": start_index + len(selected) < len(lines),
-                "lines": numbered,
+                "has_more": end_line < len(lines),
+                "next_start_line": end_line + 1 if end_line < len(lines) else 0,
+                "content_digest": content_digest,
+                "slice_digest": slice_digest,
+                "code": numbered_code,
             }
         )
     except Exception as error:
@@ -1685,10 +1704,12 @@ def trace_value_flow(
     offset: int,
     limit: int,
 ) -> str:
-    """Return typed microcode def-use edges for one function.
+    """Return normalized typed microcode def-use edges for one function.
 
     Full operand trees are required. The response never substitutes pseudocode
-    or call adjacency when detailed microcode is unavailable.
+    or call adjacency when detailed microcode is unavailable. Instructions and
+    operands are interned into column-described tables so repeated edge endpoints
+    do not duplicate their full metadata.
     """
     if offset < 0 or limit < 1 or limit > MAX_PAGE_SIZE:
         return json.dumps({"status": "failure", "error": "invalid pagination"})
@@ -1798,39 +1819,48 @@ def trace_value_flow(
             )
         rows = _run_json_query(flow_query)
         page = rows[offset : offset + limit]
+        instruction_rows: list[list] = []
+        instruction_ids: dict[tuple, int] = {}
+        operand_rows: list[list] = []
+        operand_ids: dict[tuple, int] = {}
+
+        def operand_id(row: list, start: int) -> int:
+            instruction_key = (
+                row[start + 5],
+                row[start + 6],
+                row[start + 7],
+                row[start + 8],
+                row[start + 9],
+            )
+            instruction_id = instruction_ids.get(instruction_key)
+            if instruction_id is None:
+                instruction_id = len(instruction_rows)
+                instruction_ids[instruction_key] = instruction_id
+                instruction_rows.append([instruction_id, *instruction_key])
+
+            operand_key = (
+                instruction_id,
+                row[start],
+                row[start + 1],
+                row[start + 2],
+                row[start + 3],
+                row[start + 4],
+            )
+            resolved_operand_id = operand_ids.get(operand_key)
+            if resolved_operand_id is None:
+                resolved_operand_id = len(operand_rows)
+                operand_ids[operand_key] = resolved_operand_id
+                operand_rows.append([resolved_operand_id, *operand_key])
+            return resolved_operand_id
+
         edges = [
-            {
-                "source": {
-                    "operand_index": row[2],
-                    "operand_role": row[3],
-                    "operand_type": row[4],
-                    "size": row[5],
-                    "text": row[6],
-                    "instruction": {
-                        "block": row[7],
-                        "index": row[8],
-                        "address": row[9],
-                        "opcode": row[10],
-                        "text": row[11],
-                    },
-                },
-                "sink": {
-                    "operand_index": row[12],
-                    "operand_role": row[13],
-                    "operand_type": row[14],
-                    "size": row[15],
-                    "text": row[16],
-                    "instruction": {
-                        "block": row[17],
-                        "index": row[18],
-                        "address": row[19],
-                        "opcode": row[20],
-                        "text": row[21],
-                    },
-                },
-                "storage": {"kind": row[22], "key": row[23]},
-                "provenance": row[24],
-            }
+            [
+                operand_id(row, 2),
+                operand_id(row, 12),
+                row[22],
+                row[23],
+                row[24],
+            ]
             for row in page
         ]
         return json.dumps(
@@ -1842,6 +1872,32 @@ def trace_value_flow(
                 "offset": offset,
                 "total": len(rows),
                 "has_more": offset + len(page) < len(rows),
+                "instruction_columns": [
+                    "id",
+                    "block",
+                    "index",
+                    "address",
+                    "opcode",
+                    "text",
+                ],
+                "instructions": instruction_rows,
+                "operand_columns": [
+                    "id",
+                    "instruction_id",
+                    "index",
+                    "role",
+                    "type",
+                    "size",
+                    "text",
+                ],
+                "operands": operand_rows,
+                "edge_columns": [
+                    "source_operand_id",
+                    "sink_operand_id",
+                    "storage_kind",
+                    "storage_key",
+                    "provenance",
+                ],
                 "edges": edges,
             }
         )
