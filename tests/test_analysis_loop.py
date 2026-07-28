@@ -4,13 +4,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from patchpoc.agents.analysis_loop import (
+from vdentify.agents.analysis_loop import (
     QualityScore,
     _enforce_tool_provenance,
     finalize_result,
     score_report,
 )
-from patchpoc.schemas.models import (
+from vdentify.schemas.models import (
     CallEdgeEvidence,
     CVSS31Metrics,
     PatchDescription,
@@ -293,7 +293,7 @@ class TestQualityScoring:
 
 class TestToolEvidenceRegistry:
     def test_records_successful_get_call_edges_output(self):
-        from patchpoc.agents.llm_hooks import (
+        from vdentify.agents.llm_hooks import (
             _record_verified_direct_edges,
             get_verified_direct_edges,
             reset_tool_call_counter,
@@ -312,7 +312,7 @@ class TestToolEvidenceRegistry:
         })
 
     def test_records_only_verified_edges_from_ordered_chain(self):
-        from patchpoc.agents.llm_hooks import (
+        from vdentify.agents.llm_hooks import (
             _record_verified_direct_edges,
             get_verified_direct_edges,
             reset_tool_call_counter,
@@ -348,7 +348,7 @@ class TestToolEvidenceRegistry:
         })
 
     def test_ignores_edges_from_other_tools(self):
-        from patchpoc.agents.llm_hooks import (
+        from vdentify.agents.llm_hooks import (
             _record_verified_direct_edges,
             get_verified_direct_edges,
             reset_tool_call_counter,
@@ -363,7 +363,7 @@ class TestToolEvidenceRegistry:
         assert get_verified_direct_edges() == frozenset()
 
     def test_records_invalid_input_role_as_agent_error(self):
-        from patchpoc.agents.llm_hooks import (
+        from vdentify.agents.llm_hooks import (
             _record_invalid_input_role,
             get_tool_diagnostics,
             reset_tool_call_counter,

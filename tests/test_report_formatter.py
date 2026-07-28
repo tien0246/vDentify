@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 from rich.console import Console
 
-from patchpoc.report_formatter import _badge, format_report
+from vdentify.report_formatter import _badge, format_report
 
 
 # ── Helpers ──────────────────────────────────────────────────────────
@@ -56,7 +56,7 @@ def _capture_report(result, **kwargs) -> str:
     buf = StringIO()
     console = Console(file=buf, force_terminal=True, width=120)
     # Monkey-patch Console in report_formatter temporarily
-    import patchpoc.report_formatter as rf
+    import vdentify.report_formatter as rf
     orig = rf.Console
     rf.Console = lambda: console
     try:
@@ -108,8 +108,8 @@ class TestFormatReportWithPydantic:
 
         result = SimpleNamespace(pydantic=FakeModel(), json_dict=None, raw="")
         output = _capture_report(result)
-        assert "PatchPOC Analysis Report" in output
-        assert "PatchPOC Analysis Report" in output
+        assert "vDentify Analysis Report" in output
+        assert "vDentify Analysis Report" in output
 
     def test_renders_executive_summary(self):
         data = _make_report_data()
@@ -167,7 +167,7 @@ class TestFormatReportWithRawJSON:
         data = _make_report_data()
         result = SimpleNamespace(pydantic=None, json_dict=None, raw=json.dumps(data))
         output = _capture_report(result)
-        assert "PatchPOC Analysis Report" in output
+        assert "vDentify Analysis Report" in output
         assert "processCommand" in output
 
     def test_renders_from_json_dict(self):
@@ -234,7 +234,7 @@ class TestFormatReportEdgeCases:
         data = _make_report_data()
         output = _capture_report(data, elapsed=None)
         # Should not crash
-        assert "PatchPOC Analysis Report" in output
+        assert "vDentify Analysis Report" in output
 
     def test_llm_usage_summary_is_rendered_at_end(self):
         data = _make_report_data()

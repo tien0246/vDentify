@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import pytest
 
-from patchpoc.agents import llm_hooks
-from patchpoc.runtime import (
+from vdentify.agents import llm_hooks
+from vdentify.runtime import (
     EventEnvelope,
     EventGroup,
     EventSink,

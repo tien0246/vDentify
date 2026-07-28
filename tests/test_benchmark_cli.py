@@ -1,8 +1,8 @@
 from pathlib import Path
 from types import SimpleNamespace
 
-from patchpoc.benchmark.cli import build_parser, execute
-from patchpoc.benchmark.models import BuildRecord, RunRecord
+from vdentify.benchmark.cli import build_parser, execute
+from vdentify.benchmark.models import BuildRecord, RunRecord
 
 
 def test_cli_has_one_dataset_without_model_or_split_flags() -> None:
@@ -29,12 +29,12 @@ def test_case_failures_do_not_abort_later_benchmark_stages(
         ["--workspace", str(tmp_path), "build"]
     )
     monkeypatch.setattr(
-        "patchpoc.config.llm_config.load_llm_config",
+        "vdentify.config.llm_config.load_llm_config",
         lambda: SimpleNamespace(benchmark_concurrency=4),
     )
-    monkeypatch.setattr("patchpoc.benchmark.cli._selected_cases", lambda *_args, **_kwargs: ())
+    monkeypatch.setattr("vdentify.benchmark.cli._selected_cases", lambda *_args, **_kwargs: ())
     monkeypatch.setattr(
-        "patchpoc.benchmark.cli.build_cases",
+        "vdentify.benchmark.cli.build_cases",
         lambda *_args, **_kwargs: (
             BuildRecord(
                 case_id="a" * 16,
@@ -56,15 +56,15 @@ def test_run_case_failures_do_not_abort_evaluation(
         ["--workspace", str(tmp_path), "run"]
     )
     monkeypatch.setattr(
-        "patchpoc.config.llm_config.load_llm_config",
+        "vdentify.config.llm_config.load_llm_config",
         lambda: SimpleNamespace(
             benchmark_concurrency=4,
             benchmark_mcp_base_port=18891,
         ),
     )
-    monkeypatch.setattr("patchpoc.benchmark.cli._selected_cases", lambda *_args, **_kwargs: ())
+    monkeypatch.setattr("vdentify.benchmark.cli._selected_cases", lambda *_args, **_kwargs: ())
     monkeypatch.setattr(
-        "patchpoc.benchmark.cli.run_cases",
+        "vdentify.benchmark.cli.run_cases",
         lambda *_args, **_kwargs: (
             RunRecord(
                 case_id="a" * 16,

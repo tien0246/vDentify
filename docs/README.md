@@ -1,8 +1,8 @@
-# PatchPOC Documentation
+# vDentify Documentation
 
 **AI-Powered Multi-Agent Binary Patch Vulnerability Analysis**
 
-PatchPOC analyzes two ELF x86_64 binaries (vulnerable and patched versions) to localize and classify exploitable vulnerabilities in the unpatched binary using a 5-agent CrewAI pipeline.
+vDentify analyzes two ELF x86_64 binaries (vulnerable and patched versions) to localize and classify exploitable vulnerabilities in the unpatched binary using a 5-agent CrewAI pipeline.
 
 ---
 
@@ -35,7 +35,7 @@ PatchPOC analyzes two ELF x86_64 binaries (vulnerable and patched versions) to l
 ### Full Pipeline
 
 ```bash
-patchpoc --vuln ./vuln_binary --patched ./patched_binary
+vdentify --vuln ./vuln_binary --patched ./patched_binary
 ```
 
 ### Architecture Diagram

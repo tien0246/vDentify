@@ -38,10 +38,10 @@ MAX_MEMORY_READ_CACHE_ENTRIES = 1024
 
 def _resolve_ql_lib_dir() -> Path:
     """Locate the shared QL library in an image or source checkout."""
-    if configured := os.getenv("PATCHPOC_QL_DIR"):
+    if configured := os.getenv("VDENTIFY_QL_DIR"):
         ql_dir = Path(configured).expanduser().resolve()
         if not (ql_dir / "Binary.qll").is_file():
-            raise RuntimeError(f"PATCHPOC_QL_DIR does not contain Binary.qll: {ql_dir}")
+            raise RuntimeError(f"VDENTIFY_QL_DIR does not contain Binary.qll: {ql_dir}")
         return ql_dir
 
     server_path = Path(__file__).resolve()
@@ -123,7 +123,7 @@ _BINARY_IMAGE_CACHE_LOCK = threading.Lock()
 
 def _configured_database_path() -> str:
     """Resolve the shared multi-binary database mounted for this analysis."""
-    output_root = Path(os.environ.get("PATCHPOC_OUTPUT_ROOT", "/data/output"))
+    output_root = Path(os.environ.get("VDENTIFY_OUTPUT_ROOT", "/data/output"))
     return _validate_database_path(str(output_root / "codeql-db"))
 
 
@@ -148,7 +148,7 @@ def _validate_database_path(database_path: str) -> str:
             f"context, got {database_path!r}"
         )
     resolved = path.resolve()
-    output_root = Path(os.environ.get("PATCHPOC_OUTPUT_ROOT", "/data/output")).resolve()
+    output_root = Path(os.environ.get("VDENTIFY_OUTPUT_ROOT", "/data/output")).resolve()
     try:
         resolved.relative_to(output_root)
     except ValueError as error:
@@ -1005,7 +1005,7 @@ def _resolve_archived_binary(role: InputRole) -> tuple[Path, str]:
     if relative.is_absolute() or ".." in relative.parts:
         raise RuntimeError(f"unsafe binary input path: {logical_name!r}")
     role_relative = Path(*relative.parts[1:]) if relative.parts[:1] == (role,) else relative
-    output_root = Path(os.environ.get("PATCHPOC_OUTPUT_ROOT", "/data/output")).resolve()
+    output_root = Path(os.environ.get("VDENTIFY_OUTPUT_ROOT", "/data/output")).resolve()
     archive_root = (output_root / "inputs" / role / "source-archive").resolve()
     binary_path = (archive_root / role_relative).resolve()
     try:
@@ -1029,7 +1029,7 @@ def _terminated_string(content: bytes) -> str:
 
 
 def _database_identity() -> tuple[str, int, int]:
-    root = Path(os.environ.get("PATCHPOC_OUTPUT_ROOT", "/data/output")).resolve()
+    root = Path(os.environ.get("VDENTIFY_OUTPUT_ROOT", "/data/output")).resolve()
     marker = root / "codeql-db" / "codeql-database.yml"
     if not marker.is_file():
         return str(root), 0, 0

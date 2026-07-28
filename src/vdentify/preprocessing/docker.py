@@ -1,0 +1,284 @@
+"""Docker-based preprocessing orchestration.
+
+Extracted from ``vdentify.cli`` — runs the Docker preprocessing container
+and starts MCP servers via docker-compose.
+"""
+
+import logging
+import hashlib
+import os
+import shutil
+import subprocess
+import uuid
+from pathlib import Path
+
+from vdentify.preprocessing.artifacts import PreprocessingArtifacts
+from vdentify.preprocessing.cache import is_cached, write_cache_manifest
+
+logger = logging.getLogger("vdentify")
+PREPROCESSOR_PLATFORM = "linux/amd64"
+CONTAINER_SIGNATURE_DATABASE_ROOT = Path("/data/signatures")
+SIGNATURE_DATABASE_ROOT = Path(__file__).resolve().parents[3] / "signatures"
+
+
+def _output_excerpt(output: str, limit: int = 4000) -> str:
+    """Preserve command context and the trailing exception within a bounded log."""
+    if len(output) <= limit:
+        return output
+    head_size = limit // 4
+    return f"{output[:head_size]}\n... output truncated ...\n{output[-(limit - head_size):]}"
+
+
+def _remove_stale_artifacts(output_dir: Path) -> None:
+    """Remove artifacts owned by a previous preprocessing pair."""
+    for directory in ("inputs", "codeql-db", ".work", "vuln", "patched"):
+        shutil.rmtree(output_dir / directory, ignore_errors=True)
+    for artifact in (output_dir / "diff.BinDiff", output_dir / ".cache_manifest.json"):
+        artifact.unlink(missing_ok=True)
+
+
+def _signature_database_hash(root: Path) -> str:
+    digest = hashlib.sha256()
+    files = sorted(
+        path
+        for path in root.rglob("*")
+        if path.is_file()
+        and (path.suffix.casefold() == ".sig" or path.name == "catalog.json")
+    )
+    if not any(path.suffix.casefold() == ".sig" for path in files):
+        raise ValueError(f"Signature database contains no .sig files: {root}")
+    for path in files:
+        digest.update(path.relative_to(root).as_posix().encode("utf-8"))
+        digest.update(b"\0")
+        with path.open("rb") as source:
+            for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                digest.update(chunk)
+        digest.update(b"\0")
+    return f"sha256:{digest.hexdigest()}"
+
+
+def run_preprocessing(
+    before_path: Path,
+    after_path: Path,
+    output_dir: Path,
+    docker_image: str = "vdentify-preprocessor",
+    skip_docker: bool = False,
+    force: bool = False,
+) -> None:
+    """Run Docker preprocessing container.
+
+    Args:
+        before_path: Path to the binary before the change.
+        after_path: Path to the binary after the change.
+        output_dir: Output directory for preprocessing results.
+        docker_image: Docker image name for the preprocessor.
+        skip_docker: Skip Docker preprocessing (use pre-computed outputs).
+        force: Force re-run even if cached results exist.
+    """
+    if skip_docker:
+        logger.info("Skipping Docker preprocessing (--skip-preprocessing)")
+        return
+
+    before_path = before_path.resolve()
+    after_path = after_path.resolve()
+    output_dir = output_dir.resolve()
+    signature_database_root = SIGNATURE_DATABASE_ROOT.resolve()
+    if not (signature_database_root / "catalog.json").is_file():
+        raise FileNotFoundError(
+            f"Signature database catalog not found: "
+            f"{signature_database_root / 'catalog.json'}"
+        )
+    output_dir.mkdir(parents=True, exist_ok=True)
+    cache_config = {
+        "docker_image": docker_image,
+        "docker_platform": PREPROCESSOR_PLATFORM,
+        "signature_database": _signature_database_hash(signature_database_root),
+    }
+
+    # Check cache unless forced
+    if not force and is_cached(
+        output_dir,
+        before_path,
+        after_path,
+        config=cache_config,
+    ):
+        artifacts = PreprocessingArtifacts(output_dir)
+        try:
+            if artifacts.is_complete():
+                logger.info("Preprocessing skipped — cached results are up to date")
+                return
+        except RuntimeError as error:
+            logger.warning("Cached preprocessing artifacts are ambiguous: %s", error)
+
+    _remove_stale_artifacts(output_dir)
+
+    # Determine input directory (both binaries should be in the same dir or we mount both)
+    input_dir = before_path.parent
+
+    container_name = f"vdentify-preprocess-{uuid.uuid4().hex}"
+    cmd = [
+        "docker",
+        "run",
+        "--rm",
+        "--platform",
+        PREPROCESSOR_PLATFORM,
+        "--name",
+        container_name,
+    ]
+    memory_mb = os.getenv("VDENTIFY_PREPROCESS_MEMORY_MB")
+    if memory_mb:
+        cmd.extend(["--memory", f"{int(memory_mb)}m"])
+    for variable in (
+        "VDENTIFY_CODEQL_RAM_MB",
+        "VDENTIFY_CODEQL_DISK_CACHE_MB",
+    ):
+        if value := os.getenv(variable):
+            cmd.extend(["-e", f"{variable}={int(value)}"])
+    if after_path.parent == input_dir:
+        cmd.extend([
+            "-v", f"{input_dir}:/data/input:ro",
+            "-v", f"{output_dir}:/data/output",
+        ])
+        input_args = [
+            "--before", f"/data/input/{before_path.name}",
+            "--after", f"/data/input/{after_path.name}",
+        ]
+    else:
+        cmd.extend([
+            "-v", f"{before_path.parent}:/data/input_before:ro",
+            "-v", f"{after_path.parent}:/data/input_after:ro",
+            "-v", f"{output_dir}:/data/output",
+        ])
+        input_args = [
+            "--before", f"/data/input_before/{before_path.name}",
+            "--after", f"/data/input_after/{after_path.name}",
+        ]
+    cmd.extend([
+        "-v",
+        f"{signature_database_root}:{CONTAINER_SIGNATURE_DATABASE_ROOT}:ro",
+    ])
+    cmd.extend([docker_image, *input_args, "--output", "/data/output"])
+
+    logger.info("Running preprocessing: %s", " ".join(cmd))
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True)
+    except KeyboardInterrupt:
+        subprocess.run(
+            ["docker", "rm", "-f", container_name],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        raise
+    if result.returncode != 0:
+        logger.error(
+            "Preprocessing failed (exit %d):\nstdout: %s\nstderr: %s",
+            result.returncode,
+            _output_excerpt(result.stdout or ""),
+            _output_excerpt(result.stderr or ""),
+        )
+        failure_output = result.stderr or result.stdout or "no output"
+        raise RuntimeError(
+            f"Preprocessing failed (exit {result.returncode}): "
+            f"{_output_excerpt(failure_output, 1000)}"
+        )
+
+    # Write cache manifest after successful run
+    write_cache_manifest(
+        output_dir,
+        before_path,
+        after_path,
+        config=cache_config,
+    )
+    logger.info("Preprocessing complete")
+
+
+def start_mcp_servers(
+    docker_compose_file: Path | None = None,
+    output_dir: Path | None = None,
+    *,
+    project_name: str | None = None,
+    diff_port: int = 8891,
+    binql_port: int = 8892,
+) -> bool:
+    """Start MCP servers via docker-compose.
+
+    Args:
+        docker_compose_file: Path to docker-compose.yml.
+        output_dir: Host output directory mounted into the MCP containers.
+        project_name: Optional isolated Compose project name.
+        diff_port: Host port for the Diff MCP server.
+        binql_port: Host port for the BinQL MCP server.
+    Returns:
+        True if servers started successfully.
+    """
+    compose_file = docker_compose_file or Path("docker-compose.yml")
+    if not compose_file.exists():
+        logger.warning("docker-compose.yml not found at %s", compose_file)
+        return False
+
+    logger.info("Starting MCP servers via docker-compose...")
+    compose_env = os.environ.copy()
+    compose_env["VDENTIFY_OUTPUT_DIR"] = str(
+        (output_dir or Path("output")).expanduser().resolve()
+    )
+    compose_env["VDENTIFY_MCP_DIFF_PORT"] = str(diff_port)
+    compose_env["VDENTIFY_MCP_BINQL_PORT"] = str(binql_port)
+    command = ["docker", "compose", "-f", str(compose_file)]
+    if project_name:
+        command.extend(["--project-name", project_name])
+    command.extend([
+        "up",
+        "-d",
+        "--wait",
+        "diff-server",
+        "binql-server",
+    ])
+    try:
+        subprocess.run(
+            command,
+            check=True,
+            capture_output=True,
+            text=True,
+            env=compose_env,
+        )
+        logger.info("All MCP servers are healthy")
+        return True
+    except subprocess.CalledProcessError as e:
+        logger.error("Failed to start MCP servers: %s", e.stderr)
+        return False
+
+
+def stop_mcp_servers(
+    docker_compose_file: Path | None = None,
+    *,
+    project_name: str,
+) -> bool:
+    """Stop one explicitly named Compose project."""
+    compose_file = docker_compose_file or Path("docker-compose.yml")
+    if not compose_file.exists():
+        logger.warning("docker-compose.yml not found at %s", compose_file)
+        return False
+    result = subprocess.run(
+        [
+            "docker",
+            "compose",
+            "-f",
+            str(compose_file),
+            "--project-name",
+            project_name,
+            "down",
+            "--remove-orphans",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        logger.error(
+            "Failed to stop MCP Compose project %s: %s",
+            project_name,
+            result.stderr,
+        )
+        return False
+    return True

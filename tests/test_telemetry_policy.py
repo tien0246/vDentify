@@ -11,7 +11,7 @@ os.environ["CREWAI_DISABLE_TELEMETRY"] = "false"
 os.environ["CREWAI_DISABLE_TRACKING"] = "false"
 os.environ["OTEL_SDK_DISABLED"] = "false"
 
-import patchpoc
+import vdentify
 from crewai.telemetry.telemetry import Telemetry
 
 assert os.environ["CREWAI_DISABLE_TELEMETRY"] == "true"

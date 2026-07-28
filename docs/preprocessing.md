@@ -32,7 +32,7 @@ make docker-build-preprocessor
 
 # Or directly:
 docker build --platform linux/amd64 \
-    -t patchpoc-preprocessor -f preprocessor/Dockerfile .
+    -t vdentify-preprocessor -f preprocessor/Dockerfile .
 ```
 
 ### Required Build Assets
@@ -59,7 +59,7 @@ docker run --rm --platform linux/amd64 \
     -v /path/to/binaries:/data/input:ro \
     -v /path/to/output:/data/output \
     -v "$PWD/signatures:/data/signatures:ro" \
-    patchpoc-preprocessor \
+    vdentify-preprocessor \
     --before /data/input/before_binary \
     --after /data/input/after_binary
 ```

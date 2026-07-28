@@ -3,8 +3,8 @@
 ## Project Setup for Development
 
 ```bash
-git clone https://github.com/your-org/patchpoc.git
-cd patchpoc
+git clone https://github.com/your-org/vdentify.git
+cd vdentify
 
 # Install development dependencies
 make dev-install
@@ -92,7 +92,7 @@ terminals; interaction and clipboard tests cover focus, selection, scroll, filte
 
 ### Event schema
 
-`patchpoc.runtime.events.EventEnvelope` is the only wire model. Keep its schema version,
+`vdentify.runtime.events.EventEnvelope` is the only wire model. Keep its schema version,
 event names, groups, categories, and statuses synchronized with `tui/src/protocol.ts`.
 Messages and operation previews are intentionally bounded and stripped of terminal control
 sequences. New event data must be JSON-serializable and must describe a generic capability
@@ -193,7 +193,7 @@ MCP servers never trigger computation. This ensures:
 
 ## Adding a New Agent
 
-1. **Define the output schema** in `src/patchpoc/schemas/models.py`:
+1. **Define the output schema** in `src/vdentify/schemas/models.py`:
    ```python
    class NewAgentResult(BaseModel):
        field_name: str = Field(description="...")
@@ -234,7 +234,7 @@ MCP servers never trigger computation. This ensures:
 
 5. **Add per-agent model config** in `.env.example`:
    ```dotenv
-   PATCHPOC_LLM_AGENT_MODELS={"new_agent":"gpt-4o"}
+   VDENTIFY_LLM_AGENT_MODELS={"new_agent":"gpt-4o"}
    ```
 
 ## Adding a New MCP Tool
@@ -297,7 +297,7 @@ Detailed description of what changed and why."
 Enable verbose mode to see agent reasoning:
 
 ```bash
-patchpoc --vuln v --patched p --verbose
+vdentify --vuln v --patched p --verbose
 ```
 
 ### MCP Server Debugging
@@ -315,12 +315,12 @@ import mcp_servers.diff.server
 
 ```bash
 # Shell into preprocessor container
-docker run --rm --platform linux/amd64 -it --entrypoint bash patchpoc-preprocessor
+docker run --rm --platform linux/amd64 -it --entrypoint bash vdentify-preprocessor
 
 # Check IDA installation
-docker run --rm --platform linux/amd64 patchpoc-preprocessor \
+docker run --rm --platform linux/amd64 vdentify-preprocessor \
     python -c "import idapro; print(idapro.__version__)"
 
 # Check CodeQL
-docker run --rm --platform linux/amd64 patchpoc-preprocessor codeql version
+docker run --rm --platform linux/amd64 vdentify-preprocessor codeql version
 ```

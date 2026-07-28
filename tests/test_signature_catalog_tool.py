@@ -635,7 +635,7 @@ def test_cmake_build_supports_projects_with_legacy_policy_versions(tmp_path: Pat
     assert all("-DCMAKE_POLICY_VERSION_MINIMUM=3.5" in command for command in configure_commands)
     assert len({command[2] for command in configure_commands}) == 4
     assert all((Path(command[2]) / "source-marker").is_file() for command in configure_commands)
-    project_include = tmp_path / "output" / "windows_arm64" / "cmake" / "patchpoc-toolchain.cmake"
+    project_include = tmp_path / "output" / "windows_arm64" / "cmake" / "vdentify-toolchain.cmake"
     assert "_MSC_VER" not in project_include.read_text(encoding="utf-8")
     assert '"-include"' in project_include.read_text(encoding="utf-8")
     assert '"sys/time.h"' in project_include.read_text(encoding="utf-8")

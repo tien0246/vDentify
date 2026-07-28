@@ -1,8 +1,8 @@
 # Pydantic Schema Reference
 
-All inter-agent communication in PatchPOC uses typed Pydantic models. CrewAI's `output_pydantic` parameter on Tasks forces the LLM to return structured, validated data.
+All inter-agent communication in vDentify uses typed Pydantic models. CrewAI's `output_pydantic` parameter on Tasks forces the LLM to return structured, validated data.
 
-All models are defined in `src/patchpoc/schemas/models.py`.
+All models are defined in `src/vdentify/schemas/models.py`.
 
 ---
 

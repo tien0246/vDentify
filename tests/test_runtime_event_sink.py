@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from patchpoc.runtime import (
+from vdentify.runtime import (
     CompositeEventSink,
     EventCategory,
     EventEnvelope,

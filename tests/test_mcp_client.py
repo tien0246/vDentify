@@ -8,7 +8,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from patchpoc.tools.mcp import (
+from vdentify.tools.mcp import (
     DEFAULT_BINQL_URL,
     DEFAULT_DIFF_URL,
     MCP_ENDPOINT,
@@ -34,18 +34,18 @@ class TestBuildServerParams:
 
 
 class TestCheckHealth:
-    @patch("patchpoc.tools.mcp.httpx.get")
+    @patch("vdentify.tools.mcp.httpx.get")
     def test_healthy_server(self, mock_get):
         mock_get.return_value = MagicMock(status_code=200)
         assert _check_health("http://localhost:8891") is True
         mock_get.assert_called_once_with("http://localhost:8891/health", timeout=5.0)
 
-    @patch("patchpoc.tools.mcp.httpx.get")
+    @patch("vdentify.tools.mcp.httpx.get")
     def test_unhealthy_server(self, mock_get):
         mock_get.return_value = MagicMock(status_code=500)
         assert _check_health("http://localhost:8891") is False
 
-    @patch("patchpoc.tools.mcp.httpx.get")
+    @patch("vdentify.tools.mcp.httpx.get")
     def test_connection_error(self, mock_get):
         mock_get.side_effect = ConnectionError("refused")
         assert _check_health("http://localhost:8891") is False
@@ -77,8 +77,8 @@ class TestMCPConnection:
         assert "✗ Diff: not connected" in summary
         assert "✗ BinQL: not connected" in summary
 
-    @patch("patchpoc.tools.mcp.MCPConnection.connect")
-    @patch("patchpoc.tools.mcp.MCPConnection.close")
+    @patch("vdentify.tools.mcp.MCPConnection.connect")
+    @patch("vdentify.tools.mcp.MCPConnection.close")
     def test_context_manager(self, mock_close, mock_connect):
         with MCPConnection() as mcp:
             mock_connect.assert_called_once()
@@ -91,13 +91,13 @@ class TestMCPConnection:
 
     def test_check_servers(self):
         conn = MCPConnection()
-        with patch("patchpoc.tools.mcp._check_health") as mock_health:
+        with patch("vdentify.tools.mcp._check_health") as mock_health:
             mock_health.side_effect = [True, False]
             result = conn.check_servers()
             assert result == {"diff": True, "binql": False}
 
-    @patch("patchpoc.tools.mcp.MCPConnection.connect")
-    @patch("patchpoc.tools.mcp.MCPConnection.close")
+    @patch("vdentify.tools.mcp.MCPConnection.connect")
+    @patch("vdentify.tools.mcp.MCPConnection.close")
     def test_connect_failure_graceful(self, mock_close, mock_connect):
         """Connect failures should not raise - tools just stay empty."""
         conn = MCPConnection()
@@ -151,7 +151,7 @@ def test_worker_pool_uses_one_connection_per_thread():
 
 
 class TestCreateMCPConnection:
-    @patch("patchpoc.config.llm_config.get_config_value")
+    @patch("vdentify.config.llm_config.get_config_value")
     def test_uses_config_values(self, mock_config):
         mock_config.side_effect = lambda key, default: {
             "mcp_diff_server_url": "http://config:1111",
@@ -162,7 +162,7 @@ class TestCreateMCPConnection:
         assert conn._diff_url == "http://config:1111"
         assert conn._binql_url == "http://config:2222"
 
-    @patch("patchpoc.config.llm_config.get_config_value")
+    @patch("vdentify.config.llm_config.get_config_value")
     def test_explicit_overrides(self, mock_config):
         mock_config.return_value = "http://should-not-use"
 
@@ -175,9 +175,9 @@ class TestCreateMCPConnection:
 
 
 class TestCLIStartServers:
-    @patch("patchpoc.cli.subprocess.run")
+    @patch("vdentify.cli.subprocess.run")
     def test_start_servers_no_compose(self, mock_run):
-        from patchpoc.cli import start_mcp_servers
+        from vdentify.cli import start_mcp_servers
         result = start_mcp_servers(docker_compose_file=Path("/nonexistent/docker-compose.yml"))
         assert result is False
         mock_run.assert_not_called()
@@ -190,7 +190,7 @@ class TestStandaloneBinQLResolution:
         ql_dir = tmp_path / "shared ql"
         ql_dir.mkdir()
         (ql_dir / "Binary.qll").touch()
-        monkeypatch.setenv("PATCHPOC_QL_DIR", str(ql_dir))
+        monkeypatch.setenv("VDENTIFY_QL_DIR", str(ql_dir))
 
         assert server._resolve_ql_lib_dir() == ql_dir.resolve()
 
@@ -203,7 +203,7 @@ class TestStandaloneBinQLResolution:
         (ql_dir / "Binary.qll").touch()
         packaged_server = app_dir / "server.py"
         packaged_server.touch()
-        monkeypatch.delenv("PATCHPOC_QL_DIR", raising=False)
+        monkeypatch.delenv("VDENTIFY_QL_DIR", raising=False)
         monkeypatch.setattr(server, "__file__", str(packaged_server))
         monkeypatch.chdir(tmp_path)
 
@@ -212,7 +212,7 @@ class TestStandaloneBinQLResolution:
     def test_rejects_invalid_configured_ql_directory(self, monkeypatch, tmp_path):
         from mcp_servers.binql import server
 
-        monkeypatch.setenv("PATCHPOC_QL_DIR", str(tmp_path))
+        monkeypatch.setenv("VDENTIFY_QL_DIR", str(tmp_path))
 
         with pytest.raises(RuntimeError, match="does not contain Binary.qll"):
             server._resolve_ql_lib_dir()
@@ -292,7 +292,7 @@ class TestDiffServerArtifactBoundary:
     def test_accepts_role_qualified_binexport_artifacts(self, monkeypatch, tmp_path):
         from mcp_servers.diff import server
 
-        monkeypatch.setenv("PATCHPOC_OUTPUT_ROOT", str(tmp_path))
+        monkeypatch.setenv("VDENTIFY_OUTPUT_ROOT", str(tmp_path))
         (tmp_path / "diff.BinDiff").touch()
         for role in ("before", "after"):
             role_dir = tmp_path / "inputs" / role
@@ -306,7 +306,7 @@ class TestDiffServerArtifactBoundary:
     ):
         from mcp_servers.diff import server
 
-        monkeypatch.setenv("PATCHPOC_OUTPUT_ROOT", str(tmp_path))
+        monkeypatch.setenv("VDENTIFY_OUTPUT_ROOT", str(tmp_path))
         (tmp_path / "diff.BinDiff").touch()
         for side in ("vuln", "patched"):
             side_dir = tmp_path / side
@@ -322,7 +322,7 @@ class TestDiffServerArtifactBoundary:
 
         artifact = tmp_path / "diff.BinDiff"
         artifact.touch()
-        monkeypatch.setenv("PATCHPOC_OUTPUT_ROOT", str(tmp_path))
+        monkeypatch.setenv("VDENTIFY_OUTPUT_ROOT", str(tmp_path))
 
         assert server._validated_artifact_path(
             str(artifact), expected_suffix=".BinDiff"
@@ -337,7 +337,7 @@ class TestDiffServerArtifactBoundary:
         output_root.mkdir()
         outside = tmp_path / "outside.BinDiff"
         outside.touch()
-        monkeypatch.setenv("PATCHPOC_OUTPUT_ROOT", str(output_root))
+        monkeypatch.setenv("VDENTIFY_OUTPUT_ROOT", str(output_root))
 
         with pytest.raises(ValueError, match="escapes output root"):
             server._validated_artifact_path(
@@ -347,7 +347,7 @@ class TestDiffServerArtifactBoundary:
     def test_readiness_reports_missing_runtime_contract(self, monkeypatch, tmp_path):
         from mcp_servers.diff import server
 
-        monkeypatch.setenv("PATCHPOC_OUTPUT_ROOT", str(tmp_path))
+        monkeypatch.setenv("VDENTIFY_OUTPUT_ROOT", str(tmp_path))
 
         assert server._readiness_error() is not None
 
@@ -364,7 +364,7 @@ class TestBinQLDatabaseBoundary:
         schema_dir = database / "db-binary"
         schema_dir.mkdir(parents=True)
         (schema_dir / "binary.dbscheme").write_text("schema", encoding="utf-8")
-        monkeypatch.setenv("PATCHPOC_OUTPUT_ROOT", str(output_root))
+        monkeypatch.setenv("VDENTIFY_OUTPUT_ROOT", str(output_root))
 
         with pytest.raises(ValueError, match="escapes output root"):
             server._validate_database_path(str(database))

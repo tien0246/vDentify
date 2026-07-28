@@ -88,7 +88,7 @@ def _terminate_workers(workers) -> None:
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Binary preprocessing pipeline for PatchPOC",
+        description="Binary preprocessing pipeline for vDentify",
     )
     parser.add_argument(
         "--before",
@@ -147,7 +147,7 @@ def main():
 
     total_start = time.time()
     logger.info("=" * 60)
-    logger.info("PatchPOC Preprocessing Pipeline")
+    logger.info("vDentify Preprocessing Pipeline")
     logger.info(f"  Before: {before_binary}")
     logger.info(f"  After:  {after_binary}")
     logger.info(f"  Output:     {output_dir}")

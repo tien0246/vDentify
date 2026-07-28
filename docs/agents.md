@@ -1,17 +1,17 @@
 # Agent Pipeline
 
-PatchPOC analyzes each changed function on its own. Candidate selection and
+vDentify analyzes each changed function on its own. Candidate selection and
 evidence gathering are **deterministic** (no LLM); the LLM is used only for three
 focused reasoning stages, all built on [CrewAI](https://github.com/crewAIInc/crewAI)
 and exchanging validated Pydantic models. Orchestration lives in
-`patchpoc.cli.run_analysis` and `patchpoc.agents.candidate_pipeline.CandidatePipeline`.
+`vdentify.cli.run_analysis` and `vdentify.agents.candidate_pipeline.CandidatePipeline`.
 
 ## Pipeline Overview
 
 ```
-Deterministic BinDiff candidate selection        (no LLM, patchpoc.tools.diff_builder)
+Deterministic BinDiff candidate selection        (no LLM, vdentify.tools.diff_builder)
         │
-Deterministic compact evidence per candidate      (no LLM, patchpoc.tools.codeql_builder)
+Deterministic compact evidence per candidate      (no LLM, vdentify.tools.codeql_builder)
         │
 for each candidate  (CandidatePipeline, isolated LLM context, resumable):
    ① Investigation crew  → CandidateInvestigation   (evidence analysis + CWE hypotheses)
@@ -92,7 +92,7 @@ CVSS score is computed deterministically in code).
 
 ## Frontier Expansion
 
-After the initial pass, PatchPOC deterministically discovers more functions to
+After the initial pass, vDentify deterministically discovers more functions to
 analyze (`discover_frontier_functions`, no LLM): changed functions that are one-hop
 call neighbours (in the vulnerable binary) of the current findings but were below the
 initial `--count` cutoff, plus functions that exist only in the patched binary
@@ -166,8 +166,8 @@ assessment, recommendations, diagnostics, quality score).
 
 ## Deterministic Finalization and Provenance Gating
 
-Two deterministic gates run around the report crew (`patchpoc.cli` and
-`patchpoc.agents.analysis_loop`):
+Two deterministic gates run around the report crew (`vdentify.cli` and
+`vdentify.agents.analysis_loop`):
 
 - **`_reconcile_standalone_findings`** then **`_validate_report_provenance`** —
   standalone findings' evidence fields are first copied from their source candidate
@@ -200,5 +200,5 @@ performs a runtime network request.
 Different stages can use different LLM backends, keyed by agent name:
 
 ```dotenv
-PATCHPOC_LLM_AGENT_MODELS={"candidate_analyst":"anthropic/claude-sonnet-4-20250514","vuln_analysis":"gpt-4o","report_writer":"gpt-4o"}
+VDENTIFY_LLM_AGENT_MODELS={"candidate_analyst":"anthropic/claude-sonnet-4-20250514","vuln_analysis":"gpt-4o","report_writer":"gpt-4o"}
 ```

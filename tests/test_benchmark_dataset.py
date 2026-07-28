@@ -1,18 +1,18 @@
 from pathlib import Path
 
-from patchpoc.benchmark.dataset import (
+from vdentify.benchmark.dataset import (
     _cases_for_challenge,
     _patch_path,
     _repository_names,
     digest_bytes,
     stable_id,
 )
-from patchpoc.benchmark.models import (
+from vdentify.benchmark.models import (
     ChallengeMetadata,
     SourceLocation,
     VulnerabilityMetadata,
 )
-from patchpoc.benchmark.workspace import BenchmarkWorkspace
+from vdentify.benchmark.workspace import BenchmarkWorkspace
 
 
 def _challenge(*, vulnerabilities=(), challenge_type="delta") -> ChallengeMetadata:

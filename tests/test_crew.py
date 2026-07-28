@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 
 def test_select_tools_uses_stage_allowlist():
-    from patchpoc.agents.crew import _select_tools
+    from vdentify.agents.crew import _select_tools
 
     tools = [
         SimpleNamespace(name="get_call_edges"),
@@ -20,7 +20,7 @@ def test_select_tools_uses_stage_allowlist():
 
 
 def test_stage_tool_sets_prevent_unbounded_query_expansion():
-    from patchpoc.agents.crew import _DEEP_ANALYSIS_TOOLS
+    from vdentify.agents.crew import _DEEP_ANALYSIS_TOOLS
 
     focused_tools = {
         "get_address_references",
@@ -43,7 +43,7 @@ def test_stage_tool_sets_prevent_unbounded_query_expansion():
 def test_zero_agent_iterations_means_unbounded(monkeypatch):
     import sys
 
-    from patchpoc.agents import crew
+    from vdentify.agents import crew
 
     monkeypatch.setattr(crew, "get_config_value", lambda name, default: 0)
 
@@ -51,8 +51,8 @@ def test_zero_agent_iterations_means_unbounded(monkeypatch):
 
 
 def test_classification_evidence_references_raw_value_flow():
-    from patchpoc.agents.crew import _classification_evidence
-    from patchpoc.schemas.models import (
+    from vdentify.agents.crew import _classification_evidence
+    from vdentify.schemas.models import (
         EvidenceRequest,
         FunctionEvidencePair,
         TargetedEvidence,
@@ -109,7 +109,7 @@ class TestTaskCompletionCallback:
     """Tests for _task_completion_callback()."""
 
     def test_callback_with_pydantic_output(self):
-        from patchpoc.agents.crew import _task_completion_callback
+        from vdentify.agents.crew import _task_completion_callback
 
         VulnReport = type(
             "VulnerabilityReport",
@@ -133,7 +133,7 @@ class TestTaskCompletionCallback:
             raw="",
         )
 
-        from patchpoc.runtime import (
+        from vdentify.runtime import (
             EventGroup,
             StdoutEventSink,
             configure_event_sink,
@@ -159,7 +159,7 @@ class TestTaskCompletionCallback:
         assert event["data"]["output_type"] == "VulnerabilityReport"
 
     def test_callback_with_raw_output(self):
-        from patchpoc.agents.crew import _task_completion_callback
+        from vdentify.agents.crew import _task_completion_callback
 
         output = SimpleNamespace(
             name="Test Task",
@@ -172,7 +172,7 @@ class TestTaskCompletionCallback:
         _task_completion_callback(output)
 
     def test_callback_with_no_output(self):
-        from patchpoc.agents.crew import _task_completion_callback
+        from vdentify.agents.crew import _task_completion_callback
 
         output = SimpleNamespace(
             name=None,

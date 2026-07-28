@@ -16,17 +16,17 @@ make run VULN=./samples/vuln_binary PATCHED=./samples/patched_binary
 Or using the CLI directly:
 
 ```bash
-patchpoc --vuln ./samples/vuln_binary --patched ./samples/patched_binary
+vdentify --vuln ./samples/vuln_binary --patched ./samples/patched_binary
 ```
 
 Use the interactive frontend with the same arguments:
 
 ```bash
-patchpoc-tui --vuln ./samples/vuln_binary --patched ./samples/patched_binary \
+vdentify-tui --vuln ./samples/vuln_binary --patched ./samples/patched_binary \
   --output ./output --start-servers
 ```
 
-The original `patchpoc` command remains available and continues to print the Rich final
+The original `vdentify` command remains available and continues to print the Rich final
 report. The TUI only changes presentation; both commands produce the same validated
 `VulnerabilityReport`.
 
@@ -60,7 +60,7 @@ make analyze OUTPUT=./output
 Or:
 
 ```bash
-patchpoc --vuln ./samples/vuln --patched ./samples/patched \
+vdentify --vuln ./samples/vuln --patched ./samples/patched \
     --output ./output --skip-preprocessing
 ```
 
@@ -69,7 +69,7 @@ patchpoc --vuln ./samples/vuln --patched ./samples/patched \
 ## CLI Reference
 
 ```
-usage: patchpoc [-h] --vuln PATH --patched PATH [--output PATH]
+usage: vdentify [-h] --vuln PATH --patched PATH [--output PATH]
                [--count N] [--skip-preprocessing] [--docker-image NAME]
                [--start-servers] [--output-json PATH] [--verbose]
 ```
@@ -88,7 +88,7 @@ usage: patchpoc [-h] --vuln PATH --patched PATH [--output PATH]
 | `--output PATH` | `./output` | Output directory for preprocessing results |
 | `--count N` | `10` | Number of top candidate functions to analyze |
 | `--skip-preprocessing` | `false` | Skip Docker preprocessing (use existing output) |
-| `--docker-image NAME` | `patchpoc-preprocessor` | Docker image name |
+| `--docker-image NAME` | `vdentify-preprocessor` | Docker image name |
 | `--start-servers` | `false` | Auto-start MCP servers via docker-compose before analysis |
 | `--output-json PATH` | - | Write JSON report to file |
 | `--verbose` | `false` | Enable verbose agent output |
@@ -97,17 +97,17 @@ usage: patchpoc [-h] --vuln PATH --patched PATH [--output PATH]
 
 ```bash
 # Basic analysis
-patchpoc --vuln vuln_httpd --patched patched_httpd
+vdentify --vuln vuln_httpd --patched patched_httpd
 
 # Analyze with more candidates, verbose output
-patchpoc --vuln vuln.elf --patched patched.elf --count 20 --verbose
+vdentify --vuln vuln.elf --patched patched.elf --count 20 --verbose
 
 # Re-run analysis on existing preprocessed data
-patchpoc --vuln vuln.elf --patched patched.elf \
+vdentify --vuln vuln.elf --patched patched.elf \
     --output ./previous_output --skip-preprocessing
 
 # Export JSON report
-patchpoc --vuln vuln.elf --patched patched.elf \
+vdentify --vuln vuln.elf --patched patched.elf \
     --output-json report.json
 ```
 
@@ -280,6 +280,6 @@ If you have pre-computed BinDiff or CodeQL results from other tools:
 
 2. Run analysis only:
    ```bash
-   patchpoc --vuln dummy --patched dummy \
+   vdentify --vuln dummy --patched dummy \
        --output ./output --skip-preprocessing
    ```

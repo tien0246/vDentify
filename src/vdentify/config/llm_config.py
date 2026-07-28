@@ -1,0 +1,389 @@
+"""LLM configuration for native Anthropic and OpenAI-compatible APIs.
+
+All user configuration is loaded from a project-local ``.env`` file. Different
+agents can use different model identifiers on the same configured endpoint.
+"""
+
+import json
+import logging
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Optional
+
+from dotenv import dotenv_values
+from pydantic import BaseModel, Field
+
+from vdentify.config.compatible_llm import StructuredOutputMode
+
+if TYPE_CHECKING:
+    from crewai.llms.base_llm import BaseLLM
+
+logger = logging.getLogger(__name__)
+
+
+_REQUIRED_LLM_KEYS = (
+    "VDENTIFY_LLM_MODEL",
+    "VDENTIFY_LLM_BASE_URL",
+    "VDENTIFY_LLM_API_KEY",
+)
+
+
+def _uses_anthropic_adapter(model: str) -> bool:
+    """Return whether a model identifier should use Anthropic's native API."""
+    return "claude" in model.casefold()
+
+
+def model_supports_tool_calling(model_name: str | None = None) -> bool:
+    """Probe the selected native or compatible API for tool support.
+
+    Sends a trivial completion with a dummy tool via the selected client.
+    A successful response proves that the endpoint accepts tool definitions.
+    The model may choose not to call a tool for an individual probe, so tool
+    selection itself is not used as the capability signal.
+    """
+    cfg = get_config().llm
+    model = model_name or cfg.resolve_model()
+    api_key = cfg.api_key
+
+    if _uses_anthropic_adapter(model):
+        from anthropic import Anthropic
+
+        anthropic_client = Anthropic(
+            api_key=api_key,
+            base_url=cfg.base_url,
+            timeout=None,
+        )
+        try:
+            anthropic_client.messages.create(
+                model=model,
+                messages=[{"role": "user", "content": "Call the ping tool."}],
+                tools=[{
+                    "name": "ping",
+                    "description": "Return pong",
+                    "input_schema": {
+                        "type": "object",
+                        "properties": {},
+                        "required": [],
+                    },
+                }],
+                tool_choice={"type": "auto"},
+                max_tokens=32,
+            )
+            logger.info("Tool-call probe: Claude model '%s' accepted tools", model)
+            return True
+        except Exception as exc:
+            logger.warning(
+                "Tool-call probe failed for Claude model '%s': %s",
+                model,
+                exc,
+            )
+            return False
+
+    from openai import OpenAI
+    from openai.types.chat import ChatCompletionMessageParam, ChatCompletionToolParam
+
+    openai_client = OpenAI(
+        api_key=api_key,
+        base_url=cfg.base_url,
+        timeout=None,
+    )
+
+    messages: list[ChatCompletionMessageParam] = [
+        {"role": "user", "content": "Call the ping tool."}
+    ]
+    dummy_tool: ChatCompletionToolParam = {
+        "type": "function",
+        "function": {
+            "name": "ping",
+            "description": "Return pong",
+            "parameters": {"type": "object", "properties": {}, "required": []},
+        },
+    }
+    try:
+        resp = openai_client.chat.completions.create(
+            model=model,
+            messages=messages,
+            tools=[dummy_tool],
+            tool_choice="auto",
+            max_tokens=32,
+        )
+        choice = resp.choices[0] if resp.choices else None
+        called_tool = bool(choice and getattr(choice.message, "tool_calls", None))
+        logger.info(
+            "Tool-call probe: model '%s' accepted tools (called ping=%s)",
+            model,
+            called_tool,
+        )
+        return True
+    except Exception as exc:
+        logger.warning("Tool-call probe failed for '%s': %s — assuming no tool support", model, exc)
+        return False
+
+
+class LLMConfig(BaseModel):
+    """Pydantic model for LLM configuration with validation."""
+
+    model: str = Field(min_length=1)
+    api_key: str = Field(min_length=1)
+    base_url: str = Field(min_length=1)
+    temperature: float = Field(default=0.1, ge=0.0, le=2.0)
+    max_tokens: Optional[int] = Field(default=None, gt=0)
+    reasoning_effort: Optional[str] = Field(default=None, min_length=1)
+    structured_output_mode: StructuredOutputMode = StructuredOutputMode.AUTO
+    agent_models: dict[str, str] = Field(default_factory=dict)
+    # Per-agent temperature overrides.
+    agent_temperatures: dict[str, float] = Field(default_factory=dict)
+    # Enable streaming responses from the LLM.
+    stream: bool = False
+
+    def resolve_model(self, agent_name: Optional[str] = None) -> str:
+        """Resolve the final model string for a given agent.
+
+        Uses agent-specific override if configured, otherwise the global model.
+        Bare model names use the OpenAI-compatible adapter.
+        """
+        if agent_name and agent_name in self.agent_models:
+            model = self.agent_models[agent_name]
+            logger.info("Using agent-specific model for %s: %s", agent_name, model)
+        else:
+            model = self.model
+
+        return model
+
+    def resolve_temperature(self, agent_name: Optional[str] = None) -> float:
+        """Resolve the effective temperature for a given agent."""
+        if agent_name and agent_name in self.agent_temperatures:
+            return self.agent_temperatures[agent_name]
+        return self.temperature
+
+    def build_llm(self, agent_name: Optional[str] = None) -> "BaseLLM":
+        """Build a CrewAI LLM instance for the specified agent.
+
+        Claude identifiers use Anthropic's native Messages API. Other identifiers
+        use the OpenAI-compatible chat-completions adapter.
+        """
+        model = self.resolve_model(agent_name)
+        api_key = self.api_key
+        temperature = self.resolve_temperature(agent_name)
+
+        kwargs: dict[str, Any] = {
+            "model": model,
+            "temperature": temperature,
+            "timeout": None,
+            "api_key": api_key,
+            "base_url": self.base_url,
+        }
+        if self.max_tokens:
+            kwargs["max_tokens"] = self.max_tokens
+        if self.stream:
+            kwargs["stream"] = True
+
+        if _uses_anthropic_adapter(model):
+            from crewai.llms.providers.anthropic.completion import AnthropicCompletion
+
+            anthropic_llm = AnthropicCompletion(**kwargs)
+            logger.info(
+                "Building LLM: model=%s, adapter=%s, base_url=%s, credential=%s, "
+                "temperature=%.2f%s",
+                model,
+                "anthropic-native",
+                self.base_url,
+                "configured",
+                temperature,
+                f" (agent={agent_name})" if agent_name else "",
+            )
+            return anthropic_llm
+
+        if self.reasoning_effort:
+            # CrewAI only forwards its reasoning_effort field for selected
+            # OpenAI model names. additional_params preserves the compatible
+            # API contract for other reasoning models such as DeepSeek.
+            kwargs["additional_params"] = {
+                "reasoning_effort": self.reasoning_effort,
+            }
+        from vdentify.config.compatible_llm import CompatibleCompletion
+
+        kwargs["structured_output_mode"] = self.structured_output_mode
+        compatible_llm = CompatibleCompletion(**kwargs)
+
+        logger.info(
+            "Building LLM: model=%s, adapter=%s, base_url=%s, credential=%s, "
+            "temperature=%.2f, structured_output=%s%s",
+            model,
+            "openai-compatible",
+            self.base_url,
+            "configured",
+            temperature,
+            self.structured_output_mode.value,
+            f" (agent={agent_name})" if agent_name else "",
+        )
+        return compatible_llm
+
+
+class AppConfig(BaseModel):
+    """Full application configuration."""
+
+    llm: LLMConfig
+
+    # MCP servers
+    mcp_diff_server_url: str = "http://localhost:8891"
+    mcp_binql_server_url: str = "http://localhost:8892"
+
+    # Agent settings
+    agent_max_iterations: int = Field(default=0, ge=0)
+    agent_verbose: bool = True
+
+    # Analysis
+    candidate_function_count: int = Field(default=10, gt=0)
+    candidate_concurrency: int = Field(default=1, gt=0)
+    deterministic_seed_min_confidence: float = Field(default=0.2, ge=0.0, le=1.0)
+    max_refinement_iterations: int = Field(default=2, ge=0)
+    loop_accept_threshold: float = Field(default=0.7, ge=0.0, le=1.0)
+    expand_frontier_depth: int = Field(default=1, ge=0)
+    expand_max_new_functions: int = Field(default=15, gt=0)
+
+    # Benchmark
+    benchmark_concurrency: int = Field(default=1, gt=0)
+    benchmark_mcp_base_port: int = Field(default=18891, ge=1024, le=65534)
+
+    # Logging
+    log_level: str = "INFO"
+
+    @classmethod
+    def from_env(cls, raw: dict[str, str]) -> "AppConfig":
+        """Build validated application configuration from parsed ``.env`` values."""
+        llm_fields = {
+            "model": raw["VDENTIFY_LLM_MODEL"],
+            "api_key": raw["VDENTIFY_LLM_API_KEY"],
+            "base_url": raw["VDENTIFY_LLM_BASE_URL"],
+        }
+        optional_llm_fields = {
+            "VDENTIFY_LLM_TEMPERATURE": "temperature",
+            "VDENTIFY_LLM_MAX_TOKENS": "max_tokens",
+            "VDENTIFY_LLM_REASONING_EFFORT": "reasoning_effort",
+            "VDENTIFY_LLM_STRUCTURED_OUTPUT_MODE": "structured_output_mode",
+            "VDENTIFY_LLM_STREAM": "stream",
+        }
+        for env_key, field_name in optional_llm_fields.items():
+            if value := raw.get(env_key):
+                llm_fields[field_name] = value
+        for env_key, field_name in (
+            ("VDENTIFY_LLM_AGENT_MODELS", "agent_models"),
+            ("VDENTIFY_LLM_AGENT_TEMPERATURES", "agent_temperatures"),
+        ):
+            if value := raw.get(env_key):
+                llm_fields[field_name] = json.loads(value)
+        llm = LLMConfig.model_validate(llm_fields)
+
+        app_fields: dict[str, Any] = {"llm": llm}
+        optional_app_fields = {
+            "VDENTIFY_MCP_DIFF_SERVER_URL": "mcp_diff_server_url",
+            "VDENTIFY_MCP_BINQL_SERVER_URL": "mcp_binql_server_url",
+            "VDENTIFY_AGENT_MAX_ITERATIONS": "agent_max_iterations",
+            "VDENTIFY_AGENT_VERBOSE": "agent_verbose",
+            "VDENTIFY_CANDIDATE_FUNCTION_COUNT": "candidate_function_count",
+            "VDENTIFY_CANDIDATE_CONCURRENCY": "candidate_concurrency",
+            "VDENTIFY_DETERMINISTIC_SEED_MIN_CONFIDENCE": "deterministic_seed_min_confidence",
+            "VDENTIFY_MAX_REFINEMENT_ITERATIONS": "max_refinement_iterations",
+            "VDENTIFY_LOOP_ACCEPT_THRESHOLD": "loop_accept_threshold",
+            "VDENTIFY_EXPAND_FRONTIER_DEPTH": "expand_frontier_depth",
+            "VDENTIFY_EXPAND_MAX_NEW_FUNCTIONS": "expand_max_new_functions",
+            "VDENTIFY_BENCHMARK_CONCURRENCY": "benchmark_concurrency",
+            "VDENTIFY_BENCHMARK_MCP_BASE_PORT": "benchmark_mcp_base_port",
+            "VDENTIFY_LOG_LEVEL": "log_level",
+        }
+        for env_key, field_name in optional_app_fields.items():
+            if value := raw.get(env_key):
+                app_fields[field_name] = value
+
+        return cls.model_validate(app_fields)
+
+
+# ── Module-level singleton ──────────────────────────────────────────────
+
+_config: AppConfig | None = None
+
+
+def override_model(model: str) -> AppConfig:
+    """Force the model for this process, overriding the ``.env`` value.
+
+    Per-agent overrides are cleared at the same time. A caller that names one
+    model is asserting that the whole run used it, and leaving
+    ``VDENTIFY_LLM_AGENT_MODELS`` in place would let part of the run go to a
+    different model while still being reported under this name.
+
+    Returns the updated configuration so the caller can record what it resolved.
+    """
+    global _config
+
+    if not model.strip():
+        raise ValueError("Model override must be a non-empty identifier")
+    if _config is None:
+        raise RuntimeError("Load the configuration before overriding the model")
+
+    _config = _config.model_copy(
+        update={
+            "llm": _config.llm.model_copy(
+                update={"model": model, "agent_models": {}}
+            )
+        }
+    )
+    logger.info("Model overridden on the command line: %s", model)
+    return _config
+
+
+def load_llm_config(env_path: Path | None = None) -> AppConfig:
+    """Load application configuration exclusively from a ``.env`` file."""
+    global _config
+
+    path = env_path or Path(".env")
+    if not path.is_file():
+        raise FileNotFoundError(
+            f"Configuration file not found: {path}. Create it from .env.example."
+        )
+
+    parsed = dotenv_values(path)
+    raw = {key: value for key, value in parsed.items() if value is not None}
+    missing = [key for key in _REQUIRED_LLM_KEYS if not raw.get(key)]
+    if missing:
+        raise ValueError(f"Missing required .env settings: {', '.join(missing)}")
+
+    _config = AppConfig.from_env(raw)
+    logger.info("Loaded configuration from %s", path)
+    logger.info(
+        "Config loaded: model=%s, base_url=%s",
+        _config.llm.model,
+        _config.llm.base_url,
+    )
+    return _config
+
+
+def get_config() -> AppConfig:
+    """Get the loaded AppConfig singleton."""
+    if _config is None:
+        raise RuntimeError("Configuration is not loaded. Call load_llm_config() first.")
+    return _config
+
+
+def get_config_value(key: str, default: Any = None) -> Any:
+    """Get a configuration value by key (backward-compatible helper).
+
+    Checks AppConfig fields first, then falls back to LLM config fields.
+    """
+    cfg = get_config()
+    if key in AppConfig.model_fields:
+        return cfg.__dict__[key]
+    if key in LLMConfig.model_fields:
+        return cfg.llm.__dict__[key]
+    return default
+
+
+def get_llm(agent_name: Optional[str] = None) -> "BaseLLM":
+    """Get a CrewAI LLM instance for the specified agent.
+
+    Args:
+        agent_name: Optional agent name for per-agent model selection.
+
+    Returns:
+        Configured CrewAI LLM instance.
+    """
+    return get_config().llm.build_llm(agent_name)

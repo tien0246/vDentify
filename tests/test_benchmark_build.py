@@ -1,7 +1,7 @@
 from pathlib import Path
 from types import SimpleNamespace
 
-from patchpoc.benchmark.build import (
+from vdentify.benchmark.build import (
     _binary_name,
     _build_harness,
     _diff_lines,
@@ -10,9 +10,9 @@ from patchpoc.benchmark.build import (
     SourceMappingUnsupported,
     build_case,
 )
-from patchpoc.benchmark.models import BenchmarkCase, BuildRecord, SourceLocation
-from patchpoc.benchmark.oracle import BinaryOracle, SectionDigest
-from patchpoc.benchmark.workspace import BenchmarkWorkspace
+from vdentify.benchmark.models import BenchmarkCase, BuildRecord, SourceLocation
+from vdentify.benchmark.oracle import BinaryOracle, SectionDigest
+from vdentify.benchmark.workspace import BenchmarkWorkspace
 
 
 def test_harness_annotations_are_removed_without_case_specific_rules() -> None:
@@ -54,11 +54,11 @@ def test_select_artifact_uses_an_elf_with_changed_functions(
         update={"changed_functions": ("changed",), "source_language": "c"}
     )
     monkeypatch.setattr(
-        "patchpoc.benchmark.build._elf_artifacts",
+        "vdentify.benchmark.build._elf_artifacts",
         lambda *_args: (harness, library),
     )
     monkeypatch.setattr(
-        "patchpoc.benchmark.build.extract_oracle",
+        "vdentify.benchmark.build.extract_oracle",
         lambda path, **_kwargs: empty if path == harness else mapped,
     )
 
@@ -142,12 +142,12 @@ def test_harness_build_preserves_tooling_compiler_environment(
         return SimpleNamespace(stdout="", stderr="", returncode=0)
 
     monkeypatch.setattr(
-        "patchpoc.benchmark.build._ensure_tooling", lambda *_args: tooling
+        "vdentify.benchmark.build._ensure_tooling", lambda *_args: tooling
     )
     monkeypatch.setattr(
-        "patchpoc.benchmark.build._helper_supports_option", lambda *_args: True
+        "vdentify.benchmark.build._helper_supports_option", lambda *_args: True
     )
-    monkeypatch.setattr("patchpoc.benchmark.build._run", run)
+    monkeypatch.setattr("vdentify.benchmark.build._run", run)
 
     _build_harness(
         workspace,
@@ -233,20 +233,20 @@ def test_failed_strip_validation_does_not_publish_binary_pair(
             }
         )
 
-    monkeypatch.setattr("patchpoc.benchmark.build._prepare_sources", prepare)
+    monkeypatch.setattr("vdentify.benchmark.build._prepare_sources", prepare)
     monkeypatch.setattr(
-        "patchpoc.benchmark.build._ensure_bare_repository",
+        "vdentify.benchmark.build._ensure_bare_repository",
         lambda *_args: tmp_path / "repo.git",
     )
-    monkeypatch.setattr("patchpoc.benchmark.build._remove_worktree", lambda *_args: None)
-    monkeypatch.setattr("patchpoc.benchmark.build._build_harness", build)
+    monkeypatch.setattr("vdentify.benchmark.build._remove_worktree", lambda *_args: None)
+    monkeypatch.setattr("vdentify.benchmark.build._build_harness", build)
     monkeypatch.setattr(
-        "patchpoc.benchmark.build.extract_oracle",
+        "vdentify.benchmark.build.extract_oracle",
         extract,
     )
-    monkeypatch.setattr("patchpoc.benchmark.build.strip_binary", strip)
+    monkeypatch.setattr("vdentify.benchmark.build.strip_binary", strip)
     monkeypatch.setattr(
-        "patchpoc.benchmark.build.verify_stripped",
+        "vdentify.benchmark.build.verify_stripped",
         lambda *_args: SimpleNamespace(ok=False),
     )
 

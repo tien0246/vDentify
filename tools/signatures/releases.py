@@ -956,7 +956,7 @@ def _build_cmake_archives(
                 for argument in ("-include", header)
             ),
         )
-        project_include = build_dir / "patchpoc-toolchain.cmake"
+        project_include = build_dir / "vdentify-toolchain.cmake"
         project_include.parent.mkdir(parents=True, exist_ok=True)
         project_include.write_text(
             "add_compile_options("

@@ -5,8 +5,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from pydantic import BaseModel
 
-from patchpoc.config.compatible_llm import StructuredOutputMode
-from patchpoc.config.llm_config import (
+from vdentify.config.compatible_llm import StructuredOutputMode
+from vdentify.config.llm_config import (
     AppConfig,
     LLMConfig,
     get_config_value,
@@ -33,9 +33,9 @@ def make_app_config(**overrides):
 
 def write_env(path, **overrides):
     values = {
-        "PATCHPOC_LLM_MODEL": "deepseek-v4-pro",
-        "PATCHPOC_LLM_BASE_URL": "https://opencode.ai/zen/go/v1",
-        "PATCHPOC_LLM_API_KEY": "file-key",
+        "VDENTIFY_LLM_MODEL": "deepseek-v4-pro",
+        "VDENTIFY_LLM_BASE_URL": "https://opencode.ai/zen/go/v1",
+        "VDENTIFY_LLM_API_KEY": "file-key",
     }
     values.update(overrides)
     path.write_text(
@@ -47,7 +47,7 @@ def write_env(path, **overrides):
 
 @pytest.fixture(autouse=True)
 def configured_singleton():
-    from patchpoc.config import llm_config
+    from vdentify.config import llm_config
 
     previous = llm_config._config
     llm_config._config = make_app_config()
@@ -184,19 +184,19 @@ class TestAppConfig:
 
     def test_from_env(self):
         raw = {
-            "PATCHPOC_LLM_MODEL": "anthropic/claude-sonnet-4",
-            "PATCHPOC_LLM_API_KEY": "sk-test",
-            "PATCHPOC_LLM_BASE_URL": "https://llm.example/v1",
-            "PATCHPOC_LLM_TEMPERATURE": "0.5",
-            "PATCHPOC_LLM_REASONING_EFFORT": "high",
-            "PATCHPOC_LLM_STRUCTURED_OUTPUT_MODE": "json_object",
-            "PATCHPOC_AGENT_MAX_ITERATIONS": "20",
-            "PATCHPOC_CANDIDATE_FUNCTION_COUNT": "5",
-            "PATCHPOC_CANDIDATE_CONCURRENCY": "3",
-            "PATCHPOC_EXPAND_FRONTIER_DEPTH": "2",
-            "PATCHPOC_LOOP_ACCEPT_THRESHOLD": "0.8",
-            "PATCHPOC_BENCHMARK_CONCURRENCY": "4",
-            "PATCHPOC_BENCHMARK_MCP_BASE_PORT": "19891",
+            "VDENTIFY_LLM_MODEL": "anthropic/claude-sonnet-4",
+            "VDENTIFY_LLM_API_KEY": "sk-test",
+            "VDENTIFY_LLM_BASE_URL": "https://llm.example/v1",
+            "VDENTIFY_LLM_TEMPERATURE": "0.5",
+            "VDENTIFY_LLM_REASONING_EFFORT": "high",
+            "VDENTIFY_LLM_STRUCTURED_OUTPUT_MODE": "json_object",
+            "VDENTIFY_AGENT_MAX_ITERATIONS": "20",
+            "VDENTIFY_CANDIDATE_FUNCTION_COUNT": "5",
+            "VDENTIFY_CANDIDATE_CONCURRENCY": "3",
+            "VDENTIFY_EXPAND_FRONTIER_DEPTH": "2",
+            "VDENTIFY_LOOP_ACCEPT_THRESHOLD": "0.8",
+            "VDENTIFY_BENCHMARK_CONCURRENCY": "4",
+            "VDENTIFY_BENCHMARK_MCP_BASE_PORT": "19891",
         }
         cfg = AppConfig.from_env(raw)
         assert cfg.llm.model == "anthropic/claude-sonnet-4"
@@ -247,14 +247,14 @@ class TestBuildLlm:
 
     def test_non_claude_anthropic_prefix_keeps_compatible_adapter(self):
         cfg = make_llm_config(model="anthropic/custom-model")
-        with patch("patchpoc.config.compatible_llm.CompatibleCompletion") as mock_llm:
+        with patch("vdentify.config.compatible_llm.CompatibleCompletion") as mock_llm:
             cfg.build_llm()
 
         assert mock_llm.call_args.kwargs["model"] == "anthropic/custom-model"
 
     def test_bare_model_builds_with_compatible_adapter(self):
         cfg = make_llm_config(model="deepseek-v4-pro")
-        with patch("patchpoc.config.compatible_llm.CompatibleCompletion") as MockLLM:
+        with patch("vdentify.config.compatible_llm.CompatibleCompletion") as MockLLM:
             cfg.build_llm()
 
         kwargs = MockLLM.call_args.kwargs
@@ -266,7 +266,7 @@ class TestBuildLlm:
             model="deepseek-v4-pro",
             reasoning_effort="high",
         )
-        with patch("patchpoc.config.compatible_llm.CompatibleCompletion") as MockLLM:
+        with patch("vdentify.config.compatible_llm.CompatibleCompletion") as MockLLM:
             cfg.build_llm()
 
         assert MockLLM.call_args.kwargs["additional_params"] == {
@@ -279,7 +279,7 @@ class TestBuildLlm:
             base_url="https://custom.api/v1",
             api_key="sk-test",
         )
-        with patch("patchpoc.config.compatible_llm.CompatibleCompletion") as MockLLM:
+        with patch("vdentify.config.compatible_llm.CompatibleCompletion") as MockLLM:
             cfg.build_llm()
         kwargs = MockLLM.call_args.kwargs
         assert kwargs["model"] == "openai/spex"
@@ -294,7 +294,7 @@ class TestBuildLlm:
             base_url="https://opencode.ai/zen/go/v1",
             api_key="sk-test",
         )
-        with patch("patchpoc.config.compatible_llm.CompatibleCompletion") as MockLLM:
+        with patch("vdentify.config.compatible_llm.CompatibleCompletion") as MockLLM:
             cfg.build_llm()
             kwargs = MockLLM.call_args.kwargs
             assert kwargs["model"] == "opencode/deepseek-v4-pro"
@@ -305,7 +305,7 @@ class TestBuildLlm:
             model="openai/gpt-5",
             agent_models={"code_analysis": "opencode/deepseek-v4-pro"},
         )
-        with patch("patchpoc.config.compatible_llm.CompatibleCompletion") as MockLLM:
+        with patch("vdentify.config.compatible_llm.CompatibleCompletion") as MockLLM:
             cfg.build_llm("code_analysis")
 
         assert MockLLM.call_args.kwargs["model"] == "opencode/deepseek-v4-pro"
@@ -315,7 +315,7 @@ class TestBuildLlm:
             model="openai/gpt-4o",
             api_key="sk-test",
         )
-        with patch("patchpoc.config.compatible_llm.CompatibleCompletion") as MockLLM:
+        with patch("vdentify.config.compatible_llm.CompatibleCompletion") as MockLLM:
             cfg.build_llm()
             kwargs = MockLLM.call_args.kwargs
             assert kwargs["model"] == "openai/gpt-4o"
@@ -328,7 +328,7 @@ class TestCompatibleCompletion:
 
     def test_drops_native_response_model_but_keeps_tools(self):
         from crewai.llms.providers.openai.completion import OpenAICompletion
-        from patchpoc.config.compatible_llm import CompatibleCompletion
+        from vdentify.config.compatible_llm import CompatibleCompletion
 
         completion = CompatibleCompletion(
             model="deepseek-v4-flash",
@@ -351,7 +351,7 @@ class TestCompatibleCompletion:
     @pytest.mark.asyncio
     async def test_async_keeps_native_response_model_without_tools(self):
         from crewai.llms.providers.openai.completion import OpenAICompletion
-        from patchpoc.config.compatible_llm import CompatibleCompletion
+        from vdentify.config.compatible_llm import CompatibleCompletion
 
         completion = CompatibleCompletion(
             model="deepseek-v4-flash",
@@ -372,7 +372,7 @@ class TestCompatibleCompletion:
 
     def test_json_object_response_is_validated_locally(self):
         from crewai.llms.providers.openai.completion import OpenAICompletion
-        from patchpoc.config.compatible_llm import CompatibleCompletion
+        from vdentify.config.compatible_llm import CompatibleCompletion
 
         completion = CompatibleCompletion(
             model="deepseek-v4-flash",
@@ -391,7 +391,7 @@ class TestCompatibleCompletion:
         assert call.call_args.kwargs["response_model"] is None
 
     def test_auto_mode_probes_in_order_and_caches_result(self):
-        from patchpoc.config.compatible_llm import CompatibleCompletion
+        from vdentify.config.compatible_llm import CompatibleCompletion
 
         completion = CompatibleCompletion(
             model="capability-probe-test-model",
@@ -418,7 +418,7 @@ class TestLoadLlmConfig:
     def test_explicit_env_path(self, tmp_path):
         env_path = write_env(
             tmp_path / ".env",
-            PATCHPOC_EXPAND_FRONTIER_DEPTH="5",
+            VDENTIFY_EXPAND_FRONTIER_DEPTH="5",
         )
 
         config = load_llm_config(env_path)
@@ -435,8 +435,8 @@ class TestLoadLlmConfig:
 
     def test_shell_llm_values_are_ignored(self, tmp_path, monkeypatch):
         env_path = write_env(tmp_path / ".env")
-        monkeypatch.setenv("PATCHPOC_LLM_MODEL", "shell/model")
-        monkeypatch.setenv("PATCHPOC_LLM_API_KEY", "shell-key")
+        monkeypatch.setenv("VDENTIFY_LLM_MODEL", "shell/model")
+        monkeypatch.setenv("VDENTIFY_LLM_API_KEY", "shell-key")
 
         config = load_llm_config(env_path)
 
@@ -450,9 +450,9 @@ class TestLoadLlmConfig:
     @pytest.mark.parametrize(
         "missing",
         [
-            "PATCHPOC_LLM_MODEL",
-            "PATCHPOC_LLM_BASE_URL",
-            "PATCHPOC_LLM_API_KEY",
+            "VDENTIFY_LLM_MODEL",
+            "VDENTIFY_LLM_BASE_URL",
+            "VDENTIFY_LLM_API_KEY",
         ],
     )
     def test_missing_required_llm_setting_fails(self, tmp_path, missing):
@@ -470,14 +470,14 @@ class TestLoadLlmConfig:
 
 class TestGetConfigValue:
     def test_top_level_key(self):
-        from patchpoc.config import llm_config
+        from vdentify.config import llm_config
 
         llm_config._config = make_app_config(agent_max_iterations=25)
         assert get_config_value("agent_max_iterations") == 25
         llm_config._config = make_app_config()
 
     def test_llm_key(self):
-        from patchpoc.config import llm_config
+        from vdentify.config import llm_config
 
         llm_config._config = make_app_config(llm=make_llm_config(temperature=0.7))
         assert get_config_value("temperature") == 0.7

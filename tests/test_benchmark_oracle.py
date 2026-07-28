@@ -15,8 +15,8 @@ from pathlib import Path
 
 import pytest
 
-from patchpoc.benchmark.diffmap import changed_lines_by_path, parse_unified_diff
-from patchpoc.benchmark.oracle import (
+from vdentify.benchmark.diffmap import changed_lines_by_path, parse_unified_diff
+from vdentify.benchmark.oracle import (
     AddressRange,
     FunctionRange,
     MappingAmbiguous,
@@ -122,7 +122,7 @@ def test_a_sibling_directory_does_not_create_a_false_match() -> None:
 
 
 def test_normalize_source_path_resolves_dot_and_parent_components() -> None:
-    from patchpoc.benchmark.oracle import normalize_source_path
+    from vdentify.benchmark.oracle import normalize_source_path
 
     assert normalize_source_path("./a/b.c") == "a/b.c"
     assert normalize_source_path("a/b/../c.h") == "a/c.h"
@@ -470,7 +470,7 @@ def test_oracle_addresses_still_resolve_against_the_stripped_text(
 
 @requires_elf_toolchain
 def test_an_uninstrumented_build_reports_no_sanitizer(built_pair) -> None:
-    from patchpoc.benchmark.oracle import detect_sanitizers
+    from vdentify.benchmark.oracle import detect_sanitizers
 
     before, _ = built_pair
     assert detect_sanitizers(before) == ()
@@ -480,7 +480,7 @@ def test_an_uninstrumented_build_reports_no_sanitizer(built_pair) -> None:
     _compiler() is None, reason="needs a Linux toolchain that emits ELF"
 )
 def test_an_address_sanitized_build_is_detected(tmp_path: Path) -> None:
-    from patchpoc.benchmark.oracle import detect_sanitizers
+    from vdentify.benchmark.oracle import detect_sanitizers
 
     compiler = _compiler()
     assert compiler is not None
@@ -505,7 +505,7 @@ def test_an_address_sanitized_build_is_detected(tmp_path: Path) -> None:
 def test_sanitizer_detection_needs_an_unstripped_binary(
     built_pair, tmp_path: Path
 ) -> None:
-    from patchpoc.benchmark.oracle import detect_sanitizers
+    from vdentify.benchmark.oracle import detect_sanitizers
 
     before, _ = built_pair
     stripped = tmp_path / "stripped" / "target"

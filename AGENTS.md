@@ -2,7 +2,7 @@
 
 ## Project Structure & Ownership
 
-Application code lives in `src/patchpoc/`; extraction is in `preprocessor/`, and query services are in `mcp_servers/`. `schemas/binary.dbscheme` is the database contract; `ql/` contains the query library and `qlpack.yml`. Tests use `tests/test_*.py`. Do not commit generated outputs, databases, or caches.
+Application code lives in `src/vdentify/`; extraction is in `preprocessor/`, and query services are in `mcp_servers/`. `schemas/binary.dbscheme` is the database contract; `ql/` contains the query library and `qlpack.yml`. Tests use `tests/test_*.py`. Do not commit generated outputs, databases, or caches.
 
 ## Core Engineering Rules
 

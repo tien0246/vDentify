@@ -4,7 +4,7 @@ import logging
 
 import pytest
 
-from patchpoc.runtime import (
+from vdentify.runtime import (
     EventEnvelope,
     EventGroup,
     EventSink,
@@ -14,9 +14,9 @@ from patchpoc.runtime import (
     install_scoped_logging_bridge,
     reset_event_sink,
 )
-from patchpoc.runtime.logging_bridge import ScopedEventLogHandler
+from vdentify.runtime.logging_bridge import ScopedEventLogHandler
 
-_LOGGER = logging.getLogger("patchpoc.test_logging_bridge")
+_LOGGER = logging.getLogger("vdentify.test_logging_bridge")
 
 
 class _RecordingSink(EventSink):
@@ -35,7 +35,7 @@ def _clean_state():
     reset_event_sink()
     yield
     reset_event_sink()
-    bridged = logging.getLogger("patchpoc")
+    bridged = logging.getLogger("vdentify")
     for handler in list(bridged.handlers):
         if isinstance(handler, ScopedEventLogHandler):
             bridged.removeHandler(handler)
@@ -92,7 +92,7 @@ def test_install_is_idempotent() -> None:
 
     bridge_handlers = [
         handler
-        for handler in logging.getLogger("patchpoc").handlers
+        for handler in logging.getLogger("vdentify").handlers
         if isinstance(handler, ScopedEventLogHandler)
     ]
     assert len(bridge_handlers) == 1

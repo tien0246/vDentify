@@ -236,7 +236,7 @@ for (const [name, width, height, buildStore] of [
     { width, height },
   )
   await setup.renderOnce()
-  const output = `${import.meta.dir}/../../docs/screenshots/patchpoc-${name}.txt`
+  const output = `${import.meta.dir}/../../docs/screenshots/vdentify-${name}.txt`
   await Bun.write(output, setup.captureCharFrame())
   setup.renderer.destroy()
 }

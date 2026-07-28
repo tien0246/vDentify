@@ -433,7 +433,7 @@ describe("responsive dashboard", () => {
         level: "info",
         message: "unpacking the vulnerable binary",
         timestamp: "2026-07-21T09:10:00.000Z",
-        details: { logger: "patchpoc.preprocessing" },
+        details: { logger: "vdentify.preprocessing" },
         source: "protocol",
       },
       {
@@ -442,7 +442,7 @@ describe("responsive dashboard", () => {
         level: "info",
         message: "codeql server responded to ping",
         timestamp: "2026-07-21T09:10:01.000Z",
-        details: { logger: "patchpoc.tools.mcp" },
+        details: { logger: "vdentify.tools.mcp" },
         source: "protocol",
       },
     ])

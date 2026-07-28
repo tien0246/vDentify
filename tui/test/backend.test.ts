@@ -118,8 +118,8 @@ describe("backend process", () => {
       python: "/venv/bin/python",
       spawn,
       environment: {
-        PATCHPOC_PYTHON: "/venv/bin/python",
-        PATCHPOC_PROJECT_ROOT: "/workspace/patchpoc",
+        VDENTIFY_PYTHON: "/venv/bin/python",
+        VDENTIFY_PROJECT_ROOT: "/workspace/vdentify",
       },
     });
 
@@ -128,11 +128,11 @@ describe("backend process", () => {
     expect(command).toEqual([
       "/venv/bin/python",
       "-m",
-      "patchpoc.runtime.structured_backend",
+      "vdentify.runtime.structured_backend",
       "--vuln",
       "before",
     ]);
-    expect(cwd).toBe("/workspace/patchpoc");
+    expect(cwd).toBe("/workspace/vdentify");
     expect(received).toEqual([event()]);
     expect(diagnostics).toEqual(["first diagnostic", "second diagnostic"]);
   });

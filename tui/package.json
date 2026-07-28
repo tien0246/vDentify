@@ -1,5 +1,5 @@
 {
-  "name": "@patchpoc/tui",
+  "name": "@vdentify/tui",
   "private": true,
   "type": "module",
   "scripts": {

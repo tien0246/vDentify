@@ -10,7 +10,7 @@ from unittest.mock import MagicMock, patch
 def test_persistent_audit_redacts_credentials(tmp_path):
     import json
 
-    from patchpoc.agents import llm_hooks
+    from vdentify.agents import llm_hooks
 
     llm_hooks.configure_audit(tmp_path)
     with llm_hooks.audit_scope(stage="candidate", candidate_id="candidate-1"):
@@ -31,7 +31,7 @@ def test_persistent_audit_redacts_credentials(tmp_path):
 
 
 def test_llm_hook_registration_is_idempotent(monkeypatch):
-    from patchpoc.agents import llm_hooks
+    from vdentify.agents import llm_hooks
 
     patch_json = MagicMock()
     patch_emit = MagicMock()
@@ -52,7 +52,7 @@ def test_llm_hook_registration_is_idempotent(monkeypatch):
 
 
 def test_tool_provenance_is_isolated_per_concurrent_candidate():
-    from patchpoc.agents import llm_hooks
+    from vdentify.agents import llm_hooks
 
     llm_hooks.reset_tool_call_counter()
 
@@ -86,7 +86,7 @@ def test_tool_provenance_is_isolated_per_concurrent_candidate():
 
 
 def test_llm_usage_includes_every_completed_call():
-    from patchpoc.agents import llm_hooks
+    from vdentify.agents import llm_hooks
 
     llm_hooks.reset_llm_usage_summary()
     llm_hooks._record_llm_usage({
@@ -123,15 +123,15 @@ class _FakeAgent:
 
 
 def test_active_security_prompts_do_not_embed_cwe_decision_tables():
-    from patchpoc.agents.candidate_analyst import (
+    from vdentify.agents.candidate_analyst import (
         create_candidate_analyst,
         create_candidate_classifier,
     )
-    from patchpoc.agents.tasks.report_writing_task import DESCRIPTION as REPORT_TASK
+    from vdentify.agents.tasks.report_writing_task import DESCRIPTION as REPORT_TASK
 
     with (
         patch("crewai.Agent", _FakeAgent),
-        patch("patchpoc.agents.candidate_analyst.get_llm", return_value="fake-llm"),
+        patch("vdentify.agents.candidate_analyst.get_llm", return_value="fake-llm"),
     ):
         analyst = create_candidate_analyst([], max_iter=10, verbose=False)
         classifier = create_candidate_classifier(max_iter=10, verbose=False)
@@ -145,17 +145,17 @@ class TestReportWriterAgent:
     """Tests for create_report_writer_agent()."""
 
     @patch("crewai.Agent", _FakeAgent)
-    @patch("patchpoc.agents.report_writer.get_llm", return_value="fake-llm")
+    @patch("vdentify.agents.report_writer.get_llm", return_value="fake-llm")
     def test_creates_agent(self, mock_llm):
-        from patchpoc.agents.report_writer import create_report_writer_agent, ROLE
+        from vdentify.agents.report_writer import create_report_writer_agent, ROLE
 
         agent = create_report_writer_agent()
         assert agent.role == ROLE
 
     @patch("crewai.Agent", _FakeAgent)
-    @patch("patchpoc.agents.report_writer.get_llm", return_value="fake-llm")
+    @patch("vdentify.agents.report_writer.get_llm", return_value="fake-llm")
     def test_no_tools(self, mock_llm):
-        from patchpoc.agents.report_writer import create_report_writer_agent
+        from vdentify.agents.report_writer import create_report_writer_agent
 
         agent = create_report_writer_agent()
         assert agent.tools == []
@@ -163,9 +163,9 @@ class TestReportWriterAgent:
 
 class TestCandidateClassifierAgent:
     @patch("crewai.Agent", _FakeAgent)
-    @patch("patchpoc.agents.candidate_analyst.get_llm", return_value="fake-llm")
+    @patch("vdentify.agents.candidate_analyst.get_llm", return_value="fake-llm")
     def test_classifier_has_no_tools_or_pattern_mapping(self, mock_llm):
-        from patchpoc.agents.candidate_analyst import create_candidate_classifier
+        from vdentify.agents.candidate_analyst import create_candidate_classifier
 
         agent = create_candidate_classifier(max_iter=10, verbose=False)
 

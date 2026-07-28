@@ -1,0 +1,443 @@
+"""Pretty-print the final VulnerabilityReport to the terminal using Rich."""
+
+from __future__ import annotations
+
+from typing import Any, cast
+
+from rich.console import Console, Group
+from rich.markup import escape
+from rich.panel import Panel
+from rich.rule import Rule
+from rich.table import Table
+from rich.text import Text
+
+# ── Colour palette ──────────────────────────────────────────────────────
+
+SEVERITY_COLORS = {
+    "critical": "bold bright_red",
+    "high": "red",
+    "medium": "yellow",
+    "low": "green",
+    "info": "bright_blue",
+}
+
+SEVERITY_ICONS = {
+    "critical": "🔴",
+    "high": "🟠",
+    "medium": "🟡",
+    "low": "🟢",
+    "info": "🔵",
+}
+
+
+def _sev(raw: str | dict) -> str:
+    """Normalise severity to a lowercase string."""
+    if isinstance(raw, dict):
+        return str(raw.get("value", "info")).lower()
+    return str(raw).lower()
+
+
+def _badge(severity: str) -> Text:
+    style = SEVERITY_COLORS.get(severity, "white")
+    icon = SEVERITY_ICONS.get(severity, "⚪")
+    return Text(f" {icon} {severity.upper()} ", style=f"{style} reverse")
+
+
+def _cvss_color(score: float) -> str:
+    if score >= 9.0:
+        return "bold bright_red"
+    if score >= 7.0:
+        return "red"
+    if score >= 4.0:
+        return "yellow"
+    return "green"
+
+
+def _bar(value: float, width: int = 20) -> Text:
+    """Render a tiny progress bar for CVSS / confidence."""
+    filled = int(round(value / 10 * width))
+    color = _cvss_color(value)
+    bar_text = Text()
+    bar_text.append("█" * filled, style=color)
+    bar_text.append("░" * (width - filled), style="dim")
+    return bar_text
+
+
+def _confidence_bar(value: float, width: int = 10) -> Text:
+    filled = int(round(value * width))
+    color = "green" if value >= 0.7 else "yellow" if value >= 0.5 else "red"
+    bar_text = Text()
+    bar_text.append("█" * filled, style=color)
+    bar_text.append("░" * (width - filled), style="dim")
+    bar_text.append(f" {value:.0%}", style=color)
+    return bar_text
+
+
+def _kv(key: str, value: str, key_width: int = 18) -> str:
+    """Format a key-value line with consistent alignment."""
+    return f"  [bold bright_white]{key + ':':<{key_width}}[/bold bright_white] {value}"
+
+
+# ── Data extraction ─────────────────────────────────────────────────────
+
+def _extract_data(result: Any) -> dict:
+    """Pull structured data from CrewOutput / dict / pydantic model."""
+    if hasattr(result, "pydantic") and result.pydantic is not None:
+        return cast(dict, result.pydantic.model_dump())
+    if hasattr(result, "json_dict") and result.json_dict:
+        return cast(dict, result.json_dict)
+    if hasattr(result, "raw") and result.raw:
+        import json as _json
+        try:
+            return cast(dict, _json.loads(result.raw))
+        except (ValueError, TypeError):
+            pass
+    if hasattr(result, "model_dump"):
+        return cast(dict, result.model_dump())
+    if isinstance(result, dict):
+        return result
+    return {}
+
+
+# ── Section renderers ───────────────────────────────────────────────────
+
+def _render_header(console: Console, data: dict, elapsed: float | None) -> None:
+    title_parts = ["[bold bright_white]vDentify Analysis Report[/bold bright_white]"]
+
+    meta_cols = []
+    findings = data.get("findings", [])
+    total = data.get("total_findings", len(findings))
+    if total:
+        confirmed = [finding for finding in findings if finding.get("verified", False)]
+        suspected = [finding for finding in findings if not finding.get("verified", False)]
+        meta_cols.append(
+            f"[bold green]{len(confirmed)} confirmed[/bold green] · "
+            f"[bold yellow]{len(suspected)} suspected[/bold yellow]"
+        )
+        sevs = [_sev(f.get("severity", "info")) for f in confirmed]
+        crit = sevs.count("critical")
+        high = sevs.count("high")
+        med = sevs.count("medium")
+        low = sevs.count("low") + sevs.count("info")
+        parts = []
+        if crit:
+            parts.append(f"[bold bright_red]{crit} critical[/bold bright_red]")
+        if high:
+            parts.append(f"[red]{high} high[/red]")
+        if med:
+            parts.append(f"[yellow]{med} medium[/yellow]")
+        if low:
+            parts.append(f"[green]{low} low[/green]")
+        if parts:
+            meta_cols.append(" · ".join(parts))
+    if elapsed:
+        meta_cols.append(f"[dim]{elapsed:.1f}s[/dim]")
+
+    subtitle = "  │  ".join(meta_cols) if meta_cols else ""
+
+    console.print()
+    console.print(Panel(
+        Group(
+            Text.from_markup("  •  ".join(title_parts), justify="center"),
+            Text.from_markup(subtitle, justify="center") if subtitle else Text(""),
+        ),
+        border_style="bright_cyan",
+        padding=(1, 4),
+    ))
+
+
+def _render_summary(console: Console, data: dict) -> None:
+    summary = data.get("executive_summary", "")
+    if not summary:
+        return
+    console.print()
+    console.print(Panel(
+        summary,
+        title="[bold]📋 Executive Summary[/bold]",
+        title_align="left",
+        border_style="bright_cyan",
+        padding=(1, 2),
+    ))
+
+
+def _render_binary_info(console: Console, data: dict) -> None:
+    binary_info = data.get("binary_info", "")
+    if not binary_info:
+        return
+    console.print()
+    console.print(Panel(
+        binary_info,
+        title="[bold]🔍 Binary Information[/bold]",
+        title_align="left",
+        border_style="dim",
+        padding=(0, 2),
+    ))
+
+
+def _render_findings_table(console: Console, findings: list[dict], title: str) -> None:
+    console.print()
+    if not findings:
+        return
+
+    table = Table(
+        title=f"[bold]{title} ({len(findings)})[/bold]",
+        border_style="bright_cyan",
+        show_lines=True,
+        expand=True,
+        title_justify="left",
+        padding=(0, 1),
+    )
+    table.add_column("#", style="dim", width=3, justify="center")
+    table.add_column("Severity", width=12, justify="center")
+    table.add_column("Function", style="bright_cyan", min_width=18)
+    table.add_column("Vulnerability", min_width=18)
+    table.add_column("CWE", width=10, justify="center")
+    table.add_column("CVSS", width=8, justify="center")
+    table.add_column("Confidence", width=16, justify="center")
+
+    for i, f in enumerate(findings, 1):
+        sev = _sev(f.get("severity", "info"))
+        badge = _badge(sev.value if hasattr(sev, "value") else sev)
+
+        cvss = f.get("cvss_estimate", 0)
+        if isinstance(cvss, (int, float)):
+            cvss_text = Text(f"{cvss:.1f}", style=_cvss_color(cvss))
+        else:
+            cvss_text = Text(str(cvss))
+
+        conf = f.get("confidence")
+        if isinstance(conf, (int, float)):
+            conf_text = _confidence_bar(conf)
+        else:
+            conf_text = Text("—", style="dim")
+
+        func_name = f.get("function_name", "?")
+        func_addr = f.get("function_address", "")
+        func_col = Text()
+        func_col.append(func_name, style="bold bright_cyan")
+        if func_addr:
+            func_col.append(f"\n{func_addr}", style="dim")
+
+        vuln_type = f.get("vulnerability_type", "")
+        cwe = f.get("cwe_id", "")
+
+        table.add_row(str(i), badge, func_col, vuln_type, cwe, cvss_text, conf_text)
+
+    console.print(table)
+
+
+def _render_finding_detail(console: Console, i: int, f: dict) -> None:
+    sev = _sev(f.get("severity", "info"))
+    color = SEVERITY_COLORS.get(sev, "white")
+    icon = SEVERITY_ICONS.get(sev, "⚪")
+    func = f.get("function_name", "?")
+    vuln = f.get("vulnerability_type", "")
+    addr = f.get("function_address", "")
+
+    lines: list[str] = []
+
+    # Identity row
+    if addr:
+        lines.append(_kv("Address", f"[bright_cyan]{escape(addr)}[/bright_cyan]"))
+    cwe = f.get("cwe_id", "")
+    if cwe:
+        lines.append(_kv("CWE", f"[bold]{escape(cwe)}[/bold]"))
+    cvss = f.get("cvss_estimate", 0)
+    if isinstance(cvss, (int, float)):
+        _bar(cvss)
+        # We need to build a renderable group for this line
+        lines.append(_kv("CVSS Score", f"[{_cvss_color(cvss)}]{cvss:.1f}/10.0[/{_cvss_color(cvss)}]"))
+
+    feature = f.get("feature_context", "")
+    if feature:
+        lines.append(_kv("Feature", escape(feature)))
+
+    # Separator
+    lines.append("")
+
+    # Root cause
+    root = f.get("root_cause", "")
+    if root:
+        lines.append("  [bold underline]Root Cause[/bold underline]")
+        for line in root.split(". "):
+            stripped = line.strip().rstrip(".")
+            if stripped:
+                lines.append(f"    {escape(stripped)}.")
+
+    lines.append("")
+
+    # Data flow
+    source = f.get("source_function", "")
+    sink = f.get("sink_function", "")
+    chain = f.get("call_chain", [])
+    if chain:
+        chain_parts = [f"[bright_cyan]{escape(c)}[/bright_cyan]" for c in chain]
+        lines.append("  [bold underline]Call Chain[/bold underline]")
+        lines.append(f"    {'  →  '.join(chain_parts)}")
+    if source or sink:
+        lines.append("")
+        if source:
+            lines.append(_kv("Source (input)", f"[bright_green]{escape(source)}[/bright_green] [dim]← attacker data enters[/dim]"))
+        if sink:
+            lines.append(_kv("Sink (danger)", f"[bright_red]{escape(sink)}[/bright_red] [dim]← vulnerable operation[/dim]"))
+
+    # Exploitability
+    exploit = f.get("exploitability", "")
+    vectors = f.get("attack_vectors", [])
+    if exploit or vectors:
+        lines.append("")
+        lines.append("  [bold underline]Exploitability[/bold underline]")
+        if exploit:
+            lines.append(f"    {escape(exploit)}")
+        if vectors:
+            for v in vectors:
+                lines.append(f"    [dim]•[/dim] {escape(v)}")
+
+    # Patch description
+    patch = f.get("patch_description") or {}
+    if isinstance(patch, dict):
+        what = patch.get("what_changed", "")
+        how = patch.get("how_it_fixes", "")
+        if what or how:
+            lines.append("")
+            lines.append("  [bold underline]Patch Description[/bold underline]")
+            if what:
+                lines.append(f"  [bold]What changed:[/bold]  {escape(what)}")
+            if how:
+                lines.append(f"  [bold]How it fixes:[/bold]  {escape(how)}")
+
+    conf = f.get("confidence")
+    if isinstance(conf, (int, float)):
+        label = "High" if conf >= 0.7 else "Medium" if conf >= 0.5 else "Low"
+        conf_color = "green" if conf >= 0.7 else "yellow" if conf >= 0.5 else "red"
+        lines.append("")
+        lines.append(_kv("Confidence", f"[{conf_color}]{conf:.0%} ({label})[/{conf_color}]"))
+
+    title = f"[{color}]{icon} #{i}  {escape(func)}  —  {escape(vuln)}[/{color}]"
+
+    console.print()
+    console.print(Panel(
+        "\n".join(lines),
+        title=title,
+        title_align="left",
+        border_style=color,
+        padding=(1, 1),
+    ))
+
+
+def _render_risk(console: Console, data: dict) -> None:
+    risk = data.get("overall_risk_assessment", "")
+    if not risk:
+        return
+    console.print()
+    console.print(Panel(
+        risk,
+        title="[bold]⚠️  Overall Risk Assessment[/bold]",
+        title_align="left",
+        border_style="yellow",
+        padding=(1, 2),
+    ))
+
+
+def _render_recommendations(console: Console, data: dict) -> None:
+    recs = data.get("recommendations", [])
+    if not recs:
+        return
+    lines = []
+    for i, r in enumerate(recs, 1):
+        lines.append(f"  [bold bright_white]{i}.[/bold bright_white] {escape(r)}")
+    console.print()
+    console.print(Panel(
+        "\n".join(lines),
+        title="[bold]✅ Recommendations[/bold]",
+        title_align="left",
+        border_style="green",
+        padding=(1, 2),
+    ))
+
+
+def _render_usage(console: Console, execution_metrics: dict | None) -> None:
+    if not execution_metrics:
+        return
+    usage = execution_metrics.get("llm_usage")
+    if type(usage) is not dict or not usage.get("calls"):
+        return
+
+    prompt_tokens = int(usage.get("prompt_tokens", 0))
+    cached_tokens = int(usage.get("cached_prompt_tokens", 0))
+    cache_ratio = cached_tokens / prompt_tokens if prompt_tokens else 0.0
+    rows = [
+        ("LLM calls", f"{int(usage.get('calls', 0)):,}"),
+        ("Prompt", f"{prompt_tokens:,}"),
+        ("Cached prompt", f"{cached_tokens:,} ({cache_ratio:.1%})"),
+        ("Completion", f"{int(usage.get('completion_tokens', 0)):,}"),
+        ("Reasoning", f"{int(usage.get('reasoning_tokens', 0)):,}"),
+        ("Total", f"{int(usage.get('total_tokens', 0)):,}"),
+    ]
+    table = Table(show_header=False, box=None, expand=True, padding=(0, 1))
+    table.add_column(style="dim")
+    table.add_column(justify="right", style="bright_white")
+    for label, value in rows:
+        table.add_row(label, value)
+    console.print()
+    console.print(Panel(
+        table,
+        title="[bold]LLM Usage[/bold]",
+        title_align="left",
+        border_style="bright_blue",
+        padding=(0, 1),
+    ))
+
+
+def _render_footer(console: Console, elapsed: float | None) -> None:
+    if elapsed:
+        mins, secs = divmod(elapsed, 60)
+        if mins >= 1:
+            time_str = f"{int(mins)}m {secs:.1f}s"
+        else:
+            time_str = f"{elapsed:.1f}s"
+        console.print()
+        console.print(Rule(f"[dim]completed in {time_str}[/dim]", style="dim"))
+    console.print()
+
+
+# ── Public API ──────────────────────────────────────────────────────────
+
+def format_report(
+    result: Any,
+    elapsed: float | None = None,
+    execution_metrics: dict | None = None,
+) -> None:
+    """Render a VulnerabilityReport (or raw crew output) to the terminal."""
+    console = Console()
+    data = _extract_data(result)
+
+    if not data:
+        console.print()
+        console.print(Panel(str(result), title="Analysis Result", border_style="cyan"))
+        return
+
+    findings = data.get("findings", [])
+    confirmed = [finding for finding in findings if finding.get("verified", False)]
+    suspected = [finding for finding in findings if not finding.get("verified", False)]
+
+    _render_header(console, data, elapsed)
+    _render_summary(console, data)
+    _render_binary_info(console, data)
+    if not confirmed:
+        message = (
+            "[bold yellow]No confirmed vulnerabilities; suspected findings require "
+            "additional static evidence.[/bold yellow]"
+            if suspected
+            else "[bold green]✅ No vulnerabilities found.[/bold green]"
+        )
+        console.print()
+        console.print(Panel(message, border_style="yellow" if suspected else "green"))
+    _render_findings_table(console, confirmed, "Confirmed Vulnerabilities")
+    _render_findings_table(console, suspected, "Suspected Vulnerabilities")
+    for i, f in enumerate(findings, 1):
+        _render_finding_detail(console, i, f)
+    _render_risk(console, data)
+    _render_recommendations(console, data)
+    _render_usage(console, execution_metrics)
+    _render_footer(console, elapsed)

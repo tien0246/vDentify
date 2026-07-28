@@ -16,8 +16,8 @@
 ### 1. Clone the Repository
 
 ```bash
-git clone https://github.com/your-org/patchpoc.git
-cd patchpoc
+git clone https://github.com/your-org/vdentify.git
+cd vdentify
 ```
 
 ### 2. Install Python Dependencies
@@ -61,9 +61,9 @@ cp .env.example .env
 Set the required model connection in `.env`:
 
 ```dotenv
-PATCHPOC_LLM_MODEL=deepseek-v4-pro
-PATCHPOC_LLM_BASE_URL=https://opencode.ai/zen/go/v1
-PATCHPOC_LLM_API_KEY=replace-with-your-key
+VDENTIFY_LLM_MODEL=deepseek-v4-pro
+VDENTIFY_LLM_BASE_URL=https://opencode.ai/zen/go/v1
+VDENTIFY_LLM_API_KEY=replace-with-your-key
 ```
 
 ### 5. Set Up IDA Pro Assets
@@ -151,9 +151,9 @@ Three Docker images are used:
 
 | Image | Dockerfile | Purpose | Size |
 |-------|-----------|---------|------|
-| `patchpoc-preprocessor` | `preprocessor/Dockerfile` | IDA + BinDiff + CodeQL preprocessing | ~4 GB |
-| `patchpoc-diff-server` | `mcp_servers/diff/Dockerfile` | BinDiff query MCP server | ~200 MB |
-| `patchpoc-binql-server` | `mcp_servers/binql/Dockerfile` | CodeQL query MCP server | ~1 GB |
+| `vdentify-preprocessor` | `preprocessor/Dockerfile` | IDA + BinDiff + CodeQL preprocessing | ~4 GB |
+| `vdentify-diff-server` | `mcp_servers/diff/Dockerfile` | BinDiff query MCP server | ~200 MB |
+| `vdentify-binql-server` | `mcp_servers/binql/Dockerfile` | CodeQL query MCP server | ~1 GB |
 
 #### Preprocessor Image (Multi-Stage Build)
 
@@ -201,11 +201,11 @@ python mcp_servers/binql/server.py     # Port 8892
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `PATCHPOC_LLM_MODEL` | required | Model name; optional `provider/` prefix |
-| `PATCHPOC_LLM_BASE_URL` | required | OpenAI-compatible API endpoint |
-| `PATCHPOC_LLM_API_KEY` | required | API credential |
-| `PATCHPOC_MCP_DIFF_SERVER_URL` | `http://localhost:8891` | Diff MCP endpoint |
-| `PATCHPOC_MCP_BINQL_SERVER_URL` | `http://localhost:8892` | BinQL MCP endpoint |
+| `VDENTIFY_LLM_MODEL` | required | Model name; optional `provider/` prefix |
+| `VDENTIFY_LLM_BASE_URL` | required | OpenAI-compatible API endpoint |
+| `VDENTIFY_LLM_API_KEY` | required | API credential |
+| `VDENTIFY_MCP_DIFF_SERVER_URL` | `http://localhost:8891` | Diff MCP endpoint |
+| `VDENTIFY_MCP_BINQL_SERVER_URL` | `http://localhost:8892` | BinQL MCP endpoint |
 
 `CODEQL_BINARY_PATH`, `PORT`, `HOST`, and `TVHEADLESS` are internal container
 settings managed by the Docker images and Compose file.

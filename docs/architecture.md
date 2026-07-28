@@ -1,6 +1,6 @@
 # Architecture Overview
 
-PatchPOC is a multi-agent AI system for **1-day binary patch vulnerability analysis**. It analyzes two ELF x86_64 binaries (vulnerable and patched versions) to localize exploitable vulnerabilities in the unpatched binary. No hardcoded binary-specific knowledge is used - works for any target.
+vDentify is a multi-agent AI system for **1-day binary patch vulnerability analysis**. It analyzes two ELF x86_64 binaries (vulnerable and patched versions) to localize exploitable vulnerabilities in the unpatched binary. No hardcoded binary-specific knowledge is used - works for any target.
 
 ## System Architecture
 
@@ -96,30 +96,30 @@ from an earlier run contaminating analysis.
 ## OpenTUI Runtime
 
 The classic CLI and the TUI share `build_parser()` and the same execution function. The
-separate `patchpoc-tui` entrypoint launches Bun with the current Python executable and the
+separate `vdentify-tui` entrypoint launches Bun with the current Python executable and the
 repository TUI directory. The frontend then owns the lifecycle of a structured Python
 backend:
 
 ```text
-patchpoc-tui arguments
+vdentify-tui arguments
         │
         ▼
-Python launcher ── PATCHPOC_PYTHON / PATCHPOC_PROJECT_ROOT
+Python launcher ── VDENTIFY_PYTHON / VDENTIFY_PROJECT_ROOT
         │
         ▼
 Bun + OpenTUI Solid frontend
         │ spawn
         ▼
-python -m patchpoc.runtime.structured_backend <same arguments>
+python -m vdentify.runtime.structured_backend <same arguments>
         │
         ├── stdout: one EventEnvelope JSON object per line
         ├── stderr: logs and tracebacks
         └── output/audit/tui-events.jsonl + tui-result.json
 ```
 
-The frontend starts the backend with `PATCHPOC_PROJECT_ROOT` as its working directory.
+The frontend starts the backend with `VDENTIFY_PROJECT_ROOT` as its working directory.
 Consequently the shared parser's default `.env` and `docker-compose.yml` paths behave the
-same in `patchpoc` and `patchpoc-tui`.
+same in `vdentify` and `vdentify-tui`.
 
 The data flow is one-way. The frontend parses NDJSON incrementally and reduces validated
 events into run, candidate, scope, operation, artifact, diagnostic, and view state. The UI
@@ -214,7 +214,7 @@ Binary Files → IDA Analysis → TRAP Files → CodeQL DB → BinQL MCP → Com
 ## Project Structure
 
 ```
-patchpoc/
+vdentify/
 ├── preprocessor/                    # Preprocessing container
 │   ├── Dockerfile                   # Multi-stage: IDA + CodeQL + pipeline
 │   ├── requirements.txt
@@ -248,7 +248,7 @@ patchpoc/
 │   ├── binql/                       # CodeQL database query server
 │   │   ├── Dockerfile
 │   │   └── server.py                # (:8892) context and call-edge queries
-├── src/patchpoc/
+├── src/vdentify/
 │   ├── cli.py                       # Main orchestrator + deterministic builders
 │   ├── report_formatter.py          # Rich-based report display
 │   ├── knowledge_loader.py          # Scoped CWE taxonomy retrieval

@@ -152,9 +152,9 @@ export function startBackend(
   options: BackendOptions = {},
 ): BackendHandle {
   const sourceEnvironment = options.environment ?? process.env;
-  const python = options.python ?? sourceEnvironment.PATCHPOC_PYTHON;
+  const python = options.python ?? sourceEnvironment.VDENTIFY_PYTHON;
   if (python === undefined || python.trim() === "") {
-    throw new Error("PATCHPOC_PYTHON is required to start the structured backend");
+    throw new Error("VDENTIFY_PYTHON is required to start the structured backend");
   }
   const environment = options.environment === undefined
     ? currentEnvironment()
@@ -165,9 +165,9 @@ export function startBackend(
       );
   const spawn = options.spawn ?? defaultSpawn;
   const workingDirectory =
-    options.workingDirectory ?? sourceEnvironment.PATCHPOC_PROJECT_ROOT ?? process.cwd();
+    options.workingDirectory ?? sourceEnvironment.VDENTIFY_PROJECT_ROOT ?? process.cwd();
   const subprocess = spawn(
-    [python, "-m", "patchpoc.runtime.structured_backend", ...arguments_],
+    [python, "-m", "vdentify.runtime.structured_backend", ...arguments_],
     environment,
     workingDirectory,
   );

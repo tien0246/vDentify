@@ -19,7 +19,7 @@ mcp = FastMCP("Diff MCP Server")
 
 
 def _output_root() -> Path:
-    return Path(os.environ.get("PATCHPOC_OUTPUT_ROOT", "/data/output")).resolve()
+    return Path(os.environ.get("VDENTIFY_OUTPUT_ROOT", "/data/output")).resolve()
 
 
 def _validated_artifact_path(value: str, *, expected_suffix: str) -> str:
@@ -69,7 +69,7 @@ def _artifact_readiness_error(root: Path) -> str | None:
     return None
 
 
-# Keep this contract aligned with patchpoc.tools.diff_builder:
+# Keep this contract aligned with vdentify.tools.diff_builder:
 # filter confidence >= minimum and similarity < maximum, then order by
 # similarity ascending, confidence descending, primary address ascending, and
 # secondary address ascending before applying the result limit.

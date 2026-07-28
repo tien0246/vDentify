@@ -59,8 +59,8 @@ def test_imports_all_roles_once_into_shared_dataset(
 
 
 def test_explicit_resource_budget_overrides_host_capacity(monkeypatch, tmp_path):
-    monkeypatch.setenv("PATCHPOC_CODEQL_RAM_MB", "4096")
-    monkeypatch.setenv("PATCHPOC_CODEQL_DISK_CACHE_MB", "8192")
+    monkeypatch.setenv("VDENTIFY_CODEQL_RAM_MB", "4096")
+    monkeypatch.setenv("VDENTIFY_CODEQL_DISK_CACHE_MB", "8192")
 
     assert _codeql_resource_args(tmp_path / "database") == [
         "--ram=4096",

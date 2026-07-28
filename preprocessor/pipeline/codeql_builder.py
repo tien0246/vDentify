@@ -38,13 +38,13 @@ def _codeql_resource_args(output_db_path: Path) -> list[str]:
     """Size CodeQL below the container's memory and filesystem limits."""
     page_size = os.sysconf("SC_PAGE_SIZE")
     physical_pages = os.sysconf("SC_PHYS_PAGES")
-    ram_mb = _positive_resource_value("PATCHPOC_CODEQL_RAM_MB")
+    ram_mb = _positive_resource_value("VDENTIFY_CODEQL_RAM_MB")
     if ram_mb is None:
         ram_mb = int(
             page_size * physical_pages * CODEQL_MEMORY_FRACTION / (1024 * 1024)
         )
     free_disk_mb = shutil.disk_usage(output_db_path.parent).free // (1024 * 1024)
-    disk_cache_mb = _positive_resource_value("PATCHPOC_CODEQL_DISK_CACHE_MB")
+    disk_cache_mb = _positive_resource_value("VDENTIFY_CODEQL_DISK_CACHE_MB")
     if disk_cache_mb is None:
         disk_cache_mb = int(free_disk_mb * CODEQL_DISK_CACHE_FRACTION)
     return [f"--ram={ram_mb}", f"--max-disk-cache={disk_cache_mb}"]

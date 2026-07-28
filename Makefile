@@ -73,19 +73,19 @@ test:
 	uv run pytest tests/ -v
 
 test-cov:
-	uv run pytest tests/ --cov=patchpoc --cov-report=html --cov-report=term
+	uv run pytest tests/ --cov=vdentify --cov-report=html --cov-report=term
 
 lint:
-	uv run ruff check src/patchpoc/ mcp_servers/
+	uv run ruff check src/vdentify/ mcp_servers/
 
 lint-fix:
-	uv run ruff check --fix src/patchpoc/ mcp_servers/
+	uv run ruff check --fix src/vdentify/ mcp_servers/
 
 format:
-	uv run black src/patchpoc/ mcp_servers/
+	uv run black src/vdentify/ mcp_servers/
 
 type-check:
-	uv run mypy src/patchpoc/
+	uv run mypy src/vdentify/
 
 check: lint type-check test
 	@echo "All checks passed ✓"
@@ -108,27 +108,27 @@ check-all: check tui-typecheck tui-test
 # Docker targets - each module has its own Dockerfile
 docker-build-preprocessor:
 	@echo "Removed existing preprocessor image (if any)"
-	docker rmi patchpoc-preprocessor 2>/dev/null || true
+	docker rmi vdentify-preprocessor 2>/dev/null || true
 	@echo "Building preprocessor image..."
-	docker build --platform linux/amd64 -t patchpoc-preprocessor -f preprocessor/Dockerfile .
+	docker build --platform linux/amd64 -t vdentify-preprocessor -f preprocessor/Dockerfile .
 
 docker-build-diff:
 	@echo "Removed existing Diff MCP server image (if any)"
-	docker rmi patchpoc-diff-server 2>/dev/null || true
+	docker rmi vdentify-diff-server 2>/dev/null || true
 	@echo "Building Diff MCP server image..."
-	docker build -t patchpoc-diff-server mcp_servers/diff/
+	docker build -t vdentify-diff-server mcp_servers/diff/
 
 docker-build-binql:
 	@echo "Removed existing BinQL MCP server image (if any)"
-	docker rmi patchpoc-binql-server 2>/dev/null || true
+	docker rmi vdentify-binql-server 2>/dev/null || true
 	@echo "Building BinQL MCP server image..."
-	docker build --platform linux/amd64 -t patchpoc-binql-server -f mcp_servers/binql/Dockerfile .
+	docker build --platform linux/amd64 -t vdentify-binql-server -f mcp_servers/binql/Dockerfile .
 
 docker-build-all: docker-build-preprocessor docker-build-diff docker-build-binql
 
 docker-up:
 	@mkdir -p "$(OUTPUT)"
-	PATCHPOC_OUTPUT_DIR="$$(cd "$(OUTPUT)" && pwd -P)" docker compose up -d --wait diff-server binql-server
+	VDENTIFY_OUTPUT_DIR="$$(cd "$(OUTPUT)" && pwd -P)" docker compose up -d --wait diff-server binql-server
 	@echo "MCP servers started:"
 	@echo "  Diff Server:  http://localhost:8891"
 	@echo "  BinQL Server: http://localhost:8892"
@@ -150,19 +150,19 @@ CHALLENGE ?=
 BENCH_FILTERS = $(if $(PROJECT),--project "$(PROJECT)") $(if $(CHALLENGE),--challenge "$(CHALLENGE)")
 
 bench-sync:
-	uv run patchpoc-benchmark --workspace "$(BENCH_WORKSPACE)" sync
+	uv run vdentify-benchmark --workspace "$(BENCH_WORKSPACE)" sync
 
 bench-build:
-	uv run patchpoc-benchmark --workspace "$(BENCH_WORKSPACE)" build $(BENCH_FILTERS)
+	uv run vdentify-benchmark --workspace "$(BENCH_WORKSPACE)" build $(BENCH_FILTERS)
 
 bench-run:
-	uv run patchpoc-benchmark --workspace "$(BENCH_WORKSPACE)" run $(BENCH_FILTERS)
+	uv run vdentify-benchmark --workspace "$(BENCH_WORKSPACE)" run $(BENCH_FILTERS)
 
 bench-evaluate:
-	uv run patchpoc-benchmark --workspace "$(BENCH_WORKSPACE)" evaluate
+	uv run vdentify-benchmark --workspace "$(BENCH_WORKSPACE)" evaluate
 
 bench-report:
-	uv run patchpoc-benchmark --workspace "$(BENCH_WORKSPACE)" report
+	uv run vdentify-benchmark --workspace "$(BENCH_WORKSPACE)" report
 
 bench-e2e:
 	$(MAKE) bench-sync
@@ -189,21 +189,21 @@ preprocess:
 		-v "$$patched_dir:/data/input_patched:ro" \
 		-v "$$output:/data/output" \
 		-v "$$(pwd)/signatures:/data/signatures:ro" \
-		patchpoc-preprocessor \
+		vdentify-preprocessor \
 		--vuln "/data/input_vuln/$$(basename "$$vuln")" \
 		--patched "/data/input_patched/$$(basename "$$patched")" \
 		--output /data/output
 
 analyze:
 	@test -n "$(OUTPUT)" || { echo "Usage: make analyze OUTPUT=<dir>"; exit 1; }
-	uv run patchpoc --vuln dummy --patched dummy --output "$(OUTPUT)" --count "$(COUNT)" --skip-preprocessing --start-servers
+	uv run vdentify --vuln dummy --patched dummy --output "$(OUTPUT)" --count "$(COUNT)" --skip-preprocessing --start-servers
 
 run:
 	@test -n "$(VULN)" || { echo "Usage: make run VULN=<path> PATCHED=<path>"; exit 1; }
 	@test -n "$(PATCHED)" || { echo "Usage: make run VULN=<path> PATCHED=<path>"; exit 1; }
-	uv run patchpoc --vuln "$(VULN)" --patched "$(PATCHED)" --output "$(OUTPUT)" --count "$(COUNT)" --start-servers
+	uv run vdentify --vuln "$(VULN)" --patched "$(PATCHED)" --output "$(OUTPUT)" --count "$(COUNT)" --start-servers
 
 tui:
 	@test -n "$(VULN)" || { echo "Usage: make tui VULN=<path> PATCHED=<path>"; exit 1; }
 	@test -n "$(PATCHED)" || { echo "Usage: make tui VULN=<path> PATCHED=<path>"; exit 1; }
-	uv run patchpoc-tui --vuln "$(VULN)" --patched "$(PATCHED)" --output "$(OUTPUT)" --count "$(COUNT)" --start-servers
+	uv run vdentify-tui --vuln "$(VULN)" --patched "$(PATCHED)" --output "$(OUTPUT)" --count "$(COUNT)" --start-servers

@@ -5,8 +5,8 @@ from __future__ import annotations
 import json
 from types import SimpleNamespace
 
-from patchpoc.cli import ExecutionResult
-from patchpoc.schemas.models import VulnerabilityReport
+from vdentify.cli import ExecutionResult
+from vdentify.schemas.models import VulnerabilityReport
 
 
 def _report() -> VulnerabilityReport:
@@ -32,7 +32,7 @@ def _arguments(tmp_path) -> list[str]:
 
 
 def test_success_stdout_is_ndjson_and_writes_tui_result(monkeypatch, tmp_path, capsys):
-    from patchpoc.runtime import structured_backend
+    from vdentify.runtime import structured_backend
 
     monkeypatch.setattr(
         structured_backend,
@@ -59,7 +59,7 @@ def test_success_stdout_is_ndjson_and_writes_tui_result(monkeypatch, tmp_path, c
 
 
 def test_failure_emits_failed_event_and_uses_stderr(monkeypatch, tmp_path, capsys):
-    from patchpoc.runtime import structured_backend
+    from vdentify.runtime import structured_backend
 
     def fail(args, runtime):
         print("library chatter")
@@ -77,7 +77,7 @@ def test_failure_emits_failed_event_and_uses_stderr(monkeypatch, tmp_path, capsy
 
 
 def test_interrupt_emits_cancelled(monkeypatch, tmp_path, capsys):
-    from patchpoc.runtime import structured_backend
+    from vdentify.runtime import structured_backend
 
     def interrupt(args, runtime):
         raise KeyboardInterrupt

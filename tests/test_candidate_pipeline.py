@@ -5,12 +5,12 @@ import threading
 import time
 from types import SimpleNamespace
 
-from patchpoc.agents.candidate_pipeline import (
+from vdentify.agents.candidate_pipeline import (
     CandidateInvestigationCache,
     CandidatePipeline,
 )
-from patchpoc.cvss import calculate_cvss31, severity_for_score
-from patchpoc.schemas.models import (
+from vdentify.cvss import calculate_cvss31, severity_for_score
+from vdentify.schemas.models import (
     CandidateAssessment,
     CandidateInvestigation,
     CandidateRunMetrics,
@@ -312,7 +312,7 @@ def test_metrics_summary_aggregates_candidate_execution(tmp_path):
 
 
 def test_verified_claim_schedules_only_missing_provenance(tmp_path):
-    from patchpoc.agents.llm_hooks import reset_tool_call_counter
+    from vdentify.agents.llm_hooks import reset_tool_call_counter
 
     reset_tool_call_counter()
     candidate = _candidate()
@@ -576,7 +576,7 @@ def test_checkpoint_ready_fires_per_candidate_as_each_one_finishes(tmp_path):
     # showed nothing for any candidate until the slowest one in the run was
     # also done. checkpoint_ready must fire once per candidate, right as
     # that candidate reaches a terminal state — independent of the others.
-    from patchpoc.agents.candidate_pipeline import NullCandidatePipelineObserver
+    from vdentify.agents.candidate_pipeline import NullCandidatePipelineObserver
 
     calls: list[tuple[str, int, str]] = []
 
@@ -607,7 +607,7 @@ def test_checkpoint_ready_uses_the_pipeline_own_checkpoint_filename(tmp_path):
     # distinct from the initial pipeline's "analysis-state.json" — the
     # notification must report whichever file this specific pipeline uses,
     # not a hardcoded name.
-    from patchpoc.agents.candidate_pipeline import NullCandidatePipelineObserver
+    from vdentify.agents.candidate_pipeline import NullCandidatePipelineObserver
 
     calls: list[str] = []
 
@@ -838,8 +838,8 @@ def test_cvss31_zero_impact_is_informational():
 
 
 def test_evidence_builder_sends_explicit_batch_limits():
-    from patchpoc.schemas.models import CandidateFunction
-    from patchpoc.tools.codeql_builder import build_deterministic_evidence_bundle
+    from vdentify.schemas.models import CandidateFunction
+    from vdentify.tools.codeql_builder import build_deterministic_evidence_bundle
 
     received = {}
 
@@ -866,8 +866,8 @@ def test_evidence_builder_sends_explicit_batch_limits():
 
 
 def test_evidence_builder_splits_large_candidate_sets_into_query_batches():
-    from patchpoc.schemas.models import CandidateFunction
-    from patchpoc.tools.codeql_builder import build_deterministic_evidence_bundle
+    from vdentify.schemas.models import CandidateFunction
+    from vdentify.tools.codeql_builder import build_deterministic_evidence_bundle
 
     batch_sizes: list[int] = []
 
@@ -909,8 +909,8 @@ def test_evidence_builder_splits_large_candidate_sets_into_query_batches():
 
 
 def test_evidence_builder_excludes_semantic_noops():
-    from patchpoc.schemas.models import CandidateFunction
-    from patchpoc.tools.codeql_builder import build_deterministic_evidence_bundle
+    from vdentify.schemas.models import CandidateFunction
+    from vdentify.tools.codeql_builder import build_deterministic_evidence_bundle
 
     def run(**kwargs):
         return json.dumps(
@@ -953,8 +953,8 @@ def test_evidence_builder_excludes_semantic_noops():
 
 
 def test_evidence_builder_skips_unmatched_symbols_without_internal_functions():
-    from patchpoc.schemas.models import CandidateFunction, UnmatchedFunction
-    from patchpoc.tools.codeql_builder import build_deterministic_evidence_bundle
+    from vdentify.schemas.models import CandidateFunction, UnmatchedFunction
+    from vdentify.tools.codeql_builder import build_deterministic_evidence_bundle
 
     calls = []
 

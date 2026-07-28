@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import pytest
 
-from patchpoc.tools.codeql_builder import parse_json_payload as _parse_json_payload
+from vdentify.tools.codeql_builder import parse_json_payload as _parse_json_payload
 
 
 # ── _parse_json_payload ─────────────────────────────────────────────
@@ -938,7 +938,7 @@ class TestDatabasePathValidation:
         schema_dir = database / "db-binary"
         schema_dir.mkdir(parents=True)
         (schema_dir / "binary.dbscheme").write_text("schema", encoding="utf-8")
-        monkeypatch.setenv("PATCHPOC_OUTPUT_ROOT", str(tmp_path))
+        monkeypatch.setenv("VDENTIFY_OUTPUT_ROOT", str(tmp_path))
 
         assert binql_server._validate_database_path(str(database)) == str(database.resolve())
 
@@ -949,7 +949,7 @@ class TestConfiguredDatabaseSelection:
         schema_dir = database / "db-binary"
         schema_dir.mkdir(parents=True)
         (schema_dir / "binary.dbscheme").write_text("schema", encoding="utf-8")
-        monkeypatch.setenv("PATCHPOC_OUTPUT_ROOT", str(tmp_path))
+        monkeypatch.setenv("VDENTIFY_OUTPUT_ROOT", str(tmp_path))
 
         assert binql_server._configured_database_path() == str(database.resolve())
 
@@ -1051,7 +1051,7 @@ class TestPreflightCheck:
     """Tests for _preflight_check validation."""
 
     def test_all_tools_present(self, caplog):
-        from patchpoc.cli import _preflight_check
+        from vdentify.cli import _preflight_check
         from types import SimpleNamespace
 
         mcp = SimpleNamespace(
@@ -1077,7 +1077,7 @@ class TestPreflightCheck:
         assert "Pre-flight OK" in caplog.text
 
     def test_missing_binql_tools(self):
-        from patchpoc.cli import _preflight_check
+        from vdentify.cli import _preflight_check
         from types import SimpleNamespace
 
         mcp = SimpleNamespace(binql_tools=[], diff_tools=[])
@@ -1111,7 +1111,7 @@ class TestDeterministicCandidateOrdering:
 
     def test_mcp_path_filters_ranks_deduplicates_and_limits(self, monkeypatch, tmp_path):
         from mcp_servers.diff.server import list_matched_functions
-        from patchpoc.tools.diff_builder import (
+        from vdentify.tools.diff_builder import (
             build_deterministic_candidate_seed_from_mcp,
         )
 
@@ -1137,7 +1137,7 @@ class TestDeterministicCandidateOrdering:
             artifact.touch()
         programs[str(vuln_path)] = programs["vuln"]
         programs[str(patched_path)] = programs["patched"]
-        monkeypatch.setenv("PATCHPOC_OUTPUT_ROOT", str(tmp_path))
+        monkeypatch.setenv("VDENTIFY_OUTPUT_ROOT", str(tmp_path))
 
         mcp_payload = list_matched_functions(
             str(diff_path),
@@ -1149,7 +1149,7 @@ class TestDeterministicCandidateOrdering:
         )
         mcp_tool = SimpleNamespace(name="list_matched_functions")
         with patch(
-            "patchpoc.tools.codeql_builder.call_tool",
+            "vdentify.tools.codeql_builder.call_tool",
             return_value=mcp_payload,
         ) as call_tool:
             via_mcp = build_deterministic_candidate_seed_from_mcp(
@@ -1171,7 +1171,7 @@ class TestDeterministicCandidateOrdering:
         assert call_tool.call_args.kwargs["max_similarity"] == 1.0
 
     def test_stable_pair_identity_precedes_inferred_correspondence(self):
-        from patchpoc.tools.diff_builder import candidate_order_key
+        from vdentify.tools.diff_builder import candidate_order_key
 
         candidates = [
             {

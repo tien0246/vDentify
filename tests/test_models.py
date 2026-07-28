@@ -2,7 +2,7 @@
 
 import pytest
 
-from patchpoc.schemas.models import (
+from vdentify.schemas.models import (
     CVSS31Metrics,
     CallEdgeEvidence,
     CandidateInvestigation,
@@ -59,7 +59,7 @@ def test_candidate_investigation_normalizes_cwe_hypotheses():
 def test_candidate_assessment_schema_has_no_bug_class_examples():
     import json
 
-    from patchpoc.schemas.models import CandidateAssessment
+    from vdentify.schemas.models import CandidateAssessment
 
     schema = json.dumps(CandidateAssessment.model_json_schema())
     assert "CWE-120" not in schema
@@ -131,7 +131,7 @@ class TestDiffCheckResult:
         assert result.unmatched_functions == []
 
     def test_with_unmatched_functions(self):
-        from patchpoc.schemas.models import UnmatchedFunction
+        from vdentify.schemas.models import UnmatchedFunction
         result = DiffCheckResult(
             total_functions=10,
             candidate_functions=[],
@@ -504,7 +504,7 @@ class TestDeepAnalysisEntry:
         assert entry.needs_more_context is False
 
     def test_full(self):
-        from patchpoc.schemas.models import DataFlowPath
+        from vdentify.schemas.models import DataFlowPath
         entry = DeepAnalysisEntry(
             function_name="parse_header",
             function_address="0x401234",

@@ -1,6 +1,6 @@
 """Tests for just-in-time knowledge retrieval."""
 
-from patchpoc.knowledge_loader import (
+from vdentify.knowledge_loader import (
     get_codeql_query_reference,
     get_cwe_classification_reference,
     get_cwe_classification_scope,

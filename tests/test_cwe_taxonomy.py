@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from patchpoc.cwe_taxonomy import (
+from vdentify.cwe_taxonomy import (
     CWE_ALIASES,
     CWE_DESCRIPTIONS,
     CWE_HIERARCHY,

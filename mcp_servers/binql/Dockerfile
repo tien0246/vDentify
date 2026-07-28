@@ -32,6 +32,6 @@ COPY ql/ /app/ql/
 EXPOSE 8892
 
 ENV CODEQL_BINARY_PATH=/opt/codeql
-ENV PATCHPOC_QL_DIR=/app/ql
+ENV VDENTIFY_QL_DIR=/app/ql
 
 CMD ["python", "-m", "mcp_servers.binql.server"]

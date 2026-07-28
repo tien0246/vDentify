@@ -92,7 +92,7 @@ class BinaryExtractor:
             LineWriter(pseudocode_path) as pseudocode_writer,
         ):
             try:
-                with tempfile.TemporaryDirectory(prefix="patchpoc-ida-") as database_dir:
+                with tempfile.TemporaryDirectory(prefix="vdentify-ida-") as database_dir:
                     ida_options = IdaCommandOptions(
                         auto_analysis=True,
                         new_database=True,

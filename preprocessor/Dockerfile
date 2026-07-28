@@ -1,4 +1,4 @@
-# PatchPOC Preprocessor - Multi-stage Dockerfile
+# vDentify Preprocessor - Multi-stage Dockerfile
 # Build context: repository root (not preprocessor/)
 # Runs: ida-domain + BinExport + BinDiff + TRAP extraction + CodeQL DB
 FROM python:3.13-slim AS base

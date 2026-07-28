@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from patchpoc.benchmark.language import (
+from vdentify.benchmark.language import (
     classify_dwarf_language,
     classify_paths,
     combine,
@@ -77,7 +77,7 @@ def test_a_path_without_a_suffix_is_ignored() -> None:
 
 @pytest.mark.parametrize("path", ["src/a.c", "inc/a.h", "src/a.cc", "src/a.hpp"])
 def test_compilable_sources_are_recognized(path: str) -> None:
-    from patchpoc.benchmark.language import is_source_path
+    from vdentify.benchmark.language import is_source_path
 
     assert is_source_path(path)
 
@@ -94,7 +94,7 @@ def test_compilable_sources_are_recognized(path: str) -> None:
     ],
 )
 def test_non_compilable_paths_are_rejected(path: str) -> None:
-    from patchpoc.benchmark.language import is_source_path
+    from vdentify.benchmark.language import is_source_path
 
     assert not is_source_path(path)
 

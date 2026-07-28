@@ -1,4 +1,4 @@
-"""Tests for the patchpoc.preprocessing module."""
+"""Tests for the vdentify.preprocessing module."""
 
 import json
 import subprocess
@@ -7,8 +7,8 @@ from unittest.mock import patch
 
 import pytest
 
-from patchpoc.preprocessing.artifacts import PreprocessingArtifacts
-from patchpoc.preprocessing.cache import (
+from vdentify.preprocessing.artifacts import PreprocessingArtifacts
+from vdentify.preprocessing.cache import (
     compute_contract_fingerprint,
     compute_binary_hash,
     get_cache_key,
@@ -321,7 +321,7 @@ class TestCacheRoundTrip:
 
 
 def test_signature_database_is_owned_by_repository():
-    from patchpoc.preprocessing.docker import SIGNATURE_DATABASE_ROOT
+    from vdentify.preprocessing.docker import SIGNATURE_DATABASE_ROOT
 
     repository_root = Path(__file__).resolve().parents[1]
     assert SIGNATURE_DATABASE_ROOT == repository_root / "signatures"
@@ -338,26 +338,26 @@ class TestRunPreprocessingWithCache:
         (signatures / "catalog.json").write_text("{}", encoding="utf-8")
         (signatures / "library_1.0_amd64.sig").write_bytes(b"signature")
         monkeypatch.setattr(
-            "patchpoc.preprocessing.docker.SIGNATURE_DATABASE_ROOT", signatures
+            "vdentify.preprocessing.docker.SIGNATURE_DATABASE_ROOT", signatures
         )
         monkeypatch.setattr(
-            "patchpoc.preprocessing.docker._signature_database_hash",
+            "vdentify.preprocessing.docker._signature_database_hash",
             lambda root: "sha256:test-signature-database",
         )
 
-    @patch("patchpoc.preprocessing.docker.subprocess.run")
+    @patch("vdentify.preprocessing.docker.subprocess.run")
     def test_skip_docker_flag(self, mock_run):
-        from patchpoc.preprocessing import run_preprocessing
+        from vdentify.preprocessing import run_preprocessing
 
         run_preprocessing(
             Path("/tmp/v"), Path("/tmp/p"), Path("/tmp/out"), skip_docker=True
         )
         mock_run.assert_not_called()
 
-    @patch("patchpoc.preprocessing.docker.subprocess.run")
+    @patch("vdentify.preprocessing.docker.subprocess.run")
     def test_cached_skips_docker(self, mock_run, tmp_path):
         """When cache is valid and artifacts are complete, Docker is skipped."""
-        from patchpoc.preprocessing import run_preprocessing
+        from vdentify.preprocessing import run_preprocessing
 
         v = tmp_path / "v"
         p = tmp_path / "p"
@@ -371,7 +371,7 @@ class TestRunPreprocessingWithCache:
             v,
             p,
             config={
-                "docker_image": "patchpoc-preprocessor",
+                "docker_image": "vdentify-preprocessor",
                 "docker_platform": "linux/amd64",
                 "signature_database": "sha256:test-signature-database",
             },
@@ -388,10 +388,10 @@ class TestRunPreprocessingWithCache:
         run_preprocessing(v, p, out)
         mock_run.assert_not_called()
 
-    @patch("patchpoc.preprocessing.docker.subprocess.run")
+    @patch("vdentify.preprocessing.docker.subprocess.run")
     def test_force_bypasses_cache(self, mock_run, tmp_path):
         """force=True should run Docker even if cached."""
-        from patchpoc.preprocessing import run_preprocessing
+        from vdentify.preprocessing import run_preprocessing
 
         v = tmp_path / "v"
         p = tmp_path / "p"
@@ -404,7 +404,7 @@ class TestRunPreprocessingWithCache:
             v,
             p,
             config={
-                "docker_image": "patchpoc-preprocessor",
+                "docker_image": "vdentify-preprocessor",
                 "docker_platform": "linux/amd64",
                 "signature_database": "sha256:test-signature-database",
             },
@@ -427,9 +427,9 @@ class TestRunPreprocessingWithCache:
         assert not (out / "inputs" / "after" / "target.BinExport").exists()
         assert not (out / "diff.BinDiff").exists()
 
-    @patch("patchpoc.preprocessing.docker.subprocess.run")
+    @patch("vdentify.preprocessing.docker.subprocess.run")
     def test_cache_miss_removes_stale_pair_artifacts(self, mock_run, tmp_path):
-        from patchpoc.preprocessing import run_preprocessing
+        from vdentify.preprocessing import run_preprocessing
 
         vuln = tmp_path / "vuln-input"
         patched = tmp_path / "patched-input"
@@ -451,9 +451,9 @@ class TestRunPreprocessingWithCache:
         assert not (output / "patched").exists()
         assert not (output / "diff.BinDiff").exists()
 
-    @patch("patchpoc.preprocessing.docker.subprocess.run")
+    @patch("vdentify.preprocessing.docker.subprocess.run")
     def test_source_mount_is_read_only(self, mock_run, tmp_path):
-        from patchpoc.preprocessing import run_preprocessing
+        from vdentify.preprocessing import run_preprocessing
 
         mock_run.return_value = subprocess.CompletedProcess(
             args=[], returncode=0, stdout="", stderr=""
@@ -472,11 +472,11 @@ class TestRunPreprocessingWithCache:
         assert f"{tmp_path.resolve()}:/data/input:ro" in command
         assert f"{(tmp_path / 'output').resolve()}:/data/output" in command
 
-    @patch("patchpoc.preprocessing.docker.subprocess.run")
+    @patch("vdentify.preprocessing.docker.subprocess.run")
     def test_signature_database_is_mounted_read_only(
         self, mock_run, tmp_path, monkeypatch
     ):
-        from patchpoc.preprocessing import run_preprocessing
+        from vdentify.preprocessing import run_preprocessing
 
         mock_run.return_value = subprocess.CompletedProcess(
             args=[], returncode=0, stdout="", stderr=""
@@ -490,7 +490,7 @@ class TestRunPreprocessingWithCache:
         (signatures / "catalog.json").write_text("{}", encoding="utf-8")
         (signatures / "library_1.0_amd64.sig").write_bytes(b"signature")
         monkeypatch.setattr(
-            "patchpoc.preprocessing.docker.SIGNATURE_DATABASE_ROOT", signatures
+            "vdentify.preprocessing.docker.SIGNATURE_DATABASE_ROOT", signatures
         )
 
         run_preprocessing(before, after, tmp_path / "output")
@@ -500,10 +500,10 @@ class TestRunPreprocessingWithCache:
         assert "--signature-database" not in command
 
     def test_missing_required_signature_database_fails_fast(self, tmp_path, monkeypatch):
-        from patchpoc.preprocessing import run_preprocessing
+        from vdentify.preprocessing import run_preprocessing
 
         monkeypatch.setattr(
-            "patchpoc.preprocessing.docker.SIGNATURE_DATABASE_ROOT",
+            "vdentify.preprocessing.docker.SIGNATURE_DATABASE_ROOT",
             tmp_path / "missing-signatures",
         )
         before = tmp_path / "before"
@@ -514,9 +514,9 @@ class TestRunPreprocessingWithCache:
         with pytest.raises(FileNotFoundError, match="catalog not found"):
             run_preprocessing(before, after, tmp_path / "output")
 
-    @patch("patchpoc.preprocessing.docker.subprocess.run")
+    @patch("vdentify.preprocessing.docker.subprocess.run")
     def test_different_directories_with_spaces_create_output(self, mock_run, tmp_path):
-        from patchpoc.preprocessing import run_preprocessing
+        from vdentify.preprocessing import run_preprocessing
 
         mock_run.return_value = subprocess.CompletedProcess(
             args=[], returncode=0, stdout="", stderr=""
@@ -543,9 +543,9 @@ class TestRunPreprocessingWithCache:
         assert "/data/input_before/old binary" in command
         assert "/data/input_after/new binary" in command
 
-    @patch("patchpoc.preprocessing.docker.subprocess.run")
+    @patch("vdentify.preprocessing.docker.subprocess.run")
     def test_interrupt_force_removes_named_container(self, mock_run, tmp_path):
-        from patchpoc.preprocessing import run_preprocessing
+        from vdentify.preprocessing import run_preprocessing
 
         vuln = tmp_path / "vuln"
         patched = tmp_path / "patched"
@@ -564,9 +564,9 @@ class TestRunPreprocessingWithCache:
         container_name = run_command[run_command.index("--name") + 1]
         assert cleanup_command == ["docker", "rm", "-f", container_name]
 
-    @patch("patchpoc.preprocessing.docker.subprocess.run")
+    @patch("vdentify.preprocessing.docker.subprocess.run")
     def test_failure_message_preserves_trailing_exception(self, mock_run, tmp_path):
-        from patchpoc.preprocessing import run_preprocessing
+        from vdentify.preprocessing import run_preprocessing
 
         before = tmp_path / "before"
         after = tmp_path / "after"
@@ -582,11 +582,11 @@ class TestRunPreprocessingWithCache:
 
 
 class TestStartMCPServers:
-    @patch("patchpoc.preprocessing.docker.subprocess.run")
+    @patch("vdentify.preprocessing.docker.subprocess.run")
     def test_passes_resolved_output_dir_to_compose(
         self, mock_run, tmp_path
     ):
-        from patchpoc.preprocessing import start_mcp_servers
+        from vdentify.preprocessing import start_mcp_servers
 
         compose = tmp_path / "docker-compose.yml"
         compose.write_text("services: {}", encoding="utf-8")
@@ -594,13 +594,13 @@ class TestStartMCPServers:
 
         assert start_mcp_servers(compose, output_dir=output) is True
 
-        assert mock_run.call_args.kwargs["env"]["PATCHPOC_OUTPUT_DIR"] == str(
+        assert mock_run.call_args.kwargs["env"]["VDENTIFY_OUTPUT_DIR"] == str(
             output.resolve()
         )
 
-    @patch("patchpoc.preprocessing.docker.subprocess.run")
+    @patch("vdentify.preprocessing.docker.subprocess.run")
     def test_isolates_compose_project_and_host_ports(self, mock_run, tmp_path):
-        from patchpoc.preprocessing import start_mcp_servers
+        from vdentify.preprocessing import start_mcp_servers
 
         compose = tmp_path / "docker-compose.yml"
         compose.write_text("services: {}", encoding="utf-8")
@@ -608,7 +608,7 @@ class TestStartMCPServers:
         assert start_mcp_servers(
             compose,
             output_dir=tmp_path / "case",
-            project_name="patchpoc-benchmark-2",
+            project_name="vdentify-benchmark-2",
             diff_port=19001,
             binql_port=19002,
         )
@@ -621,7 +621,7 @@ class TestStartMCPServers:
             "-f",
             str(compose),
             "--project-name",
-            "patchpoc-benchmark-2",
+            "vdentify-benchmark-2",
         ]
-        assert environment["PATCHPOC_MCP_DIFF_PORT"] == "19001"
-        assert environment["PATCHPOC_MCP_BINQL_PORT"] == "19002"
+        assert environment["VDENTIFY_MCP_DIFF_PORT"] == "19001"
+        assert environment["VDENTIFY_MCP_BINQL_PORT"] == "19002"

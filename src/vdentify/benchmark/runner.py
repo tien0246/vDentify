@@ -1,0 +1,357 @@
+"""Run vDentify as a black box on prepared benchmark cases."""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import queue
+import shutil
+import socket
+import subprocess
+import time
+from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from pathlib import Path
+
+from vdentify.benchmark.models import (
+    BenchmarkCase,
+    BuildRecord,
+    PerformanceRecord,
+    RunRecord,
+)
+from vdentify.benchmark.workspace import BenchmarkWorkspace
+from vdentify.preprocessing.artifacts import PreprocessingArtifacts
+from vdentify.preprocessing.docker import stop_mcp_servers
+
+logger = logging.getLogger(__name__)
+MINIMUM_CASE_MEMORY_MB = 2048
+
+
+@dataclass(frozen=True)
+class CaseRuntime:
+    """Process, MCP, and preprocessing resources leased to one benchmark case."""
+
+    compose_project: str
+    diff_port: int
+    binql_port: int
+    preprocess_memory_mb: int
+    codeql_ram_mb: int
+    codeql_disk_cache_mb: int
+
+
+def _docker_memory_mb() -> int:
+    """Return memory available to the Docker engine."""
+    result = subprocess.run(
+        ["docker", "info", "--format", "{{.MemTotal}}"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode == 0 and result.stdout.strip().isdigit():
+        return int(result.stdout.strip()) // (1024 * 1024)
+    return (
+        os.sysconf("SC_PAGE_SIZE")
+        * os.sysconf("SC_PHYS_PAGES")
+        // (1024 * 1024)
+    )
+
+
+def _case_resources(workspace: BenchmarkWorkspace, jobs: int) -> tuple[int, int, int]:
+    available_memory_mb = int(_docker_memory_mb() * 0.90)
+    case_memory_mb = available_memory_mb // jobs
+    if case_memory_mb < MINIMUM_CASE_MEMORY_MB:
+        raise ValueError(
+            f"{jobs} concurrent cases leave only {case_memory_mb} MiB per case; "
+            f"at least {MINIMUM_CASE_MEMORY_MB} MiB is required"
+        )
+    codeql_ram_mb = int(case_memory_mb * 0.70)
+    free_disk_mb = shutil.disk_usage(workspace.root).free // (1024 * 1024)
+    codeql_disk_cache_mb = max(1024, int(free_disk_mb * 0.50) // jobs)
+    return case_memory_mb, codeql_ram_mb, codeql_disk_cache_mb
+
+
+def _validate_ports(base_port: int, jobs: int) -> None:
+    last_port = base_port + jobs * 2 - 1
+    if base_port < 1024 or last_port > 65535:
+        raise ValueError(
+            f"benchmark MCP port range {base_port}-{last_port} is invalid"
+        )
+    for port in range(base_port, last_port + 1):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+            try:
+                listener.bind(("127.0.0.1", port))
+            except OSError as error:
+                raise ValueError(f"benchmark MCP port {port} is unavailable") from error
+
+
+def _directory_size(path: Path) -> int:
+    return sum(
+        entry.stat().st_size
+        for entry in path.rglob("*")
+        if entry.is_file() and not entry.is_symlink()
+    )
+
+
+def _performance(path: Path, disk_bytes: int) -> PerformanceRecord:
+    if not path.is_file():
+        return PerformanceRecord(disk_bytes=disk_bytes)
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return PerformanceRecord(disk_bytes=disk_bytes)
+
+    phases = payload.get("phases") or {}
+    totals = payload.get("totals") or {}
+    usage = payload.get("llm_usage") or {}
+    return PerformanceRecord(
+        preprocessing_seconds=float(
+            phases.get("preprocessing_seconds", 0.0) or 0.0
+        ),
+        analysis_seconds=float(
+            phases.get("analysis_seconds", 0.0) or 0.0
+        ),
+        llm_calls=int(usage.get("calls", 0) or 0),
+        tool_calls=int(totals.get("tool_calls", 0) or 0),
+        prompt_tokens=int(usage.get("prompt_tokens", 0) or 0),
+        completion_tokens=int(usage.get("completion_tokens", 0) or 0),
+        total_tokens=int(usage.get("total_tokens", 0) or 0),
+        cached_prompt_tokens=int(usage.get("cached_prompt_tokens", 0) or 0),
+        reasoning_tokens=int(usage.get("reasoning_tokens", 0) or 0),
+        failed_calls=int(usage.get("failed_calls", 0) or 0),
+        disk_bytes=disk_bytes,
+    )
+
+
+def run_case(
+    workspace: BenchmarkWorkspace,
+    case: BenchmarkCase,
+    *,
+    vdentify_command: Sequence[str] = ("vdentify",),
+    force: bool = False,
+    runtime: CaseRuntime | None = None,
+) -> RunRecord:
+    """Run one case using the model and endpoint configured in ``.env``."""
+    build_dir = workspace.case_build_dir(case.case_id)
+    before = build_dir / "before"
+    after = build_dir / "after"
+    run_dir = workspace.case_run_dir(case.case_id)
+    analysis_dir = run_dir / "analysis"
+    record_path = run_dir / "run.json"
+    report_path = run_dir / "report.json"
+    restart_analysis = force
+    if record_path.is_file() and not force:
+        existing_record = RunRecord.model_validate_json(
+            record_path.read_text(encoding="utf-8")
+        )
+        if existing_record.status == "complete":
+            restart_analysis = True
+    build_record_path = build_dir / "build.json"
+    oracle_path = build_dir / "oracle.json"
+    build_record = (
+        BuildRecord.model_validate_json(build_record_path.read_text(encoding="utf-8"))
+        if build_record_path.is_file()
+        else None
+    )
+    if (
+        build_record is None
+        or not build_record.ok
+        or not before.is_file()
+        or not after.is_file()
+        or not oracle_path.is_file()
+    ):
+        run_dir.mkdir(parents=True, exist_ok=True)
+        record = RunRecord(
+            case_id=case.case_id,
+            status="missing_build",
+            exit_code=1,
+            detail="validated build artifacts or oracle are missing",
+        )
+        record_path.write_text(
+            record.model_dump_json(indent=2) + "\n", encoding="utf-8"
+        )
+        return record
+
+    artifacts = PreprocessingArtifacts(run_dir)
+    try:
+        preprocessing_ready = artifacts.is_complete()
+    except RuntimeError as error:
+        logger.warning(
+            "Cannot reuse preprocessing artifacts for %s: %s",
+            case.case_id,
+            error,
+        )
+        preprocessing_ready = False
+
+    if restart_analysis and preprocessing_ready:
+        shutil.rmtree(analysis_dir, ignore_errors=True)
+        report_path.unlink(missing_ok=True)
+        record_path.unlink(missing_ok=True)
+    elif restart_analysis:
+        shutil.rmtree(run_dir, ignore_errors=True)
+    run_dir.mkdir(parents=True, exist_ok=True)
+    analysis_dir.mkdir(parents=True, exist_ok=True)
+
+    command = [
+        *vdentify_command,
+        "--before",
+        str(before),
+        "--after",
+        str(after),
+        "--output",
+        str(analysis_dir),
+        "--artifacts-dir",
+        str(run_dir),
+        "--start-servers",
+        "--output-json",
+        str(report_path),
+    ]
+    if preprocessing_ready:
+        command.append("--skip-preprocessing")
+        logger.info("Reusing preprocessing artifacts for case %s", case.case_id)
+    process_env = os.environ.copy()
+    if runtime is not None:
+        command.extend([
+            "--compose-project-name",
+            runtime.compose_project,
+            "--mcp-diff-port",
+            str(runtime.diff_port),
+            "--mcp-binql-port",
+            str(runtime.binql_port),
+        ])
+        process_env.update({
+            "VDENTIFY_PREPROCESS_MEMORY_MB": str(runtime.preprocess_memory_mb),
+            "VDENTIFY_CODEQL_RAM_MB": str(runtime.codeql_ram_mb),
+            "VDENTIFY_CODEQL_DISK_CACHE_MB": str(
+                runtime.codeql_disk_cache_mb
+            ),
+        })
+    started = time.monotonic()
+    execution_error = ""
+    try:
+        with (run_dir / "analysis.log").open("w", encoding="utf-8") as log:
+            log.write(f"$ {' '.join(command)}\n\n")
+            log.flush()
+            try:
+                completed = subprocess.run(
+                    command,
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    check=False,
+                    env=process_env,
+                )
+            except OSError as error:
+                execution_error = f"{type(error).__name__}: {error}"
+                log.write(f"\nBenchmark runner error: {execution_error}\n")
+                completed = subprocess.CompletedProcess(command, 127)
+    finally:
+        if runtime is not None:
+            stop_mcp_servers(project_name=runtime.compose_project)
+    duration = time.monotonic() - started
+    metrics_path = analysis_dir / "analysis-metrics.json"
+    model = ""
+    if metrics_path.is_file():
+        try:
+            model = str(json.loads(metrics_path.read_text(encoding="utf-8")).get("model") or "")
+        except (OSError, ValueError):
+            pass
+    try:
+        preprocessing_success = artifacts.is_complete()
+    except RuntimeError as error:
+        logger.error("Invalid preprocessing artifacts for %s: %s", case.case_id, error)
+        preprocessing_success = False
+    binary_diff_success = (
+        artifacts.diff_file.is_file() and artifacts.diff_file.stat().st_size > 0
+    )
+    ok = (
+        completed.returncode == 0
+        and report_path.is_file()
+        and preprocessing_success
+    )
+    record = RunRecord(
+        case_id=case.case_id,
+        status="complete" if ok else "pipeline_error",
+        exit_code=completed.returncode,
+        model=model,
+        duration_seconds=duration,
+        detail=(
+            ""
+            if ok
+            else execution_error or f"vDentify exited {completed.returncode}"
+        ),
+        preprocessing_success=preprocessing_success,
+        binary_diff_success=binary_diff_success,
+        performance=_performance(metrics_path, _directory_size(run_dir)),
+    )
+    record_path.write_text(record.model_dump_json(indent=2) + "\n", encoding="utf-8")
+    return record
+
+
+def run_cases(
+    workspace: BenchmarkWorkspace,
+    cases: Sequence[BenchmarkCase],
+    *,
+    jobs: int = 1,
+    mcp_base_port: int = 18891,
+    vdentify_command: Sequence[str] = ("vdentify",),
+    force: bool = False,
+) -> tuple[RunRecord, ...]:
+    """Run cases concurrently with isolated Compose projects and MCP ports."""
+    if jobs < 1:
+        raise ValueError("benchmark run jobs must be at least 1")
+    if not cases:
+        return ()
+    active_jobs = min(jobs, len(cases))
+    for slot in range(active_jobs):
+        stop_mcp_servers(project_name=f"vdentify-benchmark-{slot}")
+    _validate_ports(mcp_base_port, active_jobs)
+    case_memory_mb, codeql_ram_mb, codeql_disk_cache_mb = _case_resources(
+        workspace,
+        active_jobs,
+    )
+    slots: queue.Queue[int] = queue.Queue()
+    for slot in range(active_jobs):
+        slots.put(slot)
+
+    logger.info(
+        "Running %d cases with concurrency=%d, memory=%d MiB/case, "
+        "CodeQL RAM=%d MiB/case",
+        len(cases),
+        active_jobs,
+        case_memory_mb,
+        codeql_ram_mb,
+    )
+
+    def execute_case(case: BenchmarkCase) -> RunRecord:
+        slot = slots.get()
+        runtime = CaseRuntime(
+            compose_project=f"vdentify-benchmark-{slot}",
+            diff_port=mcp_base_port + slot * 2,
+            binql_port=mcp_base_port + slot * 2 + 1,
+            preprocess_memory_mb=case_memory_mb,
+            codeql_ram_mb=codeql_ram_mb,
+            codeql_disk_cache_mb=codeql_disk_cache_mb,
+        )
+        try:
+            stop_mcp_servers(project_name=runtime.compose_project)
+            logger.info(
+                "Running case %s in slot %d (MCP %d/%d)",
+                case.case_id,
+                slot,
+                runtime.diff_port,
+                runtime.binql_port,
+            )
+            return run_case(
+                workspace,
+                case,
+                vdentify_command=vdentify_command,
+                force=force,
+                runtime=runtime,
+            )
+        finally:
+            slots.put(slot)
+
+    with ThreadPoolExecutor(max_workers=active_jobs) as executor:
+        return tuple(executor.map(execute_case, cases))

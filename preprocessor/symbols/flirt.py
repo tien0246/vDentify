@@ -272,7 +272,7 @@ class _IsolatedSignatureProbe:
         if self._temporary_directory is not None and self._database_path is not None:
             return self._temporary_directory, self._database_path
         temporary_directory = tempfile.TemporaryDirectory(
-            prefix="patchpoc-flirt-probe-"
+            prefix="vdentify-flirt-probe-"
         )
         database_path = Path(temporary_directory.name) / "baseline.i64"
         import ida_loader

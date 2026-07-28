@@ -1,4 +1,4 @@
-"""Integration tests for the PatchPOC analysis flow.
+"""Integration tests for the vDentify analysis flow.
 
 These tests verify the full pipeline with mock data — no real LLM, Docker,
 or MCP servers required. They validate:
@@ -8,7 +8,7 @@ or MCP servers required. They validate:
 
 from __future__ import annotations
 
-from patchpoc.schemas.models import (
+from vdentify.schemas.models import (
     CandidateFunction,
     CallEdgeEvidence,
     CVSS31Metrics,
@@ -237,7 +237,7 @@ class TestPreprocessingCache:
     """Verify hash-based preprocessing cache round-trip."""
 
     def test_cache_round_trip(self, tmp_path):
-        from patchpoc.preprocessing.cache import is_cached, write_cache_manifest
+        from vdentify.preprocessing.cache import is_cached, write_cache_manifest
 
         # Create fake binaries
         vuln = tmp_path / "vuln.bin"
@@ -263,7 +263,7 @@ class TestPreprocessingCache:
 
     def test_cache_with_tool_versions(self, tmp_path):
         """Manifest should accept tool version metadata."""
-        from patchpoc.preprocessing.cache import write_cache_manifest
+        from vdentify.preprocessing.cache import write_cache_manifest
 
         vuln = tmp_path / "vuln.bin"
         patched = tmp_path / "patched.bin"
@@ -283,7 +283,7 @@ class TestPreprocessingCache:
 
     def test_hash_determinism(self, tmp_path):
         """Same content should produce the same hash."""
-        from patchpoc.preprocessing.cache import compute_binary_hash
+        from vdentify.preprocessing.cache import compute_binary_hash
 
         a = tmp_path / "a.bin"
         b = tmp_path / "b.bin"
@@ -292,7 +292,7 @@ class TestPreprocessingCache:
         assert compute_binary_hash(a) == compute_binary_hash(b)
 
     def test_hash_prefix(self, tmp_path):
-        from patchpoc.preprocessing.cache import compute_binary_hash
+        from vdentify.preprocessing.cache import compute_binary_hash
 
         f = tmp_path / "f.bin"
         f.write_bytes(b"test")

@@ -6,8 +6,8 @@ import json
 
 import pytest
 
-from patchpoc.schemas.models import UnmatchedFunction
-from patchpoc.tools.codeql_builder import (
+from vdentify.schemas.models import UnmatchedFunction
+from vdentify.tools.codeql_builder import (
     discover_frontier_functions,
     resolve_unmatched_candidates,
 )

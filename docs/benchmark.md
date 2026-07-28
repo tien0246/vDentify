@@ -1,6 +1,6 @@
 # AIxCC Native C/C++ Benchmark
 
-`patchpoc-benchmark` evaluates the static binary-analysis pipeline against
+`vdentify-benchmark` evaluates the static binary-analysis pipeline against
 official AIxCC challenge metadata. It does not use ARVO, hand-curated CVEs,
 gold/silver splits, or a model command-line flag.
 
@@ -24,15 +24,15 @@ changed code actually belongs to the built target.
 ## Isolation
 
 Source metadata, patches, source locations, unstripped binaries, DWARF and
-oracles remain under the benchmark workspace. PatchPOC receives only stripped
-`before` and `after` binaries. The benchmark invokes the normal `patchpoc`
+oracles remain under the benchmark workspace. vDentify receives only stripped
+`before` and `after` binaries. The benchmark invokes the normal `vdentify`
 console command and reads the model and endpoint from `.env`.
 
 Binary pairs use the pinned AIxCC tooling revision's default fuzzing engine,
-sanitizer, and compiler environment. PatchPOC does not override those settings,
+sanitizer, and compiler environment. vDentify does not override those settings,
 so each build follows the challenge's tested OSS-Fuzz contract.
 
-Benchmark runs use the normal `PATCHPOC_CANDIDATE_FUNCTION_COUNT` analysis
+Benchmark runs use the normal `VDENTIFY_CANDIDATE_FUNCTION_COUNT` analysis
 budget. Candidate ranking favors stable before/after function identities, then
 high-confidence BinDiff correspondences. `--audit-all` remains an explicit
 diagnostic mode and is not used for benchmark scoring because it changes the
@@ -60,7 +60,7 @@ few official negative controls, so these intervals must be reported with the
 point estimates. Verified accuracy is `null`, not zero, when no verified
 findings exist.
 
-CVSS, runtime impact and PoV execution are not scored because PatchPOC is a
+CVSS, runtime impact and PoV execution are not scored because vDentify is a
 static-only analyzer and AIxCC CWE metadata does not define a common deployment
 threat model.
 
@@ -78,7 +78,7 @@ Use `PROJECT=...` or `CHALLENGE=...` with `bench-build` and `bench-run` only to
 rerun a subset. They do not create a separate dataset split.
 
 Build and analysis cases run concurrently using
-`PATCHPOC_BENCHMARK_CONCURRENCY=4` from `.env`. This is the only public
+`VDENTIFY_BENCHMARK_CONCURRENCY=4` from `.env`. This is the only public
 concurrency setting. Each analysis slot owns a Compose project, an MCP port
 pair, one case output mount, and a divided share of Docker memory and CodeQL
 disk cache. A failed case is recorded and later stages continue so the final
@@ -91,7 +91,7 @@ benchmark-workspace/
   dataset/       pinned AIxCC metadata, patches and CWE catalog
   cache/         source, tooling and binary caches
   builds/        stripped binaries and hidden oracle files
-  runs/          PatchPOC logs, report and analysis metrics
+  runs/          vDentify logs, report and analysis metrics
   scores.jsonl
   benchmark-report.json
   benchmark-report.md

@@ -10,7 +10,7 @@ services:
         - linux/amd64
     volumes:
       - ./input:/data/input
-      - ${PATCHPOC_OUTPUT_DIR:-./output}:/data/output
+      - ${VDENTIFY_OUTPUT_DIR:-./output}:/data/output
     profiles:
       - preprocess
 
@@ -23,11 +23,11 @@ services:
     environment:
       - PORT=8891
       - HOST=0.0.0.0
-      - PATCHPOC_OUTPUT_ROOT=/data/output
+      - VDENTIFY_OUTPUT_ROOT=/data/output
     ports:
-      - "127.0.0.1:${PATCHPOC_MCP_DIFF_PORT:-8891}:8891"
+      - "127.0.0.1:${VDENTIFY_MCP_DIFF_PORT:-8891}:8891"
     volumes:
-      - ${PATCHPOC_OUTPUT_DIR:-./output}:/data/output:ro
+      - ${VDENTIFY_OUTPUT_DIR:-./output}:/data/output:ro
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8891/health', timeout=2)"]
       interval: 5s
@@ -48,11 +48,11 @@ services:
       - PORT=8892
       - HOST=0.0.0.0
       - CODEQL_BINARY_PATH=/opt/codeql
-      - PATCHPOC_OUTPUT_ROOT=/data/output
+      - VDENTIFY_OUTPUT_ROOT=/data/output
     ports:
-      - "127.0.0.1:${PATCHPOC_MCP_BINQL_PORT:-8892}:8892"
+      - "127.0.0.1:${VDENTIFY_MCP_BINQL_PORT:-8892}:8892"
     volumes:
-      - ${PATCHPOC_OUTPUT_DIR:-./output}:/data/output
+      - ${VDENTIFY_OUTPUT_DIR:-./output}:/data/output
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8892/health', timeout=2)"]
       interval: 5s

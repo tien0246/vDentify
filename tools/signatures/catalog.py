@@ -130,7 +130,7 @@ def _run_flair(
         f"{output_dir.resolve()}:/output",
         "-w",
         "/output",
-        "patchpoc-preprocessor",
+        "vdentify-preprocessor",
     ]
     parser_path = f"/opt/ida/tools/flair/{parser}"
     parser_options = ["-f", "-P"] if parser == "pelf" else ["-S", "-P"]
@@ -204,7 +204,7 @@ def _matrix_entry(
         / architecture_dir
         / f"{args.artifact.removesuffix('.a')}.exc"
     )
-    with tempfile.TemporaryDirectory(prefix="patchpoc-flair-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="vdentify-flair-") as temporary:
         produced = _run_flair(
             archive=archive,
             output_dir=Path(temporary),
@@ -265,7 +265,7 @@ def _update_target_matrix(
         raise FileNotFoundError(f"Matrix archives do not exist: {missing}")
 
     with tempfile.TemporaryDirectory(
-        prefix=".patchpoc-signature-database-",
+        prefix=".vdentify-signature-database-",
         dir=DATABASE_ROOT.parent,
     ) as temporary:
         staging = Path(temporary) / "signatures"
@@ -379,7 +379,7 @@ def sync_family(args: argparse.Namespace) -> None:
             )
 
     with tempfile.TemporaryDirectory(
-        prefix=".patchpoc-signature-sync-",
+        prefix=".vdentify-signature-sync-",
         dir=DATABASE_ROOT.parent,
     ) as temporary:
         temporary_root = Path(temporary)

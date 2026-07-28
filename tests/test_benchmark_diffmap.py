@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from patchpoc.benchmark.diffmap import changed_lines_by_path, parse_unified_diff
+from vdentify.benchmark.diffmap import changed_lines_by_path, parse_unified_diff
 
 MODIFY_DIFF = """diff --git a/src/parse.c b/src/parse.c
 index 1111111..2222222 100644

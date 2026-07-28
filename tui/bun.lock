@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "@patchpoc/tui",
+      "name": "@vdentify/tui",
       "dependencies": {
         "@opentui/core": "0.4.5",
         "@opentui/keymap": "0.4.5",

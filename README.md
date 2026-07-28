@@ -1,4 +1,4 @@
-# PatchPOC
+# vDentify
 
 > Binary patch diffing and vulnerability analysis with multi-agent AI
 
@@ -88,7 +88,7 @@ See [docs/agents.md](docs/agents.md) for the full per-stage description.
 ### Module Structure
 
 ```
-src/patchpoc/
+src/vdentify/
 ├── cli.py                     # CLI entry point & per-candidate orchestration
 ├── tui_launcher.py            # Launches the Bun/OpenTUI frontend
 ├── runtime/                   # Structured event contract and NDJSON backend
@@ -115,8 +115,8 @@ src/patchpoc/
 ## Installation
 
 ```bash
-git clone https://github.com/anhhung04/patchpoc.git
-cd patchpoc
+git clone https://github.com/anhhung04/vdentify.git
+cd vdentify
 
 # Install with uv (recommended)
 uv pip install -e .
@@ -136,23 +136,23 @@ make tui-install
 
 ```bash
 # Full pipeline: preprocessing + multi-agent analysis
-patchpoc --vuln ./bins/vulnerable --patched ./bins/patched
+vdentify --vuln ./bins/vulnerable --patched ./bins/patched
 
 # The same analysis in the interactive OpenTUI dashboard
-patchpoc-tui --vuln ./bins/vulnerable --patched ./bins/patched \
+vdentify-tui --vuln ./bins/vulnerable --patched ./bins/patched \
   --output ./output --start-servers
 
 # JSON output
-patchpoc --vuln ./bins/vulnerable --patched ./bins/patched --output-json report.json
+vdentify --vuln ./bins/vulnerable --patched ./bins/patched --output-json report.json
 
 # Analyze more candidate functions
-patchpoc --vuln ./bins/vulnerable --patched ./bins/patched --count 20
+vdentify --vuln ./bins/vulnerable --patched ./bins/patched --count 20
 
 # Control frontier expansion (0 disables; default 1 round)
-patchpoc --vuln ./bins/vulnerable --patched ./bins/patched --expand-depth 0
+vdentify --vuln ./bins/vulnerable --patched ./bins/patched --expand-depth 0
 
 # Skip preprocessing (use pre-computed outputs)
-patchpoc --vuln ./bins/vulnerable --patched ./bins/patched \
+vdentify --vuln ./bins/vulnerable --patched ./bins/patched \
   --skip-preprocessing --output ./precomputed/
 
 # Using Make
@@ -162,7 +162,7 @@ make analyze OUTPUT=./output
 make tui VULN=./bins/vulnerable PATCHED=./bins/patched
 ```
 
-`patchpoc` keeps its original argument syntax and Rich final report. `patchpoc-tui`
+`vdentify` keeps its original argument syntax and Rich final report. `vdentify-tui`
 accepts those same arguments, runs the same analysis function, and renders its structured
 events without starting Rich Live alongside OpenTUI.
 
@@ -170,12 +170,12 @@ events without starting Rich Live alongside OpenTUI.
 
 Wide (160×45):
 
-![PatchPOC OpenTUI wide layout](docs/screenshots/patchpoc-wide.png)
+![vDentify OpenTUI wide layout](docs/screenshots/vdentify-wide.png)
 
 Compact (110×30) and narrow (70×22):
 
-![PatchPOC OpenTUI compact layout](docs/screenshots/patchpoc-compact.png)
-![PatchPOC OpenTUI narrow layout](docs/screenshots/patchpoc-narrow.png)
+![vDentify OpenTUI compact layout](docs/screenshots/vdentify-compact.png)
+![vDentify OpenTUI narrow layout](docs/screenshots/vdentify-narrow.png)
 
 The workflow keeps one stable row per candidate and rolls its investigation, evidence
 requests, and classification rounds into a single detail view. Activity separates LLM and
@@ -189,9 +189,9 @@ with the mouse to copy it, and use the responsive single-pane view in narrow ter
 Copy `.env.example` to `.env` and set all required LLM values:
 
 ```dotenv
-PATCHPOC_LLM_MODEL=deepseek-v4-pro
-PATCHPOC_LLM_BASE_URL=https://opencode.ai/zen/go/v1
-PATCHPOC_LLM_API_KEY=replace-with-your-key
+VDENTIFY_LLM_MODEL=deepseek-v4-pro
+VDENTIFY_LLM_BASE_URL=https://opencode.ai/zen/go/v1
+VDENTIFY_LLM_API_KEY=replace-with-your-key
 ```
 
 Model identifiers containing `claude` use Anthropic's native Messages API. Other model
@@ -239,7 +239,7 @@ Detects and classifies:
 
 ## Research Benchmark
 
-`patchpoc-benchmark` measures the pipeline against official
+`vdentify-benchmark` measures the pipeline against official
 [AIxCC](https://archive.aicyberchallenge.com/challenges/) native challenges. It
 is static-only: the agent never sees AIxCC metadata, patch files, source
 locations, PoVs, sanitizer output, CVEs, or advisories.

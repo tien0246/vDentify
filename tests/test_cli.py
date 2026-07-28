@@ -1,4 +1,4 @@
-"""Tests for the PatchPOC CLI argument parsing and orchestration."""
+"""Tests for the vDentify CLI argument parsing and orchestration."""
 
 import argparse
 import subprocess
@@ -8,7 +8,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from patchpoc.cli import _evidence_failure_payload
+from vdentify.cli import _evidence_failure_payload
 
 # Sensible defaults for the get_config_value mock used by run_analysis tests.
 _CONFIG_DEFAULTS = {
@@ -67,7 +67,7 @@ def _binql_tools():
 def _parse_args(args: list[str]) -> argparse.Namespace:
     """Use the production parser shared with both runtime entrypoints."""
 
-    from patchpoc.cli import build_parser
+    from vdentify.cli import build_parser
 
     return build_parser().parse_args(args)
 
@@ -224,13 +224,13 @@ class TestConfigWiring:
     """Test that config values are properly wired."""
 
     def test_get_config_value(self, tmp_path):
-        from patchpoc.config.llm_config import load_llm_config, get_config_value
+        from vdentify.config.llm_config import load_llm_config, get_config_value
 
         env_path = tmp_path / ".env"
         env_path.write_text(
-            "PATCHPOC_LLM_MODEL=opencode/deepseek-v4-pro\n"
-            "PATCHPOC_LLM_BASE_URL=https://opencode.ai/zen/go/v1\n"
-            "PATCHPOC_LLM_API_KEY=test-key\n",
+            "VDENTIFY_LLM_MODEL=opencode/deepseek-v4-pro\n"
+            "VDENTIFY_LLM_BASE_URL=https://opencode.ai/zen/go/v1\n"
+            "VDENTIFY_LLM_API_KEY=test-key\n",
             encoding="utf-8",
         )
         load_llm_config(env_path)
@@ -251,23 +251,23 @@ class TestRunPreprocessing:
         (signatures / "catalog.json").write_text("{}", encoding="utf-8")
         (signatures / "library_1.0_amd64.sig").write_bytes(b"signature")
         monkeypatch.setattr(
-            "patchpoc.preprocessing.docker.SIGNATURE_DATABASE_ROOT", signatures
+            "vdentify.preprocessing.docker.SIGNATURE_DATABASE_ROOT", signatures
         )
         monkeypatch.setattr(
-            "patchpoc.preprocessing.docker._signature_database_hash",
+            "vdentify.preprocessing.docker._signature_database_hash",
             lambda root: "sha256:test-signature-database",
         )
 
-    @patch("patchpoc.preprocessing.docker.subprocess.run")
+    @patch("vdentify.preprocessing.docker.subprocess.run")
     def test_skip_docker(self, mock_run):
-        from patchpoc.preprocessing import run_preprocessing
+        from vdentify.preprocessing import run_preprocessing
 
         run_preprocessing(Path("/tmp/v"), Path("/tmp/p"), Path("/tmp/out"), skip_docker=True)
         mock_run.assert_not_called()
 
-    @patch("patchpoc.preprocessing.docker.subprocess.run")
+    @patch("vdentify.preprocessing.docker.subprocess.run")
     def test_same_directory_binaries(self, mock_run, tmp_path):
-        from patchpoc.preprocessing import run_preprocessing
+        from vdentify.preprocessing import run_preprocessing
 
         mock_run.return_value = subprocess.CompletedProcess(
             args=[], returncode=0, stdout="", stderr=""
@@ -289,9 +289,9 @@ class TestRunPreprocessing:
         assert "/data/input/vuln_bin" in " ".join(cmd)
         assert "/data/input/patched_bin" in " ".join(cmd)
 
-    @patch("patchpoc.preprocessing.docker.subprocess.run")
+    @patch("vdentify.preprocessing.docker.subprocess.run")
     def test_different_directory_binaries(self, mock_run, tmp_path):
-        from patchpoc.preprocessing import run_preprocessing
+        from vdentify.preprocessing import run_preprocessing
 
         mock_run.return_value = subprocess.CompletedProcess(
             args=[], returncode=0, stdout="", stderr=""
@@ -314,9 +314,9 @@ class TestRunPreprocessing:
         assert "/data/input_before/vuln_bin" in " ".join(cmd)
         assert "/data/input_after/patched_bin" in " ".join(cmd)
 
-    @patch("patchpoc.preprocessing.docker.subprocess.run")
+    @patch("vdentify.preprocessing.docker.subprocess.run")
     def test_custom_docker_image(self, mock_run, tmp_path):
-        from patchpoc.preprocessing import run_preprocessing
+        from vdentify.preprocessing import run_preprocessing
 
         mock_run.return_value = subprocess.CompletedProcess(
             args=[], returncode=0, stdout="", stderr=""
@@ -331,9 +331,9 @@ class TestRunPreprocessing:
         cmd = mock_run.call_args[0][0]
         assert "custom:v2" in cmd
 
-    @patch("patchpoc.preprocessing.docker.subprocess.run")
+    @patch("vdentify.preprocessing.docker.subprocess.run")
     def test_docker_failure_raises(self, mock_run, tmp_path):
-        from patchpoc.preprocessing import run_preprocessing
+        from vdentify.preprocessing import run_preprocessing
 
         mock_run.return_value = subprocess.CompletedProcess(
             args=[], returncode=1, stdout="", stderr="container OOM killed"
@@ -351,26 +351,26 @@ class TestStartMCPServers:
     """Test MCP server startup logic."""
 
     def test_missing_compose_file(self):
-        from patchpoc.preprocessing import start_mcp_servers
+        from vdentify.preprocessing import start_mcp_servers
 
         result = start_mcp_servers(docker_compose_file=Path("/nonexistent/compose.yml"))
         assert result is False
 
     @patch(
-        "patchpoc.preprocessing.docker.subprocess.run",
+        "vdentify.preprocessing.docker.subprocess.run",
         side_effect=subprocess.CalledProcessError(1, "docker"),
     )
     def test_docker_compose_failure(self, mock_run, tmp_path):
-        from patchpoc.preprocessing import start_mcp_servers
+        from vdentify.preprocessing import start_mcp_servers
 
         compose = tmp_path / "docker-compose.yml"
         compose.write_text("services: {}")
         result = start_mcp_servers(docker_compose_file=compose)
         assert result is False
 
-    @patch("patchpoc.preprocessing.docker.subprocess.run")
+    @patch("vdentify.preprocessing.docker.subprocess.run")
     def test_compose_wait_passes(self, mock_run, tmp_path):
-        from patchpoc.preprocessing import start_mcp_servers
+        from vdentify.preprocessing import start_mcp_servers
 
         compose = tmp_path / "docker-compose.yml"
         compose.write_text("services: {}")
@@ -384,9 +384,9 @@ class TestStartMCPServers:
 class TestRunAnalysisFailFast:
     """Test fail-fast behavior when MCP servers are unavailable."""
 
-    @patch("patchpoc.tools.mcp.create_mcp_connection")
-    @patch("patchpoc.config.llm_config.load_llm_config")
-    @patch("patchpoc.config.llm_config.get_config_value", side_effect=_mock_get_config_value)
+    @patch("vdentify.tools.mcp.create_mcp_connection")
+    @patch("vdentify.config.llm_config.load_llm_config")
+    @patch("vdentify.config.llm_config.get_config_value", side_effect=_mock_get_config_value)
     def test_raises_when_diff_tools_and_local_artifacts_are_missing(
         self,
         mock_cfg,
@@ -394,7 +394,7 @@ class TestRunAnalysisFailFast:
         mock_mcp,
         tmp_path,
     ):
-        from patchpoc.cli import run_analysis
+        from vdentify.cli import run_analysis
 
         (tmp_path / "vuln").mkdir()
         (tmp_path / "patched").mkdir()
@@ -409,16 +409,16 @@ class TestRunAnalysisFailFast:
         with pytest.raises(RuntimeError, match="Diff MCP is required"):
             run_analysis(tmp_path)
 
-    @patch("patchpoc.cli.build_deterministic_diff_result_from_mcp")
-    @patch("patchpoc.tools.mcp.create_mcp_connection")
-    @patch("patchpoc.config.llm_config.load_llm_config")
-    @patch("patchpoc.config.llm_config.get_config_value", side_effect=_mock_get_config_value)
+    @patch("vdentify.cli.build_deterministic_diff_result_from_mcp")
+    @patch("vdentify.tools.mcp.create_mcp_connection")
+    @patch("vdentify.config.llm_config.load_llm_config")
+    @patch("vdentify.config.llm_config.get_config_value", side_effect=_mock_get_config_value)
     def test_raises_when_binql_tools_empty(
         self, mock_cfg, mock_load, mock_mcp, mock_diff_build, tmp_path
     ):
         """Evidence-backed analysis must not run without BinQL."""
-        from patchpoc.cli import run_analysis
-        from patchpoc.schemas.models import DiffCheckResult
+        from vdentify.cli import run_analysis
+        from vdentify.schemas.models import DiffCheckResult
 
         (tmp_path / "vuln").mkdir()
         (tmp_path / "patched").mkdir()
@@ -439,13 +439,13 @@ class TestRunAnalysisFailFast:
         with pytest.raises(RuntimeError, match="BinQL MCP is required"):
             run_analysis(tmp_path)
 
-    @patch("patchpoc.tools.codeql_builder.build_deterministic_evidence_bundle")
-    @patch("patchpoc.config.llm_config.model_supports_tool_calling", return_value=True)
-    @patch("patchpoc.config.llm_config.get_config")
-    @patch("patchpoc.cli.build_deterministic_diff_result_from_mcp")
-    @patch("patchpoc.tools.mcp.create_mcp_connection")
-    @patch("patchpoc.config.llm_config.load_llm_config")
-    @patch("patchpoc.config.llm_config.get_config_value", side_effect=_mock_get_config_value)
+    @patch("vdentify.tools.codeql_builder.build_deterministic_evidence_bundle")
+    @patch("vdentify.config.llm_config.model_supports_tool_calling", return_value=True)
+    @patch("vdentify.config.llm_config.get_config")
+    @patch("vdentify.cli.build_deterministic_diff_result_from_mcp")
+    @patch("vdentify.tools.mcp.create_mcp_connection")
+    @patch("vdentify.config.llm_config.load_llm_config")
+    @patch("vdentify.config.llm_config.get_config_value", side_effect=_mock_get_config_value)
     def test_compact_evidence_progress_event_does_not_require_a_scope(
         self,
         mock_cfg,
@@ -466,8 +466,8 @@ class TestRunAnalysisFailFast:
         wrong. Building the compact evidence bundle must not crash regardless of
         whether a structured event sink is configured.
         """
-        from patchpoc.cli import run_analysis
-        from patchpoc.schemas.models import CandidateFunction, DiffCheckResult, EvidenceBundle
+        from vdentify.cli import run_analysis
+        from vdentify.schemas.models import CandidateFunction, DiffCheckResult, EvidenceBundle
 
         (tmp_path / "vuln").mkdir()
         (tmp_path / "patched").mkdir()
@@ -514,7 +514,7 @@ class TestDeterministicSeedParsing:
     """Test deterministic seed parsing helpers and fallback behavior."""
 
     def test_parse_json_payload_accepts_wrapped_json(self):
-        from patchpoc.tools.codeql_builder import parse_json_payload as _parse_json_payload
+        from vdentify.tools.codeql_builder import parse_json_payload as _parse_json_payload
 
         raw = 'Tool returned:\n```json\n{"status": "success", "matched_functions": []}\n```'
 
@@ -524,7 +524,7 @@ class TestDeterministicSeedParsing:
         assert payload["matched_functions"] == []
 
     def test_parse_json_payload_accepts_extra_prefix_text(self):
-        from patchpoc.tools.codeql_builder import parse_json_payload as _parse_json_payload
+        from vdentify.tools.codeql_builder import parse_json_payload as _parse_json_payload
 
         raw = 'Result: {"status": "success", "matched_functions": [{"primary_name": "foo"}]}'
 
@@ -557,7 +557,7 @@ class TestFinalFindingGate:
         )
 
     def test_accepts_preserved_candidate_findings(self):
-        from patchpoc.cli import _validate_report_provenance
+        from vdentify.cli import _validate_report_provenance
 
         finding = self._finding("parse")
         report = SimpleNamespace(findings=[finding])
@@ -566,7 +566,7 @@ class TestFinalFindingGate:
         _validate_report_provenance(report, assessments)
 
     def test_rejects_dropped_candidate_finding(self):
-        from patchpoc.cli import _validate_report_provenance
+        from vdentify.cli import _validate_report_provenance
 
         assessments = [SimpleNamespace(findings=[self._finding("parse")])]
 
@@ -577,7 +577,7 @@ class TestFinalFindingGate:
             )
 
     def test_rejects_final_cwe_reclassification(self):
-        from patchpoc.cli import _validate_report_provenance
+        from vdentify.cli import _validate_report_provenance
 
         candidate_finding = self._finding("parse")
         report_finding = self._finding("parse")
@@ -591,7 +591,7 @@ class TestFinalFindingGate:
             )
 
     def test_rejects_changed_verification_state(self):
-        from patchpoc.cli import _validate_report_provenance
+        from vdentify.cli import _validate_report_provenance
 
         candidate_finding = self._finding("parse")
         report_finding = self._finding("parse")
@@ -604,7 +604,7 @@ class TestFinalFindingGate:
             )
 
     def test_accepts_evidence_backed_correlated_finding(self):
-        from patchpoc.cli import _validate_report_provenance
+        from vdentify.cli import _validate_report_provenance
 
         assessments = [
             SimpleNamespace(findings=[self._finding("src"), self._finding("dst")])
@@ -626,7 +626,7 @@ class TestFinalFindingGate:
         )
 
     def test_rejects_correlated_finding_without_link_evidence(self):
-        from patchpoc.cli import _validate_report_provenance
+        from vdentify.cli import _validate_report_provenance
 
         assessments = [
             SimpleNamespace(findings=[self._finding("src"), self._finding("dst")])
@@ -643,7 +643,7 @@ class TestFinalFindingGate:
             )
 
     def test_rejects_correlated_component_not_a_candidate(self):
-        from patchpoc.cli import _validate_report_provenance
+        from vdentify.cli import _validate_report_provenance
 
         assessments = [SimpleNamespace(findings=[self._finding("src")])]
         correlated = self._finding(
@@ -662,7 +662,7 @@ class TestFinalFindingGate:
             )
 
     def test_rejects_correlated_finding_with_disconnected_component(self):
-        from patchpoc.cli import _validate_report_provenance
+        from vdentify.cli import _validate_report_provenance
 
         assessments = [
             SimpleNamespace(
@@ -688,7 +688,7 @@ class TestFinalFindingGate:
             )
 
     def test_rejects_correlated_finding_inventing_cwe(self):
-        from patchpoc.cli import _validate_report_provenance
+        from vdentify.cli import _validate_report_provenance
 
         assessments = [
             SimpleNamespace(findings=[self._finding("src"), self._finding("dst")])
@@ -710,7 +710,7 @@ class TestFinalFindingGate:
             )
 
     def test_rejects_correlated_finding_inventing_vulnerability_type(self):
-        from patchpoc.cli import _validate_report_provenance
+        from vdentify.cli import _validate_report_provenance
 
         assessments = [
             SimpleNamespace(findings=[self._finding("src"), self._finding("dst")])
@@ -763,7 +763,7 @@ class TestReconcileStandaloneFindings:
         return SimpleNamespace(**base)
 
     def test_standalone_fields_pinned_to_source(self):
-        from patchpoc.cli import _reconcile_standalone_findings
+        from vdentify.cli import _reconcile_standalone_findings
 
         candidate = self._finding(root_cause="TRUE code-derived cause", confidence=0.7)
         # Same identity, but the report writer altered non-identity evidence fields.
@@ -776,7 +776,7 @@ class TestReconcileStandaloneFindings:
         assert report_entry.confidence == 0.7
 
     def test_correlated_finding_is_not_reconciled(self):
-        from patchpoc.cli import _reconcile_standalone_findings
+        from vdentify.cli import _reconcile_standalone_findings
 
         candidate = self._finding()
         correlated = self._finding(

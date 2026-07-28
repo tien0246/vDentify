@@ -1,5 +1,5 @@
 [project]
-name = "patchpoc"
+name = "vdentify"
 version = "0.2.0"
 description = "AI-powered multi-agent binary patch analysis for vulnerability discovery"
 requires-python = ">=3.12"
@@ -22,15 +22,15 @@ dependencies = [
 ]
 
 [project.scripts]
-patchpoc = "patchpoc.cli:main"
-patchpoc-tui = "patchpoc.tui_launcher:main"
-patchpoc-benchmark = "patchpoc.benchmark.cli:main"
+vdentify = "vdentify.cli:main"
+vdentify-tui = "vdentify.tui_launcher:main"
+vdentify-benchmark = "vdentify.benchmark.cli:main"
 
 [project.urls]
-Homepage = "https://github.com/anhhung04/patchpoc"
-Documentation = "https://github.com/anhhung04/patchpoc/tree/main/docs"
-Repository = "https://github.com/anhhung04/patchpoc.git"
-Issues = "https://github.com/anhhung04/patchpoc/issues"
+Homepage = "https://github.com/anhhung04/vdentify"
+Documentation = "https://github.com/anhhung04/vdentify/tree/main/docs"
+Repository = "https://github.com/anhhung04/vdentify.git"
+Issues = "https://github.com/anhhung04/vdentify/issues"
 
 [project.optional-dependencies]
 dev = [
@@ -57,7 +57,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/patchpoc"]
+packages = ["src/vdentify"]
 
 [tool.black]
 line-length = 100

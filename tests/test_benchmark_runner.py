@@ -2,9 +2,9 @@ import json
 import threading
 from pathlib import Path
 
-from patchpoc.benchmark.models import BenchmarkCase, BuildRecord, RunRecord
-from patchpoc.benchmark.runner import CaseRuntime, _performance, run_case, run_cases
-from patchpoc.benchmark.workspace import BenchmarkWorkspace
+from vdentify.benchmark.models import BenchmarkCase, BuildRecord, RunRecord
+from vdentify.benchmark.runner import CaseRuntime, _performance, run_case, run_cases
+from vdentify.benchmark.workspace import BenchmarkWorkspace
 
 
 def _case() -> BenchmarkCase:
@@ -30,14 +30,14 @@ def test_run_stage_supports_parallel_processes(monkeypatch, tmp_path: Path) -> N
     lock = threading.Lock()
 
     monkeypatch.setattr(
-        "patchpoc.benchmark.runner._validate_ports", lambda *_args: None
+        "vdentify.benchmark.runner._validate_ports", lambda *_args: None
     )
     monkeypatch.setattr(
-        "patchpoc.benchmark.runner._case_resources",
+        "vdentify.benchmark.runner._case_resources",
         lambda *_args: (4096, 2867, 1024),
     )
     monkeypatch.setattr(
-        "patchpoc.benchmark.runner.stop_mcp_servers", lambda **_kwargs: True
+        "vdentify.benchmark.runner.stop_mcp_servers", lambda **_kwargs: True
     )
 
     def fake_run_case(_workspace, case, *, runtime, **_kwargs):
@@ -49,13 +49,13 @@ def test_run_stage_supports_parallel_processes(monkeypatch, tmp_path: Path) -> N
             active.remove(runtime.compose_project)
         return RunRecord(case_id=case.case_id, status="complete", exit_code=0)
 
-    monkeypatch.setattr("patchpoc.benchmark.runner.run_case", fake_run_case)
+    monkeypatch.setattr("vdentify.benchmark.runner.run_case", fake_run_case)
     records = run_cases(workspace, cases, jobs=2)
 
     assert [record.case_id for record in records] == [case.case_id for case in cases]
     assert {item[0] for item in observed} == {
-        "patchpoc-benchmark-0",
-        "patchpoc-benchmark-1",
+        "vdentify-benchmark-0",
+        "vdentify-benchmark-1",
     }
     assert len({item[1:] for item in observed}) == 2
 
@@ -131,9 +131,9 @@ def test_run_case_passes_isolated_endpoints_and_resource_budget(
         (run_dir / "diff.BinDiff").write_bytes(b"diff")
         return __import__("subprocess").CompletedProcess(command, 0)
 
-    monkeypatch.setattr("patchpoc.benchmark.runner.subprocess.run", fake_subprocess)
+    monkeypatch.setattr("vdentify.benchmark.runner.subprocess.run", fake_subprocess)
     monkeypatch.setattr(
-        "patchpoc.benchmark.runner.PreprocessingArtifacts.is_complete",
+        "vdentify.benchmark.runner.PreprocessingArtifacts.is_complete",
         lambda _self: True,
     )
     stopped: list[str] = []
@@ -142,11 +142,11 @@ def test_run_case_passes_isolated_endpoints_and_resource_budget(
         return True
 
     monkeypatch.setattr(
-        "patchpoc.benchmark.runner.stop_mcp_servers",
+        "vdentify.benchmark.runner.stop_mcp_servers",
         stop_case_servers,
     )
     runtime = CaseRuntime(
-        compose_project="patchpoc-benchmark-3",
+        compose_project="vdentify-benchmark-3",
         diff_port=19007,
         binql_port=19008,
         preprocess_memory_mb=8192,
@@ -158,11 +158,11 @@ def test_run_case_passes_isolated_endpoints_and_resource_budget(
 
     assert record.status == "complete"
     first_line = (run_dir / "analysis.log").read_text(encoding="utf-8").splitlines()[0]
-    assert "--compose-project-name patchpoc-benchmark-3" in first_line
+    assert "--compose-project-name vdentify-benchmark-3" in first_line
     assert "--mcp-diff-port 19007" in first_line
     assert "--mcp-binql-port 19008" in first_line
     assert "--audit-all" not in first_line
-    assert stopped == ["patchpoc-benchmark-3"]
+    assert stopped == ["vdentify-benchmark-3"]
 
 
 def test_run_case_reruns_completed_analysis_and_reuses_preprocessing(
@@ -200,9 +200,9 @@ def test_run_case_reruns_completed_analysis_and_reuses_preprocessing(
         (run_dir / "report.json").write_text("{}", encoding="utf-8")
         return __import__("subprocess").CompletedProcess(command, 0)
 
-    monkeypatch.setattr("patchpoc.benchmark.runner.subprocess.run", fake_subprocess)
+    monkeypatch.setattr("vdentify.benchmark.runner.subprocess.run", fake_subprocess)
     monkeypatch.setattr(
-        "patchpoc.benchmark.runner.PreprocessingArtifacts.is_complete",
+        "vdentify.benchmark.runner.PreprocessingArtifacts.is_complete",
         lambda _self: True,
     )
 
@@ -242,9 +242,9 @@ def test_run_case_preprocesses_when_artifacts_are_incomplete(
         (run_dir / "diff.BinDiff").write_bytes(b"diff")
         return __import__("subprocess").CompletedProcess(command, 0)
 
-    monkeypatch.setattr("patchpoc.benchmark.runner.subprocess.run", fake_subprocess)
+    monkeypatch.setattr("vdentify.benchmark.runner.subprocess.run", fake_subprocess)
     monkeypatch.setattr(
-        "patchpoc.benchmark.runner.PreprocessingArtifacts.is_complete",
+        "vdentify.benchmark.runner.PreprocessingArtifacts.is_complete",
         lambda _self: next(completeness),
     )
 

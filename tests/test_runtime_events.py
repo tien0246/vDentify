@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 from pydantic import ValidationError
 
-from patchpoc.runtime import (
+from vdentify.runtime import (
     EventCategory,
     EventEnvelope,
     EventGroup,

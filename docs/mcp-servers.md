@@ -1,6 +1,6 @@
 # MCP Servers
 
-PatchPOC uses [FastMCP](https://github.com/jlowin/fastmcp) servers to expose query interfaces over the preprocessed data. These servers are **query-only** - they never trigger computation.
+vDentify uses [FastMCP](https://github.com/jlowin/fastmcp) servers to expose query interfaces over the preprocessed data. These servers are **query-only** - they never trigger computation.
 
 ## Server Overview
 
@@ -33,7 +33,7 @@ curl http://localhost:8892/health
 The CLI can auto-start MCP servers before analysis:
 
 ```bash
-patchpoc --vuln ./bins/vuln --patched ./bins/patched --start-servers
+vdentify --vuln ./bins/vuln --patched ./bins/patched --start-servers
 ```
 
 This runs `docker compose up -d` and waits for health checks to pass.
@@ -49,8 +49,8 @@ Each agent receives tools from the appropriate MCP server:
 | CodeQL Query (deterministic) | BinQL (8892) | compare_function_context, get_call_edges |
 
 Connection uses streamable-http transport (FastMCP 3.x default).
-Server URLs are configured with `PATCHPOC_MCP_DIFF_SERVER_URL` and
-`PATCHPOC_MCP_BINQL_SERVER_URL` in `.env`.
+Server URLs are configured with `VDENTIFY_MCP_DIFF_SERVER_URL` and
+`VDENTIFY_MCP_BINQL_SERVER_URL` in `.env`.
 
 ### Standalone
 
@@ -159,7 +159,7 @@ The service does not maintain a second database or SQLite result cache.
 | Environment Variable | Default | Description |
 |---------------------|---------|-------------|
 | `CODEQL_BINARY_PATH` | - | Path to CodeQL CLI binary |
-| `PATCHPOC_QL_DIR` | Repository `ql/` | Directory containing `Binary.qll` |
+| `VDENTIFY_QL_DIR` | Repository `ql/` | Directory containing `Binary.qll` |
 | `PORT` | `8892` | Server port |
 
 ### Tools
