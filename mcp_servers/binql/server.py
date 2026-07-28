@@ -88,6 +88,7 @@ def _codeql_runtime() -> PersistentCodeQLRuntime:
                 )
     return _CODEQL_RUNTIME
 
+
 InputRole = Literal["before", "after"]
 
 
@@ -983,8 +984,7 @@ def _resolve_address_selector(role: InputRole, selector: str) -> int:
     """)
     if len(rows) != 1:
         raise RuntimeError(
-            f"address selector {selector!r} resolved to {len(rows)} addresses "
-            f"for role {role!r}"
+            f"address selector {selector!r} resolved to {len(rows)} addresses for role {role!r}"
         )
     return _parse_address(str(rows[0][0]))
 
@@ -1589,20 +1589,15 @@ def get_code_slice(
             return json.dumps(
                 {
                     "status": "failure",
-                    "error": (
-                        f"start_line {start_line} exceeds function length {len(lines)}"
-                    ),
-                    "remediation": (
-                        f"Retry with start_line between 1 and {len(lines)}."
-                    ),
+                    "error": (f"start_line {start_line} exceeds function length {len(lines)}"),
+                    "remediation": (f"Retry with start_line between 1 and {len(lines)}."),
                 }
             )
         start_index = min(start_line - 1, len(lines))
         selected = lines[start_index : start_index + line_count]
         end_line = start_index + len(selected)
         numbered_code = "\n".join(
-            f"{start_index + index + 1}\t{text}"
-            for index, text in enumerate(selected)
+            f"{start_index + index + 1}\t{text}" for index, text in enumerate(selected)
         )
         content_digest = hashlib.sha256(code.encode("utf-8")).hexdigest()
         slice_digest = hashlib.sha256(numbered_code.encode("utf-8")).hexdigest()
@@ -1716,7 +1711,7 @@ def trace_value_flow(
     status_query = f"""
         import Binary
         from Binary::BinaryInput input, Binary::Function f,
-          Binary::FunctionAnalysisStatus status, string detail
+          Binary::FunctionAnalysisStatus status, string detail, int edgeCount
         where input.getFile() = f.getFile() and
           input.getRole() = {json.dumps(role)} and
           {_function_filter(function_name_or_address)} and
@@ -1726,17 +1721,18 @@ def trace_value_flow(
                 summary.hasDetails() and detail = "full"
                 or
                 not summary.hasDetails() and detail = "top_level"
-              )
+              ) and edgeCount = summary.getDefUseEdgeCount()
             )
             or
-            status.failed() and detail = "unavailable"
+            status.failed() and detail = "unavailable" and edgeCount = 0
           )
         select f.getName(), f.getAddressStart(), status.getStatus(),
-          status.getErrorKind(), status.getMessage(), detail
+          status.getErrorKind(), status.getMessage(), detail, edgeCount
     """
     flow_query = f"""
         import Binary
         from Binary::BinaryInput input, Binary::Function f,
+          Binary::MicrocodeDefUseEdge edge,
           Binary::MicrocodeOperand source, Binary::MicrocodeOperand sink,
           int sourceOperandIndex, string sourceRole, string sourceType,
           int sourceSize, string sourceText, int sourceBlock, int sourceInstructionIndex,
@@ -1748,7 +1744,9 @@ def trace_value_flow(
         where input.getFile() = f.getFile() and
           input.getRole() = {json.dumps(role)} and
           {_function_filter(function_name_or_address)} and
-          source.getFunction() = f and sink.getFunction() = f and
+          edge.getFunction() = f and
+          edge.getIndex() >= {offset} and edge.getIndex() < {offset + limit} and
+          source = edge.getDefinition() and sink = edge.getUse() and
           sourceOperandIndex = source.getIndex() and sourceRole = source.getRole() and
           sourceType = source.getType() and sourceSize = source.getSize() and
           sourceText = source.getOperand() and
@@ -1765,17 +1763,16 @@ def trace_value_flow(
           sinkAddress = sink.getInstruction().getAddress() and
           sinkOpcode = sink.getInstruction().getOpcode() and
           sinkInstructionText = sink.getInstruction().getText() and
-          storageKind = Binary::LocalFlow::storageKind(source) and
-          storageKey = Binary::LocalFlow::storageKey(source) and
-          provenance = Binary::LocalFlow::definitionReachesUseProvenance(source, sink)
+          storageKind = edge.getStorageKind() and
+          storageKey = edge.getStorageKey() and
+          provenance = edge.getProvenance()
         select f.getName(), f.getAddressStart(),
           sourceOperandIndex, sourceRole, sourceType, sourceSize, sourceText,
           sourceBlock, sourceInstructionIndex, sourceAddress, sourceOpcode,
           sourceInstructionText, sinkOperandIndex, sinkRole, sinkType, sinkSize,
           sinkText, sinkBlock, sinkInstructionIndex, sinkAddress, sinkOpcode,
           sinkInstructionText, storageKind, storageKey, provenance
-        order by sourceBlock, sourceInstructionIndex, sourceOperandIndex,
-          sinkInstructionIndex, sinkOperandIndex
+        order by edge.getIndex()
     """
     try:
         status_rows = _run_json_query(status_query)
@@ -1818,7 +1815,7 @@ def trace_value_flow(
                 }
             )
         rows = _run_json_query(flow_query)
-        page = rows[offset : offset + limit]
+        total = int(status[6])
         instruction_rows: list[list] = []
         instruction_ids: dict[tuple, int] = {}
         operand_rows: list[list] = []
@@ -1861,7 +1858,7 @@ def trace_value_flow(
                 row[23],
                 row[24],
             ]
-            for row in page
+            for row in rows
         ]
         return json.dumps(
             {
@@ -1870,8 +1867,8 @@ def trace_value_flow(
                 "function_name": function_name,
                 "function_address": function_address,
                 "offset": offset,
-                "total": len(rows),
-                "has_more": offset + len(page) < len(rows),
+                "total": total,
+                "has_more": offset + len(rows) < total,
                 "instruction_columns": [
                     "id",
                     "block",

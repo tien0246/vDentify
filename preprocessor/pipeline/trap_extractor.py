@@ -23,10 +23,12 @@ def _worker_command(
     role: str,
     ordinal: int,
     signature_database_root: Path,
-    ready_marker: Path | None,
 ) -> list[str]:
-    command = [
+    return [
         sys.executable,
+        "-X",
+        "faulthandler",
+        "-u",
         str(Path(__file__).resolve()),
         "--binary",
         str(binary_path.resolve()),
@@ -45,37 +47,6 @@ def _worker_command(
         "--signature-database",
         str(signature_database_root.resolve()),
     ]
-    if ready_marker is not None:
-        command.extend(["--ready-marker", str(ready_marker.resolve())])
-    return command
-
-
-def start_trap_extraction(
-    binary_path: Path,
-    output_dir: Path,
-    source_archive_dir: Path,
-    binexport_path: Path,
-    comparison_key: str,
-    role: str,
-    ordinal: int,
-    signature_database_root: Path,
-    ready_marker: Path,
-) -> subprocess.Popen[str]:
-    """Start one full extraction worker and expose BinExport readiness."""
-    output_dir = output_dir.resolve()
-    output_dir.mkdir(parents=True, exist_ok=True)
-    command = _worker_command(
-        binary_path,
-        output_dir,
-        source_archive_dir,
-        binexport_path,
-        comparison_key,
-        role,
-        ordinal,
-        signature_database_root,
-        ready_marker,
-    )
-    return subprocess.Popen(command, cwd=output_dir, text=True)
 
 
 def extract_trap_isolated(
@@ -87,7 +58,6 @@ def extract_trap_isolated(
     role: str,
     ordinal: int,
     signature_database_root: Path,
-    ready_marker: Path | None = None,
 ) -> Path:
     """Run one ida-domain database lifecycle in a dedicated Python process."""
     binary_path = binary_path.resolve()
@@ -105,7 +75,6 @@ def extract_trap_isolated(
         role,
         ordinal,
         signature_database_root,
-        ready_marker,
     )
     result = subprocess.run(command, cwd=output_dir, text=True)
     if result.returncode != 0:
@@ -125,7 +94,6 @@ def extract_trap(
     role: str,
     ordinal: int,
     signature_database_root: Path,
-    ready_marker: Path | None = None,
 ) -> Path:
     """Extract TRAP files from a binary using IDA and the extractor pipeline.
 
@@ -166,7 +134,6 @@ def extract_trap(
             role,
             ordinal,
             signature_database_root,
-            ready_marker,
         )
         extractor.extract()
     except Exception as e:
@@ -193,7 +160,6 @@ def main() -> None:
     parser.add_argument("--role", choices=("before", "after"), required=True)
     parser.add_argument("--ordinal", type=int, required=True)
     parser.add_argument("--signature-database", type=Path, required=True)
-    parser.add_argument("--ready-marker", type=Path)
     args = parser.parse_args()
     extract_trap(
         args.binary,
@@ -204,7 +170,6 @@ def main() -> None:
         args.role,
         args.ordinal,
         args.signature_database,
-        args.ready_marker,
     )
 
 

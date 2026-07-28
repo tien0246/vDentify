@@ -80,6 +80,7 @@ module Binary {
   class MicrocodeKeyInstruction = Microcode::MicrocodeKeyInstruction;
   class MicrocodeInstruction = Microcode::MicrocodeInstruction;
   class MicrocodeOperand = Microcode::MicrocodeOperand;
+  class MicrocodeDefUseEdge = Microcode::MicrocodeDefUseEdge;
   class MicrocodeRegisterOperand = Microcode::MicrocodeRegisterOperand;
   class MicrocodeNumberOperand = Microcode::MicrocodeNumberOperand;
   class MicrocodeAddressOperand = Microcode::MicrocodeAddressOperand;

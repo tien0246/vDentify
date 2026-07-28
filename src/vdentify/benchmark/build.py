@@ -12,6 +12,7 @@ import threading
 import time
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol, cast
 
@@ -20,7 +21,11 @@ from elftools.elf.elffile import ELFFile
 from pydantic import BaseModel, ConfigDict
 
 from vdentify.benchmark.dataset import load_cases
-from vdentify.benchmark.diffmap import changed_lines_by_path, parse_unified_diff
+from vdentify.benchmark.diffmap import (
+    changed_function_hints,
+    changed_lines_by_path,
+    parse_unified_diff,
+)
 from vdentify.benchmark.language import classify_paths, is_native_source_language
 from vdentify.benchmark.models import BenchmarkCase, BuildRecord
 from vdentify.benchmark.oracle import (
@@ -54,6 +59,17 @@ class SourceMappingUnsupported(BuildError):
 
 class _NeededTag(Protocol):
     needed: str
+
+
+@dataclass(frozen=True)
+class _PreparedSources:
+    before_source: Path
+    after_source: Path
+    before_key: str
+    after_key: str
+    before_lines: Mapping[str, frozenset[int]]
+    after_lines: Mapping[str, frozenset[int]]
+    function_hints: frozenset[str]
 
 
 class CaseOracle(BaseModel):
@@ -323,22 +339,30 @@ def _select_artifact(
     tooling: Path,
     case: BenchmarkCase,
     changed_lines: Mapping[str, frozenset[int]],
+    function_hints: frozenset[str] = frozenset(),
 ) -> Path:
     """Select the ELF containing the declared source locations."""
     failures: list[str] = []
     for artifact in _elf_artifacts(tooling, case.project, case.harness):
         try:
-            oracle = extract_oracle(artifact, role="before", changed_lines=changed_lines)
+            oracle = extract_oracle(
+                artifact,
+                role="before",
+                changed_lines=changed_lines,
+                function_hints=function_hints,
+            )
         except (OSError, OracleError, ValueError) as error:
             failures.append(f"{artifact.name}: {error}")
             continue
-        if oracle.changed_functions and is_native_source_language(
-            oracle.source_language
+        if oracle.changed_functions and (
+            is_native_source_language(oracle.source_language)
+            or oracle.symbol_mapped_functions
         ):
             return artifact
         failures.append(
             f"{artifact.name}: language={oracle.source_language}, "
-            f"functions={len(oracle.changed_functions)}"
+            f"functions={len(oracle.changed_functions)}, "
+            f"symbol_hints={len(oracle.symbol_mapped_functions)}"
         )
     detail = "; ".join(failures[-8:])
     raise SourceMappingUnsupported(
@@ -356,6 +380,7 @@ def _build_harness(
     destination: Path,
     log_path: Path,
     changed_lines: Mapping[str, frozenset[int]] | None = None,
+    function_hints: frozenset[str] = frozenset(),
 ) -> None:
     changed_line_items = (
         ()
@@ -370,10 +395,11 @@ def _build_harness(
                 case.project,
                 source_key,
                 case.harness,
-                    "\x1e".join(
-                        f"{path}:{','.join(str(line) for line in sorted(lines))}"
-                        for path, lines in changed_line_items
-                    ),
+                "\x1e".join(
+                    f"{path}:{','.join(str(line) for line in sorted(lines))}"
+                    for path, lines in changed_line_items
+                ),
+                "\x1e".join(sorted(function_hints)),
             )
         ).encode()
     ).hexdigest()
@@ -444,7 +470,12 @@ def _build_harness(
             if not supports_tag:
                 _restore_source_ownership(source, image)
         if changed_lines is not None:
-            produced = _select_artifact(tooling, case, changed_lines)
+            produced = _select_artifact(
+                tooling,
+                case,
+                changed_lines,
+                function_hints,
+            )
         else:
             produced = tooling / "build" / "out" / case.project / _binary_name(
                 case.harness
@@ -478,6 +509,10 @@ def _diff_lines(
     return before, after
 
 
+def _diff_function_hints(patch: str) -> frozenset[str]:
+    return changed_function_hints(parse_unified_diff(patch))
+
+
 def _merge_changed_lines(
     *mappings: Mapping[str, frozenset[int]],
 ) -> dict[str, frozenset[int]]:
@@ -488,11 +523,44 @@ def _merge_changed_lines(
     return {path: frozenset(lines) for path, lines in merged.items()}
 
 
+def _validate_oracle_pair_provenance(
+    before: BinaryOracle,
+    after: BinaryOracle,
+) -> None:
+    """Require source lines or one exact hunk symbol on each side of a pair."""
+    before_native = (
+        before.function_covered_path_count > 0
+        and is_native_source_language(before.source_language)
+    )
+    after_native = (
+        after.function_covered_path_count > 0
+        and is_native_source_language(after.source_language)
+    )
+    shared_symbol_hints = (
+        set(before.function_hints)
+        & set(after.function_hints)
+        & set(before.changed_functions)
+        & set(after.changed_functions)
+    )
+    if (before_native or shared_symbol_hints) and (
+        after_native or shared_symbol_hints
+    ):
+        return
+    raise SourceMappingUnsupported(
+        "oracle provenance is incomplete: "
+        f"before_language={before.source_language}, "
+        f"after_language={after.source_language}, "
+        f"before_function_paths={before.function_covered_path_count}, "
+        f"after_function_paths={after.function_covered_path_count}, "
+        f"shared_symbol_hints={sorted(shared_symbol_hints)}"
+    )
+
+
 def _prepare_sources(
     workspace: BenchmarkWorkspace,
     case: BenchmarkCase,
     temporary: Path,
-) -> tuple[Path, Path, str, str, Mapping[str, frozenset[int]], Mapping[str, frozenset[int]]]:
+) -> _PreparedSources:
     repository = _ensure_bare_repository(workspace.source_cache, case.repository_url)
     challenge_commit = _fetch(repository, case.challenge_commit)
     before_source = temporary / "before"
@@ -521,13 +589,14 @@ def _prepare_sources(
             changed_paths = set(patch_before) | set(patch_after)
             if not is_native_source_language(classify_paths(changed_paths)):
                 raise BuildError("patch has no C-family source changes")
-            return (
-                before_source,
-                after_source,
-                challenge_commit,
-                case.patch_sha256,
-                _merge_changed_lines(location_lines, patch_before),
-                patch_after,
+            return _PreparedSources(
+                before_source=before_source,
+                after_source=after_source,
+                before_key=challenge_commit,
+                after_key=case.patch_sha256,
+                before_lines=_merge_changed_lines(location_lines, patch_before),
+                after_lines=patch_after,
+                function_hints=_diff_function_hints(patch),
             )
 
         base_commit = _fetch(repository, case.base_ref)
@@ -549,13 +618,14 @@ def _prepare_sources(
         changed_paths = set(base_lines) | set(delta_lines)
         if not is_native_source_language(classify_paths(changed_paths)):
             raise BuildError("delta has no C-family source changes")
-        return (
-            before_source,
-            after_source,
-            challenge_commit,
-            base_commit,
-            delta_lines,
-            base_lines,
+        return _PreparedSources(
+            before_source=before_source,
+            after_source=after_source,
+            before_key=challenge_commit,
+            after_key=base_commit,
+            before_lines=delta_lines,
+            after_lines=base_lines,
+            function_hints=_diff_function_hints(patch),
         )
     except Exception:
         _remove_worktree(repository, before_source)
@@ -577,9 +647,7 @@ def build_case(
         cached_record = BuildRecord.model_validate_json(
             record_path.read_text(encoding="utf-8")
         )
-        if cached_record.ok or (
-            cached_record.failure_stage == SourceMappingUnsupported.__name__
-        ):
+        if cached_record.ok:
             return cached_record
     if force:
         shutil.rmtree(build_dir, ignore_errors=True)
@@ -597,60 +665,51 @@ def build_case(
                 f"{_repo_key(case.repository_url)}.git"
             )
             with _repository_lock(repository):
-                (
-                    before_source,
-                    after_source,
-                    before_key,
-                    after_key,
-                    before_lines,
-                    after_lines,
-                ) = _prepare_sources(workspace, case, temporary)
+                prepared = _prepare_sources(workspace, case, temporary)
                 try:
                     before_unstripped = build_dir / "before.unstripped"
                     after_unstripped = build_dir / "after.unstripped"
                     selection_lines = _merge_changed_lines(
-                        before_lines, after_lines
+                        prepared.before_lines,
+                        prepared.after_lines,
                     )
                     _build_harness(
                         workspace,
                         case,
-                        source=before_source,
-                        source_key=before_key,
+                        source=prepared.before_source,
+                        source_key=prepared.before_key,
                         destination=before_unstripped,
                         log_path=build_dir / "before-build.log",
                         changed_lines=selection_lines,
+                        function_hints=prepared.function_hints,
                     )
                     _build_harness(
                         workspace,
                         case,
-                        source=after_source,
-                        source_key=after_key,
+                        source=prepared.after_source,
+                        source_key=prepared.after_key,
                         destination=after_unstripped,
                         log_path=build_dir / "after-build.log",
                         changed_lines=selection_lines,
+                        function_hints=prepared.function_hints,
                     )
                 finally:
-                    _remove_worktree(repository, before_source)
-                    _remove_worktree(repository, after_source)
+                    _remove_worktree(repository, prepared.before_source)
+                    _remove_worktree(repository, prepared.after_source)
 
         before_oracle = extract_oracle(
-            before_unstripped, role="before", changed_lines=before_lines
+            before_unstripped,
+            role="before",
+            changed_lines=prepared.before_lines,
+            function_hints=prepared.function_hints,
         )
         after_oracle = extract_oracle(
-            after_unstripped, role="after", changed_lines=after_lines
+            after_unstripped,
+            role="after",
+            changed_lines=prepared.after_lines,
+            function_hints=prepared.function_hints,
         )
-        source_languages = {
-            before_oracle.source_language,
-            after_oracle.source_language,
-        }
-        if not any(
-            is_native_source_language(language) for language in source_languages
-        ):
-            raise BuildError(
-                "oracle locations have no C-family compilation unit: "
-                f"before={before_oracle.source_language}, "
-                f"after={after_oracle.source_language}"
-            )
+        _validate_oracle_pair_provenance(before_oracle, after_oracle)
         changed_functions = tuple(
             sorted(
                 {

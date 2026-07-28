@@ -4,6 +4,7 @@ import logging
 from ida_domain.functions import DecompilerError
 from ida_domain.microcode import MicroOperand, MicroOperandType
 
+from ..local_flow import AccessMode, LocalDefUseBuilder, StorageAccess
 from .base import BaseExtractor
 
 
@@ -32,6 +33,7 @@ class MicrocodeExtractor(BaseExtractor):
             blocks = list(microcode.blocks(skip_sentinels=True))
             digest = hashlib.sha256()
             instruction_count = 0
+            local_flow = LocalDefUseBuilder()
             block_ids = {
                 block.serial: self.trap.define_label(
                     self.eid("microcode_block", func.start_ea, block.serial)
@@ -41,6 +43,7 @@ class MicrocodeExtractor(BaseExtractor):
 
             for block in blocks:
                 block_id = block_ids[block.serial]
+                local_flow.begin_block()
                 self.trap.write_tuple(
                     "microcode_blocks",
                     block_id,
@@ -77,6 +80,8 @@ class MicrocodeExtractor(BaseExtractor):
                         instruction,
                         instruction_text,
                         instruction_counter,
+                        local_flow,
+                        func_id,
                         top_level=True,
                     )
 
@@ -117,6 +122,7 @@ class MicrocodeExtractor(BaseExtractor):
                 len(blocks),
                 instruction_count,
                 1,
+                local_flow.edge_count,
             )
             blocks.clear()
             block_ids.clear()
@@ -209,6 +215,8 @@ class MicrocodeExtractor(BaseExtractor):
         instruction,
         instruction_text,
         instruction_counter,
+        local_flow,
+        func_id,
         top_level,
     ):
         instruction_index = instruction_counter[0]
@@ -238,6 +246,7 @@ class MicrocodeExtractor(BaseExtractor):
             self.trap.write_tuple("microcode_top_level_instructions", instruction_id)
 
         operand_counter = [0]
+        storage_accesses: list[StorageAccess] | None = [] if top_level else None
         for role, operand in (
             ("left", instruction.left),
             ("right", instruction.right),
@@ -256,8 +265,28 @@ class MicrocodeExtractor(BaseExtractor):
                     role,
                     operand_counter,
                     instruction_counter,
+                    local_flow,
+                    func_id,
+                    "definition" if role == "dest" else "use",
+                    storage_accesses,
                 )
 
+        if storage_accesses is not None:
+            for edge in local_flow.process_instruction(storage_accesses):
+                edge_id = self.trap.define_label(
+                    self.eid("microcode_def_use_edge", func.start_ea, edge.index)
+                )
+                self.trap.write_tuple(
+                    "microcode_def_use_edges",
+                    edge_id,
+                    func_id,
+                    edge.index,
+                    edge.definition_operand_id,
+                    edge.use_operand_id,
+                    edge.storage_kind,
+                    edge.storage_key,
+                    "microcode_same_block_def_use",
+                )
         return instruction_id
 
     def _write_operand(
@@ -273,6 +302,10 @@ class MicrocodeExtractor(BaseExtractor):
         role,
         operand_counter,
         instruction_counter,
+        local_flow,
+        func_id,
+        access_mode: AccessMode,
+        storage_accesses: list[StorageAccess] | None,
     ):
         operand_index = operand_counter[0]
         operand_counter[0] += 1
@@ -303,6 +336,13 @@ class MicrocodeExtractor(BaseExtractor):
                 operand.register,
                 operand.register_name,
             )
+            self._record_storage_access(
+                storage_accesses,
+                operand_id,
+                "register",
+                str(operand.register),
+                access_mode,
+            )
         elif operand.type == MicroOperandType.NUMBER:
             self.trap.write_tuple(
                 "microcode_operand_numbers",
@@ -316,11 +356,25 @@ class MicrocodeExtractor(BaseExtractor):
                 operand_id,
                 self.address_id(operand.global_address),
             )
+            self._record_storage_access(
+                storage_accesses,
+                operand_id,
+                "address",
+                f"0x{operand.global_address:016x}",
+                access_mode,
+            )
         elif operand.type == MicroOperandType.STACK_VAR:
             self.trap.write_tuple(
                 "microcode_operand_stack_variables",
                 operand_id,
                 operand.stack_offset,
+            )
+            self._record_storage_access(
+                storage_accesses,
+                operand_id,
+                "stack",
+                str(operand.stack_offset),
+                access_mode,
             )
             stack_variable = operand.get_stack_variable()
             if stack_variable is not None:
@@ -376,6 +430,10 @@ class MicrocodeExtractor(BaseExtractor):
                     "argument",
                     operand_counter,
                     instruction_counter,
+                    local_flow,
+                    func_id,
+                    "use",
+                    storage_accesses,
                 )
                 source_address = self.address_id(argument.ea)
                 self.trap.write_tuple(
@@ -405,6 +463,8 @@ class MicrocodeExtractor(BaseExtractor):
                 child_instruction,
                 child_instruction.to_text(),
                 instruction_counter,
+                local_flow,
+                func_id,
                 top_level=False,
             )
             self.trap.write_tuple(
@@ -427,6 +487,10 @@ class MicrocodeExtractor(BaseExtractor):
                 0,
                 operand_counter,
                 instruction_counter,
+                local_flow,
+                func_id,
+                access_mode,
+                storage_accesses,
             )
         elif operand.type == MicroOperandType.PAIR:
             low, high = operand.pair
@@ -444,6 +508,10 @@ class MicrocodeExtractor(BaseExtractor):
                 0,
                 operand_counter,
                 instruction_counter,
+                local_flow,
+                func_id,
+                access_mode,
+                storage_accesses,
             )
             self._write_operand_child(
                 func,
@@ -459,6 +527,10 @@ class MicrocodeExtractor(BaseExtractor):
                 1,
                 operand_counter,
                 instruction_counter,
+                local_flow,
+                func_id,
+                access_mode,
+                storage_accesses,
             )
 
         return operand_id
@@ -478,6 +550,10 @@ class MicrocodeExtractor(BaseExtractor):
         child_index,
         operand_counter,
         instruction_counter,
+        local_flow,
+        func_id,
+        access_mode,
+        storage_accesses,
     ):
         child_id = self._write_operand(
             func,
@@ -491,6 +567,10 @@ class MicrocodeExtractor(BaseExtractor):
             role,
             operand_counter,
             instruction_counter,
+            local_flow,
+            func_id,
+            access_mode,
+            storage_accesses,
         )
         self.trap.write_tuple(
             "microcode_operand_children",
@@ -499,3 +579,21 @@ class MicrocodeExtractor(BaseExtractor):
             child_index,
             role,
         )
+
+    @staticmethod
+    def _record_storage_access(
+        storage_accesses,
+        operand_id,
+        storage_kind,
+        storage_key,
+        access_mode,
+    ):
+        if storage_accesses is not None:
+            storage_accesses.append(
+                StorageAccess(
+                    operand_id=operand_id,
+                    storage_kind=storage_kind,
+                    storage_key=storage_key,
+                    mode=access_mode,
+                )
+            )

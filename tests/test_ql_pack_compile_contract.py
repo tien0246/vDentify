@@ -66,6 +66,7 @@ def test_public_facade_compiles_from_pack_root(tmp_path: Path) -> None:
 from
   Binary::Function caller, Binary::Function callee,
   Binary::MicrocodeOperand definition, Binary::MicrocodeOperand use,
+  Binary::MicrocodeDefUseEdge microcodeEdge,
   Binary::FunctionMicrocodeSummary microcodeSummary,
   Binary::MicrocodeKeyInstruction keyInstruction,
   Binary::PseudocodeExpression source, Binary::PseudocodeExpression sink
@@ -74,6 +75,9 @@ where
   or Binary::LocalFlow::definitionReachesUse(definition, use)
   or Binary::LocalFlow::definitionReachesUseProvenance(definition, use) =
     "microcode_same_block_def_use"
+  or microcodeEdge.getFunction() = caller and
+    microcodeEdge.getDefinition() = definition and
+    microcodeEdge.getUse() = use
   or Binary::DecompileFlow::flowsTo(source, sink)
   or exists(Binary::FunctionAnalysisStatus status |
     status.getFunction() = caller and (status.succeeded() or status.failed()))
@@ -127,7 +131,5 @@ def test_shared_tail_relations_allow_multiple_owners() -> None:
     schema = DBSCHEME.read_text(encoding="utf-8")
 
     assert "#keyset[function, instruction]\nfunction_instructions(" in schema
-    relation_prefix = schema.split("basic_block_instructions(", 1)[0].rsplit(
-        ");", 1
-    )[-1]
+    relation_prefix = schema.split("basic_block_instructions(", 1)[0].rsplit(");", 1)[-1]
     assert "#keyset[instruction]" not in relation_prefix

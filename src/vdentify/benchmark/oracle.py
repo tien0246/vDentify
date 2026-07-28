@@ -125,6 +125,14 @@ class BinaryOracle(BaseModel):
     )
     changed_ranges: tuple[AddressRange, ...] = Field(default=())
     changed_functions: tuple[str, ...] = Field(default=())
+    function_hints: tuple[str, ...] = Field(
+        default=(),
+        description="Function names obtained from structured diff hunk headers",
+    )
+    symbol_mapped_functions: tuple[str, ...] = Field(
+        default=(),
+        description="Unique ELF function symbols used when DWARF paths are unavailable",
+    )
     unresolved_paths: tuple[str, ...] = Field(
         default=(),
         description="Changed source paths absent from this binary's DWARF line program",
@@ -518,11 +526,32 @@ def coalesce_ranges(
     return tuple(merged)
 
 
+def resolve_unique_function_hints(
+    functions: Iterable[FunctionRange],
+    function_hints: Iterable[str],
+    *,
+    excluded_names: Iterable[str] = (),
+) -> tuple[FunctionRange, ...]:
+    """Resolve exact hunk-header names that identify one ELF function symbol."""
+    ranges_by_name: dict[str, dict[tuple[int, int], FunctionRange]] = {}
+    for function in functions:
+        ranges_by_name.setdefault(function.name, {})[
+            (function.start, function.end)
+        ] = function
+    excluded = set(excluded_names)
+    return tuple(
+        next(iter(ranges_by_name[hint].values()))
+        for hint in sorted(set(function_hints))
+        if hint not in excluded and len(ranges_by_name.get(hint, ())) == 1
+    )
+
+
 def extract_oracle(
     path: Path,
     *,
     role: str,
     changed_lines: Mapping[str, frozenset[int]],
+    function_hints: Iterable[str] = (),
 ) -> BinaryOracle:
     """Derive ground truth for one side from its unstripped binary.
 
@@ -569,6 +598,32 @@ def extract_oracle(
             function_covered_paths += 1
 
     changed_ranges = coalesce_ranges(extents, functions)
+    normalized_hints = tuple(sorted(set(function_hints)))
+    mapped_names = {entry.function for entry in changed_ranges if entry.function}
+    symbol_mapped: tuple[str, ...] = ()
+    if normalized_hints:
+        resolved = resolve_unique_function_hints(
+            functions,
+            normalized_hints,
+            excluded_names=mapped_names,
+        )
+        symbol_mapped = tuple(sorted({function.name for function in resolved}))
+        changed_ranges = tuple(
+            sorted(
+                (
+                    *changed_ranges,
+                    *(
+                        AddressRange(
+                            start=function.start,
+                            end=function.end,
+                            function=function.name,
+                        )
+                        for function in resolved
+                    ),
+                ),
+                key=lambda entry: (entry.start, entry.end, entry.function),
+            )
+        )
     return BinaryOracle(
         role=role,
         unstripped_sha256=file_digest(path),
@@ -584,6 +639,8 @@ def extract_oracle(
         changed_functions=tuple(
             sorted({entry.function for entry in changed_ranges if entry.function})
         ),
+        function_hints=normalized_hints,
+        symbol_mapped_functions=symbol_mapped,
         unresolved_paths=tuple(unresolved),
         uncovered_paths=tuple(uncovered),
         matched_files=tuple(sorted(set(matched))),

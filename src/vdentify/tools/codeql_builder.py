@@ -11,13 +11,14 @@ import json
 import hashlib
 import logging
 import re
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Literal, cast
 
 if TYPE_CHECKING:
     from vdentify.schemas.models import (
         CandidateFunction,
         EvidenceBundle,
         FunctionEvidencePair,
+        UnresolvedFunctionIdentity,
         UnmatchedFunction,
     )
 
@@ -26,45 +27,100 @@ logger = logging.getLogger("vdentify")
 _COMPACT_EVIDENCE_BATCH_SIZE = 100
 
 
-class FunctionSelectorNotFound(RuntimeError):
-    """An unmatched BinDiff entry has no internal function on its binary side."""
-
-    def __init__(self, *, role: str, selector: str) -> None:
-        self.role = role
-        self.selector = selector
-        super().__init__(f"{role} selector not found: {selector}")
-
-
 def _candidate_id(before_address: str, after_address: str) -> str:
     identity = f"{before_address}\0{after_address}".encode("utf-8")
     return hashlib.sha256(identity).hexdigest()[:24]
 
 
-def _collect_compact_evidence(batch_tool, requests: list[dict[str, str | float]]) -> list[dict]:
+def _request_has_selector(
+    request: dict[str, str | float],
+    *,
+    role: str,
+    selector: str,
+) -> bool:
+    """Return whether a compact-evidence request owns a failed selector."""
+    selector_key = {
+        "before": "before_function",
+        "after": "after_function",
+    }.get(role)
+    if selector_key is None:
+        return False
+    return _canonical_address(request.get(selector_key)) == _canonical_address(selector)
+
+
+def _collect_compact_evidence(
+    batch_tool,
+    requests: list[dict[str, str | float]],
+) -> tuple[list[dict], list["UnresolvedFunctionIdentity"]]:
+    from vdentify.schemas.models import UnresolvedFunctionIdentity
+
     if not requests:
-        return []
+        return [], []
     collected: list[dict] = []
+    unresolved: list[UnresolvedFunctionIdentity] = []
     for start in range(0, len(requests), _COMPACT_EVIDENCE_BATCH_SIZE):
-        batch = requests[start : start + _COMPACT_EVIDENCE_BATCH_SIZE]
-        payload = parse_json_payload(
-            call_tool(
-                batch_tool,
-                candidates=batch,
-                hunk_offset=0,
-                hunk_limit=20,
-                context_lines=3,
-                hunk_line_limit=120,
-            )
-        )
-        if payload.get("status") != "success":
-            if payload.get("error_code") == "function_selector_not_found":
-                raise FunctionSelectorNotFound(
-                    role=str(payload["role"]),
-                    selector=str(payload["selector"]),
+        pending = requests[start : start + _COMPACT_EVIDENCE_BATCH_SIZE]
+        while pending:
+            payload = parse_json_payload(
+                call_tool(
+                    batch_tool,
+                    candidates=pending,
+                    hunk_offset=0,
+                    hunk_limit=20,
+                    context_lines=3,
+                    hunk_line_limit=120,
                 )
-            raise RuntimeError(payload.get("error", "Compact evidence collection failed"))
-        collected.extend(cast(list[dict], payload["candidates"]))
-    return collected
+            )
+            if payload.get("status") == "success":
+                collected.extend(cast(list[dict], payload["candidates"]))
+                break
+            if payload.get("error_code") != "function_selector_not_found":
+                raise RuntimeError(
+                    payload.get("error", "Compact evidence collection failed")
+                )
+
+            role = str(payload.get("role", ""))
+            selector = str(payload.get("selector", ""))
+            rejected = [
+                request
+                for request in pending
+                if _request_has_selector(request, role=role, selector=selector)
+            ]
+            if not rejected:
+                raise RuntimeError(
+                    "Compact evidence tool reported an unresolved selector that "
+                    f"does not belong to the submitted batch: {role}={selector!r}"
+                )
+            logger.warning(
+                "Skipping %d BinDiff candidate pair(s) because the %s selector "
+                "has no internal CodeQL function: %s",
+                len(rejected),
+                role,
+                selector,
+            )
+            identity_role: Literal["before", "after"]
+            if role == "before":
+                identity_role = "before"
+            elif role == "after":
+                identity_role = "after"
+            else:
+                raise RuntimeError(
+                    f"Compact evidence tool returned an invalid role: {role!r}"
+                )
+            unresolved.extend(
+                UnresolvedFunctionIdentity(
+                    candidate_id=str(request["candidate_id"]),
+                    role=identity_role,
+                    selector=selector,
+                )
+                for request in rejected
+            )
+            pending = [
+                request
+                for request in pending
+                if not _request_has_selector(request, role=role, selector=selector)
+            ]
+    return collected, unresolved
 
 
 def build_deterministic_evidence_bundle(
@@ -74,11 +130,11 @@ def build_deterministic_evidence_bundle(
 ) -> "EvidenceBundle":
     """Collect compact evidence for functions backed by internal CodeQL entities.
 
-    Matched pairs are collected in bounded query batches. BinDiff can report
-    imports, PLT entries, and other external symbols as unmatched functions, so
-    those entries are probed independently. An unmatched entry remains in
-    ``DiffCheckResult`` metadata but enters the evidence bundle only when its
-    selector resolves.
+    Matched pairs are collected in bounded query batches. BinExport and IDA can
+    disagree about function identity, while unmatched entries can represent
+    imports, PLT entries, and other external symbols. A pair remains in
+    ``DiffCheckResult`` metadata but enters the evidence bundle only when every
+    populated selector resolves to an internal CodeQL function.
     """
     from vdentify.schemas.models import EvidenceBundle
 
@@ -101,7 +157,10 @@ def build_deterministic_evidence_bundle(
             "similarity": candidate.similarity,
             "confidence": candidate.confidence,
         })
-    collected_candidates = _collect_compact_evidence(batch_tool, requests)
+    collected_candidates, unresolved_identities = _collect_compact_evidence(
+        batch_tool,
+        requests,
+    )
 
     for unmatched in unmatched_functions or []:
         before_address = unmatched.address if unmatched.binary == "vulnerable" else ""
@@ -113,21 +172,18 @@ def build_deterministic_evidence_bundle(
             "similarity": 0.0,
             "confidence": 1.0,
         }
-        try:
-            collected_candidates.extend(
-                _collect_compact_evidence(batch_tool, [unmatched_request])
-            )
-        except FunctionSelectorNotFound:
-            logger.info(
-                "Skipping unmatched %s function without an internal CodeQL "
-                "entity: %s@%s",
-                unmatched.binary,
-                unmatched.name,
-                unmatched.address,
-            )
+        unmatched_candidates, unmatched_unresolved = _collect_compact_evidence(
+            batch_tool,
+            [unmatched_request],
+        )
+        collected_candidates.extend(unmatched_candidates)
+        unresolved_identities.extend(unmatched_unresolved)
 
     if not collected_candidates:
-        return EvidenceBundle(candidates=[])
+        return EvidenceBundle(
+            candidates=[],
+            unresolved_identities=unresolved_identities,
+        )
 
     collected = EvidenceBundle.model_validate({"candidates": collected_candidates})
     source_candidate_digest = hashlib.sha256(
@@ -159,6 +215,7 @@ def build_deterministic_evidence_bundle(
         candidates=changed_candidates,
         semantic_noops=semantic_noops,
         source_candidate_digest=source_candidate_digest,
+        unresolved_identities=unresolved_identities,
     )
 
 

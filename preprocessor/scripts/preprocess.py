@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Main preprocessing entrypoint for the Docker container.
 
-Runs the full binary preprocessing pipeline:
-1. Start one full ida-domain extraction worker per binary
-2. Run BinDiff as soon as both workers publish BinExport
-3. Build one multi-binary CodeQL database after extraction completes
+Runs memory-intensive stages sequentially so a case has one dominant memory
+consumer at a time:
+1. Extract the before binary
+2. Extract the after binary
+3. Run BinDiff
+4. Build one multi-binary CodeQL database
 """
 
 import argparse
@@ -13,7 +15,6 @@ import logging
 import os
 import shutil
 import sys
-import tempfile
 import time
 from pathlib import Path
 
@@ -30,7 +31,7 @@ SIGNATURE_DATABASE_ROOT = Path("/data/signatures")
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from pipeline.bindiff import run_bindiff  # noqa: E402
-from pipeline.trap_extractor import start_trap_extraction  # noqa: E402
+from pipeline.trap_extractor import extract_trap_isolated  # noqa: E402
 from pipeline.codeql_builder import CodeQLInput, build_codeql_database  # noqa: E402
 
 
@@ -42,48 +43,6 @@ def _comparison_key(before_binary: Path, after_binary: Path) -> str:
             for chunk in iter(lambda: binary_file.read(1024 * 1024), b""):
                 digest.update(chunk)
     return f"sha256:{digest.hexdigest()}"
-
-
-def _wait_for_binexports(workers) -> None:
-    """Wait until both live workers atomically publish their ready markers."""
-    while True:
-        for role, process, marker in workers:
-            return_code = process.poll()
-            if return_code is not None:
-                raise RuntimeError(
-                    f"ida-domain extraction worker for {role} exited before BinExport "
-                    f"readiness with code {return_code}"
-                )
-        if all(marker.is_file() for _, _, marker in workers):
-            return
-        time.sleep(0.1)
-
-
-def _wait_for_workers(workers) -> None:
-    pending = {role for role, _, _ in workers}
-    while pending:
-        for role, process, _ in workers:
-            if role not in pending:
-                continue
-            return_code = process.poll()
-            if return_code is None:
-                continue
-            if return_code != 0:
-                raise RuntimeError(
-                    f"ida-domain extraction worker for {role} failed with code {return_code}"
-                )
-            pending.remove(role)
-        if pending:
-            time.sleep(0.1)
-
-
-def _terminate_workers(workers) -> None:
-    for _, process, _ in workers:
-        if process.poll() is None:
-            process.terminate()
-    for _, process, _ in workers:
-        if process.poll() is None:
-            process.wait()
 
 
 def main():
@@ -143,7 +102,6 @@ def main():
     temporary_root = (work_dir / "tmp").resolve()
     temporary_root.mkdir(parents=True)
     os.environ["TMPDIR"] = str(temporary_root)
-    tempfile.tempdir = str(temporary_root)
 
     total_start = time.time()
     logger.info("=" * 60)
@@ -153,9 +111,10 @@ def main():
     logger.info(f"  Output:     {output_dir}")
     logger.info("=" * 60)
 
-    # Each worker extracts one complete binary in its own IDA database session.
-    logger.info("[Step 1/3] Starting parallel ida-domain extraction workers...")
-    step1_start = time.time()
+    # Each binary still gets an isolated IDA database session. Running those
+    # sessions sequentially avoids overlapping their decompiler heaps.
+    logger.info("[Step 1/4] Extracting before binary through ida-domain...")
+    before_start = time.time()
 
     before_dir = inputs_dir / "before"
     after_dir = inputs_dir / "after"
@@ -167,59 +126,48 @@ def main():
     before_archive = before_dir / "source-archive"
     after_archive = after_dir / "source-archive"
     comparison_key = _comparison_key(before_binary, after_binary)
-    signal_dir = work_dir / "signals"
-    before_marker = signal_dir / "before.ready"
-    after_marker = signal_dir / "after.ready"
-    workers = (
-        (
-            "before",
-            start_trap_extraction(
-                before_binary,
-                before_trap_dir,
-                before_archive,
-                before_export,
-                comparison_key,
-                "before",
-                0,
-                SIGNATURE_DATABASE_ROOT,
-                before_marker,
-            ),
-            before_marker,
-        ),
-        (
-            "after",
-            start_trap_extraction(
-                after_binary,
-                after_trap_dir,
-                after_archive,
-                after_export,
-                comparison_key,
-                "after",
-                1,
-                SIGNATURE_DATABASE_ROOT,
-                after_marker,
-            ),
-            after_marker,
-        ),
+    extract_trap_isolated(
+        before_binary,
+        before_trap_dir,
+        before_archive,
+        before_export,
+        comparison_key,
+        "before",
+        0,
+        SIGNATURE_DATABASE_ROOT,
+    )
+    logger.info(
+        "[Step 1/4] Before extraction complete (%.2fs)",
+        time.time() - before_start,
     )
 
-    try:
-        _wait_for_binexports(workers)
-        logger.info("[Step 1/3] Both BinExport artifacts are ready")
+    logger.info("[Step 2/4] Extracting after binary through ida-domain...")
+    after_start = time.time()
+    extract_trap_isolated(
+        after_binary,
+        after_trap_dir,
+        after_archive,
+        after_export,
+        comparison_key,
+        "after",
+        1,
+        SIGNATURE_DATABASE_ROOT,
+    )
+    logger.info(
+        "[Step 2/4] After extraction complete (%.2fs)",
+        time.time() - after_start,
+    )
 
-        logger.info("[Step 2/3] Running BinDiff while full extraction continues...")
-        run_bindiff(before_export, after_export, diff_path)
-        _wait_for_workers(workers)
-    except Exception:
-        _terminate_workers(workers)
-        raise
+    logger.info("[Step 3/4] Running BinDiff...")
+    bindiff_start = time.time()
+    run_bindiff(before_export, after_export, diff_path)
+    logger.info(
+        "[Step 3/4] BinDiff complete (%.2fs)",
+        time.time() - bindiff_start,
+    )
 
-    step1_elapsed = time.time() - step1_start
-    logger.info(f"[Step 1/3] IDA extraction complete ({step1_elapsed:.2f}s)")
-
-    logger.info("[Step 3/3] Building shared CodeQL database...")
-    step2_start = time.time()
-
+    logger.info("[Step 4/4] Building shared CodeQL database...")
+    codeql_start = time.time()
     codeql_inputs = (
         CodeQLInput("before", before_binary, before_trap_dir, before_archive),
         CodeQLInput("after", after_binary, after_trap_dir, after_archive),
@@ -229,8 +177,10 @@ def main():
 
     shutil.rmtree(work_dir)
 
-    step2_elapsed = time.time() - step2_start
-    logger.info(f"[Step 3/3] CodeQL build complete ({step2_elapsed:.2f}s)")
+    logger.info(
+        "[Step 4/4] CodeQL build complete (%.2fs)",
+        time.time() - codeql_start,
+    )
 
     total_elapsed = time.time() - total_start
     logger.info("=" * 60)

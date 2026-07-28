@@ -1,12 +1,17 @@
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from vdentify.benchmark.build import (
     _binary_name,
     _build_harness,
     _diff_lines,
     _location_lines,
+    _PreparedSources,
     _select_artifact,
+    _validate_oracle_pair_provenance,
+    BuildError,
     SourceMappingUnsupported,
     build_case,
 )
@@ -70,6 +75,115 @@ def test_select_artifact_uses_an_elf_with_changed_functions(
         )
         == library
     )
+
+
+def test_select_artifact_accepts_a_unique_symbol_hint(
+    monkeypatch, tmp_path: Path
+) -> None:
+    case = BenchmarkCase(
+        case_id="a" * 16,
+        challenge_id="b" * 16,
+        kind="vulnerability",
+        project="example",
+        challenge_name="example",
+        repository_url="https://example.invalid/repo.git",
+        challenge_commit="c" * 40,
+        harness="fuzz",
+        fuzz_tooling_url="https://example.invalid/tooling.git",
+        fuzz_tooling_ref="main",
+    )
+    harness = tmp_path / "fuzz"
+    section = SectionDigest(
+        name=".text",
+        address=0x1000,
+        size=16,
+        sha256="sha256:" + "1" * 64,
+    )
+    oracle = BinaryOracle(
+        role="before",
+        unstripped_sha256="sha256:" + "2" * 64,
+        text=section,
+        line_map_size=0,
+        changed_functions=("changed",),
+        function_hints=("changed",),
+        symbol_mapped_functions=("changed",),
+        source_language="unknown",
+    )
+    monkeypatch.setattr(
+        "vdentify.benchmark.build._elf_artifacts",
+        lambda *_args: (harness,),
+    )
+    monkeypatch.setattr(
+        "vdentify.benchmark.build.extract_oracle",
+        lambda path, **_kwargs: oracle,
+    )
+
+    assert (
+        _select_artifact(
+            tmp_path,
+            case,
+            {"ext/amalgamated.c": frozenset({10})},
+            frozenset({"changed"}),
+        )
+        == harness
+    )
+
+
+def test_oracle_pair_accepts_the_same_exact_symbol_hint() -> None:
+    section = SectionDigest(
+        name=".text",
+        address=0x1000,
+        size=16,
+        sha256="sha256:" + "1" * 64,
+    )
+    before = BinaryOracle(
+        role="before",
+        unstripped_sha256="sha256:" + "2" * 64,
+        text=section,
+        line_map_size=0,
+        changed_functions=("changed",),
+        function_hints=("changed",),
+        symbol_mapped_functions=("changed",),
+        source_language="unknown",
+    )
+    after = before.model_copy(
+        update={
+            "role": "after",
+            "unstripped_sha256": "sha256:" + "3" * 64,
+        }
+    )
+
+    _validate_oracle_pair_provenance(before, after)
+
+
+def test_oracle_pair_rejects_a_one_sided_symbol_hint() -> None:
+    section = SectionDigest(
+        name=".text",
+        address=0x1000,
+        size=16,
+        sha256="sha256:" + "1" * 64,
+    )
+    before = BinaryOracle(
+        role="before",
+        unstripped_sha256="sha256:" + "2" * 64,
+        text=section,
+        line_map_size=0,
+        changed_functions=("changed",),
+        function_hints=("changed",),
+        symbol_mapped_functions=("changed",),
+        source_language="unknown",
+    )
+    after = BinaryOracle(
+        role="after",
+        unstripped_sha256="sha256:" + "3" * 64,
+        text=section,
+        line_map_size=0,
+        function_hints=("changed",),
+        source_language="unknown",
+    )
+
+    with pytest.raises(SourceMappingUnsupported, match="shared_symbol_hints"):
+        _validate_oracle_pair_provenance(before, after)
 
 
 def test_patch_lines_are_parsed_as_structured_before_after_ranges() -> None:
@@ -204,7 +318,15 @@ def test_failed_strip_validation_does_not_publish_binary_pair(
         after_source = temporary / "after-source"
         before_source.mkdir()
         after_source.mkdir()
-        return before_source, after_source, "before", "after", {}, {}
+        return _PreparedSources(
+            before_source=before_source,
+            after_source=after_source,
+            before_key="before",
+            after_key="after",
+            before_lines={},
+            after_lines={},
+            function_hints=frozenset(),
+        )
 
     def build(
         _workspace,
@@ -215,6 +337,7 @@ def test_failed_strip_validation_does_not_publish_binary_pair(
         destination,
         log_path,
         changed_lines,
+        function_hints,
     ):
         destination.write_bytes(source_key.encode())
 
@@ -259,7 +382,7 @@ def test_failed_strip_validation_does_not_publish_binary_pair(
     assert not (build_dir / "oracle.json").exists()
 
 
-def test_cached_unsupported_source_mapping_is_not_rebuilt(tmp_path: Path) -> None:
+def test_failed_source_mapping_is_retried(tmp_path: Path, monkeypatch) -> None:
     workspace = BenchmarkWorkspace(tmp_path)
     workspace.ensure()
     case = BenchmarkCase(
@@ -287,4 +410,13 @@ def test_cached_unsupported_source_mapping_is_not_rebuilt(tmp_path: Path) -> Non
         encoding="utf-8",
     )
 
-    assert build_case(workspace, case) == expected
+    monkeypatch.setattr(
+        "vdentify.benchmark.build._prepare_sources",
+        lambda *_args: (_ for _ in ()).throw(BuildError("retried build")),
+    )
+
+    record = build_case(workspace, case)
+
+    assert not record.ok
+    assert record.failure_stage == BuildError.__name__
+    assert record.detail == "retried build"

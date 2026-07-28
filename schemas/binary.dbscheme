@@ -767,7 +767,8 @@ function_microcode_summaries(
   string maturity: string ref,
   int block_count: int ref,
   int instruction_count: int ref,
-  int has_details: int ref
+  int has_details: int ref,
+  int def_use_edge_count: int ref
 );
 
 #keyset[function, block_serial, instruction_index]
@@ -840,6 +841,18 @@ microcode_operands(
   string operand_type: string ref,
   int size: int ref,
   string text: string ref
+);
+
+#keyset[function, edge_index]
+microcode_def_use_edges(
+  unique int id: @microcode_def_use_edge,
+  int function: @function ref,
+  int edge_index: int ref,
+  int definition_operand: @microcode_operand ref,
+  int use_operand: @microcode_operand ref,
+  string storage_kind: string ref,
+  string storage_key: string ref,
+  string provenance: string ref
 );
 
 #keyset[parent, child_index]

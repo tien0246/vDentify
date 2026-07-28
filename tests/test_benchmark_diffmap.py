@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
-from vdentify.benchmark.diffmap import changed_lines_by_path, parse_unified_diff
+from vdentify.benchmark.diffmap import (
+    changed_function_hints,
+    changed_lines_by_path,
+    parse_unified_diff,
+)
 
 MODIFY_DIFF = """diff --git a/src/parse.c b/src/parse.c
 index 1111111..2222222 100644
@@ -68,6 +72,38 @@ def test_modification_records_both_sides() -> None:
     assert change.after_lines == frozenset({13, 14})
     assert not change.is_addition
     assert not change.is_deletion
+    assert change.function_hints == frozenset({"read_header"})
+
+
+def test_function_hints_are_collected_across_hunks() -> None:
+    changes = parse_unified_diff(
+        MODIFY_DIFF
+        + """diff --git a/src/write.c b/src/write.c
+--- a/src/write.c
++++ b/src/write.c
+@@ -20 +20 @@ int write_body(buf_t *b)
+-old();
++new();
+"""
+    )
+
+    assert changed_function_hints(changes) == frozenset(
+        {"read_header", "write_body"}
+    )
+
+
+def test_function_hint_uses_the_declared_function_not_a_callback_parameter() -> None:
+    changes = parse_unified_diff(
+        """diff --git a/src/callback.c b/src/callback.c
+--- a/src/callback.c
++++ b/src/callback.c
+@@ -20 +20 @@ static int visit(int (*callback)(void))
+-old();
++new();
+"""
+    )
+
+    assert changed_function_hints(changes) == frozenset({"visit"})
 
 
 def test_added_and_deleted_files_report_one_side_only() -> None:

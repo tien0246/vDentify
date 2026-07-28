@@ -26,7 +26,7 @@ from vdentify.preprocessing.artifacts import PreprocessingArtifacts
 from vdentify.preprocessing.docker import stop_mcp_servers
 
 logger = logging.getLogger(__name__)
-MINIMUM_CASE_MEMORY_MB = 2048
+MINIMUM_CASE_MEMORY_MB = 10240
 
 
 @dataclass(frozen=True)
@@ -66,7 +66,7 @@ def _case_resources(workspace: BenchmarkWorkspace, jobs: int) -> tuple[int, int,
             f"{jobs} concurrent cases leave only {case_memory_mb} MiB per case; "
             f"at least {MINIMUM_CASE_MEMORY_MB} MiB is required"
         )
-    codeql_ram_mb = int(case_memory_mb * 0.70)
+    codeql_ram_mb = int(case_memory_mb * 0.50)
     free_disk_mb = shutil.disk_usage(workspace.root).free // (1024 * 1024)
     codeql_disk_cache_mb = max(1024, int(free_disk_mb * 0.50) // jobs)
     return case_memory_mb, codeql_ram_mb, codeql_disk_cache_mb

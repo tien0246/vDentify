@@ -20,8 +20,12 @@ logger = logging.getLogger(__name__)
 # CodeQL extractor pack: contains codeql-extractor.yml + binary.dbscheme
 # Structure: codeql-pack/binary/{codeql-extractor.yml, binary.dbscheme, tools/}
 CODEQL_PACK_DIR = Path(__file__).parent.parent / "codeql-pack"
-CODEQL_MEMORY_FRACTION = 0.75
+CODEQL_MEMORY_FRACTION = 0.50
 CODEQL_DISK_CACHE_FRACTION = 0.50
+CGROUP_MEMORY_LIMIT_FILES = (
+    Path("/sys/fs/cgroup/memory.max"),
+    Path("/sys/fs/cgroup/memory/memory.limit_in_bytes"),
+)
 
 
 def _positive_resource_value(name: str) -> int | None:
@@ -34,14 +38,30 @@ def _positive_resource_value(name: str) -> int | None:
     return parsed
 
 
+def _available_memory_bytes(
+    limit_files: Sequence[Path] = CGROUP_MEMORY_LIMIT_FILES,
+) -> int:
+    """Return the effective cgroup limit, or physical memory when unlimited."""
+    physical_memory = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+    for path in limit_files:
+        try:
+            value = path.read_text(encoding="ascii").strip()
+        except OSError:
+            continue
+        if value == "max":
+            continue
+        limit = int(value)
+        if 0 < limit < physical_memory:
+            return limit
+    return physical_memory
+
+
 def _codeql_resource_args(output_db_path: Path) -> list[str]:
     """Size CodeQL below the container's memory and filesystem limits."""
-    page_size = os.sysconf("SC_PAGE_SIZE")
-    physical_pages = os.sysconf("SC_PHYS_PAGES")
     ram_mb = _positive_resource_value("VDENTIFY_CODEQL_RAM_MB")
     if ram_mb is None:
         ram_mb = int(
-            page_size * physical_pages * CODEQL_MEMORY_FRACTION / (1024 * 1024)
+            _available_memory_bytes() * CODEQL_MEMORY_FRACTION / (1024 * 1024)
         )
     free_disk_mb = shutil.disk_usage(output_db_path.parent).free // (1024 * 1024)
     disk_cache_mb = _positive_resource_value("VDENTIFY_CODEQL_DISK_CACHE_MB")

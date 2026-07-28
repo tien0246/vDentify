@@ -3,7 +3,13 @@ import threading
 from pathlib import Path
 
 from vdentify.benchmark.models import BenchmarkCase, BuildRecord, RunRecord
-from vdentify.benchmark.runner import CaseRuntime, _performance, run_case, run_cases
+from vdentify.benchmark.runner import (
+    CaseRuntime,
+    _case_resources,
+    _performance,
+    run_case,
+    run_cases,
+)
 from vdentify.benchmark.workspace import BenchmarkWorkspace
 
 
@@ -58,6 +64,22 @@ def test_run_stage_supports_parallel_processes(monkeypatch, tmp_path: Path) -> N
         "vdentify-benchmark-1",
     }
     assert len({item[1:] for item in observed}) == 2
+
+
+def test_codeql_uses_half_of_each_case_memory_budget(
+    monkeypatch, tmp_path: Path
+) -> None:
+    workspace = BenchmarkWorkspace(tmp_path)
+    workspace.ensure()
+    monkeypatch.setattr(
+        "vdentify.benchmark.runner._docker_memory_mb",
+        lambda: 24_000,
+    )
+
+    case_memory_mb, codeql_ram_mb, _ = _case_resources(workspace, jobs=2)
+
+    assert case_memory_mb == 10_800
+    assert codeql_ram_mb == 5_400
 
 
 def test_runner_reads_full_pipeline_metrics(tmp_path: Path) -> None:

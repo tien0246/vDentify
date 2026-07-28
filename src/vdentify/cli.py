@@ -658,6 +658,7 @@ def run_analysis(
                 "selected_count": len(prebuilt_diff_result.candidate_functions),
                 "bundle_count": len(evidence.candidates),
                 "semantic_noop_count": len(evidence.semantic_noops),
+                "unresolved_identity_count": len(evidence.unresolved_identities),
             })
             if current_event_context().run_id is not None:
                 emit_event(
@@ -1259,8 +1260,9 @@ def run_analysis(
                     for unmatched in new_unmatched:
                         visited_addresses.add(_canonical_address(unmatched.address))
                     # Matched neighbours resolve in one batch; patched-only functions are
-                    # probed individually so an unresolvable BinDiff address is skipped
-                    # (not fatal), reusing each probe's evidence directly.
+                    # probed individually. Either source can contain a BinExport identity
+                    # absent from CodeQL, which is recorded and skipped without aborting
+                    # the remaining frontier.
                     matched_bundle = build_deterministic_evidence_bundle(
                         mcp.binql_tools, new_candidate_functions, []
                     )

@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 from preprocessor.pipeline.codeql_builder import (
     CodeQLInput,
+    _available_memory_bytes,
     _codeql_resource_args,
     build_codeql_database,
 )
@@ -66,3 +67,25 @@ def test_explicit_resource_budget_overrides_host_capacity(monkeypatch, tmp_path)
         "--ram=4096",
         "--max-disk-cache=8192",
     ]
+
+
+def test_available_memory_uses_cgroup_limit(monkeypatch, tmp_path):
+    memory_limit = tmp_path / "memory.max"
+    memory_limit.write_text(str(8 * 1024**3), encoding="ascii")
+    monkeypatch.setattr(
+        "preprocessor.pipeline.codeql_builder.os.sysconf",
+        lambda name: 4096 if name == "SC_PAGE_SIZE" else 8 * 1024**2,
+    )
+
+    assert _available_memory_bytes((memory_limit,)) == 8 * 1024**3
+
+
+def test_available_memory_ignores_unlimited_cgroup(monkeypatch, tmp_path):
+    memory_limit = tmp_path / "memory.max"
+    memory_limit.write_text("max\n", encoding="ascii")
+    monkeypatch.setattr(
+        "preprocessor.pipeline.codeql_builder.os.sysconf",
+        lambda name: 4096 if name == "SC_PAGE_SIZE" else 4 * 1024**2,
+    )
+
+    assert _available_memory_bytes((memory_limit,)) == 16 * 1024**3

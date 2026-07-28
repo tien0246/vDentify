@@ -41,7 +41,6 @@ class BinaryExtractor:
         role,
         ordinal,
         signature_database_root,
-        ready_marker=None,
     ):
         self.source_file = pathlib.Path(source_file)
         self.source_root = pathlib.Path(source_root).resolve()
@@ -52,7 +51,6 @@ class BinaryExtractor:
         self.role = role
         self.ordinal = ordinal
         self.signature_database_root = pathlib.Path(signature_database_root)
-        self.ready_marker = pathlib.Path(ready_marker) if ready_marker is not None else None
         self.db = None
         self.context = {
             "function_addresses": set(),
@@ -115,7 +113,6 @@ class BinaryExtractor:
                             self.signature_database_root,
                             lambda: generate_binexport(self.binexport_path),
                         )
-                        self._signal_binexport_ready()
 
                         file_id_str = f"file:{rel_path.as_posix()}"
                         file_id = trap.define_label(file_id_str)
@@ -181,11 +178,3 @@ class BinaryExtractor:
         archived_path = self.source_archive_dir / rel_path
         archived_path.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(self.source_file, archived_path)
-
-    def _signal_binexport_ready(self):
-        if self.ready_marker is None:
-            return
-        self.ready_marker.parent.mkdir(parents=True, exist_ok=True)
-        temporary_marker = self.ready_marker.with_suffix(f"{self.ready_marker.suffix}.tmp")
-        temporary_marker.write_text("ready\n", encoding="utf-8")
-        temporary_marker.replace(self.ready_marker)

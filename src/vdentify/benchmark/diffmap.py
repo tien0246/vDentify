@@ -18,7 +18,12 @@ from dataclasses import dataclass
 _DIFF_GIT = re.compile(r"^diff --git ")
 _OLD_FILE = re.compile(r"^--- (?:a/)?(.*?)(?:\t.*)?$")
 _NEW_FILE = re.compile(r"^\+\+\+ (?:b/)?(.*?)(?:\t.*)?$")
-_HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+_HUNK = re.compile(
+    r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?: (.*))?$"
+)
+_C_FUNCTION = re.compile(
+    r"^(?!\s*#).*?\b([A-Za-z_][A-Za-z0-9_]*)\s*\("
+)
 
 _DEV_NULL = "/dev/null"
 
@@ -35,6 +40,7 @@ class FileChange:
     after_path: str
     before_lines: frozenset[int]
     after_lines: frozenset[int]
+    function_hints: frozenset[str] = frozenset()
 
     @property
     def is_addition(self) -> bool:
@@ -51,16 +57,22 @@ class _FileAccumulator:
     after_path: str = ""
     before_lines: set[int] | None = None
     after_lines: set[int] | None = None
+    function_hints: set[str] | None = None
 
     def __post_init__(self) -> None:
         self.before_lines = set()
         self.after_lines = set()
+        self.function_hints = set()
 
     def has_lines(self) -> bool:
         return bool(self.before_lines or self.after_lines)
 
     def finish(self) -> FileChange | None:
-        assert self.before_lines is not None and self.after_lines is not None
+        assert (
+            self.before_lines is not None
+            and self.after_lines is not None
+            and self.function_hints is not None
+        )
         if not self.before_lines and not self.after_lines:
             return None
         return FileChange(
@@ -68,6 +80,7 @@ class _FileAccumulator:
             after_path=self.after_path,
             before_lines=frozenset(self.before_lines),
             after_lines=frozenset(self.after_lines),
+            function_hints=frozenset(self.function_hints),
         )
 
 
@@ -160,11 +173,18 @@ def parse_unified_diff(text: str) -> tuple[FileChange, ...]:
 
             hunk = _HUNK.match(raw)
             if hunk is not None:
+                if current is None:
+                    current = _FileAccumulator()
+                assert current.function_hints is not None
                 before_line = int(hunk.group(1))
                 after_line = int(hunk.group(3))
                 # An omitted count means one line, per the unified diff format.
                 before_remaining = int(hunk.group(2)) if hunk.group(2) else 1
                 after_remaining = int(hunk.group(4)) if hunk.group(4) else 1
+                section = hunk.group(5) or ""
+                function = _C_FUNCTION.match(section)
+                if function is not None:
+                    current.function_hints.add(function.group(1))
                 continue
 
             continue
@@ -212,3 +232,12 @@ def changed_lines_by_path(
             continue
         result.setdefault(path, set()).update(lines)
     return {path: frozenset(lines) for path, lines in sorted(result.items())}
+
+
+def changed_function_hints(changes: tuple[FileChange, ...]) -> frozenset[str]:
+    """Return C-family function names carried by unified-diff hunk headers."""
+    return frozenset(
+        hint
+        for change in changes
+        for hint in change.function_hints
+    )

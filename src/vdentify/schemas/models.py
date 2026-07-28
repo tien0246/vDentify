@@ -135,6 +135,14 @@ class FunctionEvidencePair(BaseModel):
     targeted_evidence: list[TargetedEvidence] = Field(default_factory=list)
 
 
+class UnresolvedFunctionIdentity(BaseModel):
+    """A BinExport/BinDiff function selector absent from the CodeQL database."""
+
+    candidate_id: str
+    role: Literal["before", "after"]
+    selector: str
+
+
 class EvidenceBundle(BaseModel):
     """Deterministic compact evidence for a candidate frontier."""
 
@@ -149,6 +157,13 @@ class EvidenceBundle(BaseModel):
     source_candidate_digest: str = Field(
         default="",
         description="Digest of the unfiltered deterministic candidate batch",
+    )
+    unresolved_identities: list[UnresolvedFunctionIdentity] = Field(
+        default_factory=list,
+        description=(
+            "BinExport/BinDiff candidate selectors that have no internal CodeQL "
+            "function and therefore could not enter analysis"
+        ),
     )
 
 

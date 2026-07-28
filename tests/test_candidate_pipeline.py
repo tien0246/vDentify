@@ -1008,3 +1008,64 @@ def test_evidence_builder_skips_unmatched_symbols_without_internal_functions():
     assert calls[1][0]["before_function"] == "0x9000"
     assert len(bundle.candidates) == 1
     assert bundle.candidates[0].before is None
+    assert bundle.unresolved_identities[0].role == "before"
+    assert bundle.unresolved_identities[0].selector == "0x9000"
+
+
+def test_evidence_builder_isolates_matched_pairs_without_codeql_identity():
+    from vdentify.schemas.models import CandidateFunction
+    from vdentify.tools.codeql_builder import build_deterministic_evidence_bundle
+
+    calls: list[list[dict]] = []
+
+    def run(**kwargs):
+        requests = kwargs["candidates"]
+        calls.append(requests)
+        if any(request["before_function"] == "0x2000" for request in requests):
+            return json.dumps(
+                {
+                    "status": "failure",
+                    "error_code": "function_selector_not_found",
+                    "role": "before",
+                    "selector": "0x2000",
+                    "error": "before selector not found: 0x2000",
+                }
+            )
+        return json.dumps(
+            {
+                "status": "success",
+                "candidates": [
+                    {
+                        "candidate_id": request["candidate_id"],
+                        "similarity": request["similarity"],
+                        "confidence": request["confidence"],
+                        "changed_evidence": ["assembly"],
+                    }
+                    for request in requests
+                ],
+            }
+        )
+
+    tool = SimpleNamespace(name="compare_function_evidence_batch", run=run)
+    candidates = [
+        CandidateFunction(
+            primary_name=f"before_{index}",
+            primary_address=hex(0x1000 + index * 0x1000),
+            secondary_name=f"after_{index}",
+            secondary_address=hex(0x1100 + index * 0x1000),
+            similarity=0.9,
+            confidence=1.0,
+        )
+        for index in range(3)
+    ]
+
+    bundle = build_deterministic_evidence_bundle([tool], candidates)
+
+    assert [[request["before_function"] for request in call] for call in calls] == [
+        ["0x1000", "0x2000", "0x3000"],
+        ["0x1000", "0x3000"],
+    ]
+    assert len(bundle.candidates) == 2
+    assert len(bundle.unresolved_identities) == 1
+    assert bundle.unresolved_identities[0].role == "before"
+    assert bundle.unresolved_identities[0].selector == "0x2000"

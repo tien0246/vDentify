@@ -27,6 +27,7 @@ from vdentify.benchmark.oracle import (
     read_function_ranges,
     read_line_rows,
     read_text_section,
+    resolve_unique_function_hints,
     strip_binary,
     verify_stripped,
 )
@@ -187,6 +188,32 @@ def test_every_produced_range_is_non_empty() -> None:
 
 def test_address_range_reports_its_size() -> None:
     assert AddressRange(start=0x10, end=0x18).size == 8
+
+
+def test_function_hint_requires_one_exact_symbol() -> None:
+    functions = (
+        FunctionRange(name="unique", start=0x1000, end=0x1010),
+        FunctionRange(name="duplicate", start=0x2000, end=0x2010),
+        FunctionRange(name="duplicate", start=0x3000, end=0x3010),
+    )
+
+    assert resolve_unique_function_hints(
+        functions,
+        ("unique", "duplicate", "absent"),
+    ) == (functions[0],)
+
+
+def test_function_hint_does_not_duplicate_dwarf_mapping() -> None:
+    functions = (FunctionRange(name="mapped", start=0x1000, end=0x1010),)
+
+    assert (
+        resolve_unique_function_hints(
+            functions,
+            ("mapped",),
+            excluded_names=("mapped",),
+        )
+        == ()
+    )
 
 
 # --- ELF and DWARF extraction ---

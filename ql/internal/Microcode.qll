@@ -4,17 +4,20 @@ private import internal.Files as Files
 private import internal.Assembly as Assembly
 
 class FunctionMicrocodeSummary extends @function_microcode_summary {
-  FunctionMicrocodeSummary() { function_microcode_summaries(this, _, _, _, _, _, _) }
+  FunctionMicrocodeSummary() { function_microcode_summaries(this, _, _, _, _, _, _, _) }
   Assembly::Function getFunction() {
-    function_microcode_summaries(this, result, _, _, _, _, _)
+    function_microcode_summaries(this, result, _, _, _, _, _, _)
   }
-  string getDigest() { function_microcode_summaries(this, _, result, _, _, _, _) }
-  string getMaturity() { function_microcode_summaries(this, _, _, result, _, _, _) }
-  int getBlockCount() { function_microcode_summaries(this, _, _, _, result, _, _) }
+  string getDigest() { function_microcode_summaries(this, _, result, _, _, _, _, _) }
+  string getMaturity() { function_microcode_summaries(this, _, _, result, _, _, _, _) }
+  int getBlockCount() { function_microcode_summaries(this, _, _, _, result, _, _, _) }
   int getInstructionCount() {
-    function_microcode_summaries(this, _, _, _, _, result, _)
+    function_microcode_summaries(this, _, _, _, _, result, _, _)
   }
-  predicate hasDetails() { function_microcode_summaries(this, _, _, _, _, _, 1) }
+  predicate hasDetails() { function_microcode_summaries(this, _, _, _, _, _, 1, _) }
+  int getDefUseEdgeCount() {
+    function_microcode_summaries(this, _, _, _, _, _, _, result)
+  }
   string toString() { result = this.getDigest() }
 }
 
@@ -118,6 +121,30 @@ class MicrocodeOperand extends @microcode_operand {
     )
   }
   string toString() { result = this.getOperand() }
+}
+
+class MicrocodeDefUseEdge extends @microcode_def_use_edge {
+  MicrocodeDefUseEdge() { microcode_def_use_edges(this, _, _, _, _, _, _, _) }
+  Assembly::Function getFunction() {
+    microcode_def_use_edges(this, result, _, _, _, _, _, _)
+  }
+  int getIndex() { microcode_def_use_edges(this, _, result, _, _, _, _, _) }
+  MicrocodeOperand getDefinition() {
+    microcode_def_use_edges(this, _, _, result, _, _, _, _)
+  }
+  MicrocodeOperand getUse() {
+    microcode_def_use_edges(this, _, _, _, result, _, _, _)
+  }
+  string getStorageKind() {
+    microcode_def_use_edges(this, _, _, _, _, result, _, _)
+  }
+  string getStorageKey() {
+    microcode_def_use_edges(this, _, _, _, _, _, result, _)
+  }
+  string getProvenance() {
+    microcode_def_use_edges(this, _, _, _, _, _, _, result)
+  }
+  string toString() { result = this.getIndex().toString() }
 }
 
 class MicrocodeRegisterOperand extends MicrocodeOperand {
