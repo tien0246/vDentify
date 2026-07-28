@@ -112,6 +112,44 @@ def test_scoring_uses_function_and_cwe_evidence(monkeypatch, tmp_path: Path) -> 
     assert score.recall_at_1 == 1.0
 
 
+def test_load_outputs_reads_isolated_analysis_artifacts(tmp_path: Path) -> None:
+    from patchpoc.benchmark.scoring import _load_outputs
+    from patchpoc.schemas.models import DiffCheckResult, VulnerabilityReport
+
+    workspace = BenchmarkWorkspace(tmp_path)
+    workspace.ensure()
+    case = _case()
+    run_dir = workspace.case_run_dir(case.case_id)
+    analysis_dir = run_dir / "analysis"
+    analysis_dir.mkdir(parents=True)
+    report = VulnerabilityReport(
+        executive_summary="No findings.",
+        binary_info="Synthetic benchmark pair.",
+        total_findings=0,
+        findings=[],
+        overall_risk_assessment="No supported risk.",
+        recommendations=[],
+    )
+    candidates = DiffCheckResult(
+        total_functions=0,
+        candidate_functions=[],
+        summary="No changed functions.",
+    )
+    (run_dir / "report.json").write_text(
+        report.model_dump_json(),
+        encoding="utf-8",
+    )
+    (analysis_dir / "diff-candidates.json").write_text(
+        candidates.model_dump_json(),
+        encoding="utf-8",
+    )
+
+    loaded_report, loaded_candidates = _load_outputs(workspace, case)
+
+    assert loaded_report == report
+    assert loaded_candidates == candidates
+
+
 def test_negative_case_counts_reported_finding_as_false_positive(
     monkeypatch, tmp_path: Path
 ) -> None:

@@ -136,7 +136,9 @@ def _load_outputs(
 ) -> tuple[VulnerabilityReport, DiffCheckResult]:
     run_dir = workspace.case_run_dir(case.case_id)
     report_path = run_dir / "report.json"
-    candidates_path = run_dir / "diff-candidates.json"
+    candidates_path = run_dir / "analysis" / "diff-candidates.json"
+    if not candidates_path.is_file():
+        candidates_path = run_dir / "diff-candidates.json"
     if not report_path.is_file() or not candidates_path.is_file():
         raise ScoringError(f"{case.case_id} has incomplete analysis output")
     return (
