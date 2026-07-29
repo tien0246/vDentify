@@ -232,7 +232,7 @@ class TestStandaloneBinQLResolution:
     def test_function_context_query_extracts_string_references(self):
         from mcp_servers.binql import server
 
-        query = server._build_function_context_query({"before": "parse_input"})
+        query = server._build_function_context_batch_query({"before": ["parse_input"]})
 
         assert 'kind = "string"' in query
         assert "o.getOperandAddress() = s.getStringAddress()" in query
@@ -276,7 +276,9 @@ class TestStandaloneBinQLResolution:
             },
         )
 
-        contexts = server._query_function_context("/unused", "before", "parse_input")
+        contexts = server._query_function_context_batch("/unused", {"before": ["parse_input"]})[
+            "before"
+        ]
 
         assert contexts[0]["analysis_status"] == [
             {

@@ -35,18 +35,13 @@ class _AnalysisInputs(TypedDict):
     diff_path: str
     vuln_export: str
     patched_export: str
-    count: int | None
-    audit_all: bool
 
 
 @dataclass(frozen=True)
 class RuntimeOptions:
     """Presentation choices for one invocation of the shared pipeline."""
 
-    mode: str = "rich"
-    event_sink: object | None = None
     render_final_report: bool = True
-    capture_stderr: bool = False
 
 
 @dataclass(frozen=True)
@@ -55,7 +50,6 @@ class ExecutionResult:
 
     result: object | None
     elapsed_seconds: float
-    preprocess_only: bool = False
 
 
 class ExecutionError(RuntimeError):
@@ -241,16 +235,27 @@ def _finding_identity(finding: Any) -> tuple[str, str, str, str, bool]:
     )
 
 
-def _evidence_request_identity(request: Any) -> tuple[str, str, str, tuple[str, ...], str, int | None]:
-    """Identify one evidence request independently from its explanatory text."""
-    return (
-        request.kind,
-        request.role,
-        request.function_name_or_address,
-        tuple(request.related_functions),
-        request.paired_function_name_or_address,
-        request.length,
-    )
+def _unfulfilled_evidence_requests(
+    requests: list[Any],
+    fulfilled_evidence: list[Any],
+) -> list[Any]:
+    """Keep the requests whose exact evidence query has not been answered yet.
+
+    Identity comes from ``CandidatePipeline._request_key`` so the CLI and the
+    pipeline agree on what "the same request" means — two code slices of the same
+    function that ask for different line windows are distinct queries.
+    """
+    from vdentify.agents.candidate_pipeline import CandidatePipeline
+
+    fulfilled = {
+        CandidatePipeline._request_key(evidence.request)
+        for evidence in fulfilled_evidence
+    }
+    return [
+        request
+        for request in requests
+        if CandidatePipeline._request_key(request) not in fulfilled
+    ]
 
 
 def _validate_report_provenance(
@@ -395,7 +400,7 @@ def _validate_report_provenance(
 
 # Evidence fields a standalone report finding must inherit verbatim from its source
 # candidate finding. Excludes severity/cvss_estimate (set deterministically in
-# finalize_result), patch_description (report-only narrative), and correlated_from.
+# finalize_cvss), patch_description (report-only narrative), and correlated_from.
 _PRESERVED_STANDALONE_FIELDS = (
     "vulnerability_type",
     "cwe_id",
@@ -482,8 +487,15 @@ def run_analysis(
     Returns:
         Analysis result (CrewOutput or dict).
     """
-    from vdentify.config.llm_config import load_llm_config, get_config_value
+    from vdentify.config.llm_config import (
+        get_config,
+        get_config_value,
+        load_llm_config,
+        model_supports_tool_calling,
+        override_model,
+    )
     from vdentify.agents.llm_hooks import (
+        audit_scope,
         configure_audit,
         register_llm_logging_hooks,
         reset_tool_call_counter,
@@ -491,8 +503,6 @@ def run_analysis(
     from vdentify.tools.mcp import create_mcp_connection
 
     artifacts_root = artifacts_dir or output_dir
-
-    from vdentify.config.llm_config import get_config, override_model
 
     load_llm_config()
     if model:
@@ -551,18 +561,19 @@ def run_analysis(
         ):
             _preflight_check(mcp)
 
+        # Prefer the specific BinExport file when preprocessing produced one;
+        # otherwise hand the MCP the whole role directory.
         inputs: _AnalysisInputs = {
             "diff_path": _to_mcp_path(artifacts.diff_file, artifacts_root),
-            "vuln_export": _to_mcp_path(artifacts.before_dir, artifacts_root),
-            "patched_export": _to_mcp_path(artifacts.after_dir, artifacts_root),
-            "count": candidate_count,
-            "audit_all": audit_all,
+            "vuln_export": _to_mcp_path(
+                vuln_export if vuln_export is not None else artifacts.before_dir,
+                artifacts_root,
+            ),
+            "patched_export": _to_mcp_path(
+                patched_export if patched_export is not None else artifacts.after_dir,
+                artifacts_root,
+            ),
         }
-
-        if vuln_export is not None:
-            inputs["vuln_export"] = _to_mcp_path(vuln_export, artifacts_root)
-        if patched_export is not None:
-            inputs["patched_export"] = _to_mcp_path(patched_export, artifacts_root)
 
         with _runtime_scope(
             "candidate-selection", "system", "Selecting deterministic candidates"
@@ -598,7 +609,6 @@ def run_analysis(
 
         # The evidence-first pipeline requires focused tool calls. There is one
         # execution contract; unsupported models fail before analysis starts.
-        from vdentify.config.llm_config import get_config, model_supports_tool_calling
         model_name = get_config().llm.resolve_model()
         if not model_supports_tool_calling(model_name):
             raise RuntimeError(
@@ -900,8 +910,6 @@ def run_analysis(
         )
 
         def analyze_candidate(call: CandidateAnalysisCall):
-            from vdentify.agents.llm_hooks import audit_scope
-
             candidate = call.candidate
             work_orders = call.work_orders
             observer = initial_observer
@@ -1007,15 +1015,10 @@ def run_analysis(
                         data={"round": call.round_number},
                     )
             investigation = investigation.model_copy(deep=True)
-            fulfilled_requests = {
-                _evidence_request_identity(evidence.request)
-                for evidence in candidate.targeted_evidence
-            }
-            investigation.evidence_requests = [
-                request
-                for request in investigation.evidence_requests
-                if _evidence_request_identity(request) not in fulfilled_requests
-            ]
+            investigation.evidence_requests = _unfulfilled_evidence_requests(
+                investigation.evidence_requests,
+                candidate.targeted_evidence,
+            )
             classifiable_hypotheses = [
                 hypothesis
                 for hypothesis in investigation.weakness_hypotheses
@@ -1124,7 +1127,7 @@ def run_analysis(
             assessment.weakness_hypotheses = investigation.weakness_hypotheses
             assessment.change_coverage = investigation.change_coverage
             assessment.evidence_requests = list({
-                _evidence_request_identity(request): request
+                CandidatePipeline._request_key(request): request
                 for request in (
                     investigation.evidence_requests
                     + assessment.evidence_requests
@@ -1443,7 +1446,6 @@ def run_analysis(
 
         finalization_started = time.monotonic()
         finalization_tool_calls_before = get_tool_call_count()
-        from vdentify.agents.llm_hooks import audit_scope
 
         with _runtime_scope("report:writer", "report", "Writing final report"):
             with audit_scope(stage="finalization"):
@@ -1567,8 +1569,6 @@ def run_analysis(
                 group=EventGroup.FINALIZATION,
                 stage="metrics",
             ):
-                from vdentify.agents.llm_hooks import get_llm_usage_summary
-
                 emit_event(
                     category=EventCategory.METRIC,
                     name="metrics.updated",
@@ -1795,7 +1795,6 @@ def execute(
         return ExecutionResult(
             result=None,
             elapsed_seconds=time.time() - total_start,
-            preprocess_only=True,
         )
 
     # Phase 1.5: Start MCP servers if requested

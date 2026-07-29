@@ -29,12 +29,11 @@ INPUT: V_vuln + V_patched (ELF x86_64 binaries)
 ┌─────────────────────────────────────────────┐
 │  Docker Container - Preprocessing            │
 │                                              │
-│  IDA Headless Analysis (both binaries)       │
-│         │                                    │
-│   ┌─────┴─────┐                              │
-│   ▼           ▼           (parallel)         │
-│ BinExport   TRAP Extraction                  │
-│   → BinDiff   → CodeQL DB Construction       │
+│  Four sequential steps:                      │
+│   1. before binary → TRAP + BinExport        │
+│   2. after binary  → TRAP + BinExport        │
+│   3. BinDiff over both BinExport files       │
+│   4. both TRAP roots → one shared CodeQL DB  │
 └─────┬──────────┬────────────────────────────┘
       │          │
       ▼          ▼
@@ -171,8 +170,6 @@ events without starting Rich Live alongside OpenTUI.
 Wide (160×45):
 
 ![vDentify OpenTUI wide layout](docs/screenshots/vdentify-wide.png)
-
-Compact (110×30) and narrow (70×22):
 
 ![vDentify OpenTUI compact layout](docs/screenshots/vdentify-compact.png)
 ![vDentify OpenTUI narrow layout](docs/screenshots/vdentify-narrow.png)

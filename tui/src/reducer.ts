@@ -1,6 +1,6 @@
 import { reconcile } from "solid-js/store";
 
-import type { EventEnvelope, EventStatus, JsonValue } from "./protocol";
+import type { EventEnvelope, JsonValue } from "./protocol";
 import type {
   CandidateState,
   DiagnosticState,
@@ -363,8 +363,4 @@ export function appendStderrLine(state: FrontendState, line: string): FrontendSt
     diagnostics: [...state.diagnostics, diagnostic],
     view: { ...state.view, stderrLines: [...state.view.stderrLines, line] },
   };
-}
-
-export function statusFromExitCode(code: number): EventStatus {
-  return code === 0 ? "completed" : "failed";
 }

@@ -1,3 +1,4 @@
+import type { GanttRow } from "./components/types";
 import type {
   CandidateState,
   DiagnosticState,
@@ -51,16 +52,6 @@ export function selectDiagnosticsForScope(
   );
 }
 
-export function selectArtifactsForScope(state: FrontendState, scopeId: string | null): string[] {
-  return scopeId === null ? [] : [...(state.scopes[scopeId]?.artifactPaths ?? [])];
-}
-
-export function selectCandidates(state: FrontendState): CandidateState[] {
-  return state.candidateOrder
-    .map((id) => state.candidates[id])
-    .filter((candidate): candidate is CandidateState => candidate !== undefined);
-}
-
 export function selectScopeGroups(state: FrontendState): ScopeGroup[] {
   const groups = new Map<string, ScopeGroup>();
   for (const scope of selectScopes(state)) {
@@ -76,10 +67,124 @@ export function selectScopeGroups(state: FrontendState): ScopeGroup[] {
   return [...groups.values()];
 }
 
-export function selectProgress(state: FrontendState): { completed: number; total: number } {
-  return { completed: state.run.candidateCompleted, total: state.run.candidateTotal };
+export function candidateScopes(state: FrontendState, candidateId: string): ScopeState[] {
+  return state.scopeOrder
+    .map((id) => state.scopes[id])
+    .filter((scope): scope is ScopeState => scope?.candidateId === candidateId);
 }
 
-export function selectIsRunning(state: FrontendState): boolean {
-  return state.run.status === "running";
+export function currentCandidateScope(scopes: ScopeState[]): ScopeState | null {
+  const rank = (scope: ScopeState): number => {
+    if (scope.status === "running") return 4;
+    if (scope.status === "failed") return 3;
+    if (scope.status === "pending") return 2;
+    return 1;
+  };
+  return [...scopes].sort(
+    (left, right) => rank(right) - rank(left) || right.createdOrder - left.createdOrder,
+  )[0] ?? null;
+}
+
+export const TERMINAL_CANDIDATE_STATUSES = new Set([
+  "verified",
+  "rejected",
+  "insufficient",
+  "agent_error",
+]);
+
+/** Shared by the sidebar row and the Gantt chart row for the same candidate,
+ * so the two views can never disagree about what state a candidate is in. */
+export function candidateDisplayStatus(candidate: CandidateState, current: ScopeState): string {
+  if (TERMINAL_CANDIDATE_STATUSES.has(candidate.status)) return candidate.status;
+  if (current.status === "running" || current.status === "failed") return current.status;
+  if (candidate.status === "investigating") return "investigating";
+  return "queued";
+}
+
+// `scope.elapsedSeconds` only arrives with that scope's own completion event,
+// so a still-running scope needs its duration ticked client-side from its
+// startedAt instead. Pulled out as a pure function (of the scope state and
+// "now") so the actual time math is unit-testable directly, independent of
+// the setInterval + createMemo wiring around it.
+export function computeScopeDurationSeconds(scope: ScopeState, nowMs: number): number {
+  if (scope.status === "running" && scope.startedAt) {
+    const started = Date.parse(scope.startedAt);
+    if (!Number.isNaN(started)) return Math.max(0, (nowMs - started) / 1000);
+  }
+  return scope.elapsedSeconds;
+}
+
+const GANTT_ROW_CAP = 60;
+
+/** One row per system/report scope and one aggregate row per candidate
+ * (spanning all of its rounds, same collapse the sidebar already does),
+ * each with a start offset and duration relative to the run's own start —
+ * the data a Gantt-style timeline needs to place and size its bars. */
+export function buildGanttRows(state: FrontendState, nowMs: number): GanttRow[] {
+  const runStartedAt = state.run.startedAt ? Date.parse(state.run.startedAt) : NaN;
+  if (Number.isNaN(runStartedAt)) return [];
+
+  const offsetOf = (iso: string | null): number | null => {
+    if (!iso) return null;
+    const parsed = Date.parse(iso);
+    if (Number.isNaN(parsed)) return null;
+    return Math.max(0, (parsed - runStartedAt) / 1000);
+  };
+
+  const rows: GanttRow[] = [];
+
+  const systemScopes = state.scopeOrder
+    .map((id) => state.scopes[id])
+    .filter((scope): scope is ScopeState => scope !== undefined && scope.candidateId === null);
+  for (const scope of systemScopes) {
+    // Same exclusions as the sidebar: finalization's five near-instant
+    // checks and the synthetic final-report wrapper have nothing worth
+    // plotting on a timeline.
+    if (scope.group === "finalization" || scope.id === "final-report") continue;
+    const offset = offsetOf(scope.startedAt);
+    if (offset === null) continue; // hasn't started yet — nothing to plot
+    rows.push({
+      id: `scope:${scope.id}`,
+      label: scope.name,
+      group: ["report", "finalization"].includes(scope.group) ? "report" : "system",
+      status: scope.status,
+      startOffsetSeconds: offset,
+      durationSeconds: computeScopeDurationSeconds(scope, nowMs),
+    });
+  }
+
+  for (const candidateId of state.candidateOrder) {
+    const candidate = state.candidates[candidateId];
+    if (!candidate) continue;
+    const scopes = candidateScopes(state, candidateId);
+    const current = currentCandidateScope(scopes);
+    if (!current) continue;
+    const startTimestamps = scopes
+      .map((scope) => scope.startedAt)
+      .filter((value): value is string => value !== null)
+      .map((iso) => Date.parse(iso))
+      .filter((value) => !Number.isNaN(value));
+    if (startTimestamps.length === 0) continue; // queued, hasn't started yet
+    const earliestStartMs = Math.min(...startTimestamps);
+    let endMs = nowMs;
+    if (TERMINAL_CANDIDATE_STATUSES.has(candidate.status)) {
+      const completionTimestamps = scopes
+        .map((scope) => scope.completedAt)
+        .filter((value): value is string => value !== null)
+        .map((iso) => Date.parse(iso))
+        .filter((value) => !Number.isNaN(value));
+      if (completionTimestamps.length > 0) endMs = Math.max(...completionTimestamps);
+    }
+    rows.push({
+      id: `candidate:${candidateId}`,
+      label: candidate.functionName,
+      group: "candidates",
+      status: candidateDisplayStatus(candidate, current),
+      startOffsetSeconds: Math.max(0, (earliestStartMs - runStartedAt) / 1000),
+      durationSeconds: Math.max(0, (endMs - earliestStartMs) / 1000),
+    });
+  }
+
+  rows.sort((left, right) => left.startOffsetSeconds - right.startOffsetSeconds);
+  return rows.length > GANTT_ROW_CAP ? rows.slice(-GANTT_ROW_CAP) : rows;
 }

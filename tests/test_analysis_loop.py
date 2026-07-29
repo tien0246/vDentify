@@ -5,10 +5,12 @@ from types import SimpleNamespace
 import pytest
 
 from vdentify.agents.analysis_loop import (
-    QualityScore,
     _enforce_tool_provenance,
-    finalize_result,
+    finalize_cvss,
+    finalize_quality,
+    finalize_tool_provenance,
     score_report,
+    synchronize_result,
 )
 from vdentify.schemas.models import (
     CallEdgeEvidence,
@@ -159,7 +161,7 @@ class TestQualityScoring:
         score = score_report(report, verified_direct_edges=verified_edges)
 
         assert score.score >= 0.7
-        assert score.has_exploit_prim == 1.0
+        assert score.has_verification == 1.0
 
     def test_low_confidence_scores_lower(self):
         report = _make_report(findings=[
@@ -178,7 +180,6 @@ class TestQualityScoring:
         qs = score_report(report)
 
         assert qs.has_call_chains == 0.0
-        assert qs.has_source_sink == 0.0
 
     def test_supported_call_chain_gets_path_credit(self):
         entry = _make_entry(
@@ -190,7 +191,6 @@ class TestQualityScoring:
         qs = score_report(report)
 
         assert qs.has_call_chains == 1.0
-        assert qs.has_source_sink == 1.0
 
     def test_verified_claim_requires_observed_direct_edges(self):
         entry = _make_entry(
@@ -292,7 +292,7 @@ class TestQualityScoring:
 
 
 class TestToolEvidenceRegistry:
-    def test_records_successful_get_call_edges_output(self):
+    def test_records_verified_edges_from_encoded_verify_call_chain_output(self):
         from vdentify.agents.llm_hooks import (
             _record_verified_direct_edges,
             get_verified_direct_edges,
@@ -301,10 +301,10 @@ class TestToolEvidenceRegistry:
 
         reset_tool_call_counter()
         _record_verified_direct_edges(
-            "get_call_edges",
+            "verify_call_chain",
             '{"status":"success","role":"before","edges":['
             '{"caller":"parse","caller_address":"0x1000",'
-            '"callee":"consume","callee_address":"0x1100"}]}'
+            '"callee":"consume","callee_address":"0x1100","verified":true}]}'
         )
 
         assert get_verified_direct_edges() == frozenset({
@@ -371,33 +371,16 @@ class TestToolEvidenceRegistry:
 
         reset_tool_call_counter()
         _record_invalid_input_role(
-            "get_function_context",
+            "get_code_slice",
             {"role": "unknown", "function_name_or_address": "parse"},
         )
 
         assert get_tool_diagnostics() == ((
             "agent_error",
             "invalid_input_role",
-            "The agent called get_function_context with role='unknown'; "
+            "The agent called get_code_slice with role='unknown'; "
             "the allowed values are 'before' and 'after'.",
         ),)
-
-    def test_score_str_format(self):
-        qs = QualityScore(
-            findings_count=2,
-            avg_confidence=0.85,
-            has_call_chains=1.0,
-            has_source_sink=0.5,
-            has_root_cause=1.0,
-            has_verification=0.5,
-            has_exploit_prim=0.5,
-            score=0.82,
-        )
-        s = str(qs)
-        assert "quality=0.82" in s
-        assert "findings=2" in s
-        assert "verified=50%" in s
-        assert "exploit_prim=50%" in s
 
     def test_verified_findings_score_higher(self):
         """Verified findings should score significantly higher than unverified."""
@@ -459,7 +442,11 @@ class TestToolEvidenceRegistry:
 
 
 class TestFinalizeResult:
-    """finalize_result applies the evidence gate and syncs all representations."""
+    """The finalization steps apply the evidence gate and sync representations.
+
+    The order mirrors the production sequence in ``cli.py``: CVSS, tool
+    provenance, quality, then result synchronization.
+    """
 
     def test_downgrades_uncorroborated_claims_and_syncs_representations(self):
         entry = _make_entry(
@@ -471,7 +458,10 @@ class TestFinalizeResult:
 
         # No tool-collected provenance is supplied, so the verified claim and the
         # source/sink labels cannot be corroborated and must be downgraded.
-        path_downgraded, data_flow_downgraded = finalize_result(result, report)
+        finalize_cvss(report)
+        path_downgraded, data_flow_downgraded = finalize_tool_provenance(report)
+        finalize_quality(report)
+        synchronize_result(result, report)
 
         assert path_downgraded == 1
         assert data_flow_downgraded == 1

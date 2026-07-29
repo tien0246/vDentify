@@ -176,11 +176,12 @@ Two deterministic gates run around the report crew (`vdentify.cli` and
   findings, its type/CWE must come from a component, and the component functions must
   be connected by verified direct call edges. Fabricated, dropped, or silently
   reclassified findings raise an error.
-- **`finalize_result` / `_enforce_tool_provenance`** — recomputes CVSS from the
-  agent-selected metrics, and downgrades any `verified` claim or source/sink label
-  that the tool evidence collected during this run does not corroborate. It also
-  attaches diagnostics and a completeness `QualityScore` (reported, not used to drive
-  any re-run loop).
+- **`finalize_cvss` → `finalize_tool_provenance` (`_enforce_tool_provenance`) →
+  `finalize_quality` → `synchronize_result`** — `vdentify.cli` calls these four in
+  order. They recompute CVSS from the agent-selected metrics, downgrade any
+  `verified` claim or source/sink label that the tool evidence collected during this
+  run does not corroborate, and attach diagnostics and a completeness `QualityScore`
+  (reported, not used to drive any re-run loop).
 
 ## Knowledge Base Integration
 

@@ -126,7 +126,7 @@ def _has_automatic_name(db, address: int) -> bool:
     # low-level predicate preserves PDB/debug/user names without spelling IDA prefixes.
     import ida_bytes
 
-    return ida_bytes.has_dummy_name(db.bytes.get_flags_at(address))
+    return bool(ida_bytes.has_dummy_name(db.bytes.get_flags_at(address)))
 
 
 class _IdaSignatureSession:

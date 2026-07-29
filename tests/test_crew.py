@@ -9,17 +9,17 @@ def test_select_tools_uses_stage_allowlist():
     from vdentify.agents.crew import _select_tools
 
     tools = [
-        SimpleNamespace(name="get_call_edges"),
-        SimpleNamespace(name="compare_function_context"),
+        SimpleNamespace(name="get_callers"),
+        SimpleNamespace(name="get_code_slice"),
         SimpleNamespace(name="unrelated_tool"),
     ]
 
-    selected = _select_tools(tools, {"get_call_edges"})
+    selected = _select_tools(tools, {"get_callers"})
 
-    assert [tool.name for tool in selected] == ["get_call_edges"]
+    assert [tool.name for tool in selected] == ["get_callers"]
 
 
-def test_stage_tool_sets_prevent_unbounded_query_expansion():
+def test_deep_analysis_tool_set_matches_surviving_binql_tools():
     from vdentify.agents.crew import _DEEP_ANALYSIS_TOOLS
 
     focused_tools = {
@@ -35,9 +35,6 @@ def test_stage_tool_sets_prevent_unbounded_query_expansion():
         "verify_call_chain",
     }
     assert _DEEP_ANALYSIS_TOOLS == focused_tools
-
-    unbounded_tools = {"trace_callers", "trace_callees", "run_query", "validate_query"}
-    assert not unbounded_tools & _DEEP_ANALYSIS_TOOLS
 
 
 def test_zero_agent_iterations_means_unbounded(monkeypatch):

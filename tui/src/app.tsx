@@ -18,11 +18,14 @@ import { startBackend, type BackendHandle } from "./backend"
 import { appendStderrLine, dispatchEvent } from "./reducer"
 import { copyText } from "./services/clipboard"
 import {
+  buildGanttRows,
+  candidateDisplayStatus,
+  candidateScopes,
+  currentCandidateScope,
   selectScope,
 } from "./selectors"
 import {
   createFrontendStore,
-  type CandidateState,
   type FrontendState,
   type OperationState,
   type RunState,
@@ -45,7 +48,6 @@ import type {
   DetailTab,
   ErrorEntry,
   FilterValue,
-  GanttRow,
   LogEntry,
   WorkUnitItem,
 } from "./components/types"
@@ -92,35 +94,6 @@ function stageLabel(scope: ScopeState): string {
   return scope.name
 }
 
-function candidateScopes(state: FrontendState, candidateId: string): ScopeState[] {
-  return state.scopeOrder
-    .map((id) => state.scopes[id])
-    .filter((scope): scope is ScopeState => scope?.candidateId === candidateId)
-}
-
-function currentCandidateScope(scopes: ScopeState[]): ScopeState | null {
-  const rank = (scope: ScopeState): number => {
-    if (scope.status === "running") return 4
-    if (scope.status === "failed") return 3
-    if (scope.status === "pending") return 2
-    return 1
-  }
-  return [...scopes].sort(
-    (left, right) => rank(right) - rank(left) || right.createdOrder - left.createdOrder,
-  )[0] ?? null
-}
-
-const TERMINAL_CANDIDATE_STATUSES = new Set(["verified", "rejected", "insufficient", "agent_error"])
-
-/** Shared by the sidebar row and the Gantt chart row for the same candidate,
- * so the two views can never disagree about what state a candidate is in. */
-function candidateDisplayStatus(candidate: CandidateState, current: ScopeState): string {
-  if (TERMINAL_CANDIDATE_STATUSES.has(candidate.status)) return candidate.status
-  if (current.status === "running" || current.status === "failed") return current.status
-  if (candidate.status === "investigating") return "investigating"
-  return "queued"
-}
-
 function candidateWorkflow(scopes: ScopeState[]): string {
   const marker = (stage: string): string => {
     const matching = scopes.filter((scope) => scope.stage === stage)
@@ -157,18 +130,6 @@ export function computeLiveElapsedSeconds(run: RunState, nowMs: number): number 
   return run.elapsedSeconds
 }
 
-// Same live-vs-backend-reported split as computeLiveElapsedSeconds, but for
-// one scope instead of the whole run: `scope.elapsedSeconds` only arrives
-// with that scope's own completion event, so a still-running scope needs its
-// duration ticked client-side from its startedAt instead.
-export function computeScopeDurationSeconds(scope: ScopeState, nowMs: number): number {
-  if (scope.status === "running" && scope.startedAt) {
-    const started = Date.parse(scope.startedAt)
-    if (!Number.isNaN(started)) return Math.max(0, (nowMs - started) / 1000)
-  }
-  return scope.elapsedSeconds
-}
-
 // Pulled out as a pure function (of plain booleans, not signal accessors) so
 // the actual decision is unit-testable directly, independent of whether a
 // post-mount signal update to atBottomByTab[tab] is observable through a
@@ -182,81 +143,6 @@ export function shouldShowJumpButton(
 ): boolean {
   if (!showDetail || tab === "summary") return false
   return !atBottomByTab[tab]
-}
-
-const GANTT_ROW_CAP = 60
-
-/** One row per system/report scope and one aggregate row per candidate
- * (spanning all of its rounds, same collapse the sidebar already does),
- * each with a start offset and duration relative to the run's own start —
- * the data a Gantt-style timeline needs to place and size its bars. */
-export function buildGanttRows(state: FrontendState, nowMs: number): GanttRow[] {
-  const runStartedAt = state.run.startedAt ? Date.parse(state.run.startedAt) : NaN
-  if (Number.isNaN(runStartedAt)) return []
-
-  const offsetOf = (iso: string | null): number | null => {
-    if (!iso) return null
-    const parsed = Date.parse(iso)
-    if (Number.isNaN(parsed)) return null
-    return Math.max(0, (parsed - runStartedAt) / 1000)
-  }
-
-  const rows: GanttRow[] = []
-
-  const systemScopes = state.scopeOrder
-    .map((id) => state.scopes[id])
-    .filter((scope): scope is ScopeState => scope !== undefined && scope.candidateId === null)
-  for (const scope of systemScopes) {
-    // Same exclusions as the sidebar: finalization's five near-instant
-    // checks and the synthetic final-report wrapper have nothing worth
-    // plotting on a timeline.
-    if (scope.group === "finalization" || scope.id === "final-report") continue
-    const offset = offsetOf(scope.startedAt)
-    if (offset === null) continue // hasn't started yet — nothing to plot
-    rows.push({
-      id: `scope:${scope.id}`,
-      label: scope.name,
-      group: ["report", "finalization"].includes(scope.group) ? "report" : "system",
-      status: scope.status,
-      startOffsetSeconds: offset,
-      durationSeconds: computeScopeDurationSeconds(scope, nowMs),
-    })
-  }
-
-  for (const candidateId of state.candidateOrder) {
-    const candidate = state.candidates[candidateId]
-    if (!candidate) continue
-    const scopes = candidateScopes(state, candidateId)
-    const current = currentCandidateScope(scopes)
-    if (!current) continue
-    const startTimestamps = scopes
-      .map((scope) => scope.startedAt)
-      .filter((value): value is string => value !== null)
-      .map((iso) => Date.parse(iso))
-      .filter((value) => !Number.isNaN(value))
-    if (startTimestamps.length === 0) continue // queued, hasn't started yet
-    const earliestStartMs = Math.min(...startTimestamps)
-    let endMs = nowMs
-    if (TERMINAL_CANDIDATE_STATUSES.has(candidate.status)) {
-      const completionTimestamps = scopes
-        .map((scope) => scope.completedAt)
-        .filter((value): value is string => value !== null)
-        .map((iso) => Date.parse(iso))
-        .filter((value) => !Number.isNaN(value))
-      if (completionTimestamps.length > 0) endMs = Math.max(...completionTimestamps)
-    }
-    rows.push({
-      id: `candidate:${candidateId}`,
-      label: candidate.functionName,
-      group: "candidates",
-      status: candidateDisplayStatus(candidate, current),
-      startOffsetSeconds: Math.max(0, (earliestStartMs - runStartedAt) / 1000),
-      durationSeconds: Math.max(0, (endMs - earliestStartMs) / 1000),
-    })
-  }
-
-  rows.sort((left, right) => left.startOffsetSeconds - right.startOffsetSeconds)
-  return rows.length > GANTT_ROW_CAP ? rows.slice(-GANTT_ROW_CAP) : rows
 }
 
 // evidence_bundle is the deterministic pre-analysis input (diff hunks,

@@ -82,12 +82,7 @@ def main(argv: list[str] | None = None) -> int:
             with redirect_stdout(sys.stderr):
                 execution = execute(
                     args,
-                    RuntimeOptions(
-                        mode="structured",
-                        event_sink=sink,
-                        render_final_report=False,
-                        capture_stderr=True,
-                    ),
+                    RuntimeOptions(render_final_report=False),
                 )
             if execution.result is not None:
                 report = _typed_result(execution.result)

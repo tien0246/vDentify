@@ -27,7 +27,9 @@ Uses [Ruff](https://github.com/astral-sh/ruff) with line-length=100.
 make format
 ```
 
-Uses [Black](https://github.com/psf/black) (line-length=100, Python 3.12 target) + Ruff auto-fix.
+Uses [Black](https://github.com/psf/black) (line-length=100, Python 3.12 target) over
+`src/`, `mcp_servers/`, `preprocessor/`, `tools/`, and `tests/`. Ruff auto-fix is a
+separate target, `make lint-fix`.
 
 ### Type Checking
 
@@ -55,38 +57,36 @@ make tui-test
 make tui-build
 
 # Run specific test file
-python -m pytest tests/test_models.py -v
+uv run pytest tests/test_models.py -v
 
 # Run specific test
-python -m pytest tests/test_models.py::test_candidate_function_valid -v
+uv run pytest tests/test_models.py::TestCandidateFunction::test_valid -v
 ```
 
 ### Test Structure
 
-```
-tests/
-├── __init__.py
-├── test_models.py    # 15 tests - Pydantic model validation
-└── test_config.py    # 9 tests - LLM configuration loading
-```
+`tests/` holds 42 modules and 654 Python tests (638 passing, 16 skipped). Fixtures live in
+`tests/fixtures/`. The 16 skips are all in `test_benchmark_oracle.py`, which needs a local
+toolchain that emits ELF with DWARF; they run on Linux and skip on macOS.
 
-**`test_models.py`** validates:
-- Model construction with valid data
-- Field validation (CVSS range, confidence range)
-- Enum values for SeverityLevel
-- Default values for optional fields
-- Nested model composition
+Coverage is organised by pipeline layer rather than by file:
 
-**`test_config.py`** validates:
-- Default configuration loading
-- Environment variable overrides
-- Per-agent model selection
-- API key resolution logic
-- Model string generation with provider prefixes
+| Area | Representative modules |
+|------|------------------------|
+| Schemas, configuration, LLM adapters | `test_models.py`, `test_config.py`, `test_llm_streaming.py` |
+| Deterministic candidate and evidence builders | `test_deterministic_builders.py`, `test_codeql_builder.py`, `test_frontier_expansion.py`, `test_local_flow.py` |
+| Candidate state machine and analysis loop | `test_candidate_pipeline.py`, `test_analysis_loop.py`, `test_crew.py`, `test_agents.py` |
+| CLI and end-to-end wiring | `test_cli.py`, `test_integration.py`, `test_report_formatter.py` |
+| MCP client and servers | `test_mcp_client.py`, `test_codeql_server.py` |
+| Preprocessing, extractors, TRAP output | `test_preprocess_pipeline.py`, `test_preprocessing.py`, `test_trap_extractor.py`, `test_trap_writer.py`, `test_bindiff_pipeline.py`, `test_binexport_plugin.py`, `test_flirt.py`, `test_ql_pack_compile_contract.py`, `test_signature_catalog_tool.py` |
+| Knowledge base and CWE taxonomy | `test_knowledge_loader.py`, `test_cwe_taxonomy.py` |
+| Benchmark harness | `test_benchmark_*.py` (build, cli, dataset, diffmap, language, oracle, runner, scoring) |
+| Structured runtime and TUI backend contract | `test_runtime_events.py`, `test_runtime_event_sink.py`, `test_structured_backend.py`, `test_tui_instrumentation.py`, `test_logging_bridge.py`, `test_telemetry_policy.py` |
 
-Frontend tests live in `tui/test/`. Protocol and reducer tests use representative NDJSON
-under `tui/test/fixtures/`; layout tests render 160×45, 110×30, 90×25, 70×22, and 50×16
-terminals; interaction and clipboard tests cover focus, selection, scroll, filters, and stop.
+Frontend tests live in `tui/test/`: 152 Bun tests across 19 files. Protocol and reducer
+tests use representative NDJSON under `tui/test/fixtures/`; layout tests render 160×45,
+110×30, 90×25, 70×22, and 50×16 terminals; interaction and clipboard tests cover focus,
+selection, scroll, filters, and stop.
 
 ## Structured Runtime Development
 
@@ -124,24 +124,40 @@ host. Do not commit `tui/dist/` or a platform-specific compiled executable.
 
 ### Writing New Tests
 
-Tests do not require CrewAI installed - all agent/crew imports are lazy-loaded. Test Pydantic models and config directly:
+`vdentify.schemas.models` imports nothing beyond Pydantic, so schema tests need no agent
+or MCP setup. Note that `cvss_metrics` is required on `VulnerabilityFinding`: omit it and
+the model raises for a missing field rather than for the constraint under test.
 
 ```python
-from schemas.models import VulnerabilityFinding, SeverityLevel
+import pytest
+
+from vdentify.schemas.models import CVSS31Metrics, SeverityLevel, VulnerabilityFinding
+
+VALID_METRICS = CVSS31Metrics(
+    attack_vector="network",
+    attack_complexity="low",
+    privileges_required="none",
+    user_interaction="none",
+    scope="unchanged",
+    confidentiality="high",
+    integrity="high",
+    availability="high",
+)
+
 
 def test_finding_cvss_range():
-    """CVSS estimate must be 0.0-10.0."""
-    import pytest
-    with pytest.raises(ValueError):
+    """cvss_estimate must be 0.0-10.0."""
+    with pytest.raises(ValueError, match="less than or equal to 10"):
         VulnerabilityFinding(
             function_name="test",
             function_address="0x1000",
             vulnerability_type="Buffer Overflow",
             cwe_id="CWE-120",
-            root_cause="Missing bounds check",
+            root_cause="Missing bounds check on the copy length",
             severity=SeverityLevel.HIGH,
             cvss_estimate=11.0,  # Invalid
-            exploitability="RCE",
+            cvss_metrics=VALID_METRICS,
+            exploitability="Remote code execution",
             attack_vectors=["network"],
             confidence=0.9,
         )
@@ -153,10 +169,9 @@ def test_finding_cvss_range():
 
 ### Lazy Imports for CrewAI
 
-All `crewai` imports are deferred to runtime inside factory functions. This allows:
-- Testing without CrewAI installed
-- Importing schemas/config in isolation
-- IDE autocompletion via `TYPE_CHECKING` guards
+Every `crewai` import under `agents/` is deferred to runtime inside the factory functions,
+with `TYPE_CHECKING` guards supplying the annotations. This keeps schema and CLI imports
+cheap and keeps agent construction out of module import order.
 
 ```python
 from __future__ import annotations
@@ -165,10 +180,16 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from crewai import Agent
 
-def create_candidate_analyst(tools, **kwargs) -> "Agent":
+def create_candidate_analyst(tools: list, max_iter: int, verbose: bool) -> "Agent":
     from crewai import Agent  # Deferred import
     return Agent(...)
 ```
+
+The deferral is not a claim that vDentify runs without CrewAI: `crewai` and
+`crewai-tools` are core dependencies, and `vdentify/config/compatible_llm.py` imports
+`crewai.llms.providers.openai.completion` at module scope, so `vdentify.config` requires
+CrewAI. Only `vdentify.schemas.models` is genuinely CrewAI-free — it imports nothing but
+Pydantic and the standard library.
 
 ### Pydantic Over BAML
 
@@ -193,46 +214,79 @@ MCP servers never trigger computation. This ensures:
 
 ## Adding a New Agent
 
-1. **Define the output schema** in `src/vdentify/schemas/models.py`:
+The three existing stages are described in [agents.md](agents.md). Their agent LLM keys are
+`candidate_analyst`, `vuln_analysis`, and `report_writer`.
+
+1. **Define the output schema** in `src/vdentify/schemas/models.py` and export it from
+   `src/vdentify/schemas/__init__.py`:
    ```python
    class NewAgentResult(BaseModel):
        field_name: str = Field(description="...")
    ```
 
-2. **Create the agent factory** in `agents/new_agent.py`:
+2. **Create the agent factory** in `agents/new_agent.py`. Existing factories take the
+   iteration and verbosity settings explicitly and resolve their own LLM by agent key:
    ```python
-   def create_new_agent(tools=None, llm=None):
+   from __future__ import annotations
+   from typing import TYPE_CHECKING
+
+   if TYPE_CHECKING:
+       from crewai import Agent
+
+   from vdentify.config.llm_config import get_llm
+
+   def create_new_agent(tools: list, max_iter: int, verbose: bool) -> "Agent":
        from crewai import Agent
        return Agent(
            role="New Agent Role",
            goal="What the agent accomplishes",
            backstory="Agent's expertise and background",
-           tools=tools or [],
-           llm=llm or get_llm("new_agent"),
-           verbose=True,
+           tools=list(tools),
+           llm=get_llm("new_agent"),
+           max_iter=max_iter,
+           verbose=verbose,
            allow_delegation=False,
        )
    ```
 
-3. **Create the task** in `agents/tasks/new_agent_task.py`:
+3. **Build the crew** in `agents/crew.py`. Each stage is its own
+   `create_*_crew(...) -> tuple["Crew", "Task"]` factory that constructs its agent and
+   tasks inline, calls `_agent_max_iterations()` / `_agent_verbose()` for the config
+   values, narrows MCP tools with `_select_tools(tools, allowed_names)`, and returns the
+   crew together with the task whose `output_pydantic` holds the result:
    ```python
-   def create_new_task(agent, context_task=None):
-       from crewai import Task
-       return Task(
+   def create_new_crew(evidence: Any, mcp_tools: list) -> tuple["Crew", "Task"]:
+       from crewai import Crew, Process, Task
+       from vdentify.schemas.models import NewAgentResult
+
+       agent = create_new_agent(
+           _select_tools(mcp_tools, _DEEP_ANALYSIS_TOOLS),
+           max_iter=_agent_max_iterations(),
+           verbose=_agent_verbose(),
+       )
+       task = Task(
            description="Detailed instructions...",
            expected_output="What the output should contain",
            agent=agent,
-           context=[context_task] if context_task else [],
            output_pydantic=NewAgentResult,
        )
+       crew = Crew(
+           agents=[agent],
+           tasks=[task],
+           process=Process.sequential,
+           verbose=False,
+           task_callback=_task_completion_callback,
+       )
+       return crew, task
    ```
+   Deterministic input is passed in by pre-setting a context task's `TaskOutput` rather
+   than by letting the agent fetch it. Only the report stage keeps its task text in
+   `agents/tasks/` (`create_report_writing_task`).
 
-4. **Add to crew** in `agents/crew.py`:
-   ```python
-   # Add to agents list and tasks list
-   ```
+4. **Call the crew** from `agents/candidate_pipeline.py` (per-candidate stages) or
+   `agents/analysis_loop.py` / `cli.py` (run-level stages).
 
-5. **Add per-agent model config** in `.env.example`:
+5. **Document the per-agent model key** so it can be overridden:
    ```dotenv
    VDENTIFY_LLM_AGENT_MODELS={"new_agent":"gpt-4o"}
    ```
@@ -248,27 +302,61 @@ MCP servers never trigger computation. This ensures:
        return json.dumps(result)
    ```
 
-2. **Test the tool** by running the server standalone and calling:
+2. **Check the server is up.** FastMCP exposes a single streamable-http endpoint at
+   `/mcp`; there is no per-tool HTTP route, so a `curl -X POST .../tools/<name>` call
+   cannot work. The only plain-HTTP route is the readiness check registered with
+   `@mcp.custom_route("/health")`:
    ```bash
-   curl -X POST http://localhost:8891/tools/new_tool \
-       -H "Content-Type: application/json" \
-       -d '{"param": "value"}'
+   python mcp_servers/diff/server.py &
+   curl http://localhost:8891/health
    ```
+   The route returns 503 until the preprocessing artifacts it queries are present, so a
+   503 means "running but not ready", not "not running".
+
+3. **Exercise the tool through an MCP client.** The project's own client wraps CrewAI's
+   `MCPServerAdapter` and connects to `<base_url>/mcp`:
+   ```python
+   from vdentify.tools.mcp import MCPConnection
+
+   with MCPConnection(enabled_servers=("diff",)) as mcp:
+       print(mcp.summary())  # lists every tool the server advertises
+       tool = next(t for t in mcp.diff_tools if t.name == "new_tool")
+       print(tool.run(param="value"))
+   ```
+   `MCPConnection` logs a warning and yields an empty tool list when the server is
+   unreachable, so check `mcp.summary()` before indexing into the tools.
 
 ## Adding a New Extractor
 
-1. **Create extractor** in `preprocessor/extractor/extractors/`:
+1. **Create extractor** in `preprocessor/extractor/extractors/`. `BaseExtractor.__init__`
+   takes `(db, trap, source_file, context)` and exposes the IDA collections (`functions`,
+   `segments`, `instructions`, `names`, `strings`, `xrefs`, `imports`) plus the
+   `eid`/`address_id`/`type_id` label helpers. Subclasses override `extract(self)`, which
+   takes no arguments — all inputs come from the constructor and from `self.context`:
    ```python
    from .base import BaseExtractor
 
    class NewExtractor(BaseExtractor):
        def extract(self):
-           self.trap.write_tuple("relation_name", ...)
+           for function in self.iter_functions():
+               self.trap.write_tuple(
+                   "relation_name",
+                   self.trap.define_label(self.eid("new_thing", function.start_ea)),
+                   self.context["file_id"],
+               )
    ```
+   `iter_functions()` yields fresh wrappers for the addresses already recorded in
+   `self.context["function_addresses"]`, so extractors must not build their own function
+   list.
 
-2. **Register** in the `BinaryExtractor` class.
+2. **Export it** from `preprocessor/extractor/extractors/__init__.py` and add it to the
+   extractor sequence in `BinaryExtractor.extract`
+   (`preprocessor/extractor/binary_extractor.py`), constructed as
+   `NewExtractor(db, trap, rel_path, self.context)`. Order matters: extractors that define
+   entities the new one references must run first.
 
-3. **Update schema** if new tables are needed in `schemas/binary.dbscheme`.
+3. **Update schema** if new tables are needed in `schemas/binary.dbscheme` (repository
+   root), and keep the QL library in step.
 
 ---
 

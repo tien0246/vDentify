@@ -17,9 +17,9 @@ Application code lives in `src/vdentify/`; extraction is in `preprocessor/`, and
 
 ## Build, Test, and Development
 
-- `make dev-install`: install Python 3.13 development dependencies with `uv`.
+- `make dev-install`: install development dependencies with `uv`; the supported floor is Python 3.12+ while local development pins 3.13 via `.python-version`.
 - `make test`: run pytest; use `uv run pytest tests/test_<area>.py -q` while iterating.
-- `make lint`, `make type-check`, and `make check`: run Ruff, mypy, then the full suite.
+- `make lint`, `make type-check`, and `make check`: run Ruff over the whole repository, mypy over `src/vdentify/`, `mcp_servers/`, `preprocessor/`, and `tools/`, then the full suite.
 - `make docker-build-all`: build preprocessing and MCP images from root-owned schemas.
 - `make docker-up`: start Diff MCP on `:8891` and BinQL MCP on `:8892`.
 - `make run VULN=<file> PATCHED=<file>`: execute the full pipeline.

@@ -2,16 +2,23 @@
 
 After the per-candidate :class:`~vdentify.agents.candidate_pipeline.CandidatePipeline`
 produces its assessments and the evidence-report crew writes a
-``VulnerabilityReport``, :func:`finalize_result` applies the final evidence gate:
-it recomputes CVSS deterministically, downgrades any ``verified``/source-sink claim
-not corroborated by tool evidence collected during this run
-(:func:`_enforce_tool_provenance`), attaches diagnostics, and records a
-completeness :class:`QualityScore` (:func:`score_report`). The score is reported,
-not used to drive any re-run loop.
+``VulnerabilityReport``, :mod:`vdentify.cli` applies the final evidence gate by
+calling this module's entry points in order:
+
+1. :func:`finalize_cvss` — recompute every finding's score from its agent-selected
+   :class:`~vdentify.schemas.models.CVSS31Metrics`.
+2. :func:`finalize_tool_provenance` — downgrade any ``verified`` or source/sink claim
+   not corroborated by tool evidence collected during this run
+   (:func:`_enforce_tool_provenance`) and attach deduplicated diagnostics.
+3. :func:`finalize_quality` — record a completeness :class:`QualityScore`
+   (:func:`score_report`). The score is reported, not used to drive any re-run loop.
+4. :func:`synchronize_result` — write the typed report back into every CrewAI result
+   representation.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -35,23 +42,9 @@ class QualityScore:
     findings_count: int = 0
     avg_confidence: float = 0.0
     has_call_chains: float = 0.0     # fraction with non-empty call_chain
-    has_source_sink: float = 0.0     # fraction with source_function AND sink_function
     has_root_cause: float = 0.0      # fraction with root_cause > 20 chars
     has_verification: float = 0.0    # fraction with verified=True
-    has_exploit_prim: float = 0.0    # fraction with non-empty exploitation_primitive
     score: float = 0.0               # composite 0.0–1.0
-
-    def __str__(self) -> str:
-        return (
-            f"quality={self.score:.2f} "
-            f"(findings={self.findings_count}, "
-            f"verified={self.has_verification:.0%}, "
-            f"exploit_prim={self.has_exploit_prim:.0%}, "
-            f"avg_conf={self.avg_confidence:.2f}, "
-            f"chains={self.has_call_chains:.0%}, "
-            f"src_sink={self.has_source_sink:.0%}, "
-            f"root_cause={self.has_root_cause:.0%})"
-        )
 
 
 def score_report(
@@ -79,14 +72,6 @@ def score_report(
     qs.has_call_chains = sum(
         1 for f in findings if _has_supported_call_chain(f)
     ) / len(findings)
-    qs.has_source_sink = sum(
-        1 for f in findings
-        if (
-            f.source_function
-            and f.sink_function
-            and _has_supported_call_chain(f)
-        )
-    ) / len(findings)
     qs.has_root_cause = sum(
         1 for f in findings if len(f.root_cause or "") > 20
     ) / len(findings)
@@ -97,10 +82,6 @@ def score_report(
             verified_direct_edges,
             static_evidence_ids,
         )
-    ) / len(findings)
-    qs.has_exploit_prim = sum(
-        1 for f in findings
-        if f.verified and len(f.exploitation_primitive) > 10
     ) / len(findings)
 
     w_verify = 0.40     # code + direct-edge corroboration
@@ -137,14 +118,7 @@ def _has_corroborated_verification(
         if static_evidence_ids is None:
             return True
         return bool(referenced_ids) and referenced_ids.issubset(static_evidence_ids)
-    if len(finding.call_chain) < 2:
-        return False
-    if len(finding.edge_evidence) != len(finding.call_chain) - 1:
-        return False
-
-    expected_pairs = list(zip(finding.call_chain, finding.call_chain[1:]))
-    actual_pairs = [(edge.caller, edge.callee) for edge in finding.edge_evidence]
-    if actual_pairs != expected_pairs:
+    if not _has_supported_call_chain(finding):
         return False
     if any(edge.kind == "inferred" for edge in finding.edge_evidence):
         return False
@@ -258,13 +232,22 @@ def _has_supported_call_chain(finding: Any) -> bool:
     return actual_pairs == expected_pairs
 
 
-def finalize_cvss(report: VulnerabilityReport) -> None:
-    """Deterministically recompute finding scores."""
+def recompute_finding_scores(findings: Iterable[Any]) -> None:
+    """Deterministically recompute CVSS score and severity for each finding.
+
+    Shared by report finalization (:func:`finalize_cvss`) and the per-candidate
+    pipeline, so a single implementation defines the CVSS contract.
+    """
     from vdentify.cvss import calculate_cvss31, severity_for_score
 
-    for finding in report.findings:
+    for finding in findings:
         finding.cvss_estimate = calculate_cvss31(finding.cvss_metrics)
         finding.severity = severity_for_score(finding.cvss_estimate)
+
+
+def finalize_cvss(report: VulnerabilityReport) -> None:
+    """Deterministically recompute finding scores."""
+    recompute_finding_scores(report.findings)
 
 
 def finalize_tool_provenance(
@@ -320,32 +303,3 @@ def synchronize_result(result: Any, report: VulnerabilityReport) -> None:
     result.pydantic = report
     result.json_dict = report.model_dump(mode="json")
     result.raw = report.model_dump_json()
-
-
-def finalize_result(
-    result: Any,
-    report: VulnerabilityReport,
-    *,
-    verified_direct_edges: frozenset[tuple[str, str, str, str, str]] = frozenset(),
-    value_flow_functions: frozenset[tuple[str, str, str]] = frozenset(),
-    static_evidence_ids: frozenset[str] = frozenset(),
-    tool_diagnostics: tuple[tuple[str, str, str], ...] = (),
-    acceptance_threshold: float = 0.7,
-) -> tuple[int, int]:
-    """Apply the final evidence gate and synchronize all result representations."""
-    finalize_cvss(report)
-    path_downgraded, data_flow_downgraded = finalize_tool_provenance(
-        report,
-        verified_direct_edges=verified_direct_edges,
-        value_flow_functions=value_flow_functions,
-        static_evidence_ids=static_evidence_ids,
-        tool_diagnostics=tool_diagnostics,
-    )
-    finalize_quality(
-        report,
-        verified_direct_edges=verified_direct_edges,
-        static_evidence_ids=static_evidence_ids,
-        acceptance_threshold=acceptance_threshold,
-    )
-    synchronize_result(result, report)
-    return path_downgraded, data_flow_downgraded

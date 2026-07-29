@@ -11,20 +11,17 @@ INPUT: V_vuln + V_patched (ELF x86_64 binaries)
 ┌─────────────────────────────────────────────────────┐
 │         Docker Container - Preprocessing             │
 │                                                      │
-│   Step 1: IDA Headless Analysis (sequential)         │
-│           ├─ vuln binary  → .i64 database            │
-│           └─ patched binary → .i64 database          │
+│   All four steps run sequentially:                   │
 │                                                      │
-│   Step 2: Parallel Branches                          │
-│   ┌──────────────────┬──────────────────────┐        │
-│   │ Branch A          │ Branch B              │       │
-│   │ BinExport (vuln)  │ TRAP Extract (vuln)   │       │
-│   │ BinExport (patch) │ TRAP Extract (patch)  │       │
-│   │ BinDiff           │ CodeQL DB (vuln)      │       │
-│   │    ↓              │ CodeQL DB (patch)     │       │
-│   │ diff.BinDiff      │    ↓                  │       │
-│   │                   │ codeql-db/            │       │
-│   └──────────────────┴──────────────────────┘        │
+│   Step 1/4: before binary, isolated ida-domain       │
+│             session → TRAP + BinExport               │
+│   Step 2/4: after binary, isolated ida-domain        │
+│             session → TRAP + BinExport               │
+│   Step 3/4: BinDiff over both BinExport files        │
+│             → diff.BinDiff                           │
+│   Step 4/4: both TRAP roots → codeql-db/             │
+│             (ONE shared multi-binary database,       │
+│              keyed by comparison and role)           │
 └───────────┬─────────────────────┬────────────────────┘
             │                     │
             ▼                     ▼
@@ -33,9 +30,9 @@ INPUT: V_vuln + V_patched (ELF x86_64 binaries)
 │                                                     │
 │  ┌─────────────────────┐    ┌─────────────────────┐ │
 │  │ Diff Server :8891   │    │ BinQL Server :8892  │ │
-│  │ • diff summary      │    │ • paired context    │ │
-│  │ • matched functions │    │ • focused call edges│ │
-│  │ • unmatched funcs   │    │ • bounded tracing   │ │
+│  │ • diff summary      │    │ • paired evidence   │ │
+│  │ • matched functions │    │ • code/asm slices   │ │
+│  │ • unmatched funcs   │    │ • call graph + flow │ │
 │  └─────────────────────┘    └─────────────────────┘ │
 └───────────┬─────────────────────────┬───────────────┘
             │                         │
@@ -75,9 +72,11 @@ INPUT: V_vuln + V_patched (ELF x86_64 binaries)
 │     Output: VulnerabilityReport                      │
 │                                                      │
 │  DETERMINISTIC FINALIZATION:                         │
-│     _validate_report_provenance + finalize_result:   │
-│     recompute CVSS, downgrade uncorroborated verified│
-│     and source/sink claims, attach diagnostics.      │
+│     _validate_report_provenance, then finalize_cvss →│
+│     finalize_tool_provenance → finalize_quality →    │
+│     synchronize_result: recompute CVSS, downgrade    │
+│     uncorroborated verified and source/sink claims,  │
+│     attach diagnostics and a QualityScore.          │
 │                                                      │
 └──────────────────────┬──────────────────────────────┘
                        │
@@ -176,7 +175,7 @@ candidate or scope ID.
 6. **Each stage has a single focused responsibility** - no monolithic mega-prompts
 7. **All inter-stage communication is typed** - Pydantic models enforce structure
 8. **Every report finding traces back to a candidate assessment** - `_validate_report_provenance`
-9. **Verified/source-sink claims are gated by same-run tool evidence** - `_enforce_tool_provenance`
+9. **Verified/source-sink claims are gated by same-run tool evidence** - `finalize_tool_provenance` / `_enforce_tool_provenance`
 10. **LLM backend is swappable** - any stage can use any supported LLM
 11. **No hardcoded binary-specific knowledge** - works for any target
 
@@ -229,7 +228,9 @@ vdentify/
 │   ├── extractor/                   # Binary extractors (from binary2codeql)
 │   │   ├── binary_extractor.py
 │   │   ├── trap_writer.py
-│   │   └── extractors/              # 10 specialized extractors
+│   │   └── extractors/              # 12 specialized extractors
+│   ├── symbols/                     # FLIRT catalog/probe/selection and PDB loading
+│   ├── plugins/binexport/           # Redistributable BinExport IDA plugin
 │   └── codeql-pack/binary/          # CodeQL extractor pack
 │       ├── codeql-extractor.yml     # Extractor metadata for "binary" language
 │       └── tools/autobuild.sh       # No-op (TRAP generated externally)
@@ -247,10 +248,13 @@ vdentify/
 │   │   └── server.py                # (:8891)
 │   ├── binql/                       # CodeQL database query server
 │   │   ├── Dockerfile
-│   │   └── server.py                # (:8892) context and call-edge queries
+│   │   ├── codeql_server.py         # Persistent CodeQL evaluator/decoder runtime
+│   │   └── server.py                # (:8892) evidence, slice, graph, and flow tools
 ├── src/vdentify/
 │   ├── cli.py                       # Main orchestrator + deterministic builders
+│   ├── tui_launcher.py              # `vdentify-tui` entrypoint (spawns Bun/OpenTUI)
 │   ├── report_formatter.py          # Rich-based report display
+│   ├── cvss.py                      # CVSS metric parsing and score computation
 │   ├── cwe_taxonomy.py              # Shared vendored MITRE taxonomy graph
 │   ├── knowledge_loader.py          # Scoped CWE taxonomy retrieval
 │   ├── schemas/
@@ -260,20 +264,46 @@ vdentify/
 │   ├── agents/                      # CrewAI multi-agent pipeline
 │   │   ├── candidate_analyst.py     # Candidate investigation + classification
 │   │   ├── candidate_pipeline.py    # Per-candidate state machine
+│   │   ├── analysis_loop.py         # Deterministic finalization + quality scoring
+│   │   ├── llm_hooks.py             # LLM/tool call logging and counters
 │   │   ├── vuln_analysis.py         # Cross-candidate finding correlation
 │   │   ├── report_writer.py         # Report Writer Agent
 │   │   ├── crew.py                  # Active crew assembly
 │   │   └── tasks/                   # Task definitions
 │   │       └── report_writing_task.py
+│   ├── runtime/                     # Structured event contract for the TUI
+│   │   ├── events.py                # EventEnvelope model and enums
+│   │   ├── event_context.py         # ContextVar-backed scope/candidate identity
+│   │   ├── event_sink.py            # Thread-safe NDJSON sink
+│   │   ├── candidate_observer.py    # CandidatePipeline → event projection
+│   │   ├── logging_bridge.py        # stdlib logging → events
+│   │   └── structured_backend.py    # `python -m vdentify.runtime.structured_backend`
+│   ├── benchmark/                   # AIxCC research benchmark
+│   │   ├── cli.py                   # `vdentify-benchmark` entrypoint
+│   │   ├── dataset.py               # Official AIxCC metadata sync
+│   │   ├── build.py                 # OSS-Fuzz binary-pair builds
+│   │   ├── language.py              # C-family change detection
+│   │   ├── diffmap.py               # Source-to-function mapping
+│   │   ├── oracle.py                # DWARF-derived ground truth
+│   │   ├── runner.py                # Concurrent case execution
+│   │   ├── scoring.py               # Detection/localization/CWE scoring
+│   │   ├── workspace.py             # Workspace layout
+│   │   └── models.py                # Benchmark Pydantic models
 │   ├── preprocessing/               # Docker/artifact orchestration
-│   └── tools/                       # MCP and deterministic builders
+│   │   ├── artifacts.py             # Output layout + artifact discovery
+│   │   ├── cache.py                 # SHA-256 binary-pair caching
+│   │   └── docker.py                # Container and docker-compose control
+│   └── tools/                       # MCP client and deterministic builders
+│       ├── mcp.py
+│       ├── codeql_builder.py
+│       └── diff_builder.py
+├── tools/                           # Repository maintenance scripts
+│   ├── update_cwe_catalog.py        # Regenerate knowledge/cwe-catalog.json
+│   └── signatures/                  # FLIRT signature catalog/release tooling
+├── signatures/                      # FLIRT signature database (catalog.json + files/)
 ├── knowledge/                       # Human references and CodeQL documentation
-├── tests/                           # Pytest suite
-│   ├── test_deterministic_builders.py # Extraction, analysis, chain tests
-│   ├── test_models.py               # Pydantic model tests
-│   ├── test_config.py               # LLM config tests
-│   ├── test_cli.py                  # CLI argument parsing tests
-│   └── test_knowledge_loader.py     # Knowledge base loader tests
+├── tui/                             # Bun + OpenTUI Solid frontend
+├── tests/                           # Pytest suite (42 test modules + fixtures)
 ├── pyproject.toml                   # Project metadata + dependencies
 ├── docker-compose.yml               # Service orchestration
 ├── Makefile                         # Build automation

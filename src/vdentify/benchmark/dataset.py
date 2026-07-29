@@ -75,10 +75,6 @@ def load_cases(workspace: BenchmarkWorkspace) -> tuple[BenchmarkCase, ...]:
     return read_jsonl(workspace.cases_path, BenchmarkCase)
 
 
-def load_challenges(workspace: BenchmarkWorkspace) -> tuple[ChallengeMetadata, ...]:
-    return read_jsonl(workspace.challenges_path, ChallengeMetadata)
-
-
 class _Client:
     def __init__(self) -> None:
         headers = {"Accept": "application/vnd.github+json"}

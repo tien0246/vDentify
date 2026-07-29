@@ -4,12 +4,16 @@
 
 | Requirement | Version | Purpose |
 |------------|---------|---------|
-| Python | ≥ 3.12 | Runtime |
+| Python | ≥ 3.12 (`requires-python`); local dev pins 3.13 via `.python-version` | Runtime |
 | Docker | ≥ 24.0 | Preprocessing container |
 | Docker Compose | ≥ 2.0 | Service orchestration |
 | IDA Pro | 9.3+ | Binary analysis (inside Docker) |
 | uv | Latest | Python package manager |
-| Bun | ≥ 1.3.0 | OpenTUI runtime, dependency manager, and frontend build |
+| Bun | 1.3.x (`@types/bun` pins 1.3.9; not enforced at runtime) | OpenTUI runtime, dependency manager, and frontend build |
+
+Black, Ruff, and mypy all target `py312`, so 3.12 is the supported floor. The
+preprocessing image builds on `python:3.13-slim` independently of the host
+interpreter.
 
 ## Quick Start
 
@@ -31,7 +35,7 @@ uv pip install -e .
 
 # Development dependencies
 make dev-install
-# or: uv pip install -e ".[dev,all]"
+# or: uv pip install -e ".[dev]"
 ```
 
 ### 3. Install OpenTUI Dependencies
@@ -124,26 +128,34 @@ make tui-build
 
 ### Python Environment
 
-The project uses `pyproject.toml` for dependency management:
+Dependencies are declared in `pyproject.toml`. Core dependencies, installed by
+`make install` / `uv pip install -e .`:
 
 ```toml
-# Core dependencies (installed with pip install -e .)
-crewai >= 0.108.0
-fastmcp >= 2.0.0
-pydantic >= 2.9.0
-python-binexport
-python-bindiff
-httpx
-rich
-PyYAML
-typer
-
-# Development dependencies (pip install -e ".[dev]")
-pytest
-black
-ruff
-mypy
+crewai[anthropic,google-genai,litellm]>=0.108.0
+crewai-tools[mcp]>=0.38.0
+fastmcp>=2.0.0
+openai>=1.68.0
+pydantic>=2.9.0
+rich>=13.9.0
+python-dotenv>=1.0.0
+httpx>=0.28.0
+mcp>=1.26.0
+pyelftools>=0.31
+PyYAML>=6.0
 ```
+
+Optional extras:
+
+| Extra | Contents | Purpose |
+|-------|----------|---------|
+| `dev` | `pytest`, `pytest-asyncio`, `pytest-cov`, `black`, `ruff`, `mypy` | Test and lint toolchain; installed by `make dev-install` |
+| `mcp-servers` | `lief`, `python-binexport==0.4.0`, `python-bindiff==0.3.1`, `starlette` | Running the Diff/BinQL MCP servers outside Docker |
+| `all` | `python-binexport==0.4.0`, `python-bindiff==0.3.1` | BinDiff/BinExport bindings only |
+
+BinDiff and BinExport are **not** core dependencies; the CLI reaches them over MCP.
+Install `.[mcp-servers]` only if you run the servers as host processes rather than
+containers.
 
 ### Docker Images
 
@@ -158,11 +170,11 @@ Three Docker images are used:
 #### Preprocessor Image (Multi-Stage Build)
 
 ```
-Stage 1: base           → Python 3.13-slim + system deps
-Stage 2: hcli-installer → Hex-Rays CLI tool
-Stage 3: ida-installer  → IDA Pro 9.3 via hcli
-Stage 4: codeql-inst    → CodeQL CLI v2.25.0
-Stage 5: final          → Combines all tools + pipeline code
+Stage 1: base              → python:3.13-slim + system deps
+Stage 2: ida-installer     → IDA Pro 9.3 via hcli from preprocessor/assets
+Stage 3: bindiff-installer → BinDiff 8 CLI (.deb)
+Stage 4: codeql-installer  → CodeQL CLI v2.25.0 (alpine)
+Stage 5: final             → Combines all tools + pipeline code
 ```
 
 > **Platform:** The preprocessor image is locked to `linux/amd64` because IDA Pro does not support ARM64 Linux.
@@ -199,13 +211,16 @@ python mcp_servers/binql/server.py     # Port 8892
 
 ## `.env` Settings
 
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `VDENTIFY_LLM_MODEL` | required | Model name; optional `provider/` prefix |
-| `VDENTIFY_LLM_BASE_URL` | required | OpenAI-compatible API endpoint |
-| `VDENTIFY_LLM_API_KEY` | required | API credential |
-| `VDENTIFY_MCP_DIFF_SERVER_URL` | `http://localhost:8891` | Diff MCP endpoint |
-| `VDENTIFY_MCP_BINQL_SERVER_URL` | `http://localhost:8892` | BinQL MCP endpoint |
+Only three settings are required, and startup fails without them:
+
+```dotenv
+VDENTIFY_LLM_MODEL=deepseek-v4-pro
+VDENTIFY_LLM_BASE_URL=https://opencode.ai/zen/go/v1
+VDENTIFY_LLM_API_KEY=replace-with-your-key
+```
+
+Every other variable is optional. [configuration.md](configuration.md) is the single
+source of truth for the full list, defaults, and constraints; `.env.example` mirrors it.
 
 `CODEQL_BINARY_PATH`, `PORT`, `HOST`, and `TVHEADLESS` are internal container
 settings managed by the Docker images and Compose file.
@@ -232,9 +247,12 @@ IDA Pro requires x86_64. Use Docker Desktop with Rosetta emulation or a remote x
 ```
 ImportError: No module named 'crewai'
 ```
-Install core dependencies: `pip install -e .`
+Install core dependencies: `uv pip install -e .`
 
-All CrewAI imports use lazy loading, so `schemas/`, `config/`, and `tests/` work without CrewAI installed.
+CrewAI is a core dependency, not optional. Agent factories import `crewai` lazily inside
+their functions, but `vdentify/config/compatible_llm.py` imports it at module scope, so
+only `vdentify.schemas.models` imports cleanly without it. Running the test suite requires
+the core dependencies installed.
 
 ### MCP Server Connection
 

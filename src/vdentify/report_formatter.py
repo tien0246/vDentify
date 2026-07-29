@@ -53,16 +53,6 @@ def _cvss_color(score: float) -> str:
     return "green"
 
 
-def _bar(value: float, width: int = 20) -> Text:
-    """Render a tiny progress bar for CVSS / confidence."""
-    filled = int(round(value / 10 * width))
-    color = _cvss_color(value)
-    bar_text = Text()
-    bar_text.append("█" * filled, style=color)
-    bar_text.append("░" * (width - filled), style="dim")
-    return bar_text
-
-
 def _confidence_bar(value: float, width: int = 10) -> Text:
     filled = int(round(value * width))
     color = "green" if value >= 0.7 else "yellow" if value >= 0.5 else "red"
@@ -102,8 +92,6 @@ def _extract_data(result: Any) -> dict:
 # ── Section renderers ───────────────────────────────────────────────────
 
 def _render_header(console: Console, data: dict, elapsed: float | None) -> None:
-    title_parts = ["[bold bright_white]vDentify Analysis Report[/bold bright_white]"]
-
     meta_cols = []
     findings = data.get("findings", [])
     total = data.get("total_findings", len(findings))
@@ -138,7 +126,10 @@ def _render_header(console: Console, data: dict, elapsed: float | None) -> None:
     console.print()
     console.print(Panel(
         Group(
-            Text.from_markup("  •  ".join(title_parts), justify="center"),
+            Text.from_markup(
+                "[bold bright_white]vDentify Analysis Report[/bold bright_white]",
+                justify="center",
+            ),
             Text.from_markup(subtitle, justify="center") if subtitle else Text(""),
         ),
         border_style="bright_cyan",
@@ -175,9 +166,10 @@ def _render_binary_info(console: Console, data: dict) -> None:
 
 
 def _render_findings_table(console: Console, findings: list[dict], title: str) -> None:
-    console.print()
     if not findings:
         return
+
+    console.print()
 
     table = Table(
         title=f"[bold]{title} ({len(findings)})[/bold]",
@@ -197,7 +189,7 @@ def _render_findings_table(console: Console, findings: list[dict], title: str) -
 
     for i, f in enumerate(findings, 1):
         sev = _sev(f.get("severity", "info"))
-        badge = _badge(sev.value if hasattr(sev, "value") else sev)
+        badge = _badge(sev)
 
         cvss = f.get("cvss_estimate", 0)
         if isinstance(cvss, (int, float)):
@@ -244,8 +236,6 @@ def _render_finding_detail(console: Console, i: int, f: dict) -> None:
         lines.append(_kv("CWE", f"[bold]{escape(cwe)}[/bold]"))
     cvss = f.get("cvss_estimate", 0)
     if isinstance(cvss, (int, float)):
-        _bar(cvss)
-        # We need to build a renderable group for this line
         lines.append(_kv("CVSS Score", f"[{_cvss_color(cvss)}]{cvss:.1f}/10.0[/{_cvss_color(cvss)}]"))
 
     feature = f.get("feature_context", "")

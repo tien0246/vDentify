@@ -79,12 +79,26 @@ warn_return_any = true
 warn_unused_configs = true
 disallow_untyped_defs = false
 
+exclude = "^preprocessor/assets/"
+
 [[tool.mypy.overrides]]
 module = "elftools.*"
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
 module = "yaml"
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["ida_domain.*", "ida_typeinf", "ida_bytes", "ida_loader", "idc"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["bindiff", "bindiff.*", "binexport"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["symbols.*", "pipeline.*", "extractor.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

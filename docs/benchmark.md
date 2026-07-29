@@ -79,8 +79,14 @@ Use `PROJECT=...` or `CHALLENGE=...` with `bench-build` and `bench-run` only to
 rerun a subset. They do not create a separate dataset split.
 
 Build and analysis cases run concurrently using
-`VDENTIFY_BENCHMARK_CONCURRENCY=4` from `.env`. This is the only public
-concurrency setting. Each analysis slot owns a Compose project, an MCP port
+`VDENTIFY_BENCHMARK_CONCURRENCY` from `.env` (`.env.example` ships `4`; the
+in-code default is `1`). It controls how many benchmark **cases** run in
+parallel. It is distinct from `VDENTIFY_CANDIDATE_CONCURRENCY`, the other public
+concurrency setting, which controls how many **candidate functions** are analyzed
+in parallel inside a single vDentify run (`.env.example` ships `5`; the in-code
+default is `1`). The two multiply, so raise them together with care.
+
+Each analysis slot owns a Compose project, an MCP port
 pair, one case output mount, and a divided share of Docker memory and CodeQL
 disk cache. A failed case is recorded and later stages continue so the final
 report includes build and pipeline yield.
@@ -100,9 +106,10 @@ benchmark-workspace/
 
 Each `builds/<case_id>/` contains the stripped pair, retained unstripped
 binaries, `oracle.json`, `build.json`, and build logs. Each
-`runs/<case_id>/` contains preprocessing artifacts, `analysis.log`,
-`diff-candidates.json`, evidence/audit state, `analysis-metrics.json`,
-`report.json`, and `run.json`.
+`runs/<case_id>/` contains `analysis.log`, `report.json`, `run.json`, and an
+`analysis/` directory holding the vDentify output for that case (preprocessing
+artifacts, `diff-candidates.json`, evidence/audit state, and
+`analysis-metrics.json`).
 
 `scores.jsonl` is the machine-readable score for every case, including failed
 cases. `benchmark-report.json` aggregates dataset/build/pipeline yield,

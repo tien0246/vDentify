@@ -76,16 +76,16 @@ test-cov:
 	uv run pytest tests/ --cov=vdentify --cov-report=html --cov-report=term
 
 lint:
-	uv run ruff check src/vdentify/ mcp_servers/
+	uv run ruff check .
 
 lint-fix:
-	uv run ruff check --fix src/vdentify/ mcp_servers/
+	uv run ruff check --fix .
 
 format:
-	uv run black src/vdentify/ mcp_servers/
+	uv run black src/ mcp_servers/ preprocessor/ tools/ tests/
 
 type-check:
-	uv run mypy src/vdentify/
+	uv run mypy src/vdentify/ mcp_servers/ preprocessor/ tools/
 
 check: lint type-check test
 	@echo "All checks passed ✓"

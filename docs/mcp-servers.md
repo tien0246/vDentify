@@ -45,21 +45,29 @@ Each agent receives tools from the appropriate MCP server:
 
 | Stage | MCP Server | Tools |
 |-------|------------|-------|
-| BinDiff Selection (deterministic) | Diff (8891) | get_diff_summary, list_matched_functions, list_unmatched_functions |
-| CodeQL Query (deterministic) | BinQL (8892) | compare_function_context, get_call_edges |
+| BinDiff candidate selection (deterministic) | Diff (8891) | `get_diff_summary`, `list_matched_functions`, `list_unmatched_functions` |
+| Compact evidence per candidate (deterministic) | BinQL (8892) | `compare_function_evidence_batch` |
+| Investigation (LLM) | BinQL (8892) | the 10 tools in `_DEEP_ANALYSIS_TOOLS` (see below) |
+| Frontier expansion (deterministic) | Diff (8891) + BinQL (8892) | `list_matched_functions`, `list_unmatched_functions`, `compare_function_evidence_batch` |
 
-Connection uses streamable-http transport (FastMCP 3.x default).
+Classification and the Evidence Report crew receive no MCP tools.
+
+Connection uses FastMCP's HTTP transport (`mcp.run(transport="http", ...)`);
+`pyproject.toml` and both server images pin `fastmcp>=2.0.0`.
 Server URLs are configured with `VDENTIFY_MCP_DIFF_SERVER_URL` and
 `VDENTIFY_MCP_BINQL_SERVER_URL` in `.env`.
 
 ### Standalone
 
+Run both as modules from the repository root; `mcp_servers.binql.server` imports
+`mcp_servers.binql.codeql_server` and needs the package on `sys.path`.
+
 ```bash
 # Diff server
-python mcp_servers/diff/server.py
+python -m mcp_servers.diff.server
 
 # BinQL server (requires CodeQL CLI)
-CODEQL_BINARY_PATH=/path/to/codeql python mcp_servers/binql/server.py
+CODEQL_BINARY_PATH=/path/to/codeql python -m mcp_servers.binql.server
 ```
 
 ---
@@ -78,11 +86,9 @@ Returns overall diff metrics.
 Parameters:
   diff_path: str - Path to .BinDiff file
 
-Returns: JSON with:
+Returns: JSON with status and a summary object:
   - similarity: float (0.0-1.0)
   - confidence: float (0.0-1.0)
-  - total_functions_primary: int
-  - total_functions_secondary: int
   - matched_functions: int
   - unmatched_primary: int
   - unmatched_secondary: int
@@ -91,55 +97,68 @@ Returns: JSON with:
 Example response:
 ```json
 {
-  "similarity": 0.92,
-  "confidence": 0.87,
-  "total_functions_primary": 1423,
-  "total_functions_secondary": 1425,
-  "matched_functions": 1410,
-  "unmatched_primary": 13,
-  "unmatched_secondary": 15
+  "status": "success",
+  "summary": {
+    "similarity": 0.92,
+    "confidence": 0.87,
+    "matched_functions": 1410,
+    "unmatched_primary": 13,
+    "unmatched_secondary": 15
+  }
 }
 ```
 
 #### `list_matched_functions`
 
-Returns matched function pairs, sorted by (-confidence, +similarity) to prioritize high-confidence changes.
+Returns matched function pairs under the deterministic candidate contract:
+filter on `confidence >= min_confidence` and `similarity < max_similarity`,
+then order by similarity ascending, confidence descending, primary address
+ascending, and secondary address ascending. Filtering happens before limiting,
+so low-similarity (most-changed) pairs come first.
 
 ```
 Parameters:
   diff_path: str - Path to .BinDiff file
-  primary_export_path: str - Path to primary .BinExport file
-  secondary_export_path: str - Path to secondary .BinExport file
-  count: int (default: 20) - Maximum results to return
+  primary_export_path: str - Path to primary (before) .BinExport file
+  secondary_export_path: str - Path to secondary (after) .BinExport file
+  count: int | None (default: 20) - Maximum results, or None for all matches
+  min_confidence: float (default: 0.0) - Minimum confidence to include
+  max_similarity: float | None (default: None → 1.0) - Exclusive maximum similarity
 
-Filters:
-  - confidence >= 0.6
-
-Returns: JSON array of:
+Returns: JSON with status and matched_functions, a list of:
   - primary_name: str
   - primary_address: str (hex)
   - secondary_name: str
   - secondary_address: str (hex)
   - similarity: float
   - confidence: float
-  - algorithm: str
 ```
+
+The server default for `min_confidence` is `0.0`. The pipeline always passes an
+explicit value from the `deterministic_seed_min_confidence` setting
+(`VDENTIFY_DETERMINISTIC_SEED_MIN_CONFIDENCE`, default `0.2`), and
+`vdentify.tools.diff_builder` passes `max_similarity=1.0`. No BinDiff match
+metadata beyond these fields is returned.
 
 #### `list_unmatched_functions`
 
-Returns functions present in only one binary version.
+Returns functions present in only one binary version, ordered by ascending
+address on each side.
 
 ```
 Parameters:
   diff_path: str - Path to .BinDiff file
-  primary_export_path: str - Path to primary .BinExport file
-  secondary_export_path: str - Path to secondary .BinExport file
-  count: int (default: 20) - Maximum results per side
+  primary_export_path: str - Path to primary (before) .BinExport file
+  secondary_export_path: str - Path to secondary (after) .BinExport file
+  count: int | None (default: 20) - Maximum results per side, or None for all
 
-Returns: JSON with:
-  - primary_only: list of {name, address}
-  - secondary_only: list of {name, address}
+Returns: JSON with status and:
+  - primary_unmatched: list of {name, address}
+  - secondary_unmatched: list of {name, address}
 ```
+
+All three tools require absolute paths that resolve inside
+`VDENTIFY_OUTPUT_ROOT` (default `/data/output`) and have the expected suffix.
 
 ---
 
@@ -158,72 +177,233 @@ The service does not maintain a second database or SQLite result cache.
 
 | Environment Variable | Default | Description |
 |---------------------|---------|-------------|
-| `CODEQL_BINARY_PATH` | - | Path to CodeQL CLI binary |
+| `CODEQL_BINARY_PATH` | - | CodeQL CLI executable or install directory (falls back to `codeql` on `PATH`) |
 | `VDENTIFY_QL_DIR` | Repository `ql/` | Directory containing `Binary.qll` |
+| `VDENTIFY_OUTPUT_ROOT` | `/data/output` | Analysis output root; holds `codeql-db/` and `inputs/` |
+| `HOST` | `127.0.0.1` | Bind address |
 | `PORT` | `8892` | Server port |
+
+The Diff server reads the same `VDENTIFY_OUTPUT_ROOT`, `HOST`, and `PORT`
+(default `8891`).
+
+The database is not a tool parameter: every tool resolves the one shared database
+at `$VDENTIFY_OUTPUT_ROOT/codeql-db` (default `/data/output/codeql-db`). There is
+no arbitrary-query tool. Every tool returns a JSON string whose `status` is
+`"success"` or `"failure"` (`trace_value_flow` can also return `"unavailable"` or
+`"unsupported"`).
+
+`role` is always the literal `"before"` or `"after"`. Selectors named
+`function_name_or_address` accept an extracted function name or a `0x…`
+hexadecimal address; `address` selectors accept a `0x…` address or an extracted
+symbol name.
 
 ### Tools
 
-#### `run_query`
+The server exposes 11 tools. One is for the deterministic orchestrator; the other
+10 form the investigation agent's allowlist (`_DEEP_ANALYSIS_TOOLS` in
+`src/vdentify/agents/crew.py`).
 
-Executes an arbitrary QL query against the shared multi-binary database.
+| Tool | Consumer |
+|------|----------|
+| `compare_function_evidence_batch` | Deterministic orchestrator only |
+| `read_memory` | Investigation agent |
+| `get_address_references` | Investigation agent |
+| `get_microcode_slice` | Investigation agent |
+| `get_assembly_diff` | Investigation agent |
+| `get_code_slice` | Investigation agent |
+| `get_function_types` | Investigation agent |
+| `trace_value_flow` | Investigation agent |
+| `get_callers` | Investigation agent |
+| `get_callees` | Investigation agent |
+| `verify_call_chain` | Investigation agent |
 
-```
-Parameters:
-  ql_query: str - QL query string
+#### `compare_function_evidence_batch` (orchestrator)
 
-Returns: JSON query results (format depends on query)
-```
-
-Example:
 ```python
-run_query(
-    ql_query="""
-    import Binary
-    from Binary::BinaryInput input, Binary::Function f
-    where input.getFile() = f.getFile() and input.isBefore()
-    select input.getRole(), f.getName(), f.getAddressStart()
-    """
-)
+compare_function_evidence_batch(
+    candidates: list[dict[str, str | float]],
+    hunk_offset: int,
+    hunk_limit: int,
+    context_lines: int,
+    hunk_line_limit: int,
+) -> str
 ```
 
-#### `get_function_context`
+Builds compact paired evidence for a batch of candidates. Its docstring states it
+is "intended for the orchestrator, not for LLM exploration": full pseudocode stays
+in CodeQL and only changed hunks, graph/string deltas, analysis status, and stable
+references leave the server.
 
-Convenience tool that retrieves comprehensive context for a function.
+Each `candidates` entry carries `candidate_id`, optional `before_function` and
+`after_function` selectors (at least one is required), and optional `similarity`
+and `confidence`. At most 100 candidates per call.
 
+Returns `candidates`, a list of:
+- `candidate_id`, `similarity`, `confidence`
+- `before` / `after`: per-role side with `function_name`, `function_address`,
+  truncated `callers` / `callees` / `string_references` plus their full counts,
+  `context_truncated`, `analysis_status`, `name_provenance`, `assembly_digest`,
+  and a `code_reference` (evidence id, kind, line count, content digest) - never
+  the pseudocode itself. `null` when the role has no matching function.
+- `diff_hunks`: selected unified-diff hunks with before/after line ranges,
+  `lines`, and a per-hunk `truncated` flag; `has_more_diff_hunks` for paging
+- `changed_evidence`: which of `function`, `pseudocode`, `assembly`,
+  `call_graph`, `strings`, `analysis_status` differ
+- `added_callers` / `removed_callers` / `added_callees` / `removed_callees` /
+  `added_strings` / `removed_strings`
+
+Ambiguous or unresolvable selectors return a failure with `error_code`
+`function_selector_not_found` and the offending role and selector.
+
+#### `read_memory`
+
+```python
+read_memory(role: InputRole, address: str, length: int) -> str
 ```
-Parameters:
-  role: str - Exactly "before" or "after"
-  function_name_or_address: str - Function name or hex address
 
-Returns: JSON with:
-  - function_name: str
-  - address: str
-  - decompiled_code: str
-  - callers: list[str]
-  - callees: list[str]
-  - string_references: list[str]
+Reads a bounded virtual-memory range from the archived input binary via LIEF
+(1-4096 bytes). Returns `binary`, `selector`, canonical `address`, `length`,
+`cached`, the containing `segment` (name, start, end, permissions) or `null`, and
+`hex`, `ascii`, and NUL-terminated `string` interpretations. Raw segment bytes
+are never stored in CodeQL.
+
+#### `get_address_references`
+
+```python
+get_address_references(role: InputRole, address: str, offset: int, limit: int) -> str
 ```
 
-#### `list_functions`
+Returns IR references to an address or symbol. Paginated (`limit` <= 200); returns
+`total`, `has_more`, and `references` of `{kind, function_name, function_address,
+site_address, item_index, text}`, where `kind` is `assembly_operand`,
+`pseudocode_object`, `microcode_address`, or `microcode_call_target`.
 
-Lists all functions for one input role.
+#### `get_microcode_slice`
 
+```python
+get_microcode_slice(
+    role: InputRole,
+    function_name_or_address: str,
+    offset: int,
+    limit: int,
+    start_address: str,
+) -> str
 ```
-Parameters:
-  role: str - Exactly "before" or "after"
 
-Returns: JSON array of:
-  - name: str
-  - address: str
-  - size: int
+Returns bounded top-level Hex-Rays microcode instructions for one function
+(`limit` <= 200; `start_address` may be empty for no lower bound). Returns a
+`microcode` summary (`status`, `error_kind`, `message`, `digest`, `maturity`,
+`block_count`, `instruction_count`, and `detail` of `full`, `top_level`, or
+`unavailable`) plus `instructions` of `{block, index, address, opcode, text}`.
+
+#### `get_assembly_diff`
+
+```python
+get_assembly_diff(
+    before_function: str,
+    after_function: str,
+    context_lines: int,
+    hunk_limit: int,
+    hunk_offset: int,
+) -> str
 ```
+
+Paginated assembly hunks for one paired function, diffed on address-independent
+instruction text (`context_lines` 0-20). Returns `before` / `after` identities,
+both instruction counts, `total_hunks`, `has_more`, and `hunks`, each with
+`operations` (difflib opcode ranges) and the `before` / `after` instructions
+(`index`, `address`, `mnemonic`, `operands`).
+
+#### `get_code_slice`
+
+```python
+get_code_slice(
+    role: InputRole,
+    function_name_or_address: str,
+    start_line: int,
+    line_count: int,
+) -> str
+```
+
+A compact, tab-numbered pseudocode range for one function (`line_count` <= 200).
+An address selector also resolves through any instruction the function owns;
+`resolved_by` reports `function_name`, `function_entry`, or
+`instruction_address`. Returns `start_line`, `end_line`, `returned_lines`,
+`total_lines`, `has_more`, `next_start_line`, `content_digest` (whole function),
+`slice_digest`, and `code`. An out-of-range `start_line` fails with a
+`remediation` hint.
+
+#### `get_function_types`
+
+```python
+get_function_types(
+    role: InputRole,
+    function_name_or_address: str,
+    offset: int,
+    limit: int,
+) -> str
+```
+
+Typed return and local-variable metadata (`limit` <= 200). Returns `entries` of
+`{kind, index, name, type, width, variable_kind, location_kind}`, where `kind` is
+`return` (with `index` -1) or `variable`, plus `total` and `has_more`.
+
+#### `trace_value_flow`
+
+```python
+trace_value_flow(
+    role: InputRole,
+    function_name_or_address: str,
+    offset: int,
+    limit: int,
+) -> str
+```
+
+Normalized typed microcode def-use edges for one function. Full operand trees are
+required: the response never substitutes pseudocode or call adjacency. Returns
+`status` `unavailable` when microcode generation failed, `unsupported` when full
+operand detail was not extracted (both with a `reason` and empty `edges`), and
+otherwise `success` with interned tables - `instruction_columns` /
+`instructions`, `operand_columns` / `operands`, and `edge_columns` / `edges`
+(`source_operand_id`, `sink_operand_id`, `storage_kind`, `storage_key`,
+`provenance`) - so repeated edge endpoints are not duplicated.
+
+#### `get_callers` / `get_callees`
+
+```python
+get_callers(role: InputRole, function_name_or_address: str) -> str
+get_callees(role: InputRole, function_name_or_address: str) -> str
+```
+
+Every resolved one-hop caller or callee with source-specific provenance. Returns
+`direction`, the resolved `root` (`name`, `address`, `selector`), `found`,
+`edge_count`, and `edges` of `{caller, caller_address, callee, callee_address,
+verified, provenance, confidence, sources}`. `provenance` is one of
+`assembly_direct_xref`, `assembly_indirect_xref`, `hexrays_microcode`, or
+`hexrays_pseudocode`; only `assembly_direct_xref` is `verified` and `high`
+confidence. `sources` lists every corroborating site with its provenance,
+`site_address`, and `strength`.
+
+#### `verify_call_chain`
+
+```python
+verify_call_chain(role: InputRole, function_names: list[str]) -> str
+```
+
+Resolves an ordered chain of at least two names or addresses into consecutive
+call edges. Returns `complete` (every edge resolved), `direct_complete` (every
+edge a direct assembly xref), and per-edge `{index, caller, callee,
+requested_caller, requested_callee, resolved, verified, provenance, confidence,
+caller_address, callee_address, sources}`. Unresolved edges report provenance
+`unresolved` and confidence `none`. Names that resolve to ambiguous edges fail
+with `ambiguous_edge_indexes`.
 
 ---
 
 ## Health Checks
 
-All servers expose a `GET /health` endpoint:
+All servers expose a `GET /health` endpoint, registered with
+`@mcp.custom_route("/health", methods=["GET"])`:
 
 ```bash
 curl http://localhost:8891/health
@@ -233,15 +413,21 @@ curl http://localhost:8892/health
 # OK
 ```
 
+It returns `503` with the reason when the server is not ready. The Diff server
+requires `python-bindiff` / `python-binexport` plus `diff.BinDiff` and exactly one
+`.BinExport` under each `inputs/<role>/`. The BinQL server requires a resolvable
+CodeQL executable, a valid `codeql-db/`, and a ready persistent runtime.
+
 ---
 
 ## Transport Protocol
 
-All servers use HTTP transport via FastMCP's `run_http()`:
+Both servers run FastMCP's HTTP transport:
 
 ```python
-mcp = FastMCP("diff-mcp")
-mcp.run(transport="http", host="0.0.0.0", port=int(os.environ.get("PORT", "8891")))
+mcp = FastMCP("Diff MCP Server")
+mcp.run(transport="http", host=os.getenv("HOST", "127.0.0.1"),
+        port=int(os.getenv("PORT", "8891")))
 ```
 
 Agents connect via CrewAI tool wrappers that call the MCP endpoints.

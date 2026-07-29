@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Protocol, cast
 
-from vdentify.cvss import calculate_cvss31, severity_for_score
+from vdentify.agents.analysis_loop import recompute_finding_scores
 from vdentify.schemas.models import (
     CandidateAssessment,
     CandidateInvestigation,
@@ -28,6 +28,7 @@ from vdentify.schemas.models import (
     TargetedEvidence,
     VulnerabilityFinding,
 )
+from vdentify.tools.codeql_builder import _canonical_address
 
 
 @dataclass(frozen=True)
@@ -1131,7 +1132,7 @@ class CandidatePipeline:
         return (
             "identity",
             finding.function_name,
-            CandidatePipeline._canonical_address(finding.function_address),
+            _canonical_address(finding.function_address),
             finding.vulnerability_type,
             finding.cwe_id,
         )
@@ -1322,7 +1323,7 @@ class CandidatePipeline:
         identities = {
             (
                 side.function_name,
-                CandidatePipeline._canonical_address(side.function_address),
+                _canonical_address(side.function_address),
             )
             for side in (candidate.before, candidate.after)
             if side is not None and side.function_name and side.function_address
@@ -1340,7 +1341,7 @@ class CandidatePipeline:
         for item_kind, function_name, function_address in scoped_items:
             identity = (
                 function_name,
-                CandidatePipeline._canonical_address(function_address),
+                _canonical_address(function_address),
             )
             if identity not in identities:
                 return (
@@ -1348,13 +1349,6 @@ class CandidatePipeline:
                     f"out-of-scope function {function_name}@{function_address}"
                 )
         return ""
-
-    @staticmethod
-    def _canonical_address(address: str) -> str:
-        try:
-            return hex(int(address, 16))
-        except ValueError:
-            return address.strip().lower()
 
     @staticmethod
     def _record_targeted_provenance(
@@ -1408,8 +1402,12 @@ class CandidatePipeline:
             requires_graph = any(
                 request.kind in graph_kinds for request in state.evidence_requests
             ) or any(
+                # Of the obligation kinds this pipeline actually creates
+                # (change_coverage, root_cause, causal_chain, primitive,
+                # classification), only causal_chain needs call-graph frontier
+                # expansion to be discharged.
                 obligation.status == "open"
-                and obligation.kind in {"reachability", "value_flow", "causal_chain"}
+                and obligation.kind == "causal_chain"
                 for obligation in state.proof_obligations
             )
             candidate = candidates_by_id[candidate_id]
@@ -1503,9 +1501,7 @@ class CandidatePipeline:
 
     @staticmethod
     def _apply_cvss(assessment: CandidateAssessment) -> None:
-        for finding in assessment.findings:
-            finding.cvss_estimate = calculate_cvss31(finding.cvss_metrics)
-            finding.severity = severity_for_score(finding.cvss_estimate)
+        recompute_finding_scores(assessment.findings)
 
     @staticmethod
     def _derive_provenance_work_orders(
@@ -1767,6 +1763,7 @@ class CandidatePipeline:
         )
 
     def _checkpoint(self) -> None:
+        """Acquire ``_state_lock`` and snapshot state; for callers not holding it."""
         with self._state_lock:
             self._checkpoint_unlocked()
 

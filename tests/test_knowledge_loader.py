@@ -1,7 +1,6 @@
 """Tests for just-in-time knowledge retrieval."""
 
 from vdentify.knowledge_loader import (
-    get_codeql_query_reference,
     get_cwe_classification_reference,
     get_cwe_classification_scope,
 )
@@ -37,10 +36,3 @@ def test_cwe_scope_contains_candidate_and_related_taxonomy_records():
     assert "CWE-119" in scope
     assert "CWE-125" in scope
     assert "CWE-20" not in scope
-
-
-def test_codeql_query_reference_is_available():
-    reference = get_codeql_query_reference()
-
-    assert "Schema Overview" in reference
-    assert "import Binary" in reference

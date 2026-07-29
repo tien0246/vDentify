@@ -788,3 +788,47 @@ class TestReconcileStandaloneFindings:
         _reconcile_standalone_findings(report, [SimpleNamespace(findings=[candidate])])
 
         assert correlated.root_cause == "synthesised cross-function cause"
+
+
+class TestUnfulfilledEvidenceRequests:
+    """The CLI filter must use the pipeline's request identity, line window included."""
+
+    @staticmethod
+    def _request(**overrides):
+        from vdentify.schemas.models import EvidenceRequest
+
+        base = {
+            "kind": "code_slice",
+            "role": "after",
+            "function_name_or_address": "parse_header",
+            "reason": "need the bounds check region",
+        }
+        base.update(overrides)
+        return EvidenceRequest(**base)
+
+    def test_slices_differing_only_by_line_window_are_distinct(self):
+        from vdentify.cli import _unfulfilled_evidence_requests
+
+        answered = self._request(start_line=1, line_count=80)
+        # Same function and role, different region of the decompilation.
+        pending = self._request(start_line=81, line_count=80)
+
+        remaining = _unfulfilled_evidence_requests(
+            [answered, pending],
+            [SimpleNamespace(request=answered)],
+        )
+
+        assert remaining == [pending]
+
+    def test_exact_repeat_request_is_dropped(self):
+        from vdentify.cli import _unfulfilled_evidence_requests
+
+        answered = self._request(start_line=10, line_count=40)
+        repeat = self._request(start_line=10, line_count=40, reason="asking once more")
+
+        remaining = _unfulfilled_evidence_requests(
+            [repeat],
+            [SimpleNamespace(request=answered)],
+        )
+
+        assert remaining == []

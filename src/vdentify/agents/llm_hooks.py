@@ -405,15 +405,10 @@ def _record_invalid_input_role(tool_name: str, tool_args: dict | str) -> None:
         "read_memory",
         "get_function_types",
         "get_microcode_slice",
-        "get_function_context",
         "get_callers",
         "get_callees",
-        "list_functions",
-        "get_call_edges",
         "trace_value_flow",
         "verify_call_chain",
-        "trace_callers",
-        "trace_callees",
     }:
         return
     match tool_args:
@@ -443,10 +438,7 @@ def _record_invalid_input_role(tool_name: str, tool_args: dict | str) -> None:
 
 def _record_verified_direct_edges(tool_name: str, output: Any) -> None:
     """Record direct edges from the bounded CodeQL edge-verification tool."""
-    if not (
-        tool_name.endswith("get_call_edges")
-        or tool_name.endswith("verify_call_chain")
-    ):
+    if not tool_name.endswith("verify_call_chain"):
         return
 
     match output:
@@ -466,23 +458,14 @@ def _record_verified_direct_edges(tool_name: str, output: Any) -> None:
     if role not in {"before", "after"}:
         return
     for edge in payload.get("edges", []):
-        match tool_name, edge:
-            case _, {
+        match edge:
+            case {
                 "caller": str() as caller,
                 "caller_address": str() as caller_address,
                 "callee": str() as callee,
                 "callee_address": str() as callee_address,
                 "verified": True,
             }:
-                _record_direct_edge(
-                    (role, caller, caller_address, callee, callee_address)
-                )
-            case name, {
-                "caller": str() as caller,
-                "caller_address": str() as caller_address,
-                "callee": str() as callee,
-                "callee_address": str() as callee_address,
-            } if name.endswith("get_call_edges"):
                 _record_direct_edge(
                     (role, caller, caller_address, callee, callee_address)
                 )

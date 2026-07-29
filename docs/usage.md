@@ -42,12 +42,14 @@ This produces the output directory:
 
 ```
 output/
-├── vuln/
-│   ├── vuln.BinExport
-│   └── codeql-db/
-├── patched/
-│   ├── patched.BinExport
-│   └── codeql-db/
+├── inputs/
+│   ├── before/
+│   │   ├── <before-binary-stem>.BinExport
+│   │   └── source-archive/
+│   └── after/
+│       ├── <after-binary-stem>.BinExport
+│       └── source-archive/
+├── codeql-db/                  # one shared multi-binary database, keyed by comparison and role
 └── diff.BinDiff
 ```
 
@@ -213,21 +215,29 @@ docker compose down
 
 ### Console Output
 
-The agent pipeline logs progress to the console with timestamps:
+The CLI logs progress to the console with timestamps. `execute()` frames the run
+in phases (`[Phase 1] Docker Preprocessing`, the optional
+`[Phase 1.5] Starting MCP Servers`, `[Phase 2] Multi-Agent Analysis`, each
+followed by a `Complete (<seconds>s)` line and a final
+`Analysis complete in <seconds>s`).
 
-```
-[*] Phase 1: Docker preprocessing...
-[*]   IDA analysis complete (42.3s)
-[*]   BinExport + BinDiff complete (18.7s)
-[*]   TRAP + CodeQL DB complete (31.2s)
-[*] Phase 2: Multi-agent analysis...
-[*]   BinDiff Selection: Found 8 candidate functions (deterministic)
-[*]   CodeQL Query: Retrieved context for 8 functions (deterministic)
-[*]   Code Analysis: 3 security-relevant changes identified (deterministic)
-[*]   Vulnerability Analysis: 2 vulnerabilities classified (deterministic)
-[*]   Report Writer: Final report generated (LLM)
-[*] Analysis complete.
-```
+Inside phase 2, `run_analysis()` logs, among others:
+
+| Log line | Meaning |
+|----------|---------|
+| `Analysis model: <model>` | Resolved LLM model for the run |
+| `Audit-all mode: analyzing ALL changed functions` | Only with `--audit-all` |
+| `MCP server connections:` + summary | Diff and BinQL endpoints in use |
+| `Pre-flight OK: binql_tools=<n>` | Required MCP tools are present |
+| `Deterministic DiffCheckResult built via MCP: <n> candidates` | Deterministic BinDiff selection result |
+| `Evidence frontier: <n> changed candidates, <n> semantic no-ops` | Deterministic compact evidence result |
+| `Candidate analysis worker pool: concurrency=<n>` | Per-candidate LLM concurrency |
+| `Frontier expansion round <n>: analyzing <n> functions` | Each frontier-expansion round |
+| `Candidate execution metrics written to <path>` | Per-candidate metrics artifact |
+| `Report saved to <path>` | Only with `--output-json` |
+
+Preprocessing itself logs `[Step 1/4]` through `[Step 4/4]` from inside the
+container; see [Docker Preprocessing](preprocessing.md).
 
 ### JSON Report
 
@@ -269,14 +279,21 @@ If you have pre-computed BinDiff or CodeQL results from other tools:
 1. Organize them in the expected directory structure:
    ```
    output/
-   ├── vuln/
-   │   ├── vuln.BinExport
-   │   └── codeql-db/
-   ├── patched/
-   │   ├── patched.BinExport
-   │   └── codeql-db/
+   ├── inputs/
+   │   ├── before/
+   │   │   ├── <before-binary-stem>.BinExport
+   │   │   └── source-archive/
+   │   └── after/
+   │       ├── <after-binary-stem>.BinExport
+   │       └── source-archive/
+   ├── codeql-db/
    └── diff.BinDiff
    ```
+
+   `inputs/<role>/` must contain exactly one `.BinExport` file; the name is not
+   fixed. `codeql-db/` is a single multi-binary CodeQL database holding both
+   roles - not one database per binary - and must contain
+   `codeql-database.yml` and `db-binary/binary.dbscheme`.
 
 2. Run analysis only:
    ```bash

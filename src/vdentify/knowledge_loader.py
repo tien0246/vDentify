@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -11,8 +10,6 @@ from vdentify.cwe_taxonomy import (
     canonical_cwe_id,
     get_cwe_taxonomy,
 )
-
-logger = logging.getLogger(__name__)
 
 
 def _find_knowledge_root() -> Path:
@@ -97,18 +94,3 @@ def get_cwe_classification_reference(cwe_ids: Iterable[str]) -> str:
         "- If the evidence cannot distinguish candidates, retain the uncertainty.",
     ))
     return "\n".join(lines)
-
-
-def get_codeql_query_reference() -> str:
-    """Load the human-maintained CodeQL binary query reference."""
-    ref_path = _KNOWLEDGE_ROOT / "codeql-binary-reference.md"
-    if not ref_path.exists():
-        logger.warning("CodeQL query reference not found: %s", ref_path)
-        return ""
-    try:
-        content = ref_path.read_text(encoding="utf-8")
-    except OSError as error:
-        logger.warning("Failed to read CodeQL query reference: %s", error)
-        return ""
-    lines = content.split("\n", 1)
-    return lines[1].strip() if len(lines) > 1 else content.strip()

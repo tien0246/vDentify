@@ -12,7 +12,6 @@ from vdentify.schemas.models import (
     CandidateFunction,
     CallEdgeEvidence,
     CVSS31Metrics,
-    DataFlowPath,
     DeepAnalysisEntry,
     DeepAnalysisResult,
     DiffCheckResult,
@@ -78,19 +77,6 @@ class TestModelChain:
                     function_address="0x22ef30",
                     change_description="Added stack depth limit check before recursive descent",
                     reasoning="Patch adds bounds check preventing stack overflow via deeply nested input",
-                    data_flow_paths=[
-                        DataFlowPath(
-                            source_function="luaL_loadbuffer",
-                            sink_function="luaY_parser",
-                            call_chain=["luaL_loadbuffer", "lua_load", "luaY_parser"],
-                            taint_description="User-provided Lua script buffer flows through load API to parser",
-                            confidence=0.9,
-                        )
-                    ],
-                    callers_explored=["lua_load", "luaL_loadbuffer"],
-                    callees_explored=["luaX_next", "expr", "statement"],
-                    max_caller_depth=2,
-                    max_callee_depth=3,
                     interesting_patterns=["Unbounded recursion in grammar rules"],
                     summary="Parser accepts arbitrary nesting depth, patch adds limit",
                 ),
@@ -220,11 +206,14 @@ class TestModelChain:
 
         assert diff_name == analysis_name == finding_name == report_name == "luaY_parser"
 
-        # Call chain should propagate from analysis → vuln → report
-        analysis_chain = analysis.analyses[0].data_flow_paths[0].call_chain
+        # Call chain should propagate from vuln → report
         vuln_chain = vuln.findings[0].call_chain
         report_chain = report.findings[0].call_chain
-        assert analysis_chain == vuln_chain == report_chain
+        assert vuln_chain == report_chain == ["luaL_loadbuffer", "lua_load", "luaY_parser"]
+
+        assert analysis.analyses[0].interesting_patterns == [
+            "Unbounded recursion in grammar rules"
+        ]
 
 
 # ===========================================================================

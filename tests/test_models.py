@@ -7,16 +7,12 @@ from vdentify.schemas.models import (
     CallEdgeEvidence,
     CandidateInvestigation,
     CandidateFunction,
-    CodeQLQueryResult,
     DeepAnalysisEntry,
     DeepAnalysisResult,
     DiffCheckResult,
-    FunctionAnalysisStatus,
-    FunctionContext,
     PatchDescription,
     SeverityLevel,
     StaticEvidenceStep,
-    ToolError,
     VulnAnalysisResult,
     VulnerabilityFinding,
     VulnerabilityReport,
@@ -144,52 +140,6 @@ class TestDiffCheckResult:
         assert len(result.unmatched_functions) == 2
         assert result.unmatched_functions[0].binary == "patched"
         assert result.unmatched_functions[1].binary == "vulnerable"
-
-
-class TestFunctionContext:
-    def test_defaults(self):
-        ctx = FunctionContext(
-            function_name="test_func",
-            address="0x401000",
-            vuln_decompiled_code="int x = buf[i];",
-            patched_decompiled_code="if (i < len) { int x = buf[i]; }",
-        )
-        assert ctx.callers == []
-        assert ctx.callees == []
-        assert ctx.string_references == []
-        assert ctx.vulnerable_analysis_status == []
-        assert ctx.patched_analysis_status == []
-
-    def test_preserves_extractor_failure_provenance(self):
-        ctx = FunctionContext(
-            function_name="test_func",
-            address="0x401000",
-            vuln_decompiled_code="(not available)",
-            patched_decompiled_code="int test_func(void) { return 0; }",
-            vulnerable_analysis_status=[
-                FunctionAnalysisStatus(
-                    stage="decompile",
-                    status="failure",
-                    error_kind="DecompilerError",
-                    message="decompiler unavailable",
-                )
-            ],
-        )
-
-        assert ctx.vulnerable_analysis_status[0].status == "failure"
-
-    def test_with_context(self):
-        ctx = FunctionContext(
-            function_name="process",
-            address="0x402000",
-            vuln_decompiled_code="void process(char *buf) { ... }",
-            patched_decompiled_code="void process(char *buf, int len) { ... }",
-            callers=["main", "handler"],
-            callees=["memcpy", "strlen"],
-            string_references=["error: buffer overflow"],
-        )
-        assert len(ctx.callers) == 2
-        assert "memcpy" in ctx.callees
 
 
 class TestSeverityLevel:
@@ -424,43 +374,6 @@ class TestVulnerabilityReport:
         assert restored.executive_summary == "Test"
 
 
-class TestCodeQLQueryResult:
-    def test_empty_contexts(self):
-        result = CodeQLQueryResult(function_contexts=[])
-        assert result.function_contexts == []
-
-    def test_with_contexts(self):
-        result = CodeQLQueryResult(
-            function_contexts=[
-                FunctionContext(
-                    function_name="foo",
-                    address="0x1000",
-                    vuln_decompiled_code="int foo() { return 0; }",
-                    patched_decompiled_code="int foo() { return 1; }",
-                ),
-            ]
-        )
-        assert len(result.function_contexts) == 1
-        assert result.function_contexts[0].function_name == "foo"
-
-    def test_json_roundtrip(self):
-        result = CodeQLQueryResult(
-            function_contexts=[
-                FunctionContext(
-                    function_name="bar",
-                    address="0x2000",
-                    vuln_decompiled_code="void bar() {}",
-                    patched_decompiled_code="void bar(int n) {}",
-                    callers=["main"],
-                    callees=["malloc"],
-                    string_references=["error"],
-                ),
-            ]
-        )
-        restored = CodeQLQueryResult.model_validate_json(result.model_dump_json())
-        assert restored.function_contexts[0].callers == ["main"]
-
-
 class TestVulnAnalysisResult:
     def test_empty_findings(self):
         result = VulnAnalysisResult(findings=[])
@@ -501,48 +414,24 @@ class TestDeepAnalysisEntry:
             reasoning="Prevents buffer overflow by validating input length",
         )
         assert entry.function_name == "process_cmd"
-        assert entry.data_flow_paths == []
-        assert entry.callers_explored == []
+        assert entry.function_address == ""
+        assert entry.interesting_patterns == []
         assert entry.summary == ""
-        assert entry.needs_more_context is False
 
     def test_full(self):
-        from vdentify.schemas.models import DataFlowPath
         entry = DeepAnalysisEntry(
             function_name="parse_header",
             function_address="0x401234",
             change_description="Added length validation",
             reasoning="Prevents heap overflow",
-            data_flow_paths=[
-                DataFlowPath(
-                    source_function="recv",
-                    sink_function="memcpy",
-                    call_chain=["recv", "parse_header", "memcpy"],
-                    taint_description="recv reads into buf, parse_header passes length to memcpy",
-                    confidence=0.9,
-                ),
-            ],
-            callers_explored=["main", "handle_conn"],
-            callees_explored=["memcpy", "strlen"],
-            max_caller_depth=2,
-            max_callee_depth=1,
             interesting_patterns=["unchecked size from network input"],
             summary="Network-reachable buffer overflow",
         )
-        assert len(entry.data_flow_paths) == 1
-        assert entry.max_caller_depth == 2
+        assert entry.function_address == "0x401234"
+        assert entry.change_description == "Added length validation"
+        assert entry.reasoning == "Prevents heap overflow"
         assert "unchecked size" in entry.interesting_patterns[0]
-
-    def test_needs_more_context(self):
-        entry = DeepAnalysisEntry(
-            function_name="wrapper",
-            change_description="Changed call to inner_func",
-            reasoning="Need to examine inner_func",
-            needs_more_context=True,
-            additional_functions_needed=["inner_func"],
-        )
-        assert entry.needs_more_context is True
-        assert "inner_func" in entry.additional_functions_needed
+        assert entry.summary == "Network-reachable buffer overflow"
 
 
 class TestDeepAnalysisResult:
@@ -738,28 +627,3 @@ class TestFieldValidation:
                 exploitability="Remote code execution possible",
                 attack_vectors=["Network"],
             )
-
-
-# --- ToolError Tests ---
-
-
-class TestToolError:
-    def test_minimal(self):
-        e = ToolError(
-            tool_name="bindiff",
-            error_type="timeout",
-            message="Timed out after 60s",
-        )
-        assert e.retryable is True
-        assert e.suggestion == ""
-
-    def test_non_retryable(self):
-        e = ToolError(
-            tool_name="ida",
-            error_type="not_found",
-            message="Binary not found at path",
-            retryable=False,
-            suggestion="Check the binary path in config",
-        )
-        assert e.retryable is False
-        assert "path" in e.suggestion

@@ -133,21 +133,6 @@ export function severityColor(severity: string): string {
   }
 }
 
-export function severityMark(severity: string): string {
-  switch (severity) {
-    case "critical":
-      return "◆"
-    case "high":
-      return "▲"
-    case "medium":
-      return "●"
-    case "low":
-      return "▽"
-    default:
-      return "○"
-  }
-}
-
 export function cvssColor(score: number): string {
   if (score >= 9.0) return theme.error
   if (score >= 7.0) return theme.error

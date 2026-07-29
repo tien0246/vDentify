@@ -8,6 +8,7 @@ import json
 import logging
 import os
 from pathlib import Path
+from typing import Protocol, cast
 
 from fastmcp import FastMCP
 from starlette.requests import Request
@@ -69,11 +70,31 @@ def _artifact_readiness_error(root: Path) -> str | None:
     return None
 
 
+class FunctionMatch(Protocol):
+    """The subset of ``bindiff.file.FunctionMatch`` this server consumes.
+
+    ``python-bindiff`` ships no ``py.typed`` marker, so its records arrive as
+    ``Any``. This protocol pins the contract at our boundary instead.
+    """
+
+    @property
+    def address1(self) -> int: ...
+
+    @property
+    def address2(self) -> int: ...
+
+    @property
+    def similarity(self) -> float: ...
+
+    @property
+    def confidence(self) -> float: ...
+
+
 # Keep this contract aligned with vdentify.tools.diff_builder:
 # filter confidence >= minimum and similarity < maximum, then order by
 # similarity ascending, confidence descending, primary address ascending, and
 # secondary address ascending before applying the result limit.
-def _candidate_order_key(match: object) -> tuple[float, float, int, int]:
+def _candidate_order_key(match: FunctionMatch) -> tuple[float, float, int, int]:
     return (
         match.similarity,
         -match.confidence,
@@ -169,9 +190,12 @@ def list_matched_functions(
             )
         )
 
-        sorted_matches = sorted(diff.function_matches, key=_candidate_order_key)
+        sorted_matches: list[FunctionMatch] = sorted(
+            cast(list[FunctionMatch], diff.function_matches),
+            key=_candidate_order_key,
+        )
 
-        results = []
+        results: list[dict[str, str | float]] = []
         for match in sorted_matches:
             if match.confidence < min_confidence:
                 continue

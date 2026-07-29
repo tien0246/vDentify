@@ -9,7 +9,8 @@ services:
       platforms:
         - linux/amd64
     volumes:
-      - ./input:/data/input
+      - ./input:/data/input:ro
+      - ./signatures:/data/signatures:ro
       - ${VDENTIFY_OUTPUT_DIR:-./output}:/data/output
     profiles:
       - preprocess

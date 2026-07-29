@@ -320,8 +320,6 @@ class ProofObligation(BaseModel):
         "root_cause",
         "causal_chain",
         "primitive",
-        "reachability",
-        "value_flow",
         "classification",
     ]
     change_id: str = ""
@@ -395,83 +393,6 @@ class CandidateWorkState(BaseModel):
     progress_digest: str = ""
 
 
-class FunctionContext(BaseModel):
-    """Semantic context extracted for a candidate function from CodeQL databases."""
-
-    function_name: str
-    address: str
-    patched_function_name: str = ""
-    patched_address: str = ""
-    vuln_decompiled_code: str = Field(
-        description="Decompiled C pseudo-code from vulnerable version"
-    )
-    patched_decompiled_code: str = Field(
-        description="Decompiled C pseudo-code from patched version"
-    )
-    callers: list[str] = Field(
-        default_factory=list,
-        description="Functions that call the vulnerable function",
-    )
-    callees: list[str] = Field(
-        default_factory=list,
-        description="Functions called by the vulnerable function",
-    )
-    string_references: list[str] = Field(
-        default_factory=list,
-        description="String literals referenced by the vulnerable function",
-    )
-    patched_callers: list[str] = Field(default_factory=list)
-    patched_callees: list[str] = Field(default_factory=list)
-    patched_string_references: list[str] = Field(default_factory=list)
-    vulnerable_code_truncated: bool = False
-    patched_code_truncated: bool = False
-    vulnerable_analysis_status: list[FunctionAnalysisStatus] = Field(
-        default_factory=list,
-        description="Extractor outcomes for the vulnerable function",
-    )
-    patched_analysis_status: list[FunctionAnalysisStatus] = Field(
-        default_factory=list,
-        description="Extractor outcomes for the patched function",
-    )
-    context_changes: list[str] = Field(
-        default_factory=list,
-        description="Changed evidence categories retained beyond the pseudocode diff",
-    )
-    caller_chain: list[str] = Field(
-        default_factory=list,
-        description=(
-            "All traced caller chains from entry points to this function, "
-            "deduplicated and ranked by structural directness."
-        ),
-    )
-    callee_chain: list[str] = Field(
-        default_factory=list,
-        description=(
-            "All traced callee chains from this function to downstream sinks, "
-            "deduplicated and ranked by structural directness."
-        ),
-    )
-    code_diff: str = Field(
-        default="",
-        description="Unified diff between vulnerable and patched decompiled code",
-    )
-    feature_context: str = Field(
-        default="",
-        description=(
-            "Application feature context derived from web search grounding. "
-            "Maps the function to a high-level application capability, e.g. "
-            "'scripting engine — script parsing and compilation' or "
-            "'network server — client request handling'."
-        ),
-    )
-
-
-class CodeQLQueryResult(BaseModel):
-    """Output of the CodeQL Query Agent: semantic context for all candidate functions."""
-
-    function_contexts: list[FunctionContext]
-
-
 # --- Function Research Agent Output ---
 
 
@@ -519,78 +440,6 @@ class StaticEvidenceStep(BaseModel):
     )
 
 
-class DataFlowPath(BaseModel):
-    """A single traced data flow path from source to sink."""
-
-    source_function: str = Field(
-        description="Evidence-backed entry point where external influence enters"
-    )
-    sink_function: str = Field(
-        description="Evidence-backed operation where the relevant effect occurs"
-    )
-    call_chain: list[str] = Field(
-        min_length=2,
-        description=(
-            "Complete ordered list of functions from source to sink"
-        ),
-    )
-    edge_evidence: list[CallEdgeEvidence] = Field(
-        default_factory=list,
-        description="One evidence record for each adjacent pair in call_chain",
-    )
-    taint_description: str = Field(
-        description=(
-            "How attacker-controlled data transforms through each hop: "
-            "what variable/argument carries the taint at each step"
-        ),
-    )
-    reaches_vuln_function: bool = Field(
-        default=True,
-        description="Whether this path passes through the candidate vulnerability function",
-    )
-    confidence: float = Field(
-        ge=0.0, le=1.0,
-        description="Confidence that this path is reachable with attacker-controlled data",
-    )
-
-
-class CallChainAnalysis(BaseModel):
-    """Deep-dive research result for a single candidate function."""
-
-    function_name: str
-    function_address: str = Field(default="")
-    data_flow_paths: list[DataFlowPath] = Field(
-        default_factory=list,
-        description="All traced source→sink paths through or near this function",
-    )
-    callers_explored: list[str] = Field(
-        default_factory=list,
-        description="All caller functions explored during deep tracing (by name)",
-    )
-    callees_explored: list[str] = Field(
-        default_factory=list,
-        description="All callee functions explored during deep tracing (by name)",
-    )
-    max_caller_depth: int = Field(
-        default=0,
-        description="Maximum depth reached tracing callers upward",
-    )
-    max_callee_depth: int = Field(
-        default=0,
-        description="Maximum depth reached tracing callees downward",
-    )
-    interesting_patterns: list[str] = Field(
-        default_factory=list,
-        description="Notable relationships reconstructed from candidate evidence",
-    )
-    summary: str = Field(
-        description=(
-            "Concise summary of the research findings for this function: "
-            "the changed invariant, relevant paths or sequences, demonstrated effect, "
-            "constraints, and unresolved evidence gaps"
-        ),
-    )
-
 # --- Deep Code Analyst Output (merged Function Research + Code Analysis) ---
 
 
@@ -607,15 +456,6 @@ class DeepAnalysisEntry(BaseModel):
             "security disposition"
         )
     )
-    needs_more_context: bool = Field(default=False)
-    additional_functions_needed: list[str] = Field(default_factory=list)
-
-    # From CallChainAnalysis
-    data_flow_paths: list[DataFlowPath] = Field(default_factory=list)
-    callers_explored: list[str] = Field(default_factory=list)
-    callees_explored: list[str] = Field(default_factory=list)
-    max_caller_depth: int = Field(default=0)
-    max_callee_depth: int = Field(default=0)
     interesting_patterns: list[str] = Field(default_factory=list)
     summary: str = Field(default="")
 
@@ -1149,25 +989,3 @@ class VulnerabilityReport(BaseModel):
         """Ensure total_findings matches the actual findings list length."""
         self.total_findings = len(self.findings)
         return self
-
-
-# --- Tool Error ---
-
-
-class ToolError(BaseModel):
-    """Structured error from a tool invocation.
-
-    Tools return this instead of raising exceptions, so agents can
-    reason about failures and retry or adjust their approach.
-    """
-
-    tool_name: str = Field(description="Name of the tool that failed")
-    error_type: str = Field(
-        description="Error category: timeout, invalid_input, not_found, internal"
-    )
-    message: str = Field(description="Human-readable error message")
-    retryable: bool = Field(default=True, description="Whether the tool call can be retried")
-    suggestion: str = Field(
-        default="",
-        description="Suggested corrective action for the agent",
-    )

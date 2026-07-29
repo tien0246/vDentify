@@ -1,203 +1,499 @@
 # Pydantic Schema Reference
 
-All inter-agent communication in vDentify uses typed Pydantic models. CrewAI's `output_pydantic` parameter on Tasks forces the LLM to return structured, validated data.
+All inter-agent communication in vDentify uses typed Pydantic models. CrewAI's
+`output_pydantic` parameter on Tasks forces the LLM to return structured, validated data.
+Deterministic stages use the same models so that LLM output and non-LLM output are
+interchangeable at every boundary.
 
-All models are defined in `src/vdentify/schemas/models.py`.
+All models are defined in `src/vdentify/schemas/models.py`. `vdentify.schemas.__init__`
+re-exports the subset that callers outside the package need.
+
+The pipeline is Investigation → Classification → Evidence Report; see
+[agents.md](agents.md) for the stage descriptions this file mirrors.
+
+Full field tables below are given only for the models that cross an agent boundary
+(`DiffCheckResult`, `FunctionEvidencePair`, `EvidenceRequest`, `CandidateInvestigation`,
+`WeaknessHypothesis`, `CandidateAssessment`, `VulnerabilityFinding`,
+`VulnerabilityReportEntry`, `VulnerabilityReport`). The remaining models are described in
+prose with their producer and consumer, because their fields change with the deterministic
+builders.
 
 ---
 
-## Deterministic BinDiff Selection Output
+## Deterministic BinDiff Selection
+
+Produced by `vdentify.tools.diff_builder` from Diff MCP results. No LLM is involved.
 
 ### `CandidateFunction`
 
-A function pair identified by BinDiff as potentially modified by a security patch.
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `primary_name` | `str` | Function name in the vulnerable binary |
-| `primary_address` | `str` | Hex address in the vulnerable binary |
-| `secondary_name` | `str` | Function name in the patched binary |
-| `secondary_address` | `str` | Hex address in the patched binary |
-| `similarity` | `float` | BinDiff similarity score (0.0-1.0) |
-| `confidence` | `float` | BinDiff confidence score (0.0-1.0) |
-
-### `DiffCheckResult`
-
-Output from deterministic BinDiff candidate selection (CLI preprocessing, not a CrewAI agent).
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `total_functions` | `int` | Total matched functions in the diff |
-| `candidate_functions` | `list[CandidateFunction]` | Prioritized candidate functions |
-| `summary` | `str` | Brief summary of patch scope |
-
----
-
-## CodeQL Query Agent Output
-
-### `FunctionContext`
-
-Semantic context for a function pair extracted from one role-aware multi-binary CodeQL dataset.
-
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `function_name` | `str` | - | Function name |
-| `address` | `str` | - | Hex address |
-| `vuln_decompiled_code` | `str` | - | Decompiled C from vulnerable version |
-| `patched_decompiled_code` | `str` | - | Decompiled C from patched version |
-| `callers` | `list[str]` | `[]` | Functions that call this function |
-| `callees` | `list[str]` | `[]` | Functions called by this function |
-| `string_references` | `list[str]` | `[]` | String literals referenced |
-| `code_diff` | `str` | `""` | Unified diff between vuln and patched code |
-
-### `CodeQLQueryResult`
-
-Complete output from the CodeQL Query Agent.
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `function_contexts` | `list[FunctionContext]` | Context for each candidate function |
-
----
-
-## Code Analysis Agent Output
-
-### `CodeChange`
-
-Analysis of a specific code change between vulnerable and patched versions.
-
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `function_name` | `str` | - | Function containing the change |
-| `change_description` | `str` | - | What specifically changed |
-| `reasoning` | `str` | - | Evidence-backed interpretation of the code change |
-| `needs_more_context` | `bool` | `False` | Whether additional callee context is needed |
-| `additional_functions_needed` | `list[str]` | `[]` | Functions to query for more context |
-
-### `CodeAnalysisResult`
-
-Complete output from the Code Analysis Agent.
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `changes` | `list[CodeChange]` | List of analyzed code changes |
-
----
-
-## Vulnerability Analysis Agent Output
-
-### `SeverityLevel`
-
-Enumeration of vulnerability severity levels.
-
-| Value | Description |
-|-------|-------------|
-| `CRITICAL` | CVSS 9.0-10.0 |
-| `HIGH` | CVSS 7.0-8.9 |
-| `MEDIUM` | CVSS 4.0-6.9 |
-| `LOW` | CVSS 0.1-3.9 |
-| `INFO` | Informational only |
-
-### `VulnerabilityFinding`
-
-A classified vulnerability finding.
+A matched function pair that BinDiff reports as changed.
 
 | Field | Type | Constraints | Description |
 |-------|------|-------------|-------------|
-| `function_name` | `str` | - | Affected function name |
-| `function_address` | `str` | - | Hex address of the function |
-| `vulnerability_type` | `str` | - | e.g., Buffer Overflow, Use-After-Free |
-| `cwe_id` | `str` | - | CWE identifier (e.g., CWE-120, CWE-416) |
-| `root_cause` | `str` | - | Specific coding error enabling the vulnerability |
-| `severity` | `SeverityLevel` | - | Severity classification |
-| `cvss_estimate` | `float` | `0.0 ≤ x ≤ 10.0` | Estimated CVSS 3.1 score |
-| `exploitability` | `str` | - | Attack primitives: DoS, info leak, RCE, etc. |
-| `attack_vectors` | `list[str]` | - | Potential attack vectors |
-| `confidence` | `float` | `0.0 ≤ x ≤ 1.0` | Agent confidence in this classification |
-| `source_function` | `str \| None` | `None` | Entry point where attacker data enters |
-| `sink_function` | `str \| None` | `None` | Dangerous operation triggered by tainted data |
-| `call_chain` | `list[str]` | `[]` | Function call chain from source to sink |
+| `primary_name` | `str` | required | Function name in the vulnerable binary |
+| `primary_address` | `str` | required | Hex address in the vulnerable binary |
+| `secondary_name` | `str` | required | Function name in the patched binary |
+| `secondary_address` | `str` | required | Hex address in the patched binary |
+| `similarity` | `float` | `0.0 ≤ x ≤ 1.0` | BinDiff similarity score |
+| `confidence` | `float` | `0.0 ≤ x ≤ 1.0` | BinDiff confidence score |
 
-### `VulnAnalysisResult`
+### `UnmatchedFunction`
 
-Complete output from the Vulnerability Analysis Agent.
+A function present in only one binary version. `name` and `address` are required; `binary`
+is `"vulnerable"` or `"patched"`. Produced by `build_unmatched_functions_from_mcp` and
+consumed by frontier expansion, which treats patched-only functions as added-check signals.
 
-| Field | Type | Description |
-|-------|------|-------------|
-| `findings` | `list[VulnerabilityFinding]` | Classified vulnerability findings |
+### `DiffCheckResult`
 
----
-
-## Report Writer Agent Output
-
-### `PatchDescription`
-
-Description of how a patch addresses a vulnerability.
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `what_changed` | `str` | Summary of the code change |
-| `how_it_fixes` | `str` | How the patch addresses the vulnerability |
-
-### `VulnerabilityReportEntry`
-
-A single vulnerability in the final report.
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `function_name` | `str` | Affected function name |
-| `function_address` | `str` | Hex address |
-| `vulnerability_type` | `str` | Vulnerability class |
-| `cwe_id` | `str` | CWE identifier |
-| `root_cause` | `str` | Root cause description |
-| `patch_description` | `PatchDescription` | What changed and how it fixes |
-| `severity` | `SeverityLevel` | Severity classification |
-| `cvss_estimate` | `float` | CVSS 3.1 estimate |
-| `exploitability` | `str` | Exploitability assessment |
-| `attack_vectors` | `list[str]` | Attack vectors |
-| `source_function` | `str \| None` | Entry point where attacker data enters |
-| `sink_function` | `str \| None` | Dangerous operation triggered by tainted data |
-| `call_chain` | `list[str]` | Function call chain from source to sink |
-
-### `VulnerabilityReport`
-
-The final structured output of the entire pipeline.
+The candidate frontier handed from CLI preprocessing to evidence building.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `executive_summary` | `str` | - | High-level summary of all findings |
-| `binary_info` | `str` | - | Target binary metadata |
-| `total_findings` | `int` | - | Number of vulnerabilities found |
-| `findings` | `list[VulnerabilityReportEntry]` | - | Detailed vulnerability entries |
-| `overall_risk_assessment` | `str` | - | Overall risk evaluation |
-| `recommendations` | `list[str]` | `[]` | Remediation recommendations |
+| `total_functions` | `int` | required | Total matched functions in the diff |
+| `candidate_functions` | `list[CandidateFunction]` | required | Candidates in the fixed deterministic order |
+| `unmatched_functions` | `list[UnmatchedFunction]` | `[]` | Functions added or removed by the patch |
+| `summary` | `str` | required | Brief summary of patch scope |
 
 ---
 
-## Validation Rules
+## Deterministic Compact Evidence
 
-Pydantic enforces the following constraints:
+Produced by `vdentify.tools.codeql_builder.build_deterministic_evidence_bundle` from a
+single batched BinQL MCP call, and consumed as the investigation stage's evidence task
+output. No LLM is involved.
 
-- `cvss_estimate`: Must be between `0.0` and `10.0` (inclusive)
-- `confidence`: Must be between `0.0` and `1.0` (inclusive)
-- `severity`: Must be one of the `SeverityLevel` enum values
-- All `str` fields are required unless marked with a default
-- All `list` fields default to empty lists where indicated
+### `FunctionEvidencePair`
 
-### Example: Creating Models Programmatically
+The evidence supplied to one candidate analysis. This is the primary deterministic → LLM
+boundary.
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `candidate_id` | `str` | required | Stable candidate identity derived from both addresses |
+| `similarity` | `float` | required, `0.0 ≤ x ≤ 1.0` | BinDiff similarity |
+| `confidence` | `float` | required, `0.0 ≤ x ≤ 1.0` | BinDiff confidence |
+| `before` | `FunctionSideEvidence \| None` | `None` | Vulnerable-side metadata |
+| `after` | `FunctionSideEvidence \| None` | `None` | Patched-side metadata |
+| `diff_hunks` | `list[CodeDiffHunk]` | `[]` | Bounded changed regions of paired pseudocode |
+| `changed_evidence` | `list[Literal[...]]` | `[]` | Which representations differ: `function`, `pseudocode`, `assembly`, `call_graph`, `strings`, `analysis_status` |
+| `added_callers` | `list[str]` | `[]` | Callers present only in the patched binary |
+| `removed_callers` | `list[str]` | `[]` | Callers present only in the vulnerable binary |
+| `added_callees` | `list[str]` | `[]` | Callees present only in the patched binary |
+| `removed_callees` | `list[str]` | `[]` | Callees present only in the vulnerable binary |
+| `added_strings` | `list[str]` | `[]` | String references added by the patch |
+| `removed_strings` | `list[str]` | `[]` | String references removed by the patch |
+| `has_more_diff_hunks` | `bool` | `False` | Whether hunks were truncated |
+| `targeted_evidence` | `list[TargetedEvidence]` | `[]` | Work-order results merged into the candidate |
+| `change_units` | `list[SemanticChangeUnit]` | `[]` | Semantic operations attributed to this candidate |
+
+### `FunctionSideEvidence`
+
+One side (`before` or `after`) of the comparison: function name and address, caller/callee
+and string lists with their counts, a `context_truncated` flag, per-stage
+`analysis_status`, an optional `code_reference`, and an `assembly_digest`. All fields are
+defaulted, so a side can be reported as present but empty.
+
+### `EvidenceReference`
+
+Stable pointer to evidence retained outside the LLM context: `evidence_id`, `role`,
+function name and address, `kind` (`decompiled_code`, `type_context`, `value_flow`,
+`call_edge`), `line_count`, `content_digest`. Emitted by the BinQL MCP server's evidence
+payload and parsed into `FunctionSideEvidence.code_reference`; the analyst cites its
+`evidence_id` rather than reproducing content.
+
+### `CodeDiffHunk`
+
+A bounded changed region: `before_start`/`before_end`, `after_start`/`after_end`, the
+`lines` themselves, and `truncated`. All bounds are `ge=0`.
+
+### `SemanticChangeUnit` / `SemanticChangeInstance`
+
+`_attach_semantic_changes` normalizes the pseudocode delta so that repeated identical
+patch operations collapse into one content-addressed unit. A `SemanticChangeUnit` carries
+`change_id`, `fingerprint`, at least one `SemanticChangeInstance`, an `occurrence_count`
+(`ge=1`), and a `provenance` of `normalized_pseudocode` or `representation_delta`. Each
+instance names the `candidate_id`, the affected line ranges, and which representations
+show the change. The `change_id` is what `ChangeCoverage` and `ProofObligation` refer to.
+
+### `FunctionAnalysisStatus`
+
+Extractor outcome for one stage (`decompile` or `microcode`) on one function: `status` of
+`success` or `failure` plus `error_kind` and `message`. It lets the analyst distinguish
+"no change" from "decompilation failed".
+
+### `UnresolvedFunctionIdentity`
+
+A BinExport/BinDiff selector (`candidate_id`, `role`, `selector`) with no matching CodeQL
+function, so it could not enter analysis. Recorded rather than silently dropped.
+
+### `EvidenceBundle`
+
+The container for one frontier round: `candidates`, `semantic_noops` (matched functions
+with no delta, kept for metrics but excluded from LLM analysis), a
+`source_candidate_digest` of the unfiltered batch, `unresolved_identities`, and
+`semantic_changes` across the whole frontier.
+
+---
+
+## Targeted Evidence and Work Orders
+
+### `EvidenceRequest`
+
+Emitted by the analyst when the compact evidence is insufficient, and executed
+deterministically by the BinQL work-order executor in `vdentify.cli`. This is the only
+way an agent obtains additional evidence.
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `kind` | `Literal[...]` | required | One of `code_slice`, `type_context`, `value_flow`, `callers`, `callees`, `call_chain`, `assembly_diff`, `microcode_slice`, `memory`, `address_references` |
+| `role` | `Literal["before", "after"]` | required | Which binary side to query |
+| `function_name_or_address` | `str` | required | Target selector |
+| `paired_function_name_or_address` | `str` | `""` | Counterpart selector for paired queries |
+| `length` | `int \| None` | `None`, `1 ≤ x ≤ 4096` | Byte length for memory reads |
+| `start_line` | `int` | `1`, `ge=1` | First line of a slice |
+| `line_count` | `int` | `80`, `1 ≤ x ≤ 200` | Slice length |
+| `reason` | `str` | required, `min_length=10` | Why the evidence is needed |
+| `related_functions` | `list[str]` | `[]` | Ordered functions for chain queries |
+| `obligation_id` | `str` | `""` | Proof obligation this request serves |
+
+### `TargetedEvidence`
+
+One bounded work-order result: the originating `request`, an opaque `payload` dict, and an
+`evidence_id`. The `assign_evidence_id` model validator fills `evidence_id` with the first
+24 hex characters of the sha256 of the canonical JSON of `{request, payload}` when it is
+empty, so identical evidence is deduplicated across rounds.
+
+---
+
+## Candidate State Machine
+
+`vdentify.agents.candidate_pipeline.CandidatePipeline` owns these. They are checkpointed
+to disk so a run can resume, and none of them are LLM output.
+
+### `CandidateState`
+
+String enum: `pending`, `context_ready`, `investigating`, `verified`, `supported`,
+`rejected`, `insufficient`, `agent_error`.
+
+### `CandidateWorkState`
+
+Everything the pipeline needs to resume one candidate: `candidate_id`, `state`, the
+accumulated `evidence_requests` and `targeted_evidence`, `completed_work_orders`,
+`failure_reason` and `failure_category`, `metrics`, verified direct call edges and
+value-flow functions collected from tool results, the append-only `hypothesis_ledger`,
+`change_coverage`, `proof_obligations`, `evidence_ids`, and a `progress_digest` used to
+detect rounds that made no progress.
+
+### `CandidateRunMetrics`
+
+Non-negative counters for one candidate: rounds, elapsed seconds, tool calls, prompt /
+completion / total tokens, evidence records, hypothesis revisions, and semantic changes
+covered. Aggregated by the CLI into `analysis-metrics.json`.
+
+### `ProofObligation`
+
+A concrete evidence requirement gating adjudication: `obligation_id`, `kind`
+(`change_coverage`, `root_cause`, `causal_chain`, `primitive`, `classification`), the
+`change_id` or `hypothesis_id` it belongs to, `status` (`open`, `satisfied`, `blocked`),
+supporting `evidence_ids`, and a `description` (`min_length=10`). Seeded from the semantic
+change units by `_change_obligations`.
+
+### `ChangeCoverage`
+
+The analyst's disposition of one semantic change unit: `change_id`, `status`
+(`unresolved`, `supports`, `non_security`), `operation_kind`, `control_flow_effect`,
+`memory_effect`, `evidence_ids`, and a `rationale` (`min_length=10`). The
+`validate_negative_proof` model validator rejects a `non_security` disposition whose
+`operation_kind` is still `unknown` or whose control-flow or memory effect is still
+`unresolved` — dismissing a change requires having inspected it.
+
+### `HypothesisRevision`
+
+The append-only ledger entry: `hypothesis_id`, `action` (`propose`, `support`, `refute`,
+`supersede`), `invariant`, `causal_operation`, `exploitation_primitive`,
+`demonstrated_effect`, `causal_chain`, `candidate_cwe_ids` (1–5), `change_ids`,
+`evidence_ids`, `supersedes`, `uncertainty`. `WeaknessHypothesis` subclasses it to add
+descriptions, defaults, and validators for LLM output.
+
+---
+
+## Stage ① — Investigation Output
+
+Produced by `create_candidate_investigation_crew` (agent LLM key `candidate_analyst`).
+
+### `CandidateInvestigation`
+
+The stage's `output_pydantic`.
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `candidate_id` | `str` | required | Candidate under investigation |
+| `analyses` | `list[DeepAnalysisEntry]` | required | Per-function change analysis |
+| `weakness_hypotheses` | `list[WeaknessHypothesis]` | `[]` | Code-supported security concerns |
+| `evidence_requests` | `list[EvidenceRequest]` | `[]` | Gaps to fill before the next round |
+| `change_coverage` | `list[ChangeCoverage]` | `[]` | Disposition of each semantic change unit |
+
+### `WeaknessHypothesis`
+
+A candidate weakness awaiting taxonomy comparison. Subclass of `HypothesisRevision`.
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `hypothesis_id` | `str` | `""` (derived) | Filled by `assign_hypothesis_id` |
+| `action` | `Literal["propose","support","refute","supersede"]` | `"propose"` | Ledger action |
+| `invariant` | `str` | required, `min_length=10` | Security invariant the evidence may establish |
+| `causal_operation` | `str` | required, `min_length=5` | Operation that may violate the invariant |
+| `exploitation_primitive` | `str` | `""` | Capability established by static evidence |
+| `demonstrated_effect` | `str` | required, `min_length=5` | Effect the evidence supports |
+| `causal_chain` | `list[str]` | `[]` | Ordered steps from violation to effect |
+| `candidate_cwe_ids` | `list[str]` | required, 1–5 entries | Retrieval keys, not classifications |
+| `change_ids` | `list[str]` | `[]` | Semantic change units involved |
+| `evidence_ids` | `list[str]` | `[]` | Supporting evidence records |
+| `supersedes` | `list[str]` | `[]` | Hypothesis IDs this revision replaces |
+| `uncertainty` | `str` | `""` | Evidence gap distinguishing the alternatives |
+
+Validators:
+
+- `validate_candidate_cwe_ids` (field validator) accepts `CWE-<digits>` case-insensitively,
+  strips leading zeros so `CWE-0416` normalises to `CWE-416`, deduplicates while
+  preserving order, and raises `ValueError` on anything else.
+- `assign_hypothesis_id` (model validator) sets `hypothesis_id` to the first 24 hex
+  characters of the sha256 of the canonical JSON of `{invariant, causal_operation,
+  demonstrated_effect}` when it is empty, so the same claim keeps one identity across
+  rounds. It also rejects a `refute` or `supersede` revision with no `evidence_ids`, and a
+  `supersede` revision with no `supersedes` entries.
+
+### `DeepAnalysisEntry`
+
+One function's change analysis: `function_name`, `function_address`,
+`change_description`, `reasoning`, `interesting_patterns`, and `summary`. It deliberately
+carries no CWE or severity — classification is a separate stage.
+
+### `DeepAnalysisResult`
+
+`analyses` plus `total_functions_explored`. Used by the report crew to present the
+accumulated investigation results to the report writer.
+
+---
+
+## Stage ② — Classification Output
+
+Produced by `create_candidate_classification_crew` (agent LLM key `candidate_analyst`,
+no tools).
+
+### `CandidateAssessment`
+
+The stage's `output_pydantic` and the checkpointed result of one candidate.
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `candidate_id` | `str` | required | Candidate assessed |
+| `analyses` | `list[DeepAnalysisEntry]` | required | Carried forward from investigation |
+| `findings` | `list[VulnerabilityFinding]` | required | Classified findings, possibly empty |
+| `evidence_requests` | `list[EvidenceRequest]` | `[]` | Remaining gaps |
+| `weakness_hypotheses` | `list[WeaknessHypothesis]` | `[]` | Hypotheses considered |
+| `change_coverage` | `list[ChangeCoverage]` | `[]` | Semantic change dispositions |
+| `cwe_adjudications` | `list[CweAdjudication]` | `[]` | Taxonomy decisions per hypothesis |
+
+### `VulnerabilityFinding`
+
+A classified finding.
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `function_name` | `str` | required | Affected function |
+| `function_address` | `str` | required | Hex address |
+| `hypothesis_id` | `str` | `""` | Ledger hypothesis this finding selects |
+| `vulnerability_type` | `str` | required, `min_length=3` | Evidence-derived weakness class |
+| `cwe_id` | `str` | required | CWE chosen after taxonomy comparison |
+| `root_cause` | `str` | required, `min_length=10` | Specific coding error |
+| `severity` | `SeverityLevel` | required | Severity classification |
+| `cvss_estimate` | `float` | required, `0.0 ≤ x ≤ 10.0` | CVSS 3.1 base score |
+| `cvss_metrics` | `CVSS31Metrics` | **required** | Metrics used to recompute the score in code |
+| `exploitability` | `str` | required, `min_length=5` | Effect, primitive, remaining uncertainty |
+| `attack_vectors` | `list[str]` | required, `min_length=1` | Attack vectors |
+| `confidence` | `float` | required, `0.0 ≤ x ≤ 1.0` | Agent confidence |
+| `source_function` | `str \| None` | `None` | External influence entry point |
+| `sink_function` | `str \| None` | `None` | Operation where the effect occurs |
+| `call_chain` | `list[str]` | `[]` | Ordered reachability chain; not value-flow evidence |
+| `edge_evidence` | `list[CallEdgeEvidence]` | `[]` | One record per adjacent `call_chain` pair |
+| `ordered_evidence` | `list[StaticEvidenceStep]` | `[]` | Ordered events for local / temporal / lifetime bugs |
+| `feature_context` | `str` | `""` | Affected subsystem |
+| `verified` | `bool` | `False` | Whether targeted queries confirmed the condition |
+| `verification_evidence` | `str` | `""` | Concrete static evidence behind `verified` |
+| `exploitation_primitive` | `str` | `""` | Primitive supported by the evidence |
+| `trigger_analysis` | `str` | `""` | Entry point, prerequisite state, minimum input |
+| `correlated_from` | `list[CorrelatedComponent]` | `[]` | Candidate findings subsumed by a cross-function finding |
+
+Validators:
+
+- `validate_cwe_format` requires `CWE-NNN` (1–5 digits); unlike
+  `WeaknessHypothesis.validate_candidate_cwe_ids` it does not normalise.
+- `validate_exploitation_evidence` **downgrades** `verified` to `False` rather than
+  raising when the claim is unsupported: `verification_evidence` shorter than 40
+  characters, a `call_chain` whose adjacent pairs are not each backed by a non-`inferred`
+  `edge_evidence` record, or no `call_chain` and fewer than two `ordered_evidence` steps.
+  `VulnerabilityReportEntry` applies the same rules but raises instead.
+
+### `CVSS31Metrics`
+
+The eight CVSS 3.1 base metrics the agent selects: `attack_vector`,
+`attack_complexity`, `privileges_required`, `user_interaction`, `scope`,
+`confidentiality`, `integrity`, `availability`. All are required literals. The numeric
+score is computed in code from these during finalization, so `cvss_estimate` is never
+trusted as reported.
+
+### `SeverityLevel`
+
+String enum used for both findings and report entries.
+
+| Value | Description |
+|-------|-------------|
+| `critical` | CVSS 9.0-10.0 |
+| `high` | CVSS 7.0-8.9 |
+| `medium` | CVSS 4.0-6.9 |
+| `low` | CVSS 0.1-3.9 |
+| `info` | Informational only |
+
+### `CweAdjudication`
+
+The taxonomy decision for one hypothesis: `hypothesis_id`, `selected_cwe_id`,
+`rejected_cwe_ids`, at least one supporting `evidence_id`, and a `rationale`
+(`min_length=20`). Both CWE fields must match `CWE-NNN` exactly, and
+`validate_distinct_alternatives` rejects a selected CWE that also appears in
+`rejected_cwe_ids`.
+
+### `CandidateAssessmentBundle`
+
+A list of `assessments`. This is the compact cross-candidate input to the report crew.
+
+### `CallEdgeEvidence`
+
+Evidence for one call-chain transition: `caller`, `callee`, `kind` matching
+`^(direct|callback|interpreter_dispatch|inferred)$`, and `evidence` (`min_length=10`).
+Only non-`inferred` kinds can support a `verified` finding.
+
+### `StaticEvidenceStep`
+
+One ordered static event for bugs that are not source-to-sink flows: `role`,
+`function_name`, `function_address`, a lowercase snake_case `kind` (allocation,
+state_transition, lifetime, check, dereference, cleanup, …), an `evidence_id`
+(`min_length=8`) and a `description` (`min_length=10`).
+
+---
+
+## Stage ③ — Report Output
+
+Produced by `create_evidence_report_crew`: a correlation agent (LLM key `vuln_analysis`)
+emitting `VulnAnalysisResult`, then a report writer (LLM key `report_writer`) emitting
+`VulnerabilityReport`.
+
+### `VulnAnalysisResult`
+
+A list of `findings`. The correlation agent's output: every candidate finding appears
+exactly once, either standalone or subsumed into a cross-function finding.
+
+### `CorrelatedComponent`
+
+The identity of a candidate finding subsumed by a correlated finding: `function_name`,
+`function_address`, `vulnerability_type` (`min_length=3`), `cwe_id`, and `verified`. Its
+`validate_cwe_format` field validator requires `CWE-NNN`. The report-provenance gate
+matches each component to exactly one real candidate finding, which is why the identity
+fields are duplicated here rather than referenced by index.
+
+### `PatchDescription`
+
+`what_changed` and `how_it_fixes`, both required. Written by the report writer from the
+investigation analyses.
+
+### `VulnerabilityReportEntry`
+
+One vulnerability in the final report.
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `function_name` | `str` | required | Affected function |
+| `function_address` | `str` | required | Hex address |
+| `vulnerability_type` | `str` | required, `min_length=3` | Vulnerability class |
+| `cwe_id` | `str` | required | CWE identifier |
+| `root_cause` | `str` | required, `min_length=10` | Root cause |
+| `patch_description` | `PatchDescription` | required | What changed and how it fixes |
+| `severity` | `SeverityLevel` | required | Severity classification |
+| `cvss_estimate` | `float` | required, `0.0 ≤ x ≤ 10.0` | CVSS 3.1 estimate |
+| `cvss_metrics` | `CVSS31Metrics` | **required** | Metrics recomputed during finalization |
+| `exploitability` | `str` | required, `min_length=5` | Exploitability assessment |
+| `attack_vectors` | `list[str]` | required, `min_length=1` | Attack vectors |
+| `source_function` | `str \| None` | `None` | Input source / entry point |
+| `sink_function` | `str \| None` | `None` | Sink operation |
+| `call_chain` | `list[str]` | `[]` | Ordered reachability chain |
+| `edge_evidence` | `list[CallEdgeEvidence]` | `[]` | Evidence per call-chain transition |
+| `ordered_evidence` | `list[StaticEvidenceStep]` | `[]` | Ordered static events |
+| `confidence` | `float \| None` | `None`, `0.0 ≤ x ≤ 1.0` | Agent confidence |
+| `feature_context` | `str` | `""` | Affected subsystem |
+| `verified` | `bool` | `False` | Verified by targeted queries |
+| `verification_evidence` | `str` | `""` | Evidence behind `verified` |
+| `exploitation_primitive` | `str` | `""` | Exploitation primitive |
+| `trigger_analysis` | `str` | `""` | How to trigger from external input |
+| `correlated_from` | `list[CorrelatedComponent]` | `[]` | Subsumed candidate findings |
+
+`validate_cwe_format` requires `CWE-NNN`. `validate_exploitation_evidence` **raises**
+`ValueError` when `verified=True` is not backed by 40+ characters of
+`verification_evidence` plus either a fully edge-backed `call_chain` or at least two
+`ordered_evidence` steps. Note the difference from `VulnerabilityFinding`, which silently
+downgrades `verified` instead.
+
+### `VulnerabilityReport`
+
+The final structured output of the pipeline.
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `executive_summary` | `str` | required | High-level summary of all findings |
+| `binary_info` | `str` | required | Target binary metadata |
+| `total_findings` | `int` | required (overwritten) | Set to `len(findings)` by a validator |
+| `findings` | `list[VulnerabilityReportEntry]` | required | Detailed entries |
+| `overall_risk_assessment` | `str` | required | Overall risk evaluation |
+| `recommendations` | `list[str]` | `[]` | Remediation recommendations |
+| `analysis_diagnostics` | `SkipJsonSchema[list[AnalysisDiagnostic]]` | `[]` | Agent errors and pipeline limitations |
+| `analysis_quality` | `SkipJsonSchema[AnalysisQuality \| None]` | `None` | Final quality score |
+
+`sync_total_findings` is a model validator that always overwrites `total_findings` with
+`len(findings)`, so the field cannot disagree with the list even if the LLM miscounts.
+
+`analysis_diagnostics` and `analysis_quality` are annotated `SkipJsonSchema`: they are
+deliberately absent from the JSON schema shown to the LLM, and are filled in afterwards by
+deterministic finalization in `vdentify.agents.analysis_loop`. The LLM is never asked to
+grade its own output.
+
+### `AnalysisDiagnostic` and `DiagnosticCategory`
+
+`AnalysisDiagnostic` records `category`, a snake_case `code` matching
+`^[a-z][a-z0-9_]*$`, and a `message` (`min_length=10`). `DiagnosticCategory` is a string
+enum of `agent_error` (the model produced bad output) and `pipeline_limitation` (a
+capability was missing), so the two failure modes stay machine-distinguishable.
+
+### `AnalysisQuality`
+
+`score` and `acceptance_threshold` (both `0.0 ≤ x ≤ 1.0`) plus `meets_threshold`. Computed
+against `loop_accept_threshold`; reported, not used to drive a re-run loop.
+
+---
+
+## Example: Creating Models Programmatically
 
 ```python
-from schemas.models import (
-    VulnerabilityReport,
-    VulnerabilityReportEntry,
+from vdentify.schemas.models import (
+    CVSS31Metrics,
     PatchDescription,
     SeverityLevel,
+    VulnerabilityReport,
+    VulnerabilityReportEntry,
 )
 
 report = VulnerabilityReport(
     executive_summary="Analysis reveals a critical path traversal...",
-    binary_info="httpd 2.4.49 → 2.4.50 (ELF x86_64)",
-    total_findings=1,
+    binary_info="httpd 2.4.49 -> 2.4.50 (ELF x86_64)",
+    total_findings=0,  # overwritten by sync_total_findings
     findings=[
         VulnerabilityReportEntry(
             function_name="ap_normalize_path",
@@ -211,6 +507,16 @@ report = VulnerabilityReport(
             ),
             severity=SeverityLevel.CRITICAL,
             cvss_estimate=9.8,
+            cvss_metrics=CVSS31Metrics(
+                attack_vector="network",
+                attack_complexity="low",
+                privileges_required="none",
+                user_interaction="none",
+                scope="changed",
+                confidentiality="high",
+                integrity="high",
+                availability="high",
+            ),
             exploitability="Remote code execution via crafted URI path",
             attack_vectors=["HTTP GET with path traversal payload"],
         )
@@ -219,6 +525,6 @@ report = VulnerabilityReport(
     recommendations=["Update to patched version", "Deploy WAF rules"],
 )
 
-# Serialize to JSON
+assert report.total_findings == 1
 print(report.model_dump_json(indent=2))
 ```
