@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
-import json
 import logging
 from collections.abc import Iterable
-from functools import lru_cache
 from pathlib import Path
 
-from vdentify.cwe_taxonomy import canonical_cwe_id
+from vdentify.cwe_taxonomy import (
+    CweRecord,
+    canonical_cwe_id,
+    get_cwe_taxonomy,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -25,84 +27,21 @@ def _find_knowledge_root() -> Path:
 
 
 _KNOWLEDGE_ROOT = _find_knowledge_root()
-_CWE_CATALOG_PATH = _KNOWLEDGE_ROOT / "cwe-catalog.json"
 
 
-@lru_cache(maxsize=1)
-def _load_cwe_catalog() -> dict[str, dict[str, object]]:
-    """Load the vendored MITRE comprehensive-view subset."""
-    try:
-        payload = json.loads(_CWE_CATALOG_PATH.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as error:
-        raise RuntimeError(f"Unable to load CWE catalog: {error}") from error
-    entries = payload.get("entries")
-    if not isinstance(entries, dict):
-        raise RuntimeError("CWE catalog does not contain an entries object")
-    return entries
+def _sort_key(cwe_id: str) -> int:
+    return int(cwe_id.removeprefix("CWE-"))
 
 
-def _label(cwe_id: str, entries: dict[str, dict[str, object]]) -> str:
-    record = entries.get(cwe_id)
-    title = record.get("name") if record is not None else None
-    return f"{cwe_id} — {title}" if title else f"{cwe_id} — definition unavailable"
-
-
-def _parents(
-    cwe_id: str,
-    entries: dict[str, dict[str, object]],
-) -> list[str]:
-    record = entries.get(cwe_id, {})
-    parents = record.get("parents", [])
-    if not isinstance(parents, list):
-        return []
-    return [value for value in parents if isinstance(value, str)]
-
-
-def _ancestor_ids(
-    cwe_id: str,
-    entries: dict[str, dict[str, object]],
-) -> list[str]:
-    visited: set[str] = set()
-    frontier = list(_parents(cwe_id, entries))
-    while frontier:
-        current = frontier.pop(0)
-        if current in visited:
-            continue
-        visited.add(current)
-        frontier.extend(_parents(current, entries))
-    return sorted(visited, key=lambda value: int(value.removeprefix("CWE-")))
-
-
-def _related_ids(
-    cwe_id: str,
-    entries: dict[str, dict[str, object]],
-) -> list[str]:
-    candidate_parents = set(_parents(cwe_id, entries))
-    related = {
-        other_id
-        for other_id in entries
-        if other_id != cwe_id
-        and (
-            bool(candidate_parents & set(_parents(other_id, entries)))
-            or cwe_id in _parents(other_id, entries)
-        )
-    }
-    return sorted(related, key=lambda value: int(value.removeprefix("CWE-")))
+def _label(cwe_id: str, record: CweRecord | None) -> str:
+    if record is None:
+        return f"{cwe_id} — definition unavailable"
+    return f"{cwe_id} — {record.name}"
 
 
 def get_cwe_classification_scope(cwe_ids: Iterable[str]) -> frozenset[str]:
     """Return every taxonomy ID included by scoped hypothesis retrieval."""
-    entries = _load_cwe_catalog()
-    candidates = {
-        canonical
-        for value in cwe_ids
-        if (canonical := canonical_cwe_id(value)) in entries
-    }
-    scoped = set(candidates)
-    for candidate in candidates:
-        scoped.update(_ancestor_ids(candidate, entries))
-        scoped.update(_related_ids(candidate, entries))
-    return frozenset(scoped)
+    return get_cwe_taxonomy().classification_scope(set(cwe_ids))
 
 
 def get_cwe_classification_reference(cwe_ids: Iterable[str]) -> str:
@@ -121,7 +60,7 @@ def get_cwe_classification_reference(cwe_ids: Iterable[str]) -> str:
     if not candidates:
         return "No CWE hypotheses were supplied; do not invent a classification."
 
-    entries = _load_cwe_catalog()
+    taxonomy = get_cwe_taxonomy()
     lines = [
         "JUST-IN-TIME CWE TAXONOMY REFERENCE",
         "Source: MITRE CWE Comprehensive View (vendored catalog).",
@@ -129,22 +68,24 @@ def get_cwe_classification_reference(cwe_ids: Iterable[str]) -> str:
         "It is not evidence and contains no pattern-to-CWE decision rule.",
     ]
     for candidate in candidates:
-        record = entries.get(candidate, {})
-        ancestors = _ancestor_ids(candidate, entries)
-        related = _related_ids(candidate, entries)
-        lines.extend(("", f"Candidate: {_label(candidate, entries)}"))
-        description = record.get("description")
-        if isinstance(description, str) and description:
-            lines.append(f"Definition: {description}")
-        abstraction = record.get("abstraction")
-        if isinstance(abstraction, str) and abstraction:
-            lines.append(f"Abstraction: {abstraction}")
+        record = taxonomy.record(candidate)
+        ancestors = sorted(taxonomy.ancestors(candidate), key=_sort_key)
+        related = sorted(taxonomy.related(candidate), key=_sort_key)
+        lines.extend(("", f"Candidate: {_label(candidate, record)}"))
+        if record is not None and record.description:
+            lines.append(f"Definition: {record.description}")
+        if record is not None and record.abstraction:
+            lines.append(f"Abstraction: {record.abstraction}")
         if ancestors:
             lines.append("Ancestor chain:")
-            lines.extend(f"- {_label(item, entries)}" for item in ancestors)
+            lines.extend(
+                f"- {_label(item, taxonomy.record(item))}" for item in ancestors
+            )
         if related:
             lines.append("Same-parent alternatives or direct children:")
-            lines.extend(f"- {_label(item, entries)}" for item in related)
+            lines.extend(
+                f"- {_label(item, taxonomy.record(item))}" for item in related
+            )
 
     lines.extend((
         "",

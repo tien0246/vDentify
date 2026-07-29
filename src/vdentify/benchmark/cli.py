@@ -82,7 +82,11 @@ def build_parser() -> argparse.ArgumentParser:
         "run", help="Run vDentify using the model configured in .env"
     )
     _add_filters(run)
-    run.add_argument("--force", action="store_true")
+    run.add_argument(
+        "--force",
+        action="store_true",
+        help="Delete prior run artifacts and rerun preprocessing and analysis",
+    )
     run.add_argument(
         "--vdentify-command",
         default="vdentify",

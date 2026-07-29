@@ -81,6 +81,16 @@ def _probe(candidate: SignatureCandidate, *matches: tuple[int, str]) -> ProbeRes
     )
 
 
+def _accepted_probe(
+    candidate: SignatureCandidate,
+    *matches: tuple[int, str],
+) -> ProbeResult:
+    padded_matches = list(matches)
+    for index in range(len(padded_matches), 10):
+        padded_matches.append((0x100000 + index * 0x10, f"fixture_{index}"))
+    return _probe(candidate, *padded_matches)
+
+
 def _catalog_entry(root: Path, signature: Path) -> dict[str, object]:
     return {
         "id": "test:signature",
@@ -247,7 +257,7 @@ def test_exact_version_selects_one_effect_when_other_versions_conflict(tmp_path)
         probed.append(candidate)
         if candidate != exact:
             raise AssertionError("non-exact version must not be probed")
-        return _probe(candidate, (0x1000, "parse"))
+        return _accepted_probe(candidate, (0x1000, "parse"))
 
     selected = select_signatures(
         _identity("OpenSSL 1.2.3"),
@@ -262,6 +272,28 @@ def test_exact_version_selects_one_effect_when_other_versions_conflict(tmp_path)
     assert probed == [exact]
 
 
+def test_signature_requires_ten_function_matches(tmp_path):
+    candidate = _candidate(tmp_path, "library.sig", version="1.2.3")
+    nine_matches = tuple(
+        (0x1000 + index * 0x10, f"function_{index}")
+        for index in range(9)
+    )
+
+    rejected = select_signatures(
+        _identity("OpenSSL 1.2.3"),
+        (candidate,),
+        lambda item: _probe(item, *nine_matches),
+    )
+    accepted = select_signatures(
+        _identity("OpenSSL 1.2.3"),
+        (candidate,),
+        lambda item: _accepted_probe(item, *nine_matches),
+    )
+
+    assert rejected == ()
+    assert len(accepted) == 1
+
+
 def test_conflicting_versions_without_exact_evidence_are_rejected(tmp_path):
     first = _candidate(tmp_path, "first.sig", version="1.2.3")
     second = _candidate(tmp_path, "second.sig", version="1.2.4")
@@ -269,7 +301,7 @@ def test_conflicting_versions_without_exact_evidence_are_rejected(tmp_path):
     selected = select_signatures(
         _identity("linked runtime"),
         (first, second),
-        lambda candidate: _probe(
+        lambda candidate: _accepted_probe(
             candidate,
             (0x1000, "parse" if candidate == first else "parse_other"),
         ),
@@ -286,7 +318,7 @@ def test_equivalent_versions_select_deterministically(tmp_path):
     selected = select_signatures(
         _identity("linked with OpenSSL"),
         (second, first),
-        lambda candidate: _probe(candidate, *mapping),
+        lambda candidate: _accepted_probe(candidate, *mapping),
     )
 
     assert len(selected) == 1
@@ -302,7 +334,7 @@ def test_distinct_artifacts_in_one_library_family_are_both_selected(tmp_path):
     selected = select_signatures(
         _identity("OpenSSL 1.2.3"),
         (crypto, tls),
-        lambda candidate: _probe(
+        lambda candidate: _accepted_probe(
             candidate,
             (0x1000 if candidate == crypto else 0x2000, candidate.artifact),
         ),
@@ -324,7 +356,7 @@ def test_archive_extension_does_not_split_version_alternatives(tmp_path):
         _identity("OpenSSL 1.2.3"),
         (legacy, exact),
         lambda candidate: (
-            _probe(candidate, (0x1000, "SSL_new"))
+            _accepted_probe(candidate, (0x1000, "SSL_new"))
             if candidate == exact
             else pytest.fail("legacy version must not be probed")
         ),
@@ -373,7 +405,7 @@ def test_exact_version_must_be_standalone_or_coupled_to_family(tmp_path):
     selected = select_signatures(
         identity,
         (exact, other),
-        lambda candidate: _probe(candidate, (0x1000, "parse")),
+        lambda candidate: _accepted_probe(candidate, (0x1000, "parse")),
     )
 
     assert len(selected) == 1
@@ -409,7 +441,7 @@ def test_selection_is_stable_for_before_and_after_inputs(tmp_path):
         return select_signatures(
             identity,
             candidates,
-            lambda candidate: _probe(candidate, (0x1000, "parse")),
+            lambda candidate: _accepted_probe(candidate, (0x1000, "parse")),
         )
 
     assert run(_identity("OpenSSL")) == run(_identity("OpenSSL"))

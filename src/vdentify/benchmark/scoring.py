@@ -5,10 +5,6 @@ from __future__ import annotations
 import json
 import math
 import statistics
-import xml.etree.ElementTree as ET
-import zipfile
-from collections import defaultdict
-from pathlib import Path
 from typing import cast
 
 from vdentify.benchmark.build import (
@@ -25,6 +21,7 @@ from vdentify.benchmark.models import (
     RunRecord,
 )
 from vdentify.benchmark.workspace import BenchmarkWorkspace
+from vdentify.cwe_taxonomy import CweTaxonomy, get_cwe_taxonomy
 from vdentify.schemas.models import (
     DiffCheckResult,
     VulnerabilityReportEntry,
@@ -34,56 +31,6 @@ from vdentify.schemas.models import (
 
 class ScoringError(RuntimeError):
     """Raised when benchmark artifacts cannot be scored."""
-
-
-class CweTaxonomy:
-    """CWE-1000 parent graph loaded from the pinned official XML archive."""
-
-    def __init__(self, path: Path) -> None:
-        if not path.is_file():
-            raise ScoringError(f"CWE catalog is missing: {path}; run sync")
-        with zipfile.ZipFile(path) as archive:
-            xml_names = [name for name in archive.namelist() if name.endswith(".xml")]
-            if len(xml_names) != 1:
-                raise ScoringError(f"expected one CWE XML file, found {xml_names}")
-            root = ET.fromstring(archive.read(xml_names[0]))
-        self.parents: dict[str, set[str]] = defaultdict(set)
-        for weakness in root.iter():
-            if weakness.tag.rsplit("}", 1)[-1] != "Weakness":
-                continue
-            child = f"CWE-{weakness.attrib.get('ID', '')}"
-            for related in weakness.iter():
-                if related.tag.rsplit("}", 1)[-1] != "Related_Weakness":
-                    continue
-                if (
-                    related.attrib.get("Nature") == "ChildOf"
-                    and related.attrib.get("View_ID") == "1000"
-                ):
-                    self.parents[child].add(
-                        f"CWE-{related.attrib.get('CWE_ID', '')}"
-                    )
-
-    def ancestors(self, cwe: str) -> set[str]:
-        result: set[str] = set()
-        frontier = [cwe]
-        while frontier:
-            current = frontier.pop()
-            for parent in self.parents.get(current, ()):
-                if parent not in result:
-                    result.add(parent)
-                    frontier.append(parent)
-        return result
-
-    def families(self, cwe: str) -> set[str]:
-        ancestors = self.ancestors(cwe)
-        if not ancestors:
-            return {cwe}
-        roots = {
-            node
-            for node in ancestors
-            if not (self.parents.get(node, set()) & ancestors)
-        }
-        return roots or {cwe}
 
 
 def _address(value: str) -> int | None:
@@ -460,7 +407,7 @@ def aggregate_scores(
 
 
 def evaluate(workspace: BenchmarkWorkspace) -> tuple[CaseScore, ...]:
-    taxonomy = CweTaxonomy(workspace.cwe_catalog_path)
+    taxonomy = get_cwe_taxonomy()
     scores = []
     for case in load_cases(workspace):
         try:

@@ -9,6 +9,6 @@ os.environ["OTEL_SDK_DISABLED"] = "true"
 
 __version__ = "0.2.0"
 
-from vdentify.cwe_taxonomy import cwe_match_score, is_related, normalize_cwe
+from vdentify.cwe_taxonomy import canonical_cwe_id
 
-__all__ = ["cwe_match_score", "is_related", "normalize_cwe"]
+__all__ = ["canonical_cwe_id"]

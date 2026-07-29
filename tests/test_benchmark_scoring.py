@@ -9,7 +9,6 @@ from vdentify.benchmark.models import (
 )
 from vdentify.benchmark.oracle import BinaryOracle, FunctionRange, SectionDigest
 from vdentify.benchmark.scoring import (
-    CweTaxonomy,
     ScoringError,
     _mean,
     _wilson_interval,
@@ -18,6 +17,7 @@ from vdentify.benchmark.scoring import (
     score_case,
 )
 from vdentify.benchmark.workspace import BenchmarkWorkspace
+from vdentify.cwe_taxonomy import get_cwe_taxonomy
 
 
 def _oracle(case_id: str, function: str = "vulnerable") -> CaseOracle:
@@ -103,8 +103,7 @@ def test_scoring_uses_function_and_cwe_evidence(monkeypatch, tmp_path: Path) -> 
         "vdentify.benchmark.scoring._load_outputs",
         lambda *_: (report, candidates),
     )
-    taxonomy = CweTaxonomy.__new__(CweTaxonomy)
-    taxonomy.parents = {}
+    taxonomy = get_cwe_taxonomy()
     score = score_case(workspace, case, taxonomy)
     assert score.detected
     assert score.true_positive == 1
@@ -182,8 +181,7 @@ def test_negative_case_counts_reported_finding_as_false_positive(
         "vdentify.benchmark.scoring._load_outputs",
         lambda *_: (report, candidates),
     )
-    taxonomy = CweTaxonomy.__new__(CweTaxonomy)
-    taxonomy.parents = {}
+    taxonomy = get_cwe_taxonomy()
     score = score_case(workspace, case, taxonomy)
     assert score.detected
     assert score.false_positive == 1
@@ -220,8 +218,7 @@ def test_positive_case_uses_case_level_confusion_units(
         "vdentify.benchmark.scoring._load_outputs",
         lambda *_: (report, candidates),
     )
-    taxonomy = CweTaxonomy.__new__(CweTaxonomy)
-    taxonomy.parents = {}
+    taxonomy = get_cwe_taxonomy()
 
     score = score_case(workspace, case, taxonomy)
 
@@ -239,8 +236,7 @@ def test_pipeline_failure_is_not_scored_as_model_miss(tmp_path: Path) -> None:
         '{"case_id": "' + case.case_id + '", "status": "pipeline_error", "exit_code": 1}',
         encoding="utf-8",
     )
-    taxonomy = CweTaxonomy.__new__(CweTaxonomy)
-    taxonomy.parents = {}
+    taxonomy = get_cwe_taxonomy()
 
     score = score_case(workspace, case, taxonomy)
 
@@ -318,8 +314,8 @@ def test_evaluate_isolates_scoring_failure_per_case(
     )
 
     monkeypatch.setattr(
-        "vdentify.benchmark.scoring.CweTaxonomy",
-        lambda _path: object(),
+        "vdentify.benchmark.scoring.get_cwe_taxonomy",
+        lambda: object(),
     )
     monkeypatch.setattr(
         "vdentify.benchmark.scoring.load_cases",

@@ -251,6 +251,7 @@ vdentify/
 ├── src/vdentify/
 │   ├── cli.py                       # Main orchestrator + deterministic builders
 │   ├── report_formatter.py          # Rich-based report display
+│   ├── cwe_taxonomy.py              # Shared vendored MITRE taxonomy graph
 │   ├── knowledge_loader.py          # Scoped CWE taxonomy retrieval
 │   ├── schemas/
 │   │   └── models.py                # Pydantic output models

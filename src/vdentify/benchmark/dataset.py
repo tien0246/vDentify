@@ -26,11 +26,11 @@ from vdentify.benchmark.models import (
     VulnerabilityMetadata,
 )
 from vdentify.benchmark.workspace import BenchmarkWorkspace
+from vdentify.cwe_taxonomy import cwe_catalog_path
 
 AIXCC_ORGANIZATION = "AIxCyberChallenge"
 AIXCC_REPOSITORY_PREFIX = "afc-"
 AIXCC_API_URL = f"https://api.github.com/orgs/{AIXCC_ORGANIZATION}/repos"
-CWE_VIEW_URL = "https://cwe.mitre.org/data/xml/views/1000.xml.zip"
 
 _T = TypeVar("_T", bound=BaseModel)
 logger = logging.getLogger(__name__)
@@ -475,11 +475,10 @@ def sync_dataset(
                 challenges.append(challenge)
                 cases.extend(challenge_cases)
                 excluded.extend(challenge_excluded)
-        cwe_catalog = client.bytes(CWE_VIEW_URL)
     finally:
         client.close()
 
-    workspace.cwe_catalog_path.write_bytes(cwe_catalog)
+    cwe_catalog = cwe_catalog_path().read_bytes()
     challenges.sort(key=lambda item: item.challenge_id)
     cases.sort(key=lambda item: item.case_id)
     excluded.sort(key=lambda item: (item.challenge_id, item.reason, item.detail))

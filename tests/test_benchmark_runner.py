@@ -239,6 +239,46 @@ def test_run_case_reruns_completed_analysis_and_reuses_preprocessing(
     assert preserved.read_text(encoding="utf-8") == "keep"
 
 
+def test_run_case_force_rebuilds_preprocessing(
+    monkeypatch, tmp_path: Path
+) -> None:
+    workspace = BenchmarkWorkspace(tmp_path)
+    workspace.ensure()
+    case = _case()
+    build_dir = workspace.case_build_dir(case.case_id)
+    build_dir.mkdir(parents=True)
+    (build_dir / "before").write_bytes(b"before")
+    (build_dir / "after").write_bytes(b"after")
+    (build_dir / "oracle.json").write_text("{}", encoding="utf-8")
+    (build_dir / "build.json").write_text(
+        BuildRecord(case_id=case.case_id, ok=True).model_dump_json(),
+        encoding="utf-8",
+    )
+    run_dir = workspace.case_run_dir(case.case_id)
+    preserved = run_dir / "codeql-db" / "sentinel"
+    preserved.parent.mkdir(parents=True)
+    preserved.write_text("stale", encoding="utf-8")
+    commands: list[list[str]] = []
+
+    def fake_subprocess(command, **kwargs):
+        commands.append(command)
+        (run_dir / "report.json").write_text("{}", encoding="utf-8")
+        (run_dir / "diff.BinDiff").write_bytes(b"diff")
+        return __import__("subprocess").CompletedProcess(command, 0)
+
+    monkeypatch.setattr("vdentify.benchmark.runner.subprocess.run", fake_subprocess)
+    monkeypatch.setattr(
+        "vdentify.benchmark.runner.PreprocessingArtifacts.is_complete",
+        lambda _self: True,
+    )
+
+    record = run_case(workspace, case, force=True)
+
+    assert record.status == "complete"
+    assert "--skip-preprocessing" not in commands[0]
+    assert not preserved.exists()
+
+
 def test_run_case_preprocesses_when_artifacts_are_incomplete(
     monkeypatch, tmp_path: Path
 ) -> None:

@@ -8,8 +8,9 @@ gold/silver splits, or a model command-line flag.
 
 `sync` enumerates all `afc-*` repositories and `challenges/*` branches from
 the official `AIxCyberChallenge` GitHub organization. It pins repository
-commits, challenge metadata, vulnerability metadata, official good patches, and
-the CWE-1000 catalog.
+commits, challenge metadata, vulnerability metadata, and official good patches.
+Both agent classification and benchmark scoring use the vendored
+`knowledge/cwe-catalog.json` generated from MITRE's Comprehensive View.
 
 The benchmark unit is one `(challenge, vulnerability, harness)` case. The
 vulnerable challenge source is the `before` revision and the official
@@ -46,7 +47,7 @@ LLM cost.
 - Detection: TP, FP, FN, TN, precision, recall, F1, specificity, FPR and MCC.
 - Localization: candidate Recall@1, Recall@5, Recall@10 and MRR.
 - Classification: exact CWE precision/recall/F1 and hierarchy-derived CWE-family
-  precision/recall/F1 using the pinned MITRE CWE-1000 graph.
+  precision/recall/F1 using the same vendored MITRE graph as the agent.
 - Evidence: verified-finding accuracy, unsupported evidence, agent errors and
   pipeline limitations.
 - Cost: preprocessing/analysis time, LLM/tool calls, prompt/completion/total/
@@ -88,7 +89,7 @@ The workspace layout is:
 
 ```text
 benchmark-workspace/
-  dataset/       pinned AIxCC metadata, patches and CWE catalog
+  dataset/       pinned AIxCC metadata and patches
   cache/         source, tooling and binary caches
   builds/        stripped binaries and hidden oracle files
   runs/          vDentify logs, report and analysis metrics

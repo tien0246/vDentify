@@ -140,7 +140,7 @@ def run_case(
     analysis_dir = run_dir / "analysis"
     record_path = run_dir / "run.json"
     report_path = run_dir / "report.json"
-    restart_analysis = force
+    restart_analysis = False
     if record_path.is_file() and not force:
         existing_record = RunRecord.model_validate_json(
             record_path.read_text(encoding="utf-8")
@@ -174,22 +174,30 @@ def run_case(
         return record
 
     artifacts = PreprocessingArtifacts(run_dir)
-    try:
-        preprocessing_ready = artifacts.is_complete()
-    except RuntimeError as error:
-        logger.warning(
-            "Cannot reuse preprocessing artifacts for %s: %s",
+    if force:
+        logger.info(
+            "Force rebuilding preprocessing artifacts for case %s",
             case.case_id,
-            error,
         )
-        preprocessing_ready = False
-
-    if restart_analysis and preprocessing_ready:
-        shutil.rmtree(analysis_dir, ignore_errors=True)
-        report_path.unlink(missing_ok=True)
-        record_path.unlink(missing_ok=True)
-    elif restart_analysis:
         shutil.rmtree(run_dir, ignore_errors=True)
+        preprocessing_ready = False
+    else:
+        try:
+            preprocessing_ready = artifacts.is_complete()
+        except RuntimeError as error:
+            logger.warning(
+                "Cannot reuse preprocessing artifacts for %s: %s",
+                case.case_id,
+                error,
+            )
+            preprocessing_ready = False
+
+        if restart_analysis and preprocessing_ready:
+            shutil.rmtree(analysis_dir, ignore_errors=True)
+            report_path.unlink(missing_ok=True)
+            record_path.unlink(missing_ok=True)
+        elif restart_analysis:
+            shutil.rmtree(run_dir, ignore_errors=True)
     run_dir.mkdir(parents=True, exist_ok=True)
     analysis_dir.mkdir(parents=True, exist_ok=True)
 

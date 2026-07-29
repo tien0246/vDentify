@@ -31,10 +31,6 @@ class BenchmarkWorkspace:
         return self.dataset_dir / "summary.json"
 
     @property
-    def cwe_catalog_path(self) -> Path:
-        return self.dataset_dir / "cwe-1000.xml.zip"
-
-    @property
     def source_cache(self) -> Path:
         return self.root / "cache" / "sources"
 

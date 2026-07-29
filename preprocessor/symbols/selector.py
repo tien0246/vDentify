@@ -8,6 +8,7 @@ from .models import BinaryIdentity, ProbeResult, SignatureCandidate, SignatureSe
 
 
 ProbeFunction = Callable[[SignatureCandidate], ProbeResult]
+MINIMUM_SIGNATURE_FUNCTION_MATCHES = 10
 
 
 def _artifact_identity(value: str) -> str:
@@ -110,7 +111,8 @@ def _select_artifact(
     results = tuple(
         result
         for candidate in candidates_to_probe
-        if (result := probe(candidate)).matches
+        if len((result := probe(candidate)).matches)
+        >= MINIMUM_SIGNATURE_FUNCTION_MATCHES
     )
     if not results:
         return None
