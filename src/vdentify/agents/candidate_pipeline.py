@@ -52,6 +52,11 @@ WorkOrderExecutor = Callable[
 ]
 
 logger = logging.getLogger(__name__)
+CandidateDisposition = Literal[
+    "security_relevant",
+    "non_security",
+    "unresolved",
+]
 
 
 def _change_obligations(candidate: FunctionEvidencePair) -> list[ProofObligation]:
@@ -604,9 +609,22 @@ class CandidatePipeline:
                     assessment,
                 )
                 if ledger_error:
-                    self._set_state(candidate, state, CandidateState.AGENT_ERROR)
                     state.failure_category = "agent_error"
                     state.failure_reason = ledger_error
+                    if round_index + 1 < self.max_evidence_rounds:
+                        self._set_state(
+                            candidate,
+                            state,
+                            CandidateState.CONTEXT_READY,
+                        )
+                        self.observer.candidate_failed(
+                            candidate,
+                            "agent_error",
+                            ledger_error,
+                        )
+                        self._checkpoint_unlocked()
+                        continue
+                    self._set_state(candidate, state, CandidateState.AGENT_ERROR)
                     self._checkpoint_unlocked()
                     break
                 state.failure_category = ""
@@ -627,8 +645,20 @@ class CandidatePipeline:
                         self._checkpoint_unlocked()
                         continue
                     state.evidence_requests = []
-                    if self._negative_gate_satisfied(candidate, state):
+                    disposition = self._candidate_disposition(candidate, state)
+                    if disposition == "non_security":
                         self._set_state(candidate, state, CandidateState.REJECTED)
+                    elif disposition == "security_relevant":
+                        self._fail_candidate(
+                            candidate,
+                            state,
+                            CandidateState.INSUFFICIENT,
+                            "pipeline_limitation",
+                            (
+                                "Security-relevant semantic changes produced no "
+                                "classified finding"
+                            ),
+                        )
                     else:
                         self._fail_candidate(
                             candidate,
@@ -1002,6 +1032,46 @@ class CandidatePipeline:
             coverage.status != "unresolved" for coverage in state.change_coverage
         )
 
+        latest_hypotheses = CandidatePipeline._latest_hypothesis_actions(state)
+        active_change_ids = {
+            change_id
+            for revision in latest_hypotheses.values()
+            if revision.action in {"propose", "support"}
+            for change_id in revision.change_ids
+        }
+        supported_change_ids = {
+            coverage.change_id
+            for coverage in state.change_coverage
+            if coverage.status == "supports"
+        }
+        unsupported_changes = sorted(supported_change_ids - active_change_ids)
+        if unsupported_changes:
+            return (
+                "Security-supporting changes require an active weakness hypothesis: "
+                + ", ".join(unsupported_changes)
+            )
+        contradictory_changes = sorted({
+            coverage.change_id
+            for coverage in state.change_coverage
+            if coverage.status == "non_security"
+            and coverage.change_id in active_change_ids
+        })
+        if contradictory_changes:
+            return (
+                "Active weakness hypotheses reference non-security changes: "
+                + ", ".join(contradictory_changes)
+            )
+        unresolved_changes = {
+            coverage.change_id
+            for coverage in state.change_coverage
+            if coverage.status == "unresolved"
+        }
+        if unresolved_changes and not assessment.evidence_requests:
+            return (
+                "Unresolved semantic changes require a targeted evidence request: "
+                + ", ".join(sorted(unresolved_changes))
+            )
+
         state.progress_digest = hashlib.sha256(
             json.dumps(
                 {
@@ -1117,28 +1187,24 @@ class CandidatePipeline:
         )
 
     @staticmethod
-    def _negative_gate_satisfied(
+    def _candidate_disposition(
         candidate: FunctionEvidencePair,
         state: CandidateWorkState,
-    ) -> bool:
+    ) -> CandidateDisposition:
         if not candidate.change_units:
-            return True
-        coverage = {
-            item.change_id: item for item in state.change_coverage
+            return "non_security"
+        coverage = {item.change_id: item for item in state.change_coverage}
+        expected_ids = {unit.change_id for unit in candidate.change_units}
+        if expected_ids - coverage.keys():
+            return "unresolved"
+        statuses = {
+            coverage[change_id].status for change_id in expected_ids
         }
-        covered = all(
-            unit.change_id in coverage
-            and coverage[unit.change_id].status == "non_security"
-            and bool(coverage[unit.change_id].evidence_ids)
-            for unit in candidate.change_units
-        )
-        latest = CandidatePipeline._latest_hypothesis_actions(state)
-        unresolved_hypotheses = {
-            hypothesis_id
-            for hypothesis_id, revision in latest.items()
-            if revision.action in {"propose", "support"}
-        }
-        return covered and not unresolved_hypotheses
+        if "supports" in statuses:
+            return "security_relevant"
+        if statuses == {"non_security"}:
+            return "non_security"
+        return "unresolved"
 
     @staticmethod
     def _supported_gate_satisfied(

@@ -124,7 +124,6 @@ describe("detectInvestigation", () => {
               function_name: "luaY_parser",
               function_address: "0x22ef30",
               change_description: "Adds explicit buffer-space management.",
-              is_security_relevant: true,
               reasoning: "Missing capacity check before a buffered write.",
               needs_more_context: false,
               additional_functions_needed: [],
@@ -137,12 +136,14 @@ describe("detectInvestigation", () => {
               summary: "Confirms a bounds-check addition guarding the write.",
             },
           ],
+          change_coverage: [{ change_id: "change-1", status: "supports" }],
           weakness_hypotheses: [],
           evidence_requests: [],
         },
         "other-digest-key": {
           candidate_id: "candidate-b",
-          analyses: [{ function_name: "other_fn", is_security_relevant: false }],
+          analyses: [{ function_name: "other_fn" }],
+          change_coverage: [{ change_id: "change-2", status: "non_security" }],
           weakness_hypotheses: [],
           evidence_requests: [],
         },
@@ -154,7 +155,7 @@ describe("detectInvestigation", () => {
     const entry = investigation!.analyses[0]!
     expect(entry.functionName).toBe("luaY_parser")
     expect(entry.functionAddress).toBe("0x22ef30")
-    expect(entry.isSecurityRelevant).toBe(true)
+    expect(investigation!.disposition).toBe("security_relevant")
     expect(entry.changeDescription).toContain("buffer-space management")
     expect(entry.interestingPatterns).toEqual(["Buffer cursor write without capacity check"])
   })

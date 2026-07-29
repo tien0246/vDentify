@@ -9,8 +9,10 @@ export interface InvestigationPanelProps {
 }
 
 export function InvestigationPanel(props: InvestigationPanelProps) {
-  const relevantCount = () =>
-    props.investigation.analyses.filter((entry) => entry.isSecurityRelevant).length
+  const dispositionLabel = () =>
+    props.investigation.disposition === "security_relevant"
+      ? "security-relevant"
+      : props.investigation.disposition.replace("_", " ")
 
   return (
     <box flexDirection="column" flexShrink={0}>
@@ -19,7 +21,7 @@ export function InvestigationPanel(props: InvestigationPanelProps) {
         <text fg={theme.textMuted}>
           {`${props.investigation.analyses.length} function${
             props.investigation.analyses.length === 1 ? "" : "s"
-          } analyzed  ·  ${relevantCount()} security-relevant`}
+          } analyzed  ·  ${dispositionLabel()}`}
         </text>
       </box>
       {/* Index, not For: a fresh checkpoint write (each investigation round)

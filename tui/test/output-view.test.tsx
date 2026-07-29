@@ -145,7 +145,6 @@ test("renders the candidate's investigation conclusion as formatted panels, not 
                       function_name: "luaY_parser",
                       function_address: "0x22ef30",
                       change_description: "Adds explicit buffer-space management to luaY_parser.",
-                      is_security_relevant: true,
                       reasoning: "Missing capacity check before a buffered cursor write.",
                       interesting_patterns: [
                         "Buffer cursor write without capacity check in before version",
@@ -153,6 +152,7 @@ test("renders the candidate's investigation conclusion as formatted panels, not 
                       summary: "Confirms a bounds-check addition guarding the write.",
                     },
                   ],
+                  change_coverage: [{ change_id: "change-1", status: "supports" }],
                   weakness_hypotheses: [],
                   evidence_requests: [],
                 },
@@ -169,7 +169,7 @@ test("renders the candidate's investigation conclusion as formatted panels, not 
   await setup.renderOnce()
   const frame = setup.captureCharFrame()
   expect(frame).toContain("luaY_parser")
-  expect(frame).toContain("SECURITY-RELEVANT")
+  expect(frame).toContain("security-relevant")
   expect(frame).toContain("What changed")
   expect(frame).toContain("buffer-space management")
   expect(frame).toContain("Reasoning")

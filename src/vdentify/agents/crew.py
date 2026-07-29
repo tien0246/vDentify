@@ -132,6 +132,18 @@ def create_candidate_investigation_crew(
         [order.model_dump(mode="json") for order in work_orders],
         sort_keys=True,
     )
+    available_evidence_ids = sorted({
+        side.code_reference.evidence_id
+        for side in (evidence.before, evidence.after)
+        if side is not None and side.code_reference is not None
+    } | {
+        item.evidence_id
+        for item in evidence.targeted_evidence
+        if item.evidence_id
+    })
+    change_ids = sorted(unit.change_id for unit in evidence.change_units)
+    evidence_id_json = json.dumps(available_evidence_ids)
+    change_id_json = json.dumps(change_ids)
     prior_hypothesis_json = json.dumps(
         [hypothesis.model_dump(mode="json") for hypothesis in prior_hypotheses],
         sort_keys=True,
@@ -170,6 +182,17 @@ preserve the limitation and revise any claim that requires the missing evidence.
 Targeted work orders from the deterministic gate:
 {work_order_json}
 
+Evidence ID allowlist for this candidate:
+{evidence_id_json}
+
+Semantic change IDs for this candidate:
+{change_id_json}
+
+`evidence_ids` must contain only IDs from the evidence allowlist above.
+`change_id` identifies a semantic change unit and is never an evidence ID.
+Never copy a semantic change ID into `evidence_ids`; leave an evidence request
+or mark coverage unresolved when the required evidence is unavailable.
+
 Append-only hypothesis ledger from earlier rounds:
 {prior_hypothesis_json}
 
@@ -184,6 +207,11 @@ the available representation is incomplete. An omitted or failed analysis is nev
 negative evidence. Record operation_kind and explicitly resolve both
 control_flow_effect and memory_effect before using non_security; use not_present when
 that effect class does not apply.
+Assess the weakness present in the before binary and how the after binary changes it.
+Added validation, bounds enforcement, lifetime management, or a corrected memory
+destination may be evidence of a fixed vulnerability; do not dismiss such a change as
+mere hardening or correctness without proving that the before behavior preserves the
+relevant security invariant.
 
 Only after that evidence analysis, emit WeaknessHypothesis revisions. Reuse the exact
 hypothesis_id from the ledger when revisiting the same causal claim. Use action=support

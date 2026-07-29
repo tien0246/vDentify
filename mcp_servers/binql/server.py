@@ -1734,6 +1734,7 @@ def trace_value_flow(
         from Binary::BinaryInput input, Binary::Function f,
           Binary::MicrocodeDefUseEdge edge,
           Binary::MicrocodeOperand source, Binary::MicrocodeOperand sink,
+          int edgeIndex,
           int sourceOperandIndex, string sourceRole, string sourceType,
           int sourceSize, string sourceText, int sourceBlock, int sourceInstructionIndex,
           string sourceAddress, string sourceOpcode, string sourceInstructionText,
@@ -1745,7 +1746,8 @@ def trace_value_flow(
           input.getRole() = {json.dumps(role)} and
           {_function_filter(function_name_or_address)} and
           edge.getFunction() = f and
-          edge.getIndex() >= {offset} and edge.getIndex() < {offset + limit} and
+          edgeIndex = edge.getIndex() and
+          edgeIndex >= {offset} and edgeIndex < {offset + limit} and
           source = edge.getDefinition() and sink = edge.getUse() and
           sourceOperandIndex = source.getIndex() and sourceRole = source.getRole() and
           sourceType = source.getType() and sourceSize = source.getSize() and
@@ -1771,8 +1773,8 @@ def trace_value_flow(
           sourceBlock, sourceInstructionIndex, sourceAddress, sourceOpcode,
           sourceInstructionText, sinkOperandIndex, sinkRole, sinkType, sinkSize,
           sinkText, sinkBlock, sinkInstructionIndex, sinkAddress, sinkOpcode,
-          sinkInstructionText, storageKind, storageKey, provenance
-        order by edge.getIndex()
+          sinkInstructionText, storageKind, storageKey, provenance, edgeIndex
+        order by edgeIndex
     """
     try:
         status_rows = _run_json_query(status_query)

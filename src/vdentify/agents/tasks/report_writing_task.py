@@ -61,7 +61,8 @@ REPORT STRUCTURE:
    • patch_description: Create a PatchDescription with:
      - what_changed: describe the code modification (from DeepAnalysisResult).
        Match to the DeepAnalysisEntry with the same function_name. If multiple
-       entries affect the same function, prefer the one marked is_security_relevant=True.
+       entries affect the same function, use the entry whose evidence corresponds
+       to the classified finding.
      - how_it_fixes: explain the evidence-backed security mechanism
    • severity: from the finding
    • cvss_estimate: from the finding

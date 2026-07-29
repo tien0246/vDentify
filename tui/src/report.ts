@@ -152,14 +152,16 @@ export interface AnalysisEntryView {
   functionName: string
   functionAddress?: string
   changeDescription?: string
-  isSecurityRelevant: boolean
   reasoning?: string
   interestingPatterns: string[]
   summary?: string
 }
 
+export type CandidateDisposition = "security_relevant" | "non_security" | "unresolved"
+
 export interface InvestigationView {
   analyses: AnalysisEntryView[]
+  disposition: CandidateDisposition
 }
 
 function normalizeAnalysisEntry(value: unknown): AnalysisEntryView | undefined {
@@ -169,16 +171,27 @@ function normalizeAnalysisEntry(value: unknown): AnalysisEntryView | undefined {
     functionName: str(entry.function_name) ?? "?",
     functionAddress: str(entry.function_address),
     changeDescription: str(entry.change_description),
-    isSecurityRelevant: entry.is_security_relevant === true,
     reasoning: str(entry.reasoning),
     interestingPatterns: strArray(entry.interesting_patterns),
     summary: str(entry.summary),
   }
 }
 
+function candidateDisposition(value: unknown): CandidateDisposition {
+  if (!Array.isArray(value) || value.length === 0) return "unresolved"
+  const statuses = value
+    .map((coverage) => str(record(coverage)?.status))
+    .filter((status): status is string => status !== undefined)
+  if (statuses.includes("supports")) return "security_relevant"
+  if (statuses.length === value.length && statuses.every((status) => status === "non_security")) {
+    return "non_security"
+  }
+  return "unresolved"
+}
+
 /** Recognize the candidate's own investigation conclusions — the LLM's
- * per-function analysis (`change_description`, `reasoning`,
- * `is_security_relevant`, `summary`) inside the shared `candidate_investigation`
+ * per-function analysis (`change_description`, `reasoning`, `summary`) and
+ * per-change coverage inside the shared `candidate_investigation`
  * checkpoint wrapper (`{ entries: { <digest>: CandidateInvestigation } }`,
  * keyed by contract digest, not candidate id) — before classification has
  * assigned a CWE/severity. Returns null for anything else, or when the
@@ -200,5 +213,8 @@ export function detectInvestigation(
     .map(normalizeAnalysisEntry)
     .filter((entry): entry is AnalysisEntryView => entry !== undefined)
   if (analyses.length === 0) return null
-  return { analyses }
+  return {
+    analyses,
+    disposition: candidateDisposition(matchRecord.change_coverage),
+  }
 }

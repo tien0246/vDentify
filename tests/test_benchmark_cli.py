@@ -1,6 +1,8 @@
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from vdentify.benchmark.cli import build_parser, execute
 from vdentify.benchmark.models import BuildRecord, RunRecord
 
@@ -13,6 +15,24 @@ def test_cli_has_one_dataset_without_model_or_split_flags() -> None:
     assert not hasattr(args, "model")
     assert not hasattr(args, "split")
     assert not hasattr(args, "jobs")
+
+
+def test_cli_run_modes_are_explicit_and_mutually_exclusive() -> None:
+    parser = build_parser()
+
+    args = parser.parse_args(["run", "--skip-preprocessing"])
+    assert args.skip_preprocessing is True
+    assert args.rerun_analysis is False
+    assert args.force is False
+
+    args = parser.parse_args(["run", "--rerun-analysis"])
+    assert args.rerun_analysis is True
+    assert args.skip_preprocessing is False
+
+    with pytest.raises(SystemExit):
+        parser.parse_args(["run", "--force", "--skip-preprocessing"])
+    with pytest.raises(SystemExit):
+        parser.parse_args(["run", "--force", "--rerun-analysis"])
 
 
 def test_cli_exposes_only_the_benchmark_stages() -> None:

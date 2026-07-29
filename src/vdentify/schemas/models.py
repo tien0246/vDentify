@@ -288,7 +288,13 @@ class ChangeCoverage(BaseModel):
         "preserved",
         "changed",
     ] = "unresolved"
-    evidence_ids: list[str] = Field(default_factory=list)
+    evidence_ids: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Evidence record IDs from the supplied evidence ledger; never a "
+            "semantic change_id"
+        ),
+    )
     rationale: str = Field(min_length=10)
 
     @model_validator(mode="after")
@@ -589,15 +595,18 @@ class CallChainAnalysis(BaseModel):
 
 
 class DeepAnalysisEntry(BaseModel):
-    """Combined call chain analysis + security-relevant code change for a function."""
+    """Combined call-chain and code-change analysis for one function."""
 
     function_name: str
     function_address: str = Field(default="")
 
-    # Security-relevant code change fields
     change_description: str = Field(description="What specifically changed in the code")
-    is_security_relevant: bool = Field(description="Whether this change appears security-related")
-    reasoning: str = Field(description="Why this is or isn't security-relevant")
+    reasoning: str = Field(
+        description=(
+            "Evidence-backed interpretation of the change without a duplicate "
+            "security disposition"
+        )
+    )
     needs_more_context: bool = Field(default=False)
     additional_functions_needed: list[str] = Field(default_factory=list)
 
@@ -918,7 +927,10 @@ class CweAdjudication(BaseModel):
     hypothesis_id: str
     selected_cwe_id: str
     rejected_cwe_ids: list[str] = Field(default_factory=list)
-    evidence_ids: list[str] = Field(min_length=1)
+    evidence_ids: list[str] = Field(
+        min_length=1,
+        description="Evidence record IDs supporting this taxonomy decision",
+    )
     rationale: str = Field(min_length=20)
 
     @field_validator("selected_cwe_id")

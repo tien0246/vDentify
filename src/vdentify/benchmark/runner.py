@@ -130,9 +130,17 @@ def run_case(
     *,
     vdentify_command: Sequence[str] = ("vdentify",),
     force: bool = False,
+    skip_preprocessing: bool = False,
+    rerun_analysis: bool = False,
     runtime: CaseRuntime | None = None,
 ) -> RunRecord:
     """Run one case using the model and endpoint configured in ``.env``."""
+    if force and (skip_preprocessing or rerun_analysis):
+        raise ValueError("force cannot be combined with another run mode")
+    if skip_preprocessing and rerun_analysis:
+        raise ValueError(
+            "skip_preprocessing and rerun_analysis cannot be used together"
+        )
     build_dir = workspace.case_build_dir(case.case_id)
     before = build_dir / "before"
     after = build_dir / "after"
@@ -140,13 +148,11 @@ def run_case(
     analysis_dir = run_dir / "analysis"
     record_path = run_dir / "run.json"
     report_path = run_dir / "report.json"
-    restart_analysis = False
-    if record_path.is_file() and not force:
+    existing_record: RunRecord | None = None
+    if record_path.is_file():
         existing_record = RunRecord.model_validate_json(
             record_path.read_text(encoding="utf-8")
         )
-        if existing_record.status == "complete":
-            restart_analysis = True
     build_record_path = build_dir / "build.json"
     oracle_path = build_dir / "oracle.json"
     build_record = (
@@ -173,6 +179,16 @@ def run_case(
         )
         return record
 
+    if (
+        existing_record is not None
+        and existing_record.status == "complete"
+        and not force
+        and not skip_preprocessing
+        and not rerun_analysis
+    ):
+        logger.info("Skipping completed case %s", case.case_id)
+        return existing_record
+
     artifacts = PreprocessingArtifacts(run_dir)
     if force:
         logger.info(
@@ -192,12 +208,33 @@ def run_case(
             )
             preprocessing_ready = False
 
-        if restart_analysis and preprocessing_ready:
+        if (
+            existing_record is not None
+            and existing_record.status == "complete"
+            and preprocessing_ready
+            and (skip_preprocessing or rerun_analysis)
+        ):
             shutil.rmtree(analysis_dir, ignore_errors=True)
             report_path.unlink(missing_ok=True)
             record_path.unlink(missing_ok=True)
-        elif restart_analysis:
+        elif (
+            existing_record is not None
+            and existing_record.status == "complete"
+            and not preprocessing_ready
+        ):
             shutil.rmtree(run_dir, ignore_errors=True)
+    if skip_preprocessing and not preprocessing_ready:
+        record = RunRecord(
+            case_id=case.case_id,
+            status="pipeline_error",
+            exit_code=1,
+            detail="--skip-preprocessing requested but artifacts are incomplete",
+        )
+        run_dir.mkdir(parents=True, exist_ok=True)
+        record_path.write_text(
+            record.model_dump_json(indent=2) + "\n", encoding="utf-8"
+        )
+        return record
     run_dir.mkdir(parents=True, exist_ok=True)
     analysis_dir.mkdir(parents=True, exist_ok=True)
 
@@ -215,9 +252,10 @@ def run_case(
         "--output-json",
         str(report_path),
     ]
-    if preprocessing_ready:
+    if preprocessing_ready or skip_preprocessing:
         command.append("--skip-preprocessing")
-        logger.info("Reusing preprocessing artifacts for case %s", case.case_id)
+        if preprocessing_ready:
+            logger.info("Reusing preprocessing artifacts for case %s", case.case_id)
     process_env = os.environ.copy()
     if runtime is not None:
         command.extend([
@@ -305,6 +343,8 @@ def run_cases(
     mcp_base_port: int = 18891,
     vdentify_command: Sequence[str] = ("vdentify",),
     force: bool = False,
+    skip_preprocessing: bool = False,
+    rerun_analysis: bool = False,
 ) -> tuple[RunRecord, ...]:
     """Run cases concurrently with isolated Compose projects and MCP ports."""
     if jobs < 1:
@@ -356,6 +396,8 @@ def run_cases(
                 case,
                 vdentify_command=vdentify_command,
                 force=force,
+                skip_preprocessing=skip_preprocessing,
+                rerun_analysis=rerun_analysis,
                 runtime=runtime,
             )
         finally:

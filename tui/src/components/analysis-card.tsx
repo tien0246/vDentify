@@ -13,19 +13,15 @@ function identityLine(entry: AnalysisEntryView): string {
 }
 
 export function AnalysisCard(props: AnalysisCardProps) {
-  const color = () => (props.entry.isSecurityRelevant ? theme.warning : theme.textMuted)
   const identity = () => identityLine(props.entry)
   const hasChange = () => Boolean(props.entry.changeDescription)
   const hasReasoning = () => Boolean(props.entry.reasoning)
   const hasSummary = () => Boolean(props.entry.summary)
 
   return (
-    <box flexDirection="column" flexShrink={0} marginBottom={1} border borderColor={color()} padding={1}>
+    <box flexDirection="column" flexShrink={0} marginBottom={1} border borderColor={theme.textMuted} padding={1}>
       <box flexDirection="row" justifyContent="space-between">
-        <text fg={color()}>{`#${props.index}  ${props.entry.functionName}`}</text>
-        <text fg={color()}>
-          {props.entry.isSecurityRelevant ? "SECURITY-RELEVANT" : "not security-relevant"}
-        </text>
+        <text fg={theme.text}>{`#${props.index}  ${props.entry.functionName}`}</text>
       </box>
       <text visible={identity().length > 0} fg={theme.textMuted}>
         {identity()}

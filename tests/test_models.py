@@ -489,15 +489,18 @@ class TestVulnAnalysisResult:
 
 
 class TestDeepAnalysisEntry:
+    def test_schema_has_no_duplicate_security_disposition(self):
+        schema = DeepAnalysisEntry.model_json_schema()
+
+        assert "is_security_relevant" not in schema["properties"]
+
     def test_minimal(self):
         entry = DeepAnalysisEntry(
             function_name="process_cmd",
             change_description="Added bounds check before memcpy",
-            is_security_relevant=True,
             reasoning="Prevents buffer overflow by validating input length",
         )
         assert entry.function_name == "process_cmd"
-        assert entry.is_security_relevant is True
         assert entry.data_flow_paths == []
         assert entry.callers_explored == []
         assert entry.summary == ""
@@ -509,7 +512,6 @@ class TestDeepAnalysisEntry:
             function_name="parse_header",
             function_address="0x401234",
             change_description="Added length validation",
-            is_security_relevant=True,
             reasoning="Prevents heap overflow",
             data_flow_paths=[
                 DataFlowPath(
@@ -535,7 +537,6 @@ class TestDeepAnalysisEntry:
         entry = DeepAnalysisEntry(
             function_name="wrapper",
             change_description="Changed call to inner_func",
-            is_security_relevant=False,
             reasoning="Need to examine inner_func",
             needs_more_context=True,
             additional_functions_needed=["inner_func"],
@@ -556,13 +557,11 @@ class TestDeepAnalysisResult:
                 DeepAnalysisEntry(
                     function_name="func_a",
                     change_description="Added check",
-                    is_security_relevant=True,
                     reasoning="Security fix",
                 ),
                 DeepAnalysisEntry(
                     function_name="func_b",
                     change_description="Refactored code",
-                    is_security_relevant=False,
                     reasoning="Cosmetic change",
                 ),
             ],
@@ -577,7 +576,6 @@ class TestDeepAnalysisResult:
                 DeepAnalysisEntry(
                     function_name="test",
                     change_description="test change",
-                    is_security_relevant=False,
                     reasoning="test reason",
                 ),
             ],

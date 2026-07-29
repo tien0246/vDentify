@@ -70,8 +70,7 @@ Analysis of a specific code change between vulnerable and patched versions.
 |-------|------|---------|-------------|
 | `function_name` | `str` | - | Function containing the change |
 | `change_description` | `str` | - | What specifically changed |
-| `is_security_relevant` | `bool` | - | Whether the change is security-related |
-| `reasoning` | `str` | - | Why this is or isn't security-relevant |
+| `reasoning` | `str` | - | Evidence-backed interpretation of the code change |
 | `needs_more_context` | `bool` | `False` | Whether additional callee context is needed |
 | `additional_functions_needed` | `list[str]` | `[]` | Functions to query for more context |
 

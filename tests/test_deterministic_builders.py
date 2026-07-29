@@ -379,7 +379,10 @@ class TestCompactEvidenceBatch:
         assert flow["total"] == 3
         assert flow["has_more"] is True
         assert "Binary::MicrocodeDefUseEdge edge" in queries[1]
-        assert "edge.getIndex() >= 0 and edge.getIndex() < 100" in queries[1]
+        assert "edgeIndex = edge.getIndex()" in queries[1]
+        assert "edgeIndex >= 0 and edgeIndex < 100" in queries[1]
+        assert "order by edgeIndex" in queries[1]
+        assert "order by edge.getIndex()" not in queries[1]
         assert "Binary::LocalFlow" not in queries[1]
         assert flow["instruction_columns"] == [
             "id",

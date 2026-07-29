@@ -241,6 +241,85 @@ def test_negative_assessment_with_complete_change_coverage_is_rejected(tmp_path)
     ]
 
 
+def test_candidate_disposition_is_derived_from_change_coverage(tmp_path):
+    candidate = _semantic_candidate()
+    pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
+    state = pipeline.states[candidate.candidate_id]
+
+    assert pipeline._candidate_disposition(candidate, state) == "unresolved"
+
+    state.change_coverage = _non_security_assessment().change_coverage
+    assert pipeline._candidate_disposition(candidate, state) == "non_security"
+
+    state.change_coverage = [
+        ChangeCoverage(
+            change_id="change-1",
+            status="supports",
+            evidence_ids=["before-code-evidence"],
+            rationale="The changed operation supports a concrete security hypothesis.",
+        )
+    ]
+    assert pipeline._candidate_disposition(candidate, state) == "security_relevant"
+
+
+def test_supporting_change_requires_active_hypothesis(tmp_path):
+    candidate = _semantic_candidate()
+    pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
+    assessment = CandidateAssessment(
+        candidate_id=candidate.candidate_id,
+        analyses=[],
+        findings=[],
+        change_coverage=[
+            ChangeCoverage(
+                change_id="change-1",
+                status="supports",
+                evidence_ids=["before-code-evidence"],
+                rationale=(
+                    "The changed operation appears to restore a security invariant."
+                ),
+            )
+        ],
+    )
+
+    error = CandidatePipeline._merge_round_artifacts(
+        candidate,
+        pipeline.states[candidate.candidate_id],
+        assessment,
+    )
+
+    assert error == (
+        "Security-supporting changes require an active weakness hypothesis: change-1"
+    )
+
+
+def test_unresolved_change_requires_targeted_evidence_request(tmp_path):
+    candidate = _semantic_candidate()
+    pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
+    assessment = CandidateAssessment(
+        candidate_id=candidate.candidate_id,
+        analyses=[],
+        findings=[],
+        change_coverage=[
+            ChangeCoverage(
+                change_id="change-1",
+                status="unresolved",
+                evidence_ids=[],
+                rationale="The available representation cannot resolve the memory effect.",
+            )
+        ],
+    )
+
+    error = CandidatePipeline._merge_round_artifacts(
+        candidate,
+        pipeline.states[candidate.candidate_id],
+        assessment,
+    )
+
+    assert error == (
+        "Unresolved semantic changes require a targeted evidence request: change-1"
+    )
+
+
 def test_investigation_cache_is_scoped_to_targeted_evidence(tmp_path):
     candidate = _candidate()
     cache = CandidateInvestigationCache(tmp_path / "investigations.json")
@@ -597,6 +676,52 @@ def test_agent_output_error_is_isolated_and_checkpointed(tmp_path):
         "agent_error",
         "candidate_output_error",
     )
+
+
+def test_invalid_evidence_reference_is_retried_without_fabricating_provenance(
+    tmp_path,
+):
+    candidate = _semantic_candidate()
+    invalid_assessment = CandidateAssessment(
+        candidate_id=candidate.candidate_id,
+        analyses=[],
+        findings=[],
+        change_coverage=[
+            ChangeCoverage(
+                change_id="change-1",
+                status="unresolved",
+                evidence_ids=["change-1"],
+                rationale=(
+                    "The first response confused a semantic change identifier "
+                    "with an evidence record identifier."
+                ),
+            )
+        ],
+    )
+    calls = 0
+
+    def analyze(_call):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return invalid_assessment, CandidateRunMetrics(total_tokens=10)
+        return _non_security_assessment(), CandidateRunMetrics(total_tokens=10)
+
+    pipeline = CandidatePipeline(
+        [candidate],
+        tmp_path / "state.json",
+        max_evidence_rounds=2,
+    )
+    pipeline.run(analyze)
+
+    state = pipeline.states[candidate.candidate_id]
+    assert calls == 2
+    assert state.state is CandidateState.REJECTED
+    assert state.failure_category == ""
+    assert state.failure_reason == ""
+    assert pipeline.assessments[candidate.candidate_id].change_coverage[0].evidence_ids == [
+        "before-code-evidence"
+    ]
 
 
 def test_out_of_scope_finding_is_rejected(tmp_path):

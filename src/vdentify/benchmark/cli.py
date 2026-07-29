@@ -82,10 +82,24 @@ def build_parser() -> argparse.ArgumentParser:
         "run", help="Run vDentify using the model configured in .env"
     )
     _add_filters(run)
-    run.add_argument(
+    run_modes = run.add_mutually_exclusive_group()
+    run_modes.add_argument(
         "--force",
         action="store_true",
         help="Delete prior run artifacts and rerun preprocessing and analysis",
+    )
+    run_modes.add_argument(
+        "--skip-preprocessing",
+        action="store_true",
+        help="Rerun analysis while requiring existing preprocessing artifacts",
+    )
+    run_modes.add_argument(
+        "--rerun-analysis",
+        action="store_true",
+        help=(
+            "Rerun analysis for every case; reuse complete preprocessing "
+            "artifacts and rebuild incomplete ones"
+        ),
     )
     run.add_argument(
         "--vdentify-command",
@@ -136,6 +150,8 @@ def execute(args: argparse.Namespace) -> int:
             mcp_base_port=config.benchmark_mcp_base_port,
             vdentify_command=tuple(shlex.split(args.vdentify_command)),
             force=args.force,
+            skip_preprocessing=args.skip_preprocessing,
+            rerun_analysis=args.rerun_analysis,
         )
         run_failures = [
             record for record in run_records if record.status != "complete"

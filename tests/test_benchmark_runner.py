@@ -187,7 +187,46 @@ def test_run_case_passes_isolated_endpoints_and_resource_budget(
     assert stopped == ["vdentify-benchmark-3"]
 
 
-def test_run_case_reruns_completed_analysis_and_reuses_preprocessing(
+def test_run_case_skips_completed_analysis_by_default(
+    monkeypatch, tmp_path: Path
+) -> None:
+    workspace = BenchmarkWorkspace(tmp_path)
+    workspace.ensure()
+    case = _case()
+    build_dir = workspace.case_build_dir(case.case_id)
+    build_dir.mkdir(parents=True)
+    (build_dir / "before").write_bytes(b"before")
+    (build_dir / "after").write_bytes(b"after")
+    (build_dir / "oracle.json").write_text("{}", encoding="utf-8")
+    (build_dir / "build.json").write_text(
+        BuildRecord(case_id=case.case_id, ok=True).model_dump_json(),
+        encoding="utf-8",
+    )
+    run_dir = workspace.case_run_dir(case.case_id)
+    run_dir.mkdir(parents=True)
+    (run_dir / "run.json").write_text(
+        RunRecord(
+            case_id=case.case_id,
+            status="complete",
+            exit_code=0,
+        ).model_dump_json(),
+        encoding="utf-8",
+    )
+    preserved = run_dir / "codeql-db" / "sentinel"
+    preserved.parent.mkdir()
+    preserved.write_text("keep", encoding="utf-8")
+    monkeypatch.setattr(
+        "vdentify.benchmark.runner.PreprocessingArtifacts.is_complete",
+        lambda _self: True,
+    )
+
+    record = run_case(workspace, case)
+
+    assert record.status == "complete"
+    assert preserved.read_text(encoding="utf-8") == "keep"
+
+
+def test_run_case_reruns_completed_analysis_with_skip_preprocessing(
     monkeypatch, tmp_path: Path
 ) -> None:
     workspace = BenchmarkWorkspace(tmp_path)
@@ -228,15 +267,57 @@ def test_run_case_reruns_completed_analysis_and_reuses_preprocessing(
         lambda _self: True,
     )
 
-    record = run_case(workspace, case)
+    record = run_case(workspace, case, skip_preprocessing=True)
 
     assert record.status == "complete"
     assert "--skip-preprocessing" in commands[0]
-    assert commands[0][commands[0].index("--artifacts-dir") + 1] == str(run_dir)
-    assert commands[0][commands[0].index("--output") + 1] == str(
-        run_dir / "analysis"
-    )
     assert preserved.read_text(encoding="utf-8") == "keep"
+
+
+def test_run_case_reruns_analysis_and_rebuilds_incomplete_preprocessing(
+    monkeypatch, tmp_path: Path
+) -> None:
+    workspace = BenchmarkWorkspace(tmp_path)
+    workspace.ensure()
+    case = _case()
+    build_dir = workspace.case_build_dir(case.case_id)
+    build_dir.mkdir(parents=True)
+    (build_dir / "before").write_bytes(b"before")
+    (build_dir / "after").write_bytes(b"after")
+    (build_dir / "oracle.json").write_text("{}", encoding="utf-8")
+    (build_dir / "build.json").write_text(
+        BuildRecord(case_id=case.case_id, ok=True).model_dump_json(),
+        encoding="utf-8",
+    )
+    run_dir = workspace.case_run_dir(case.case_id)
+    run_dir.mkdir(parents=True)
+    (run_dir / "run.json").write_text(
+        RunRecord(
+            case_id=case.case_id,
+            status="complete",
+            exit_code=0,
+        ).model_dump_json(),
+        encoding="utf-8",
+    )
+    commands: list[list[str]] = []
+    completeness = iter([False, True])
+
+    def fake_subprocess(command, **kwargs):
+        commands.append(command)
+        (run_dir / "report.json").write_text("{}", encoding="utf-8")
+        (run_dir / "diff.BinDiff").write_bytes(b"diff")
+        return __import__("subprocess").CompletedProcess(command, 0)
+
+    monkeypatch.setattr("vdentify.benchmark.runner.subprocess.run", fake_subprocess)
+    monkeypatch.setattr(
+        "vdentify.benchmark.runner.PreprocessingArtifacts.is_complete",
+        lambda _self: next(completeness),
+    )
+
+    record = run_case(workspace, case, rerun_analysis=True)
+
+    assert record.status == "complete"
+    assert "--skip-preprocessing" not in commands[0]
 
 
 def test_run_case_force_rebuilds_preprocessing(

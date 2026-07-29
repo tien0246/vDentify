@@ -77,7 +77,6 @@ class TestModelChain:
                     function_name="luaY_parser",
                     function_address="0x22ef30",
                     change_description="Added stack depth limit check before recursive descent",
-                    is_security_relevant=True,
                     reasoning="Patch adds bounds check preventing stack overflow via deeply nested input",
                     data_flow_paths=[
                         DataFlowPath(
@@ -188,7 +187,7 @@ class TestModelChain:
         # All models should be valid
         assert len(diff.candidate_functions) == 2
         assert len(analysis.analyses) == 1
-        assert analysis.analyses[0].is_security_relevant
+        assert analysis.analyses[0].reasoning
         assert len(vuln.findings) == 1
         assert vuln.findings[0].verified
         assert report.total_findings == 1
