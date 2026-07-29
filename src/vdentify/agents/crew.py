@@ -102,6 +102,7 @@ def create_candidate_investigation_crew(
     evidence: Any,
     work_orders: tuple[Any, ...],
     binql_mcp_tools: list,
+    prior_hypotheses: tuple[Any, ...] = (),
 ) -> tuple["Crew", "Task"]:
     """Investigate one candidate and propose taxonomy hypotheses without findings."""
     from crewai import Crew, Process, Task
@@ -129,6 +130,10 @@ def create_candidate_investigation_crew(
     )
     work_order_json = json.dumps(
         [order.model_dump(mode="json") for order in work_orders],
+        sort_keys=True,
+    )
+    prior_hypothesis_json = json.dumps(
+        [hypothesis.model_dump(mode="json") for hypothesis in prior_hypotheses],
         sort_keys=True,
     )
     investigation_task = Task(
@@ -165,22 +170,42 @@ preserve the limitation and revise any claim that requires the missing evidence.
 Targeted work orders from the deterministic gate:
 {work_order_json}
 
+Append-only hypothesis ledger from earlier rounds:
+{prior_hypothesis_json}
+
 First complete the DeepAnalysisEntry without assigning a final CWE, CVSS score, or
 VulnerabilityFinding. Reconstruct the changed invariant, causal operation,
 demonstrated effect, external influence, constraints, and evidence gaps.
 
-Only after that evidence analysis, add a WeaknessHypothesis for each code-supported
-security hypothesis. Each hypothesis may name up to five plausible candidate CWE IDs
-for later taxonomy lookup. They are retrieval keys, not final classifications. Do not
-select them from syntax, API names, patch shape, product identity, or consequence alone.
-If no security weakness is supported, return no hypotheses. If evidence is still
-missing, add a precise EvidenceRequest instead of guessing.
+For every semantic change unit in the FunctionEvidencePair, return one ChangeCoverage.
+Use status=non_security only after inspecting the changed operation with cited evidence.
+Use status=supports when it contributes to a security hypothesis, and unresolved when
+the available representation is incomplete. An omitted or failed analysis is never
+negative evidence. Record operation_kind and explicitly resolve both
+control_flow_effect and memory_effect before using non_security; use not_present when
+that effect class does not apply.
+
+Only after that evidence analysis, emit WeaknessHypothesis revisions. Reuse the exact
+hypothesis_id from the ledger when revisiting the same causal claim. Use action=support
+only with concrete evidence_ids. Use action=refute or supersede only when new cited
+evidence contradicts the earlier claim; never remove a prior hypothesis by omission or
+paraphrase. A new claim uses action=propose. Record the exploitation primitive and an
+ordered causal_chain when supported. Each revision may name up to five plausible CWE
+IDs for later taxonomy lookup; these are retrieval keys, not classifications. Set
+change_ids to the exact semantic change units participating in the causal claim. Two
+alternative classifications of the same causal operation belong in candidate_cwe_ids
+of one hypothesis, not in separate findings.
+
+If no security weakness is supported, mark every fully inspected change unit
+non_security and return no new hypothesis. If evidence is missing, leave the unit
+unresolved and add the smallest precise EvidenceRequest, including the obligation_id
+when supplied by the deterministic gate.
 Use kind=callers or kind=callees for graph discovery from one function. Use
 kind=call_chain only after an ordered sequence of at least two functions is known.
 """,
         expected_output=(
-            "CandidateInvestigation with evidence analysis, optional weakness "
-            "hypotheses, and evidence requests."
+            "CandidateInvestigation with semantic change coverage, append-only "
+            "hypothesis revisions, and evidence requests."
         ),
         agent=analyst,
         context=[evidence_task],
@@ -251,11 +276,20 @@ advisory label. If the supplied taxonomy records cannot support a classification
 request the missing evidence or return no finding.
 
 Return CandidateAssessment with the exact candidate_id and the investigation analyses.
-Emit a VulnerabilityFinding only for a code-supported weakness. Every finding must
-include CVSS31Metrics; application code computes the score. Set verified only when the
-static root cause and every claimed direct edge or value-flow step have evidence. Use
-ordered_evidence for local temporal or state sequences instead of inventing a
-source-to-sink chain. Preserve uncertainty and all unresolved EvidenceRequests.
+Preserve weakness_hypotheses and change_coverage exactly. Emit a VulnerabilityFinding
+only for an action=support hypothesis. Set finding.hypothesis_id to that hypothesis.
+For every finding, emit one CweAdjudication whose selected_cwe_id is compared against
+every alternative proposed by that hypothesis; list the non-selected alternatives in
+rejected_cwe_ids. Anchor the choice on the strongest
+evidence-backed primitive and causal chain, not the nearest local symptom or prose
+description. Cite the evidence_ids used for the taxonomy decision. If the evidence
+cannot distinguish the taxonomy candidates, return no finding and preserve the
+evidence request or uncertainty.
+
+Every finding must include CVSS31Metrics; application code computes the score. Set
+verified only when the static root cause and every claimed direct edge or value-flow
+step have evidence. Use ordered_evidence for local temporal or state sequences instead
+of inventing a source-to-sink chain. Preserve all unresolved EvidenceRequests.
 """,
         expected_output="CandidateAssessment grounded in investigation and CWE reference.",
         agent=classifier,

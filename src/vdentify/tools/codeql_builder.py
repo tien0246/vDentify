@@ -11,6 +11,7 @@ import json
 import hashlib
 import logging
 import re
+from collections import defaultdict
 from typing import TYPE_CHECKING, Literal, cast
 
 if TYPE_CHECKING:
@@ -18,6 +19,7 @@ if TYPE_CHECKING:
         CandidateFunction,
         EvidenceBundle,
         FunctionEvidencePair,
+        SemanticChangeUnit,
         UnresolvedFunctionIdentity,
         UnmatchedFunction,
     )
@@ -25,11 +27,186 @@ if TYPE_CHECKING:
 logger = logging.getLogger("vdentify")
 
 _COMPACT_EVIDENCE_BATCH_SIZE = 100
+_PSEUDOCODE_TOKEN = re.compile(
+    r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|'
+    r"0x[0-9A-Fa-f]+|\d+|[A-Za-z_][A-Za-z0-9_]*|"
+    r"==|!=|<=|>=|&&|\|\||<<|>>|->|[-+*/%&|^~!<>=?:;,()[\]{}.]"
+)
+_C_CONTROL_TOKENS = {
+    "break",
+    "case",
+    "continue",
+    "default",
+    "do",
+    "else",
+    "for",
+    "goto",
+    "if",
+    "return",
+    "sizeof",
+    "switch",
+    "while",
+}
+_C_TYPE_TOKENS = {
+    "_Bool",
+    "bool",
+    "char",
+    "const",
+    "double",
+    "enum",
+    "extern",
+    "float",
+    "inline",
+    "int",
+    "long",
+    "register",
+    "restrict",
+    "short",
+    "signed",
+    "static",
+    "struct",
+    "typedef",
+    "union",
+    "unsigned",
+    "void",
+    "volatile",
+}
 
 
 def _candidate_id(before_address: str, after_address: str) -> str:
     identity = f"{before_address}\0{after_address}".encode("utf-8")
     return hashlib.sha256(identity).hexdigest()[:24]
+
+
+def _normalize_changed_line(
+    line: str,
+    normalized_identifiers: dict[str, str],
+) -> str:
+    """Normalize one pseudocode edit while retaining its operation structure."""
+    prefix = line[:1] if line[:1] in {"+", "-"} else " "
+    tokens: list[str] = []
+    source_tokens = _PSEUDOCODE_TOKEN.findall(line[1:] if prefix != " " else line)
+    for index, token in enumerate(source_tokens):
+        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", token):
+            previous_token = source_tokens[index - 1] if index else ""
+            next_token = (
+                source_tokens[index + 1] if index + 1 < len(source_tokens) else ""
+            )
+            if (
+                token in _C_CONTROL_TOKENS
+                or token in _C_TYPE_TOKENS
+                or token.isupper()
+                or next_token == "("
+                or previous_token in {".", "->"}
+            ):
+                tokens.append(token)
+            else:
+                tokens.append(
+                    normalized_identifiers.setdefault(
+                        token,
+                        f"<identifier:{len(normalized_identifiers)}>",
+                    )
+                )
+        else:
+            tokens.append(token)
+    return prefix + " ".join(tokens)
+
+
+def _hunk_fingerprint(hunk) -> str:
+    normalized_identifiers: dict[str, str] = {}
+    changed_lines = [
+        _normalize_changed_line(line, normalized_identifiers)
+        for line in hunk.lines
+        if line.startswith(("+", "-")) and not line.startswith(("+++", "---"))
+    ]
+    encoded = json.dumps(changed_lines, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _representation_fingerprint(candidate: "FunctionEvidencePair") -> str:
+    payload = {
+        "changed_evidence": sorted(candidate.changed_evidence),
+        "before_assembly": (
+            candidate.before.assembly_digest if candidate.before is not None else ""
+        ),
+        "after_assembly": (
+            candidate.after.assembly_digest if candidate.after is not None else ""
+        ),
+    }
+    return hashlib.sha256(
+        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+
+
+def _attach_semantic_changes(
+    candidates: list["FunctionEvidencePair"],
+) -> list["SemanticChangeUnit"]:
+    """Group repeated semantic edit shapes while preserving every local instance."""
+    from vdentify.schemas.models import (
+        SemanticChangeInstance,
+        SemanticChangeUnit,
+    )
+
+    grouped: dict[
+        tuple[str, str],
+        list[SemanticChangeInstance],
+    ] = defaultdict(list)
+    for candidate in candidates:
+        representations = sorted(set(candidate.changed_evidence))
+        for hunk in candidate.diff_hunks:
+            grouped[("normalized_pseudocode", _hunk_fingerprint(hunk))].append(
+                SemanticChangeInstance(
+                    candidate_id=candidate.candidate_id,
+                    before_start=hunk.before_start,
+                    before_end=hunk.before_end,
+                    after_start=hunk.after_start,
+                    after_end=hunk.after_end,
+                    representations=representations,
+                )
+            )
+        if not candidate.diff_hunks or candidate.has_more_diff_hunks:
+            fingerprint = _representation_fingerprint(candidate)
+            if candidate.has_more_diff_hunks:
+                fingerprint = hashlib.sha256(
+                    f"{fingerprint}\0omitted-hunks\0{candidate.candidate_id}".encode(
+                        "utf-8"
+                    )
+                ).hexdigest()
+            grouped[("representation_delta", fingerprint)].append(
+                SemanticChangeInstance(
+                    candidate_id=candidate.candidate_id,
+                    representations=representations,
+                )
+            )
+
+    units: list[SemanticChangeUnit] = []
+    by_candidate: dict[str, list[SemanticChangeUnit]] = defaultdict(list)
+    for (provenance, fingerprint), instances in sorted(grouped.items()):
+        change_id = hashlib.sha256(
+            f"{provenance}\0{fingerprint}".encode("utf-8")
+        ).hexdigest()[:24]
+        unit = SemanticChangeUnit(
+            change_id=change_id,
+            fingerprint=fingerprint,
+            instances=instances,
+            occurrence_count=len(instances),
+            provenance=cast(
+                Literal["normalized_pseudocode", "representation_delta"],
+                provenance,
+            ),
+        )
+        units.append(unit)
+        for candidate_id in {instance.candidate_id for instance in instances}:
+            local_instances = [
+                instance for instance in instances if instance.candidate_id == candidate_id
+            ]
+            by_candidate[candidate_id].append(
+                unit.model_copy(update={"instances": local_instances})
+            )
+
+    for candidate in candidates:
+        candidate.change_units = by_candidate.get(candidate.candidate_id, [])
+    return units
 
 
 def _request_has_selector(
@@ -206,6 +383,7 @@ def build_deterministic_evidence_bundle(
         for candidate in collected.candidates
         if candidate.changed_evidence
     ]
+    semantic_changes = _attach_semantic_changes(changed_candidates)
     if semantic_noops:
         logger.info(
             "Excluded %d semantic no-op candidates before LLM analysis",
@@ -216,6 +394,7 @@ def build_deterministic_evidence_bundle(
         semantic_noops=semantic_noops,
         source_candidate_digest=source_candidate_digest,
         unresolved_identities=unresolved_identities,
+        semantic_changes=semantic_changes,
     )
 
 
@@ -290,7 +469,7 @@ def discover_frontier_functions(
             raise RuntimeError(
                 f"Frontier expansion requires the {tool_name!r} BinQL tool"
             )
-    neighbor_addresses: set[str] = set()
+    neighbor_relevance: dict[str, int] = defaultdict(int)
     for selector in seed_addresses:
         for tool_name in ("get_callers", "get_callees"):
             payload = parse_json_payload(
@@ -306,14 +485,25 @@ def discover_frontier_functions(
                     f"{payload.get('error', 'unknown error')}"
                 )
             for edge in payload.get("edges", []):
-                neighbor_addresses.add(_canonical_address(edge.get("caller_address")))
-                neighbor_addresses.add(_canonical_address(edge.get("callee_address")))
+                for address in {
+                    _canonical_address(edge.get("caller_address")),
+                    _canonical_address(edge.get("callee_address")),
+                }:
+                    neighbor_relevance[address] += 1
 
     visited = {_canonical_address(address) for address in visited_addresses}
 
     # Eligible changed matched neighbours, in numeric address order.
     eligible_matched: list[CandidateFunction] = []
-    for address in sorted(neighbor_addresses, key=_address_sort_key):
+    ranked_neighbors = sorted(
+        neighbor_relevance,
+        key=lambda address: (
+            -neighbor_relevance[address],
+            -float(by_primary.get(address, {}).get("confidence", 0.0)),
+            _address_sort_key(address),
+        ),
+    )
+    for address in ranked_neighbors:
         if address in visited:
             continue
         cand = by_primary.get(address)
@@ -343,22 +533,11 @@ def discover_frontier_functions(
         visited.add(address)
         eligible_unmatched.append(unmatched)
 
-    # Fill the shared budget by alternating between the two sources so a large set of
-    # matched neighbours cannot starve patched-only functions (or vice versa).
-    candidate_functions: list[CandidateFunction] = []
-    new_unmatched: list[UnmatchedFunction] = []
-    matched_index = unmatched_index = 0
-    while len(candidate_functions) + len(new_unmatched) < max_new and (
-        matched_index < len(eligible_matched) or unmatched_index < len(eligible_unmatched)
-    ):
-        if matched_index < len(eligible_matched):
-            candidate_functions.append(eligible_matched[matched_index])
-            matched_index += 1
-            if len(candidate_functions) + len(new_unmatched) >= max_new:
-                break
-        if unmatched_index < len(eligible_unmatched):
-            new_unmatched.append(eligible_unmatched[unmatched_index])
-            unmatched_index += 1
+    # Changed neighbors tied to a named obligation always outrank unrelated
+    # patched-only entries. The latter only consume otherwise unused budget.
+    candidate_functions = eligible_matched[:max_new]
+    remaining = max_new - len(candidate_functions)
+    new_unmatched = eligible_unmatched[:remaining]
 
     logger.info(
         "Frontier expansion discovered %d changed neighbours and %d patched-only "

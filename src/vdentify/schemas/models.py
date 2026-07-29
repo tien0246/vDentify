@@ -7,6 +7,8 @@ return validated, typed data conforming to these schemas.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from enum import Enum
 from typing import Literal, Optional
@@ -88,6 +90,36 @@ class CodeDiffHunk(BaseModel):
     truncated: bool = False
 
 
+class SemanticChangeInstance(BaseModel):
+    """One concrete occurrence of a normalized semantic patch operation."""
+
+    candidate_id: str
+    before_start: int = Field(default=0, ge=0)
+    before_end: int = Field(default=0, ge=0)
+    after_start: int = Field(default=0, ge=0)
+    after_end: int = Field(default=0, ge=0)
+    representations: list[
+        Literal[
+            "function",
+            "pseudocode",
+            "assembly",
+            "call_graph",
+            "strings",
+            "analysis_status",
+        ]
+    ] = Field(default_factory=list)
+
+
+class SemanticChangeUnit(BaseModel):
+    """Content-addressed semantic operation shared by one or more patch instances."""
+
+    change_id: str
+    fingerprint: str
+    instances: list[SemanticChangeInstance] = Field(min_length=1)
+    occurrence_count: int = Field(ge=1)
+    provenance: Literal["normalized_pseudocode", "representation_delta"]
+
+
 class FunctionSideEvidence(BaseModel):
     """Compact metadata for one side of a function comparison."""
 
@@ -133,6 +165,7 @@ class FunctionEvidencePair(BaseModel):
     removed_strings: list[str] = Field(default_factory=list)
     has_more_diff_hunks: bool = False
     targeted_evidence: list[TargetedEvidence] = Field(default_factory=list)
+    change_units: list[SemanticChangeUnit] = Field(default_factory=list)
 
 
 class UnresolvedFunctionIdentity(BaseModel):
@@ -165,6 +198,13 @@ class EvidenceBundle(BaseModel):
             "function and therefore could not enter analysis"
         ),
     )
+    semantic_changes: list[SemanticChangeUnit] = Field(
+        default_factory=list,
+        description=(
+            "Normalized semantic operations across the complete candidate frontier; "
+            "repeated inline instances share one change_id"
+        ),
+    )
 
 
 class EvidenceRequest(BaseModel):
@@ -190,6 +230,10 @@ class EvidenceRequest(BaseModel):
     line_count: int = Field(default=80, ge=1, le=200)
     reason: str = Field(min_length=10)
     related_functions: list[str] = Field(default_factory=list)
+    obligation_id: str = Field(
+        default="",
+        description="Proof obligation that requires this evidence",
+    )
 
 
 class TargetedEvidence(BaseModel):
@@ -197,6 +241,105 @@ class TargetedEvidence(BaseModel):
 
     request: EvidenceRequest
     payload: dict
+    evidence_id: str = ""
+
+    @model_validator(mode="after")
+    def assign_evidence_id(self) -> "TargetedEvidence":
+        if self.evidence_id:
+            return self
+        encoded = json.dumps(
+            {
+                "request": self.request.model_dump(mode="json"),
+                "payload": self.payload,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        self.evidence_id = hashlib.sha256(encoded).hexdigest()[:24]
+        return self
+
+
+class ChangeCoverage(BaseModel):
+    """Evidence-backed disposition of one semantic change unit."""
+
+    change_id: str
+    status: Literal["unresolved", "supports", "non_security"]
+    operation_kind: Literal[
+        "unknown",
+        "control_flow",
+        "memory_access",
+        "memory_lifetime",
+        "arithmetic",
+        "type_conversion",
+        "resource_state",
+        "call_target",
+        "data_representation",
+        "other",
+    ] = "unknown"
+    control_flow_effect: Literal[
+        "unresolved",
+        "not_present",
+        "preserved",
+        "changed",
+    ] = "unresolved"
+    memory_effect: Literal[
+        "unresolved",
+        "not_present",
+        "preserved",
+        "changed",
+    ] = "unresolved"
+    evidence_ids: list[str] = Field(default_factory=list)
+    rationale: str = Field(min_length=10)
+
+    @model_validator(mode="after")
+    def validate_negative_proof(self) -> "ChangeCoverage":
+        if self.status == "non_security" and (
+            self.operation_kind == "unknown"
+            or self.control_flow_effect == "unresolved"
+            or self.memory_effect == "unresolved"
+        ):
+            raise ValueError(
+                "non_security coverage requires an inspected operation and resolved "
+                "control-flow and memory effects"
+            )
+        return self
+
+
+class ProofObligation(BaseModel):
+    """A concrete evidence requirement that gates candidate adjudication."""
+
+    obligation_id: str
+    kind: Literal[
+        "change_coverage",
+        "root_cause",
+        "causal_chain",
+        "primitive",
+        "reachability",
+        "value_flow",
+        "classification",
+    ]
+    change_id: str = ""
+    hypothesis_id: str = ""
+    status: Literal["open", "satisfied", "blocked"] = "open"
+    evidence_ids: list[str] = Field(default_factory=list)
+    description: str = Field(min_length=10)
+
+
+class HypothesisRevision(BaseModel):
+    """One immutable update to an evidence-derived weakness hypothesis."""
+
+    hypothesis_id: str
+    action: Literal["propose", "support", "refute", "supersede"]
+    invariant: str = Field(min_length=10)
+    causal_operation: str = Field(min_length=5)
+    exploitation_primitive: str = Field(default="")
+    demonstrated_effect: str = Field(min_length=5)
+    causal_chain: list[str] = Field(default_factory=list)
+    candidate_cwe_ids: list[str] = Field(min_length=1, max_length=5)
+    change_ids: list[str] = Field(default_factory=list)
+    evidence_ids: list[str] = Field(default_factory=list)
+    supersedes: list[str] = Field(default_factory=list)
+    uncertainty: str = ""
 
 
 class CandidateState(str, Enum):
@@ -204,6 +347,7 @@ class CandidateState(str, Enum):
     CONTEXT_READY = "context_ready"
     INVESTIGATING = "investigating"
     VERIFIED = "verified"
+    SUPPORTED = "supported"
     REJECTED = "rejected"
     INSUFFICIENT = "insufficient"
     AGENT_ERROR = "agent_error"
@@ -218,6 +362,9 @@ class CandidateRunMetrics(BaseModel):
     prompt_tokens: int = Field(default=0, ge=0)
     completion_tokens: int = Field(default=0, ge=0)
     total_tokens: int = Field(default=0, ge=0)
+    evidence_records: int = Field(default=0, ge=0)
+    hypothesis_revisions: int = Field(default=0, ge=0)
+    semantic_changes_covered: int = Field(default=0, ge=0)
 
 
 class CandidateWorkState(BaseModel):
@@ -235,6 +382,11 @@ class CandidateWorkState(BaseModel):
     )
     value_flow_functions: list[tuple[str, str, str]] = Field(default_factory=list)
     failure_category: Literal["", "agent_error", "pipeline_limitation"] = ""
+    hypothesis_ledger: list[HypothesisRevision] = Field(default_factory=list)
+    change_coverage: list[ChangeCoverage] = Field(default_factory=list)
+    proof_obligations: list[ProofObligation] = Field(default_factory=list)
+    evidence_ids: list[str] = Field(default_factory=list)
+    progress_digest: str = ""
 
 
 class FunctionContext(BaseModel):
@@ -495,9 +647,11 @@ class CVSS31Metrics(BaseModel):
     availability: Literal["none", "low", "high"]
 
 
-class WeaknessHypothesis(BaseModel):
+class WeaknessHypothesis(HypothesisRevision):
     """Evidence-derived weakness hypothesis awaiting taxonomy comparison."""
 
+    hypothesis_id: str = ""
+    action: Literal["propose", "support", "refute", "supersede"] = "propose"
     invariant: str = Field(
         min_length=10,
         description="Security invariant that the before/after evidence may establish",
@@ -506,9 +660,17 @@ class WeaknessHypothesis(BaseModel):
         min_length=5,
         description="Operation or state transition that may violate the invariant",
     )
+    exploitation_primitive: str = Field(
+        default="",
+        description="Concrete operation capability established by static evidence",
+    )
     demonstrated_effect: str = Field(
         min_length=5,
         description="Effect directly supported by the current static evidence",
+    )
+    causal_chain: list[str] = Field(
+        default_factory=list,
+        description="Ordered evidence-backed steps from invariant violation to effect",
     )
     candidate_cwe_ids: list[str] = Field(
         min_length=1,
@@ -518,9 +680,21 @@ class WeaknessHypothesis(BaseModel):
             "hypotheses, not final classifications"
         ),
     )
+    change_ids: list[str] = Field(
+        default_factory=list,
+        description="Semantic change units participating in this causal hypothesis",
+    )
     uncertainty: str = Field(
         default="",
         description="Evidence gap that distinguishes the proposed classifications",
+    )
+    evidence_ids: list[str] = Field(
+        default_factory=list,
+        description="Evidence records supporting this revision",
+    )
+    supersedes: list[str] = Field(
+        default_factory=list,
+        description="Earlier hypothesis IDs explicitly replaced by this revision",
     )
 
     @field_validator("candidate_cwe_ids")
@@ -536,6 +710,27 @@ class WeaknessHypothesis(BaseModel):
                 normalized.append(canonical)
         return normalized
 
+    @model_validator(mode="after")
+    def assign_hypothesis_id(self) -> "WeaknessHypothesis":
+        if not self.hypothesis_id:
+            encoded = json.dumps(
+                {
+                    "invariant": self.invariant,
+                    "causal_operation": self.causal_operation,
+                    "demonstrated_effect": self.demonstrated_effect,
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+            self.hypothesis_id = hashlib.sha256(encoded).hexdigest()[:24]
+        if self.action in {"refute", "supersede"} and not self.evidence_ids:
+            raise ValueError(
+                f"{self.action} hypothesis revision requires contradictory evidence"
+            )
+        if self.action == "supersede" and not self.supersedes:
+            raise ValueError("supersede hypothesis revision requires supersedes IDs")
+        return self
+
 
 class CandidateInvestigation(BaseModel):
     """Evidence-first candidate result produced before formal classification."""
@@ -544,6 +739,7 @@ class CandidateInvestigation(BaseModel):
     analyses: list[DeepAnalysisEntry]
     weakness_hypotheses: list[WeaknessHypothesis] = Field(default_factory=list)
     evidence_requests: list[EvidenceRequest] = Field(default_factory=list)
+    change_coverage: list[ChangeCoverage] = Field(default_factory=list)
 
 
 class CorrelatedComponent(BaseModel):
@@ -578,6 +774,10 @@ class VulnerabilityFinding(BaseModel):
 
     function_name: str
     function_address: str
+    hypothesis_id: str = Field(
+        default="",
+        description="Evidence-ledger hypothesis selected for this finding",
+    )
     vulnerability_type: str = Field(
         min_length=3,
         description="Evidence-derived weakness classification",
@@ -712,6 +912,36 @@ class VulnAnalysisResult(BaseModel):
     findings: list[VulnerabilityFinding]
 
 
+class CweAdjudication(BaseModel):
+    """Taxonomy decision anchored to an evidence-supported causal hypothesis."""
+
+    hypothesis_id: str
+    selected_cwe_id: str
+    rejected_cwe_ids: list[str] = Field(default_factory=list)
+    evidence_ids: list[str] = Field(min_length=1)
+    rationale: str = Field(min_length=20)
+
+    @field_validator("selected_cwe_id")
+    @classmethod
+    def validate_selected_cwe_id(cls, value: str) -> str:
+        if re.fullmatch(r"CWE-\d{1,5}", value) is None:
+            raise ValueError("CWE adjudication IDs must use CWE-NNN format")
+        return value
+
+    @field_validator("rejected_cwe_ids")
+    @classmethod
+    def validate_rejected_cwe_ids(cls, values: list[str]) -> list[str]:
+        if any(re.fullmatch(r"CWE-\d{1,5}", value) is None for value in values):
+            raise ValueError("CWE adjudication IDs must use CWE-NNN format")
+        return values
+
+    @model_validator(mode="after")
+    def validate_distinct_alternatives(self) -> "CweAdjudication":
+        if self.selected_cwe_id in self.rejected_cwe_ids:
+            raise ValueError("Selected CWE cannot also be a rejected alternative")
+        return self
+
+
 class CandidateAssessment(BaseModel):
     """Checkpointable output of one isolated candidate analysis."""
 
@@ -719,6 +949,9 @@ class CandidateAssessment(BaseModel):
     analyses: list[DeepAnalysisEntry]
     findings: list[VulnerabilityFinding]
     evidence_requests: list[EvidenceRequest] = Field(default_factory=list)
+    weakness_hypotheses: list[WeaknessHypothesis] = Field(default_factory=list)
+    change_coverage: list[ChangeCoverage] = Field(default_factory=list)
+    cwe_adjudications: list[CweAdjudication] = Field(default_factory=list)
 
 
 class CandidateAssessmentBundle(BaseModel):

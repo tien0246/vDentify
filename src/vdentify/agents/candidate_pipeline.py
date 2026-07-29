@@ -11,7 +11,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import Literal, Protocol, cast
 
 from vdentify.cvss import calculate_cvss31, severity_for_score
 from vdentify.schemas.models import (
@@ -20,9 +20,13 @@ from vdentify.schemas.models import (
     CandidateRunMetrics,
     CandidateState,
     CandidateWorkState,
+    ChangeCoverage,
     EvidenceRequest,
     FunctionEvidencePair,
+    HypothesisRevision,
+    ProofObligation,
     TargetedEvidence,
+    VulnerabilityFinding,
 )
 
 
@@ -35,6 +39,7 @@ class CandidateAnalysisCall:
     round_number: int
     pipeline_group: str
     frontier_round: int | None
+    prior_hypotheses: tuple[HypothesisRevision, ...] = ()
 
 
 CandidateAnalyzer = Callable[
@@ -47,6 +52,34 @@ WorkOrderExecutor = Callable[
 ]
 
 logger = logging.getLogger(__name__)
+
+
+def _change_obligations(candidate: FunctionEvidencePair) -> list[ProofObligation]:
+    """Create one negative-proof obligation for every semantic change unit."""
+    return [
+        ProofObligation(
+            obligation_id=hashlib.sha256(
+                f"{candidate.candidate_id}\0change_coverage\0{unit.change_id}".encode(
+                    "utf-8"
+                )
+            ).hexdigest()[:24],
+            kind="change_coverage",
+            change_id=unit.change_id,
+            description=(
+                "Determine whether this semantic change supports a weakness or is "
+                "non-security-relevant using concrete changed-region evidence."
+            ),
+        )
+        for unit in candidate.change_units
+    ]
+
+
+def _initial_evidence_ids(candidate: FunctionEvidencePair) -> list[str]:
+    return sorted({
+        side.code_reference.evidence_id
+        for side in (candidate.before, candidate.after)
+        if side is not None and side.code_reference is not None
+    })
 
 
 class CandidatePipelineObserver(Protocol):
@@ -197,15 +230,28 @@ class CandidateInvestigationCache:
         self._load()
 
     @staticmethod
-    def _key(candidate: FunctionEvidencePair) -> str:
-        payload = candidate.model_dump(mode="json")
+    def _key(
+        candidate: FunctionEvidencePair,
+        prior_hypotheses: tuple[HypothesisRevision, ...] = (),
+    ) -> str:
+        payload = {
+            "candidate": candidate.model_dump(mode="json"),
+            "prior_hypotheses": [
+                hypothesis.model_dump(mode="json")
+                for hypothesis in prior_hypotheses
+            ],
+        }
         return hashlib.sha256(
             json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
         ).hexdigest()
 
-    def get(self, candidate: FunctionEvidencePair) -> CandidateInvestigation | None:
+    def get(
+        self,
+        candidate: FunctionEvidencePair,
+        prior_hypotheses: tuple[HypothesisRevision, ...] = (),
+    ) -> CandidateInvestigation | None:
         with self._lock:
-            payload = self._entries.get(self._key(candidate))
+            payload = self._entries.get(self._key(candidate, prior_hypotheses))
             if payload is None:
                 return None
             investigation = CandidateInvestigation.model_validate(payload)
@@ -217,11 +263,14 @@ class CandidateInvestigationCache:
         self,
         candidate: FunctionEvidencePair,
         investigation: CandidateInvestigation,
+        prior_hypotheses: tuple[HypothesisRevision, ...] = (),
     ) -> None:
         if investigation.candidate_id != candidate.candidate_id:
             raise ValueError("Investigation ID does not match candidate ID")
         with self._lock:
-            self._entries[self._key(candidate)] = investigation.model_dump(mode="json")
+            self._entries[
+                self._key(candidate, prior_hypotheses)
+            ] = investigation.model_dump(mode="json")
             self._write_unlocked()
 
     def _load(self) -> None:
@@ -294,6 +343,8 @@ class CandidatePipeline:
             candidate.candidate_id: CandidateWorkState(
                 candidate_id=candidate.candidate_id,
                 state=CandidateState.CONTEXT_READY,
+                proof_obligations=_change_obligations(candidate),
+                evidence_ids=_initial_evidence_ids(candidate),
             )
             for candidate in candidates
         }
@@ -335,6 +386,7 @@ class CandidatePipeline:
             if self.states[candidate.candidate_id].state
             not in {
                 CandidateState.VERIFIED,
+                CandidateState.SUPPORTED,
                 CandidateState.REJECTED,
                 CandidateState.INSUFFICIENT,
             }
@@ -428,20 +480,43 @@ class CandidatePipeline:
                         candidate, targeted_evidence, round_number
                     )
                     with self._state_lock:
+                        new_evidence = [
+                            evidence
+                            for evidence in targeted_evidence
+                            if evidence.evidence_id not in state.evidence_ids
+                        ]
                         state.metrics.elapsed_seconds += time.monotonic() - work_started
                         state.metrics.tool_calls += len(targeted_evidence)
-                        candidate.targeted_evidence.extend(targeted_evidence)
-                        state.targeted_evidence.extend(targeted_evidence)
-                        self._record_targeted_provenance(state, targeted_evidence)
+                        if not new_evidence:
+                            self._fail_candidate(
+                                candidate,
+                                state,
+                                CandidateState.INSUFFICIENT,
+                                "pipeline_limitation",
+                                "Targeted work orders returned no new evidence",
+                            )
+                            state.evidence_requests = []
+                            self._checkpoint_unlocked()
+                            break
+                        candidate.targeted_evidence.extend(new_evidence)
+                        state.targeted_evidence.extend(new_evidence)
+                        state.evidence_ids = sorted(
+                            set(state.evidence_ids)
+                            | {evidence.evidence_id for evidence in new_evidence}
+                        )
+                        self._record_targeted_provenance(state, new_evidence)
                         state.completed_work_orders.extend(
                             f"{evidence.request.kind}:{evidence.request.role}:"
                             f"{evidence.request.function_name_or_address}"
-                            for evidence in targeted_evidence
+                            for evidence in new_evidence
                             if evidence.payload.get("status") == "success"
                         )
+                        state.metrics.evidence_records = len(state.evidence_ids)
                         state.evidence_requests = []
                         requests = ()
                         self._checkpoint_unlocked()
+                if state.state is CandidateState.INSUFFICIENT:
+                    break
             with self._state_lock:
                 self._set_state(candidate, state, CandidateState.INVESTIGATING)
                 self._checkpoint_unlocked()
@@ -460,6 +535,7 @@ class CandidatePipeline:
                             round_number=round_number,
                             pipeline_group=self.pipeline_group,
                             frontier_round=self.frontier_round,
+                            prior_hypotheses=tuple(state.hypothesis_ledger),
                         )
                     )
                 except Exception as error:
@@ -522,9 +598,22 @@ class CandidatePipeline:
                     state.failure_reason = invalid_reference
                     self._checkpoint_unlocked()
                     break
+                ledger_error = self._merge_round_artifacts(
+                    candidate,
+                    state,
+                    assessment,
+                )
+                if ledger_error:
+                    self._set_state(candidate, state, CandidateState.AGENT_ERROR)
+                    state.failure_category = "agent_error"
+                    state.failure_reason = ledger_error
+                    self._checkpoint_unlocked()
+                    break
                 state.failure_category = ""
                 state.failure_reason = ""
                 self._apply_cvss(assessment)
+                previous = self.assessments.get(candidate.candidate_id)
+                assessment = self._merge_assessments(previous, assessment, state)
                 self.assessments[candidate.candidate_id] = assessment
 
                 if not assessment.findings:
@@ -537,8 +626,17 @@ class CandidatePipeline:
                         requests = tuple(pending)
                         self._checkpoint_unlocked()
                         continue
-                    self._set_state(candidate, state, CandidateState.REJECTED)
                     state.evidence_requests = []
+                    if self._negative_gate_satisfied(candidate, state):
+                        self._set_state(candidate, state, CandidateState.REJECTED)
+                    else:
+                        self._fail_candidate(
+                            candidate,
+                            state,
+                            CandidateState.INSUFFICIENT,
+                            "pipeline_limitation",
+                            "Changed-region proof obligations remain unresolved",
+                        )
                     self._checkpoint_unlocked()
                     break
                 provenance_requests = self._derive_provenance_work_orders(
@@ -547,6 +645,7 @@ class CandidatePipeline:
                 )
                 if (
                     all(finding.verified for finding in assessment.findings)
+                    and self._supported_gate_satisfied(assessment, state)
                     and not assessment.evidence_requests
                     and not provenance_requests
                 ):
@@ -563,9 +662,18 @@ class CandidatePipeline:
                     pending = self._derive_work_orders(candidate, assessment)
                 state.evidence_requests = pending
                 if not pending:
-                    self._set_state(candidate, state, CandidateState.INSUFFICIENT)
-                    state.failure_category = "pipeline_limitation"
-                    state.failure_reason = "No targeted evidence request can close the gap"
+                    if self._supported_gate_satisfied(assessment, state):
+                        self._set_state(candidate, state, CandidateState.SUPPORTED)
+                        state.failure_category = ""
+                        state.failure_reason = ""
+                    else:
+                        self._fail_candidate(
+                            candidate,
+                            state,
+                            CandidateState.INSUFFICIENT,
+                            "pipeline_limitation",
+                            "No targeted evidence request can close the proof obligations",
+                        )
                     self._checkpoint_unlocked()
                     break
                 requests = tuple(pending)
@@ -586,6 +694,7 @@ class CandidatePipeline:
         # caller batching this after every candidate in the run completes.
         if state.state in {
             CandidateState.VERIFIED,
+            CandidateState.SUPPORTED,
             CandidateState.REJECTED,
             CandidateState.INSUFFICIENT,
             CandidateState.AGENT_ERROR,
@@ -619,9 +728,9 @@ class CandidatePipeline:
     def reportable_assessments(self) -> list[CandidateAssessment]:
         """Return terminal assessments that may contribute to the final report.
 
-        Insufficient assessments retain concrete hypotheses, but they can only be
-        published as suspected findings. Agent-output failures never contribute a
-        stale assessment to the vulnerability report.
+        Supported assessments may contribute suspected findings. Insufficient
+        evidence and agent-output failures remain diagnostics and never become
+        vulnerability findings.
         """
         reportable = []
         for candidate in self.candidates:
@@ -629,17 +738,458 @@ class CandidatePipeline:
             assessment = self.assessments.get(candidate.candidate_id)
             if assessment is None or state.state not in {
                 CandidateState.VERIFIED,
+                CandidateState.SUPPORTED,
                 CandidateState.REJECTED,
-                CandidateState.INSUFFICIENT,
             }:
                 continue
-            if state.state is CandidateState.INSUFFICIENT:
-                assessment = assessment.model_copy(deep=True)
-                for finding in assessment.findings:
-                    finding.verified = False
-                    finding.verification_evidence = ""
             reportable.append(assessment)
         return reportable
+
+    @staticmethod
+    def _merge_round_artifacts(
+        candidate: FunctionEvidencePair,
+        state: CandidateWorkState,
+        assessment: CandidateAssessment,
+    ) -> str:
+        """Reduce one round into append-only evidence and hypothesis state."""
+        available_evidence = set(state.evidence_ids)
+        known_hypotheses = {
+            revision.hypothesis_id for revision in state.hypothesis_ledger
+        }
+        serialized_revisions = {
+            json.dumps(
+                revision.model_dump(mode="json"),
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+            for revision in state.hypothesis_ledger
+        }
+        round_hypothesis_ids: set[str] = set()
+        for hypothesis in assessment.weakness_hypotheses:
+            revision = HypothesisRevision.model_validate(
+                hypothesis.model_dump(mode="json")
+            )
+            if revision.hypothesis_id in round_hypothesis_ids:
+                return (
+                    f"Round contains multiple revisions for hypothesis "
+                    f"{revision.hypothesis_id}"
+                )
+            round_hypothesis_ids.add(revision.hypothesis_id)
+            unknown_evidence = sorted(
+                set(revision.evidence_ids) - available_evidence
+            )
+            if unknown_evidence:
+                return (
+                    f"Hypothesis {revision.hypothesis_id} references unknown evidence "
+                    f"IDs: {', '.join(unknown_evidence)}"
+                )
+            known_changes = {unit.change_id for unit in candidate.change_units}
+            unknown_changes = sorted(set(revision.change_ids) - known_changes)
+            if unknown_changes:
+                return (
+                    f"Hypothesis {revision.hypothesis_id} references unknown semantic "
+                    f"changes: {', '.join(unknown_changes)}"
+                )
+            if (
+                candidate.change_units
+                and revision.action in {"propose", "support", "supersede"}
+                and not revision.change_ids
+            ):
+                return (
+                    f"Hypothesis {revision.hypothesis_id} does not identify its "
+                    "semantic changes"
+                )
+            if revision.action == "support" and not revision.evidence_ids:
+                return (
+                    f"Supported hypothesis {revision.hypothesis_id} has no evidence IDs"
+                )
+            if (
+                revision.action == "refute"
+                and revision.hypothesis_id not in known_hypotheses
+            ):
+                return (
+                    f"Refutation targets unknown hypothesis {revision.hypothesis_id}"
+                )
+            if revision.action == "supersede":
+                unknown_superseded = sorted(
+                    set(revision.supersedes) - known_hypotheses
+                )
+                if unknown_superseded:
+                    return (
+                        "Supersede revision references unknown hypotheses: "
+                        + ", ".join(unknown_superseded)
+                    )
+            encoded = json.dumps(
+                revision.model_dump(mode="json"),
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+            if encoded not in serialized_revisions:
+                state.hypothesis_ledger.append(revision)
+                serialized_revisions.add(encoded)
+            known_hypotheses.add(revision.hypothesis_id)
+
+        obligations = {
+            obligation.obligation_id: obligation
+            for obligation in state.proof_obligations
+        }
+        for hypothesis in assessment.weakness_hypotheses:
+            if hypothesis.action not in {"propose", "support"}:
+                continue
+            requirements = {
+                "root_cause": True,
+                "primitive": bool(hypothesis.exploitation_primitive),
+                "causal_chain": len(hypothesis.causal_chain) >= 2,
+                "classification": False,
+            }
+            for kind, satisfied in requirements.items():
+                obligation_id = hashlib.sha256(
+                    (
+                        f"{candidate.candidate_id}\0{hypothesis.hypothesis_id}"
+                        f"\0{kind}"
+                    ).encode("utf-8")
+                ).hexdigest()[:24]
+                obligation = obligations.get(obligation_id)
+                if obligation is None:
+                    obligation = ProofObligation(
+                        obligation_id=obligation_id,
+                        kind=cast(
+                            Literal[
+                                "root_cause",
+                                "primitive",
+                                "causal_chain",
+                                "classification",
+                            ],
+                            kind,
+                        ),
+                        hypothesis_id=hypothesis.hypothesis_id,
+                        description=(
+                            f"Establish {kind.replace('_', ' ')} for hypothesis "
+                            f"{hypothesis.hypothesis_id}."
+                        ),
+                    )
+                    obligations[obligation_id] = obligation
+                if hypothesis.action == "support" and satisfied:
+                    obligation.status = "satisfied"
+                    obligation.evidence_ids = list(hypothesis.evidence_ids)
+
+        known_changes = {unit.change_id for unit in candidate.change_units}
+        coverage_by_id = {
+            coverage.change_id: coverage for coverage in state.change_coverage
+        }
+        round_coverage_ids: set[str] = set()
+        for coverage in assessment.change_coverage:
+            if coverage.change_id in round_coverage_ids:
+                return (
+                    f"Round contains multiple coverage records for "
+                    f"{coverage.change_id}"
+                )
+            round_coverage_ids.add(coverage.change_id)
+            if coverage.change_id not in known_changes:
+                return f"Coverage references unknown semantic change {coverage.change_id}"
+            unknown_evidence = sorted(
+                set(coverage.evidence_ids) - available_evidence
+            )
+            if unknown_evidence:
+                return (
+                    f"Coverage for {coverage.change_id} references unknown evidence "
+                    f"IDs: {', '.join(unknown_evidence)}"
+                )
+            if coverage.status != "unresolved" and not coverage.evidence_ids:
+                return (
+                    f"Coverage for {coverage.change_id} requires concrete evidence"
+                )
+            previous = coverage_by_id.get(coverage.change_id)
+            if previous is None or CandidatePipeline._coverage_has_new_information(
+                previous,
+                coverage,
+            ):
+                coverage_by_id[coverage.change_id] = coverage
+        state.change_coverage = [
+            coverage_by_id[change_id] for change_id in sorted(coverage_by_id)
+        ]
+
+        coverage_status = {
+            coverage.change_id: coverage for coverage in state.change_coverage
+        }
+        for obligation in state.proof_obligations:
+            if obligation.kind != "change_coverage":
+                continue
+            change_coverage = coverage_status.get(obligation.change_id)
+            if change_coverage is None or change_coverage.status == "unresolved":
+                obligation.status = "open"
+                obligation.evidence_ids = []
+            else:
+                obligation.status = "satisfied"
+                obligation.evidence_ids = list(change_coverage.evidence_ids)
+
+        adjudications = {
+            adjudication.hypothesis_id: adjudication
+            for adjudication in assessment.cwe_adjudications
+        }
+        if len(adjudications) != len(assessment.cwe_adjudications):
+            return "Round contains multiple CWE adjudications for one hypothesis"
+        hypotheses = {
+            hypothesis.hypothesis_id: hypothesis
+            for hypothesis in assessment.weakness_hypotheses
+        }
+        if hypotheses:
+            for finding in assessment.findings:
+                if not finding.hypothesis_id:
+                    return "Classified finding does not identify its causal hypothesis"
+                finding_hypothesis = hypotheses.get(finding.hypothesis_id)
+                if finding_hypothesis is None:
+                    return (
+                        f"Finding references unknown hypothesis {finding.hypothesis_id}"
+                    )
+                adjudication = adjudications.get(finding.hypothesis_id)
+                if adjudication is None:
+                    return (
+                        f"Finding for hypothesis {finding.hypothesis_id} has no CWE "
+                        "adjudication"
+                    )
+                if adjudication.selected_cwe_id != finding.cwe_id:
+                    return (
+                        f"Finding CWE {finding.cwe_id} disagrees with adjudication "
+                        f"{adjudication.selected_cwe_id}"
+                    )
+                expected_rejections = (
+                    set(finding_hypothesis.candidate_cwe_ids)
+                    - {adjudication.selected_cwe_id}
+                )
+                missing_rejections = sorted(
+                    expected_rejections - set(adjudication.rejected_cwe_ids)
+                )
+                if missing_rejections:
+                    return (
+                        f"CWE adjudication for {finding.hypothesis_id} did not compare "
+                        f"alternatives: {', '.join(missing_rejections)}"
+                    )
+                if finding.cwe_id not in finding_hypothesis.candidate_cwe_ids:
+                    return (
+                        f"Finding CWE {finding.cwe_id} was not proposed by hypothesis "
+                        f"{finding.hypothesis_id}"
+                    )
+                unknown_evidence = sorted(
+                    set(adjudication.evidence_ids) - available_evidence
+                )
+                if unknown_evidence:
+                    return (
+                        f"CWE adjudication references unknown evidence IDs: "
+                        f"{', '.join(unknown_evidence)}"
+                    )
+                classification_obligation = next(
+                    (
+                        obligation
+                        for obligation in obligations.values()
+                        if obligation.kind == "classification"
+                        and obligation.hypothesis_id == finding.hypothesis_id
+                    ),
+                    None,
+                )
+                if classification_obligation is not None:
+                    classification_obligation.status = "satisfied"
+                    classification_obligation.evidence_ids = list(
+                        adjudication.evidence_ids
+                    )
+
+        state.proof_obligations = [
+            obligations[obligation_id] for obligation_id in sorted(obligations)
+        ]
+        state.metrics.evidence_records = len(state.evidence_ids)
+        state.metrics.hypothesis_revisions = len(state.hypothesis_ledger)
+        state.metrics.semantic_changes_covered = sum(
+            coverage.status != "unresolved" for coverage in state.change_coverage
+        )
+
+        state.progress_digest = hashlib.sha256(
+            json.dumps(
+                {
+                    "hypotheses": [
+                        revision.model_dump(mode="json")
+                        for revision in state.hypothesis_ledger
+                    ],
+                    "coverage": [
+                        coverage.model_dump(mode="json")
+                        for coverage in state.change_coverage
+                    ],
+                    "evidence_ids": state.evidence_ids,
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
+        return ""
+
+    @staticmethod
+    def _coverage_has_new_information(
+        previous: ChangeCoverage,
+        current: ChangeCoverage,
+    ) -> bool:
+        if previous.status == "unresolved" and current.status != "unresolved":
+            return True
+        return bool(set(current.evidence_ids) - set(previous.evidence_ids))
+
+    @staticmethod
+    def _latest_hypothesis_actions(
+        state: CandidateWorkState,
+    ) -> dict[str, HypothesisRevision]:
+        latest: dict[str, HypothesisRevision] = {}
+        for revision in state.hypothesis_ledger:
+            latest[revision.hypothesis_id] = revision
+            if revision.action == "supersede":
+                for hypothesis_id in revision.supersedes:
+                    latest[hypothesis_id] = HypothesisRevision(
+                        hypothesis_id=hypothesis_id,
+                        action="refute",
+                        invariant=revision.invariant,
+                        causal_operation=revision.causal_operation,
+                        exploitation_primitive=revision.exploitation_primitive,
+                        demonstrated_effect=revision.demonstrated_effect,
+                        causal_chain=revision.causal_chain,
+                        candidate_cwe_ids=revision.candidate_cwe_ids,
+                        change_ids=revision.change_ids,
+                        evidence_ids=revision.evidence_ids,
+                        uncertainty=revision.uncertainty,
+                    )
+        return latest
+
+    @staticmethod
+    def _finding_key(finding: VulnerabilityFinding) -> tuple[str, ...]:
+        if finding.hypothesis_id:
+            return ("hypothesis", finding.hypothesis_id)
+        return (
+            "identity",
+            finding.function_name,
+            CandidatePipeline._canonical_address(finding.function_address),
+            finding.vulnerability_type,
+            finding.cwe_id,
+        )
+
+    @staticmethod
+    def _finding_rank(finding: VulnerabilityFinding) -> tuple[int, int, int, float]:
+        return (
+            int(finding.verified),
+            int(bool(finding.exploitation_primitive)),
+            len(finding.ordered_evidence) + len(finding.edge_evidence),
+            finding.confidence,
+        )
+
+    @staticmethod
+    def _merge_assessments(
+        previous: CandidateAssessment | None,
+        current: CandidateAssessment,
+        state: CandidateWorkState,
+    ) -> CandidateAssessment:
+        """Select the strongest admissible finding instead of the latest prose."""
+        if previous is None:
+            return current.model_copy(
+                update={"change_coverage": list(state.change_coverage)}
+            )
+
+        latest_actions = CandidatePipeline._latest_hypothesis_actions(state)
+        refuted = {
+            hypothesis_id
+            for hypothesis_id, revision in latest_actions.items()
+            if revision.action == "refute"
+        }
+        findings: dict[tuple[str, ...], VulnerabilityFinding] = {}
+        for finding in previous.findings + current.findings:
+            if finding.hypothesis_id in refuted:
+                continue
+            key = CandidatePipeline._finding_key(finding)
+            selected = findings.get(key)
+            if selected is None or CandidatePipeline._finding_rank(
+                finding
+            ) > CandidatePipeline._finding_rank(selected):
+                findings[key] = finding
+
+        return CandidateAssessment(
+            candidate_id=current.candidate_id,
+            analyses=current.analyses or previous.analyses,
+            findings=list(findings.values()),
+            evidence_requests=current.evidence_requests,
+            weakness_hypotheses=current.weakness_hypotheses,
+            change_coverage=list(state.change_coverage),
+            cwe_adjudications=(
+                current.cwe_adjudications or previous.cwe_adjudications
+            ),
+        )
+
+    @staticmethod
+    def _negative_gate_satisfied(
+        candidate: FunctionEvidencePair,
+        state: CandidateWorkState,
+    ) -> bool:
+        if not candidate.change_units:
+            return True
+        coverage = {
+            item.change_id: item for item in state.change_coverage
+        }
+        covered = all(
+            unit.change_id in coverage
+            and coverage[unit.change_id].status == "non_security"
+            and bool(coverage[unit.change_id].evidence_ids)
+            for unit in candidate.change_units
+        )
+        latest = CandidatePipeline._latest_hypothesis_actions(state)
+        unresolved_hypotheses = {
+            hypothesis_id
+            for hypothesis_id, revision in latest.items()
+            if revision.action in {"propose", "support"}
+        }
+        return covered and not unresolved_hypotheses
+
+    @staticmethod
+    def _supported_gate_satisfied(
+        assessment: CandidateAssessment,
+        state: CandidateWorkState,
+    ) -> bool:
+        if not state.proof_obligations:
+            return True
+        change_obligations = [
+            obligation
+            for obligation in state.proof_obligations
+            if obligation.kind == "change_coverage"
+        ]
+        if any(obligation.status != "satisfied" for obligation in change_obligations):
+            return False
+        latest = CandidatePipeline._latest_hypothesis_actions(state)
+        adjudications = {
+            adjudication.hypothesis_id: adjudication
+            for adjudication in assessment.cwe_adjudications
+        }
+        claimed_changes: set[str] = set()
+        for finding in assessment.findings:
+            revision = latest.get(finding.hypothesis_id)
+            adjudication = adjudications.get(finding.hypothesis_id)
+            if (
+                revision is None
+                or revision.action != "support"
+                or not revision.evidence_ids
+                or adjudication is None
+                or adjudication.selected_cwe_id != finding.cwe_id
+            ):
+                return False
+            if claimed_changes.intersection(revision.change_ids):
+                return False
+            claimed_changes.update(revision.change_ids)
+            coverage = {
+                item.change_id: item.status for item in state.change_coverage
+            }
+            if any(coverage.get(change_id) != "supports" for change_id in revision.change_ids):
+                return False
+            finding_obligations = [
+                obligation
+                for obligation in state.proof_obligations
+                if obligation.hypothesis_id == finding.hypothesis_id
+            ]
+            if not finding_obligations or any(
+                obligation.status != "satisfied"
+                for obligation in finding_obligations
+            ):
+                return False
+        return True
 
     def require_complete(self) -> None:
         """Reject finalization while a candidate remains in a non-terminal state."""
@@ -781,6 +1331,30 @@ class CandidatePipeline:
             evidence for state in self.states.values() for evidence in state.value_flow_functions
         )
 
+    def frontier_seed_addresses(self) -> tuple[str, ...]:
+        """Return before-side functions with an explicit unresolved graph obligation."""
+        graph_kinds = {"callers", "callees", "call_chain"}
+        seeds: set[str] = set()
+        candidates_by_id = {
+            candidate.candidate_id: candidate for candidate in self.candidates
+        }
+        for candidate_id, state in self.states.items():
+            requires_graph = any(
+                request.kind in graph_kinds for request in state.evidence_requests
+            ) or any(
+                obligation.status == "open"
+                and obligation.kind in {"reachability", "value_flow", "causal_chain"}
+                for obligation in state.proof_obligations
+            )
+            candidate = candidates_by_id[candidate_id]
+            if (
+                requires_graph
+                and candidate.before is not None
+                and candidate.before.function_address
+            ):
+                seeds.add(candidate.before.function_address)
+        return tuple(sorted(seeds, key=lambda value: int(value, 16)))
+
     def metrics_summary(self) -> dict[str, object]:
         """Return stable per-candidate and aggregate execution measurements."""
         per_candidate = {
@@ -801,6 +1375,15 @@ class CandidatePipeline:
                 state.metrics.completion_tokens for state in self.states.values()
             ),
             "total_tokens": sum(state.metrics.total_tokens for state in self.states.values()),
+            "evidence_records": sum(
+                state.metrics.evidence_records for state in self.states.values()
+            ),
+            "hypothesis_revisions": sum(
+                state.metrics.hypothesis_revisions for state in self.states.values()
+            ),
+            "semantic_changes_covered": sum(
+                state.metrics.semantic_changes_covered for state in self.states.values()
+            ),
         }
         return {"aggregate": aggregate, "candidates": per_candidate}
 
@@ -1084,7 +1667,22 @@ class CandidatePipeline:
             if key in completed:
                 continue
             unique[key] = request
-        return list(unique.values())
+        priority = {
+            "code_slice": 0,
+            "microcode_slice": 1,
+            "assembly_diff": 2,
+            "type_context": 3,
+            "memory": 4,
+            "address_references": 5,
+            "value_flow": 6,
+            "call_chain": 7,
+            "callers": 8,
+            "callees": 8,
+        }
+        return sorted(
+            unique.values(),
+            key=lambda request: priority[request.kind],
+        )
 
     @staticmethod
     def _request_key(

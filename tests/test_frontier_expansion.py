@@ -260,6 +260,46 @@ def test_neighbors_selected_in_numeric_address_order():
     assert [c.primary_address for c in candidate_functions] == ["0xf"]
 
 
+def test_neighbor_required_by_more_seed_edges_has_priority():
+    matched = [
+        _matched("0x2000", "single_edge"),
+        _matched("0x3000", "shared_dependency"),
+    ]
+    edges = [
+        {
+            "caller": "first_seed",
+            "caller_address": "0x1000",
+            "callee": "single_edge",
+            "callee_address": "0x2000",
+        },
+        {
+            "caller": "first_seed",
+            "caller_address": "0x1000",
+            "callee": "shared_dependency",
+            "callee_address": "0x3000",
+        },
+        {
+            "caller": "second_seed",
+            "caller_address": "0x1100",
+            "callee": "shared_dependency",
+            "callee_address": "0x3000",
+        },
+    ]
+    candidate_functions, _ = discover_frontier_functions(
+        diff_tools=[_matched_list_tool(matched)],
+        binql_tools=[_callees_tool(edges), _callers_tool([])],
+        seed_addresses=["0x1000", "0x1100"],
+        unmatched_functions=[],
+        visited_addresses={"0x1000", "0x1100"},
+        max_new=1,
+        **_kwargs(),
+    )
+
+    assert [candidate.primary_name for candidate in candidate_functions] == [
+        "shared_dependency"
+    ]
+
+
 def test_max_new_caps_total_selection():
     matched = [_matched(f"0x{0x2000 + i:x}", f"fn{i}") for i in range(5)]
     edges = [

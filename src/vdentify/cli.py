@@ -919,13 +919,17 @@ def run_analysis(
                 else None
             )
 
-            investigation = investigation_cache.get(candidate)
+            investigation = investigation_cache.get(
+                candidate,
+                call.prior_hypotheses,
+            )
             investigation_metrics = CandidateRunMetrics()
             if investigation is None:
                 crew, _task = create_candidate_investigation_crew(
                     candidate,
                     work_orders,
                     worker_binql_tools(),
+                    call.prior_hypotheses,
                 )
                 event_context = (
                     event_scope(
@@ -970,7 +974,11 @@ def run_analysis(
                         "Candidate investigation ID does not match the scheduled "
                         "candidate"
                     )
-                investigation_cache.put(candidate, investigation)
+                investigation_cache.put(
+                    candidate,
+                    investigation,
+                    call.prior_hypotheses,
+                )
                 investigation_usage = investigation_result.token_usage
                 investigation_metrics = CandidateRunMetrics(
                     prompt_tokens=investigation_usage.prompt_tokens,
@@ -1008,20 +1016,27 @@ def run_analysis(
                 for request in investigation.evidence_requests
                 if _evidence_request_identity(request) not in fulfilled_requests
             ]
-            if not investigation.weakness_hypotheses:
+            classifiable_hypotheses = [
+                hypothesis
+                for hypothesis in investigation.weakness_hypotheses
+                if hypothesis.action in {"propose", "support"}
+            ]
+            if not classifiable_hypotheses:
                 return (
                     CandidateAssessment(
                         candidate_id=investigation.candidate_id,
                         analyses=investigation.analyses,
                         findings=[],
                         evidence_requests=investigation.evidence_requests,
+                        weakness_hypotheses=investigation.weakness_hypotheses,
+                        change_coverage=investigation.change_coverage,
                     ),
                     investigation_metrics,
                 )
 
             candidate_cwe_ids = [
                 cwe_id
-                for hypothesis in investigation.weakness_hypotheses
+                for hypothesis in classifiable_hypotheses
                 for cwe_id in hypothesis.candidate_cwe_ids
             ]
             cwe_reference = get_cwe_classification_reference(candidate_cwe_ids)
@@ -1106,6 +1121,8 @@ def run_analysis(
                     f"taxonomy scope: {', '.join(out_of_scope_cwes)}"
                 )
             assessment.analyses = investigation.analyses
+            assessment.weakness_hypotheses = investigation.weakness_hypotheses
+            assessment.change_coverage = investigation.change_coverage
             assessment.evidence_requests = list({
                 _evidence_request_identity(request): request
                 for request in (
@@ -1174,10 +1191,8 @@ def run_analysis(
             all_assessments = list(pipeline.reportable_assessments())
 
             # ── Frontier expansion ──────────────────────────────────────
-            # Deterministically pull in changed functions adjacent to every
-            # analyzed candidate (plus patched-only functions) and analyze them in
-            # further rounds. Each round has its own checkpoint so a resumed run
-            # does not repeat completed work.
+            # Expand only from explicit unresolved graph obligations. Changed-region
+            # coverage and local def-use evidence are exhausted before this stage.
             visited_addresses: set[str] = set()
             for candidate_function in prebuilt_diff_result.candidate_functions:
                 visited_addresses.add(
@@ -1208,19 +1223,20 @@ def run_analysis(
                 )
 
             for depth in range(max(0, expand_rounds)):
-                # Seed from every analyzed candidate (before side), not only those
-                # that produced a finding, so wrappers still expand to their helpers.
-                # Seed only from before-binary (vulnerable) function addresses so the
-                # role="before" neighbour queries never receive an after-binary address.
+                seed_sources = [pipeline, *expansion_pipelines]
                 seed_addresses = sorted(
                     {
-                        candidate.before.function_address
-                        for candidate in all_evidence_candidates
-                        if candidate.before is not None
-                        and candidate.before.function_address
+                        address
+                        for seed_pipeline in seed_sources
+                        for address in seed_pipeline.frontier_seed_addresses()
                     },
                     key=_address_sort_key,
                 )
+                if not seed_addresses:
+                    logger.info(
+                        "Frontier expansion stopped: no unresolved graph obligation"
+                    )
+                    break
                 # The whole round is best-effort for capability/infrastructure failures
                 # (MCP, CodeQL): frontier expansion enriches the analysis but must never
                 # discard the already-computed initial results. Programming errors
