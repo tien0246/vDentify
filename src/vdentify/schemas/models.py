@@ -17,6 +17,16 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
 
+MIN_VERIFICATION_EVIDENCE_CHARS = 40
+"""Shortest ``verification_evidence`` that can carry a concrete static claim.
+
+A shorter string cannot name an operation, an object, and an observed effect, so
+``verified`` is downgraded rather than trusted. Both finding models and
+:mod:`vdentify.agents.analysis_loop` share this threshold; keeping one definition
+stops the report gate and the quality gate from disagreeing about the same finding.
+"""
+
+
 # --- Diff Check Agent Output ---
 
 
@@ -230,10 +240,7 @@ class EvidenceRequest(BaseModel):
     line_count: int = Field(default=80, ge=1, le=200)
     reason: str = Field(min_length=10)
     related_functions: list[str] = Field(default_factory=list)
-    obligation_id: str = Field(
-        default="",
-        description="Proof obligation that requires this evidence",
-    )
+    obligation_id: SkipJsonSchema[str] = ""
 
 
 class TargetedEvidence(BaseModel):
@@ -259,81 +266,48 @@ class TargetedEvidence(BaseModel):
         return self
 
 
-class ChangeCoverage(BaseModel):
-    """Evidence-backed disposition of one semantic change unit."""
+class HypothesisEvidenceRef(BaseModel):
+    """A natural-key citation from one hypothesis to one evidence record.
 
-    change_id: str
-    status: Literal["unresolved", "supports", "non_security"]
-    operation_kind: Literal[
-        "unknown",
-        "control_flow",
-        "memory_access",
-        "memory_lifetime",
-        "arithmetic",
-        "type_conversion",
-        "resource_state",
-        "call_target",
-        "data_representation",
-        "other",
-    ] = "unknown"
-    control_flow_effect: Literal[
-        "unresolved",
-        "not_present",
-        "preserved",
-        "changed",
-    ] = "unresolved"
-    memory_effect: Literal[
-        "unresolved",
-        "not_present",
-        "preserved",
-        "changed",
-    ] = "unresolved"
-    evidence_ids: list[str] = Field(
-        default_factory=list,
+    Hypotheses cite evidence the same way :class:`StaticEvidenceStep` does: by
+    naming the side and the function it came from, never by quoting an opaque
+    ``evidence_id``. The pipeline resolves the citation against the records the
+    candidate actually owns, so a reference to evidence that was never collected
+    contributes nothing rather than fabricating provenance.
+    """
+
+    role: Literal["before", "after"]
+    function_name: str = Field(
+        default="",
+        description="Function whose evidence supports this hypothesis",
+    )
+    function_address: str = Field(
+        default="",
+        description="Hex address of that function, when known",
+    )
+
+
+class HypothesisRefutation(BaseModel):
+    """Withdrawal of an earlier hypothesis that new evidence contradicts."""
+
+    hypothesis_id: str = Field(
+        min_length=1,
+        description="hypothesis_id from an earlier round that no longer holds",
+    )
+    reason: str = Field(
+        min_length=20,
         description=(
-            "Evidence record IDs from the supplied evidence ledger; never a "
-            "semantic change_id"
+            "Evidence that contradicts the hypothesis. Absence of a demonstrated "
+            "exploit is not a contradiction; name the record that disproves it"
         ),
     )
-    rationale: str = Field(min_length=10)
-
-    @model_validator(mode="after")
-    def validate_negative_proof(self) -> "ChangeCoverage":
-        if self.status == "non_security" and (
-            self.operation_kind == "unknown"
-            or self.control_flow_effect == "unresolved"
-            or self.memory_effect == "unresolved"
-        ):
-            raise ValueError(
-                "non_security coverage requires an inspected operation and resolved "
-                "control-flow and memory effects"
-            )
-        return self
-
-
-class ProofObligation(BaseModel):
-    """A concrete evidence requirement that gates candidate adjudication."""
-
-    obligation_id: str
-    kind: Literal[
-        "change_coverage",
-        "root_cause",
-        "causal_chain",
-        "primitive",
-        "classification",
-    ]
-    change_id: str = ""
-    hypothesis_id: str = ""
-    status: Literal["open", "satisfied", "blocked"] = "open"
-    evidence_ids: list[str] = Field(default_factory=list)
-    description: str = Field(min_length=10)
 
 
 class HypothesisRevision(BaseModel):
     """One immutable update to an evidence-derived weakness hypothesis."""
 
     hypothesis_id: str
-    action: Literal["propose", "support", "refute", "supersede"]
+    action: Literal["propose", "support", "refute"]
     invariant: str = Field(min_length=10)
     causal_operation: str = Field(min_length=5)
     exploitation_primitive: str = Field(default="")
@@ -341,8 +315,8 @@ class HypothesisRevision(BaseModel):
     causal_chain: list[str] = Field(default_factory=list)
     candidate_cwe_ids: list[str] = Field(min_length=1, max_length=5)
     change_ids: list[str] = Field(default_factory=list)
-    evidence_ids: list[str] = Field(default_factory=list)
-    supersedes: list[str] = Field(default_factory=list)
+    evidence_refs: list[HypothesisEvidenceRef] = Field(default_factory=list)
+    evidence_ids: SkipJsonSchema[list[str]] = Field(default_factory=list)
     uncertainty: str = ""
 
 
@@ -368,7 +342,6 @@ class CandidateRunMetrics(BaseModel):
     total_tokens: int = Field(default=0, ge=0)
     evidence_records: int = Field(default=0, ge=0)
     hypothesis_revisions: int = Field(default=0, ge=0)
-    semantic_changes_covered: int = Field(default=0, ge=0)
 
 
 class CandidateWorkState(BaseModel):
@@ -387,8 +360,6 @@ class CandidateWorkState(BaseModel):
     value_flow_functions: list[tuple[str, str, str]] = Field(default_factory=list)
     failure_category: Literal["", "agent_error", "pipeline_limitation"] = ""
     hypothesis_ledger: list[HypothesisRevision] = Field(default_factory=list)
-    change_coverage: list[ChangeCoverage] = Field(default_factory=list)
-    proof_obligations: list[ProofObligation] = Field(default_factory=list)
     evidence_ids: list[str] = Field(default_factory=list)
     progress_digest: str = ""
 
@@ -430,10 +401,7 @@ class StaticEvidenceStep(BaseModel):
             "lifetime, check, dereference, or cleanup"
         ),
     )
-    evidence_id: str = Field(
-        min_length=8,
-        description="Stable EvidenceReference identifier supporting this event",
-    )
+    evidence_id: SkipJsonSchema[str] = ""
     description: str = Field(
         min_length=10,
         description="Concrete code-level event and its role in the ordered sequence",
@@ -497,10 +465,15 @@ class CVSS31Metrics(BaseModel):
 
 
 class WeaknessHypothesis(HypothesisRevision):
-    """Evidence-derived weakness hypothesis awaiting taxonomy comparison."""
+    """Current evidence-derived weakness hypothesis awaiting taxonomy comparison."""
 
     hypothesis_id: str = ""
-    action: Literal["propose", "support", "refute", "supersede"] = "propose"
+    # A hypothesis emitted here is always a claim the round stands behind, so the
+    # ledger action is pipeline-assigned. Withdrawing an earlier hypothesis is a
+    # separate, cheaper channel: CandidateInvestigation.hypothesis_refutations.
+    # Re-emitting every field just to flip an action invited the model to alter
+    # the text that derives hypothesis_id and so target the wrong hypothesis.
+    action: SkipJsonSchema[Literal["propose", "support", "refute"]] = "support"
     invariant: str = Field(
         min_length=10,
         description="Security invariant that the before/after evidence may establish",
@@ -529,21 +502,21 @@ class WeaknessHypothesis(HypothesisRevision):
             "hypotheses, not final classifications"
         ),
     )
-    change_ids: list[str] = Field(
-        default_factory=list,
-        description="Semantic change units participating in this causal hypothesis",
-    )
+    change_ids: SkipJsonSchema[list[str]] = Field(default_factory=list)
     uncertainty: str = Field(
         default="",
         description="Evidence gap that distinguishes the proposed classifications",
     )
-    evidence_ids: list[str] = Field(
+    evidence_refs: list[HypothesisEvidenceRef] = Field(
         default_factory=list,
-        description="Evidence records supporting this revision",
+        description=(
+            "Tool and code evidence that specifically supports THIS hypothesis, "
+            "cited by side and function. List only records you actually relied on; "
+            "the changed function bodies are attributed automatically"
+        ),
     )
-    supersedes: list[str] = Field(
+    evidence_ids: SkipJsonSchema[list[str]] = Field(
         default_factory=list,
-        description="Earlier hypothesis IDs explicitly replaced by this revision",
     )
 
     @field_validator("candidate_cwe_ids")
@@ -572,12 +545,6 @@ class WeaknessHypothesis(HypothesisRevision):
                 separators=(",", ":"),
             ).encode("utf-8")
             self.hypothesis_id = hashlib.sha256(encoded).hexdigest()[:24]
-        if self.action in {"refute", "supersede"} and not self.evidence_ids:
-            raise ValueError(
-                f"{self.action} hypothesis revision requires contradictory evidence"
-            )
-        if self.action == "supersede" and not self.supersedes:
-            raise ValueError("supersede hypothesis revision requires supersedes IDs")
         return self
 
 
@@ -587,8 +554,48 @@ class CandidateInvestigation(BaseModel):
     candidate_id: str
     analyses: list[DeepAnalysisEntry]
     weakness_hypotheses: list[WeaknessHypothesis] = Field(default_factory=list)
+    hypothesis_refutations: list[HypothesisRefutation] = Field(
+        default_factory=list,
+        description=(
+            "Hypotheses from earlier rounds that this round's evidence contradicts. "
+            "Withdrawing one drops it and every finding classified from it"
+        ),
+    )
     evidence_requests: list[EvidenceRequest] = Field(default_factory=list)
-    change_coverage: list[ChangeCoverage] = Field(default_factory=list)
+    conclusion: Literal["supported", "rejected", "unresolved"] = "unresolved"
+    conclusion_reason: str = ""
+    conclusion_evidence_ids: SkipJsonSchema[list[str]] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_conclusion(self) -> "CandidateInvestigation":
+        if self.conclusion == "supported" and not self.weakness_hypotheses:
+            raise ValueError("supported investigation requires a weakness hypothesis")
+        if self.conclusion == "rejected":
+            if self.weakness_hypotheses:
+                raise ValueError("rejected investigation cannot retain a weakness hypothesis")
+            if self.evidence_requests:
+                raise ValueError("rejected investigation cannot retain evidence requests")
+            if len(self.conclusion_reason.strip()) < 20:
+                raise ValueError(
+                    "rejected investigation requires a concrete safety rationale"
+                )
+        if self.conclusion == "unresolved" and not self.evidence_requests:
+            raise ValueError("unresolved investigation requires an evidence request")
+        refuted = {
+            refutation.hypothesis_id for refutation in self.hypothesis_refutations
+        }
+        retained = {
+            hypothesis.hypothesis_id for hypothesis in self.weakness_hypotheses
+        }
+        contradictory = sorted(refuted & retained)
+        if contradictory:
+            raise ValueError(
+                "a hypothesis cannot be refuted and retained in one round: "
+                + ", ".join(contradictory)
+            )
+        if len(refuted) != len(self.hypothesis_refutations):
+            raise ValueError("hypothesis_refutations contains duplicate IDs")
+        return self
 
 
 class CorrelatedComponent(BaseModel):
@@ -740,7 +747,7 @@ class VulnerabilityFinding(BaseModel):
     @model_validator(mode="after")
     def validate_exploitation_evidence(self):
         if self.verified:
-            if len(self.verification_evidence) < 40:
+            if len(self.verification_evidence) < MIN_VERIFICATION_EVIDENCE_CHARS:
                 self.verified = False
                 return self
             if self.call_chain:
@@ -767,10 +774,7 @@ class CweAdjudication(BaseModel):
     hypothesis_id: str
     selected_cwe_id: str
     rejected_cwe_ids: list[str] = Field(default_factory=list)
-    evidence_ids: list[str] = Field(
-        min_length=1,
-        description="Evidence record IDs supporting this taxonomy decision",
-    )
+    evidence_ids: SkipJsonSchema[list[str]] = Field(default_factory=list)
     rationale: str = Field(min_length=20)
 
     @field_validator("selected_cwe_id")
@@ -802,8 +806,46 @@ class CandidateAssessment(BaseModel):
     findings: list[VulnerabilityFinding]
     evidence_requests: list[EvidenceRequest] = Field(default_factory=list)
     weakness_hypotheses: list[WeaknessHypothesis] = Field(default_factory=list)
-    change_coverage: list[ChangeCoverage] = Field(default_factory=list)
+    # Carried through from the investigation, never authored by the classifier:
+    # withdrawing a hypothesis is an evidence decision, not a taxonomy decision.
+    hypothesis_refutations: SkipJsonSchema[list[HypothesisRefutation]] = Field(
+        default_factory=list
+    )
+    conclusion: Literal["supported", "rejected", "unresolved"] = "unresolved"
+    conclusion_reason: str = ""
+    conclusion_evidence_ids: SkipJsonSchema[list[str]] = Field(default_factory=list)
     cwe_adjudications: list[CweAdjudication] = Field(default_factory=list)
+
+
+class CandidateClassification(BaseModel):
+    """What the taxonomy stage alone contributes to a candidate's assessment.
+
+    The classifier used to return a whole :class:`CandidateAssessment`, including
+    the analyses, hypotheses, and conclusion the investigation had already
+    established — all of which the pipeline overwrote from the investigation
+    immediately afterwards. Re-deriving them cost tokens, widened the schema the
+    model had to satisfy, and invited the classifier to quietly reword an
+    evidence decision that was not its to make.
+    """
+
+    candidate_id: str = Field(
+        description="Candidate this classification belongs to; must match the input"
+    )
+    findings: list[VulnerabilityFinding] = Field(
+        default_factory=list,
+        description=(
+            "One finding per evidence-backed hypothesis that a taxonomy record "
+            "matches. Empty when the evidence cannot distinguish the candidates"
+        ),
+    )
+    cwe_adjudications: list[CweAdjudication] = Field(
+        default_factory=list,
+        description="One adjudication per finding, keyed by its hypothesis_id",
+    )
+    evidence_requests: list[EvidenceRequest] = Field(
+        default_factory=list,
+        description="Evidence still needed to distinguish taxonomy candidates",
+    )
 
 
 class CandidateAssessmentBundle(BaseModel):
@@ -916,26 +958,29 @@ class VulnerabilityReportEntry(BaseModel):
 
     @model_validator(mode="after")
     def validate_exploitation_evidence(self):
+        """Downgrade an unsupported ``verified`` claim instead of rejecting the report.
+
+        This mirrors :meth:`VulnerabilityFinding.validate_exploitation_evidence`
+        deliberately. Raising here used to abort the whole run: the report writer
+        parses before :func:`vdentify.cli._reconcile_standalone_findings` pins
+        ``verified`` back to the source candidate, so one over-claimed entry
+        discarded every candidate's work. Downgrading loses nothing — the
+        reconciliation step restores the pipeline's own verification state, and
+        ``_validate_report_provenance`` still rejects entries with no candidate.
+        """
         if self.verified:
-            if len(self.verification_evidence) < 40:
-                raise ValueError(
-                    "verified=true requires concrete verification_evidence"
-                )
+            if len(self.verification_evidence) < MIN_VERIFICATION_EVIDENCE_CHARS:
+                self.verified = False
+                return self
             if self.call_chain:
                 expected = list(zip(self.call_chain, self.call_chain[1:]))
                 actual = [(edge.caller, edge.callee) for edge in self.edge_evidence]
                 if len(expected) == 0 or actual != expected or any(
                     edge.kind == "inferred" for edge in self.edge_evidence
                 ):
-                    raise ValueError(
-                        "verified=true requires one non-inferred edge_evidence "
-                        "record for every adjacent call_chain pair"
-                    )
+                    self.verified = False
             elif len(self.ordered_evidence) < 2:
-                raise ValueError(
-                    "verified=true requires a supported call_chain or at least "
-                    "two ordered_evidence steps"
-                )
+                self.verified = False
         return self
 
 

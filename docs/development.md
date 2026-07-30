@@ -260,7 +260,7 @@ The three existing stages are described in [agents.md](agents.md). Their agent L
        from vdentify.schemas.models import NewAgentResult
 
        agent = create_new_agent(
-           _select_tools(mcp_tools, _DEEP_ANALYSIS_TOOLS),
+           _select_tools(mcp_tools, DEEP_ANALYSIS_TOOLS),
            max_iter=_agent_max_iterations(),
            verbose=_agent_verbose(),
        )

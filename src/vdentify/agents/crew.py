@@ -32,6 +32,8 @@ from vdentify.runtime import (
     current_event_context,
     emit_event,
 )
+from vdentify.agents.candidate_analyst import FUNCTION_BODY_EVIDENCE_RULE
+from vdentify.agents.evidence_binding import model_context_without_evidence_ids
 from vdentify.agents.vuln_analysis import create_finding_correlation_agent
 from vdentify.agents.report_writer import create_report_writer_agent
 from vdentify.agents.tasks import create_report_writing_task
@@ -40,7 +42,7 @@ from vdentify.config.llm_config import get_config_value
 
 logger = logging.getLogger(__name__)
 
-_DEEP_ANALYSIS_TOOLS = {
+DEEP_ANALYSIS_TOOLS = {
     "get_address_references",
     "get_assembly_diff",
     "get_code_slice",
@@ -52,6 +54,62 @@ _DEEP_ANALYSIS_TOOLS = {
     "trace_value_flow",
     "verify_call_chain",
 }
+
+
+INVESTIGATION_TASK_TEMPLATE = """\
+Investigate exactly candidate {candidate_id}.
+
+Reconstruct the changed security invariant from the supplied FunctionEvidencePair.
+Changed hunks are evidence; omitted code is unknown. Focus on the concrete operation,
+object, lifetime or bounds invariant, before behavior, after behavior, and demonstrated
+effect. Do not classify the CWE in this stage.
+
+Use tools only to answer a named evidence gap. Prefer the smallest code slice. Use type
+and microcode evidence for ambiguous memory, lifetime, ownership, or value semantics.
+Use assembly only when pseudocode is absent or ambiguous. Call adjacency proves
+reachability, not value flow; verify ordered chains and use trace_value_flow for
+source/sink claims. An unavailable tool result is not negative evidence.
+
+{function_body_evidence_rule}
+
+Targeted work orders from the deterministic gate:
+{work_order_json}
+
+Hypotheses retained from earlier rounds:
+{prior_hypothesis_json}
+
+First complete the DeepAnalysisEntry without assigning a final CWE, CVSS score, or
+VulnerabilityFinding. Emit one WeaknessHypothesis per plausible causal primitive.
+
+Cite the evidence each hypothesis actually rests on in its evidence_refs, naming the
+side and function of every tool or code record you relied on. The changed function
+bodies are attributed automatically, so list only the additional records. A hypothesis
+that cites another hypothesis' evidence claims support it does not have. Never create
+or copy an opaque evidence identifier; the pipeline resolves your citations.
+
+Carry an earlier hypothesis forward under its original hypothesis_id, and update that
+same hypothesis_id when refining the same causal claim. When this round's evidence
+contradicts an earlier hypothesis, withdraw it: add a hypothesis_refutations entry
+naming its hypothesis_id and the record that disproves it, and omit it from
+weakness_hypotheses. Withdrawing drops every finding classified from it, so refute only
+on contradicting evidence — an absent exploit, a missing tool result, or a merely
+weaker-looking claim is not a contradiction. A hypothesis cannot be both refuted and
+retained in the same round.
+
+Alternative CWE IDs belong to one hypothesis and are retrieval keys only.
+
+Set conclusion=supported when at least one evidence-backed hypothesis remains. Set
+conclusion=unresolved and request the smallest missing evidence when the semantics are
+ambiguous. Set conclusion=rejected only when cited evidence establishes semantic
+equivalence or shows that a concrete safety invariant holds in the before binary.
+Absence of a demonstrated exploit is not a negative proof.
+"""
+"""Static investigation instructions.
+
+Held as a module-level template, not an inline f-string, so
+``candidate_analysis_contract_digest`` can fingerprint the exact wording a cached
+investigation was produced under.
+"""
 
 
 def _select_tools(tools: list, allowed_names: set[str]) -> list:
@@ -111,7 +169,7 @@ def create_candidate_investigation_crew(
     from vdentify.agents.candidate_analyst import create_candidate_analyst
     from vdentify.schemas.models import CandidateInvestigation
 
-    tools = _select_tools(binql_mcp_tools, _DEEP_ANALYSIS_TOOLS)
+    tools = _select_tools(binql_mcp_tools, DEEP_ANALYSIS_TOOLS)
     analyst = create_candidate_analyst(
         tools,
         max_iter=_agent_max_iterations(),
@@ -122,118 +180,48 @@ def create_candidate_investigation_crew(
         expected_output="FunctionEvidencePair",
         agent=analyst,
     )
+    evidence_context = model_context_without_evidence_ids(evidence)
     evidence_task.output = TaskOutput(
         description=evidence_task.description,
-        raw=evidence.model_dump_json(),
-        pydantic=evidence,
+        raw=json.dumps(evidence_context, sort_keys=True),
+        json_dict=evidence_context,
         agent="Deterministic Evidence Builder",
     )
     work_order_json = json.dumps(
         [order.model_dump(mode="json") for order in work_orders],
         sort_keys=True,
     )
-    available_evidence_ids = sorted({
-        side.code_reference.evidence_id
-        for side in (evidence.before, evidence.after)
-        if side is not None and side.code_reference is not None
-    } | {
-        item.evidence_id
-        for item in evidence.targeted_evidence
-        if item.evidence_id
-    })
-    change_ids = sorted(unit.change_id for unit in evidence.change_units)
-    evidence_id_json = json.dumps(available_evidence_ids)
-    change_id_json = json.dumps(change_ids)
     prior_hypothesis_json = json.dumps(
-        [hypothesis.model_dump(mode="json") for hypothesis in prior_hypotheses],
+        [
+            {
+                "hypothesis_id": hypothesis.hypothesis_id,
+                "invariant": hypothesis.invariant,
+                "causal_operation": hypothesis.causal_operation,
+                "exploitation_primitive": hypothesis.exploitation_primitive,
+                "demonstrated_effect": hypothesis.demonstrated_effect,
+                "causal_chain": hypothesis.causal_chain,
+                "candidate_cwe_ids": hypothesis.candidate_cwe_ids,
+                "evidence_refs": [
+                    reference.model_dump(mode="json")
+                    for reference in hypothesis.evidence_refs
+                ],
+                "uncertainty": hypothesis.uncertainty,
+            }
+            for hypothesis in prior_hypotheses
+            if hypothesis.action in {"propose", "support"}
+        ],
         sort_keys=True,
     )
     investigation_task = Task(
-        description=f"""Investigate exactly candidate {evidence.candidate_id}.
-
-Use the supplied compact FunctionEvidencePair. Changed hunks are evidence; unchanged
-or omitted code is not. Request only the smallest unresolved pseudocode range with
-get_code_slice; do not page through an entire function when the changed hunk already
-identifies the relevant region. Use typed
-and value-flow tools only for a concrete unresolved question. Use get_callers or
-get_callees to discover all one-hop neighbors of a function. Expand only a relevant
-neighbor in the next step; do not infer a chain from the returned adjacency alone.
-Use verify_call_chain
-for every chain claim. Its resolved edges may come from assembly, pseudocode, or
-microcode; only verified=true with assembly_direct_xref is a direct machine-level
-edge. Preserve weaker provenance instead of presenting it as direct verification.
-When pseudocode contains an address-like integer, use read_memory and
-get_address_references before classifying it as an invalid pointer or scalar constant.
-Use get_assembly_diff only when pseudocode evidence is absent or ambiguous; assembly
-is intentionally omitted from the initial evidence pack to conserve context. Prefer a
-bounded get_microcode_slice for transformed control/data operations when Hex-Rays
-analysis succeeded; use assembly for exact machine semantics or decompiler failures.
-Call chains describe reachability, not value flow. Set source_function or sink_function
-only when trace_value_flow returns structured microcode def-use evidence supporting that
-role; unsupported or unavailable does not mean that no flow exists. Source and sink do
-not have to be the endpoints of
-the reachability chain. Sequential sibling calls from the same function are ordered
-events, not caller-to-callee edges, and must not be joined into a call_chain.
-Targeted evidence may contain status=failure with a structured failure reason,
-remediation list, and retryable flag. Follow that remediation when a corrected request
-can resolve the gap. An unavailable or unsupported result is not negative evidence;
-preserve the limitation and revise any claim that requires the missing evidence.
-
-Targeted work orders from the deterministic gate:
-{work_order_json}
-
-Evidence ID allowlist for this candidate:
-{evidence_id_json}
-
-Semantic change IDs for this candidate:
-{change_id_json}
-
-`evidence_ids` must contain only IDs from the evidence allowlist above.
-`change_id` identifies a semantic change unit and is never an evidence ID.
-Never copy a semantic change ID into `evidence_ids`; leave an evidence request
-or mark coverage unresolved when the required evidence is unavailable.
-
-Append-only hypothesis ledger from earlier rounds:
-{prior_hypothesis_json}
-
-First complete the DeepAnalysisEntry without assigning a final CWE, CVSS score, or
-VulnerabilityFinding. Reconstruct the changed invariant, causal operation,
-demonstrated effect, external influence, constraints, and evidence gaps.
-
-For every semantic change unit in the FunctionEvidencePair, return one ChangeCoverage.
-Use status=non_security only after inspecting the changed operation with cited evidence.
-Use status=supports when it contributes to a security hypothesis, and unresolved when
-the available representation is incomplete. An omitted or failed analysis is never
-negative evidence. Record operation_kind and explicitly resolve both
-control_flow_effect and memory_effect before using non_security; use not_present when
-that effect class does not apply.
-Assess the weakness present in the before binary and how the after binary changes it.
-Added validation, bounds enforcement, lifetime management, or a corrected memory
-destination may be evidence of a fixed vulnerability; do not dismiss such a change as
-mere hardening or correctness without proving that the before behavior preserves the
-relevant security invariant.
-
-Only after that evidence analysis, emit WeaknessHypothesis revisions. Reuse the exact
-hypothesis_id from the ledger when revisiting the same causal claim. Use action=support
-only with concrete evidence_ids. Use action=refute or supersede only when new cited
-evidence contradicts the earlier claim; never remove a prior hypothesis by omission or
-paraphrase. A new claim uses action=propose. Record the exploitation primitive and an
-ordered causal_chain when supported. Each revision may name up to five plausible CWE
-IDs for later taxonomy lookup; these are retrieval keys, not classifications. Set
-change_ids to the exact semantic change units participating in the causal claim. Two
-alternative classifications of the same causal operation belong in candidate_cwe_ids
-of one hypothesis, not in separate findings.
-
-If no security weakness is supported, mark every fully inspected change unit
-non_security and return no new hypothesis. If evidence is missing, leave the unit
-unresolved and add the smallest precise EvidenceRequest, including the obligation_id
-when supplied by the deterministic gate.
-Use kind=callers or kind=callees for graph discovery from one function. Use
-kind=call_chain only after an ordered sequence of at least two functions is known.
-""",
+        description=INVESTIGATION_TASK_TEMPLATE.format(
+            candidate_id=evidence.candidate_id,
+            function_body_evidence_rule=FUNCTION_BODY_EVIDENCE_RULE,
+            work_order_json=work_order_json,
+            prior_hypothesis_json=prior_hypothesis_json,
+        ),
         expected_output=(
-            "CandidateInvestigation with semantic change coverage, append-only "
-            "hypothesis revisions, and evidence requests."
+            "CandidateInvestigation with analyses, retained causal hypotheses, "
+            "targeted evidence requests, and one evidence-backed conclusion."
         ),
         agent=analyst,
         context=[evidence_task],
@@ -259,7 +247,7 @@ def create_candidate_classification_crew(
     from crewai.tasks.task_output import TaskOutput
 
     from vdentify.agents.candidate_analyst import create_candidate_classifier
-    from vdentify.schemas.models import CandidateAssessment
+    from vdentify.schemas.models import CandidateClassification
 
     classifier = create_candidate_classifier(
         max_iter=_agent_max_iterations(),
@@ -271,10 +259,13 @@ def create_candidate_classification_crew(
         expected_output="FunctionEvidencePair",
         agent=classifier,
     )
+    classification_context = model_context_without_evidence_ids(
+        classification_evidence
+    )
     evidence_task.output = TaskOutput(
         description=evidence_task.description,
-        raw=classification_evidence.model_dump_json(),
-        pydantic=classification_evidence,
+        raw=json.dumps(classification_context, sort_keys=True),
+        json_dict=classification_context,
         agent="Deterministic Evidence Builder",
     )
     investigation_task = Task(
@@ -282,47 +273,52 @@ def create_candidate_classification_crew(
         expected_output="CandidateInvestigation",
         agent=classifier,
     )
+    investigation_context = model_context_without_evidence_ids(investigation)
     investigation_task.output = TaskOutput(
         description=investigation_task.description,
-        raw=investigation.model_dump_json(),
-        pydantic=investigation,
+        raw=json.dumps(investigation_context, sort_keys=True),
+        json_dict=investigation_context,
         agent="Binary Patch Evidence Analyst",
     )
     classification_task = Task(
         description=f"""Classify exactly candidate {evidence.candidate_id}.
 
-The investigation was completed before taxonomy retrieval. Preserve its analyses and
-evidence requests. Compare each WeaknessHypothesis against only the relevant taxonomy
-neighborhood below:
+The investigation was completed before taxonomy retrieval. Its analyses, hypotheses,
+and conclusion are already recorded and are not yours to restate or revise. Compare
+each WeaknessHypothesis against only the relevant taxonomy neighborhood below:
 
 {cwe_reference}
 
 The taxonomy reference is not vulnerability evidence. Select a final CWE only when its
 definition and abstraction match the recorded invariant, causal operation, and
 demonstrated effect. Do not automatically prefer a child, parent, first candidate, or
-advisory label. If the supplied taxonomy records cannot support a classification,
-request the missing evidence or return no finding.
+advisory label. A record from the reference that is not one of the hypothesis' own
+candidate_cwe_ids is a legitimate choice when it matches the evidence more closely.
+If the supplied taxonomy records cannot support a classification, request the missing
+evidence or return no finding.
 
-Return CandidateAssessment with the exact candidate_id and the investigation analyses.
-Preserve weakness_hypotheses and change_coverage exactly. Emit a VulnerabilityFinding
-only for an action=support hypothesis. Set finding.hypothesis_id to that hypothesis.
-For every finding, emit one CweAdjudication whose selected_cwe_id is compared against
-every alternative proposed by that hypothesis; list the non-selected alternatives in
-rejected_cwe_ids. Anchor the choice on the strongest
+Return CandidateClassification with the exact candidate_id. Adjudicate the strongest
+causal primitive before selecting its CWE. Emit a VulnerabilityFinding for any
+evidence-backed hypothesis, including one discovered in the current investigation. Set
+finding.hypothesis_id to it. For every finding, emit one CweAdjudication whose
+selected_cwe_id is compared against every alternative proposed by that hypothesis; list
+every non-selected alternative in rejected_cwe_ids. Anchor the choice on the strongest
 evidence-backed primitive and causal chain, not the nearest local symptom or prose
-description. Cite the evidence_ids used for the taxonomy decision. If the evidence
-cannot distinguish the taxonomy candidates, return no finding and preserve the
-evidence request or uncertainty.
+description. Provenance is attached by the deterministic pipeline; do not create or
+copy opaque evidence identifiers. If the evidence cannot distinguish the taxonomy
+candidates, return no finding and record what evidence would separate them.
 
 Every finding must include CVSS31Metrics; application code computes the score. Set
 verified only when the static root cause and every claimed direct edge or value-flow
 step have evidence. Use ordered_evidence for local temporal or state sequences instead
-of inventing a source-to-sink chain. Preserve all unresolved EvidenceRequests.
+of inventing a source-to-sink chain.
 """,
-        expected_output="CandidateAssessment grounded in investigation and CWE reference.",
+        expected_output=(
+            "CandidateClassification grounded in the investigation and CWE reference."
+        ),
         agent=classifier,
         context=[evidence_task, investigation_task],
-        output_pydantic=CandidateAssessment,
+        output_pydantic=CandidateClassification,
     )
     crew = Crew(
         agents=[classifier],
@@ -382,8 +378,18 @@ def _classification_evidence(evidence: Any) -> Any:
 def create_evidence_report_crew(
     diff_result: Any,
     assessments: list[Any],
+    *,
+    correlate: bool = True,
 ) -> "Crew":
-    """Correlate compact candidate assessments, then write the final report."""
+    """Correlate compact candidate assessments, then write the final report.
+
+    Set ``correlate=False`` when the caller has proven no cross-function merge
+    could survive the report-provenance gate — see
+    :func:`vdentify.cli._correlation_can_change_findings`. The correlation task
+    then receives a deterministically built pass-through of the candidate
+    findings instead of an LLM call, which is exactly what the correlator would
+    have produced.
+    """
     from crewai import Crew, Process, Task
     from crewai.tasks.task_output import TaskOutput
 
@@ -408,10 +414,11 @@ def create_evidence_report_crew(
         expected_output="CandidateAssessmentBundle",
         agent=correlation_agent,
     )
+    bundle_context = model_context_without_evidence_ids(bundle)
     bundle_task.output = TaskOutput(
         description=bundle_task.description,
-        raw=bundle.model_dump_json(),
-        pydantic=bundle,
+        raw=json.dumps(bundle_context, sort_keys=True),
+        json_dict=bundle_context,
         agent="Candidate Pipeline",
     )
     correlation_task = Task(
@@ -454,6 +461,22 @@ confirmed risk.
         context=[bundle_task],
         output_pydantic=VulnAnalysisResult,
     )
+    if not correlate:
+        pass_through = VulnAnalysisResult(
+            findings=[
+                finding
+                for assessment in finding_assessments
+                for finding in assessment.findings
+            ]
+        )
+        pass_through_context = model_context_without_evidence_ids(pass_through)
+        correlation_task.output = TaskOutput(
+            description=correlation_task.description,
+            raw=json.dumps(pass_through_context, sort_keys=True),
+            json_dict=pass_through_context,
+            pydantic=pass_through,
+            agent="Deterministic Correlation Pass-Through",
+        )
     deep_result = DeepAnalysisResult(
         analyses=[
             analysis for assessment in finding_assessments for analysis in assessment.analyses
@@ -465,10 +488,11 @@ confirmed risk.
         expected_output="DeepAnalysisResult",
         agent=report_agent,
     )
+    deep_context = model_context_without_evidence_ids(deep_result)
     deep_task.output = TaskOutput(
         description=deep_task.description,
-        raw=deep_result.model_dump_json(),
-        pydantic=deep_result,
+        raw=json.dumps(deep_context, sort_keys=True),
+        json_dict=deep_context,
         agent="Candidate Pipeline",
     )
     diff_task = Task(
@@ -487,11 +511,12 @@ confirmed risk.
         correlation_task,
         deep_task,
         diff_task,
-        include_iteration_feedback=False,
     )
     return Crew(
-        agents=[correlation_agent, report_agent],
-        tasks=[correlation_task, report_task],
+        agents=(
+            [correlation_agent, report_agent] if correlate else [report_agent]
+        ),
+        tasks=[correlation_task, report_task] if correlate else [report_task],
         process=Process.sequential,
         verbose=False,
         task_callback=_task_completion_callback,

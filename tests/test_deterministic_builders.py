@@ -64,6 +64,12 @@ def binql_server():
 
 
 def test_agent_tool_schemas_require_concrete_arguments(binql_server):
+    """Bounded-range arguments that shape the answer stay required and non-nullable.
+
+    These bound how much of a diff is returned, so a caller must state them. The
+    per-function paging arguments are handled separately — see
+    ``test_paginated_tools_resolve_omitted_and_null_pages``.
+    """
     from crewai_tools.adapters.mcp_adapter import CrewAIToolAdapter
     from mcp.types import Tool
 
@@ -74,19 +80,11 @@ def test_agent_tool_schemas_require_concrete_arguments(binql_server):
             "context_lines": "integer",
             "hunk_line_limit": "integer",
         },
-        "get_address_references": {"offset": "integer", "limit": "integer"},
-        "get_microcode_slice": {
-            "offset": "integer",
-            "limit": "integer",
-            "start_address": "string",
-        },
         "get_assembly_diff": {
             "context_lines": "integer",
             "hunk_limit": "integer",
             "hunk_offset": "integer",
         },
-        "get_function_types": {"offset": "integer", "limit": "integer"},
-        "trace_value_flow": {"offset": "integer", "limit": "integer"},
     }
 
     async def load_schemas():
@@ -108,6 +106,99 @@ def test_agent_tool_schemas_require_concrete_arguments(binql_server):
         for parameter, parameter_type in parameter_types.items():
             assert adapted_schema["properties"][parameter]["type"] == parameter_type
             assert parameter in adapted_schema["required"]
+
+
+_PAGINATED_TOOLS = {
+    "get_address_references": "address",
+    "get_microcode_slice": "function_name_or_address",
+    "get_function_types": "function_name_or_address",
+    "trace_value_flow": "function_name_or_address",
+}
+
+
+def test_paginated_tools_resolve_omitted_and_null_pages(binql_server):
+    """Leaving paging out must reach the query, however the caller expresses it.
+
+    Paging is a transport detail. Making ``offset``/``limit`` required turned an
+    omission into an argument error, so the fix is to default them — but a plain
+    default is not enough: CrewAI's MCP adapter rewrites every optional parameter
+    as ``Optional[int] = None`` and forwards an explicit ``offset=None``. A
+    non-nullable parameter with a default would then fail schema validation before
+    the tool body ran, which is why these accept null and resolve it.
+
+    Reaching the query is the assertion. It fails here on the absent CodeQL
+    database, which proves argument validation was passed rather than short-circuited.
+    """
+
+    async def run(tool_name: str, arguments: dict) -> str:
+        tool = await binql_server.mcp.get_tool(tool_name)
+        result = await tool.run(arguments)
+        return result.content[0].text if result.content else ""
+
+    for tool_name, selector in _PAGINATED_TOOLS.items():
+        base = {"role": "before", selector: "0x1000"}
+        for label, arguments in (
+            ("omitted", base),
+            ("explicit null", {**base, "offset": None, "limit": None}),
+            ("explicit values", {**base, "offset": 0, "limit": 50}),
+        ):
+            payload = json.loads(asyncio.run(run(tool_name, arguments)))
+            assert payload["error"] != "invalid pagination", (
+                f"{tool_name} rejected a valid page request ({label})"
+            )
+
+    # A null bounded-range argument on the same tool resolves to "no filter".
+    payload = json.loads(
+        asyncio.run(
+            run(
+                "get_microcode_slice",
+                {
+                    "role": "before",
+                    "function_name_or_address": "0x1000",
+                    "start_address": None,
+                },
+            )
+        )
+    )
+    assert payload["error"] != "invalid pagination"
+
+
+def test_paginated_tools_still_reject_out_of_range_pages(binql_server):
+    """Accepting an omission does not relax the bounds an explicit request must meet."""
+
+    async def run(tool_name: str, arguments: dict) -> str:
+        tool = await binql_server.mcp.get_tool(tool_name)
+        result = await tool.run(arguments)
+        return result.content[0].text if result.content else ""
+
+    for tool_name, selector in _PAGINATED_TOOLS.items():
+        base = {"role": "before", selector: "0x1000"}
+        for offset, limit in (
+            (-1, 10),
+            (0, 0),
+            (0, binql_server.MAX_PAGE_SIZE + 1),
+        ):
+            payload = json.loads(
+                asyncio.run(run(tool_name, {**base, "offset": offset, "limit": limit}))
+            )
+            assert payload == {"status": "failure", "error": "invalid pagination"}, (
+                f"{tool_name} accepted offset={offset} limit={limit}"
+            )
+
+
+def test_resolve_pagination_defaults_to_a_full_page(binql_server):
+    resolve = binql_server._resolve_pagination
+
+    assert resolve(None, None) == (
+        binql_server.DEFAULT_PAGE_OFFSET,
+        binql_server.DEFAULT_PAGE_SIZE,
+    )
+    assert resolve(10, None) == (10, binql_server.DEFAULT_PAGE_SIZE)
+    assert resolve(None, 25) == (binql_server.DEFAULT_PAGE_OFFSET, 25)
+    assert resolve(5, 25) == (5, 25)
+    assert resolve(-1, 25) is None
+    assert resolve(0, 0) is None
+    assert resolve(0, binql_server.MAX_PAGE_SIZE + 1) is None
 
 
 def test_function_context_exposes_custom_flirt_provenance(binql_server, monkeypatch):

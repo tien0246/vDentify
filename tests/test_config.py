@@ -3,7 +3,7 @@
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from vdentify.config.compatible_llm import StructuredOutputMode
 from vdentify.config.llm_config import (
@@ -170,6 +170,13 @@ class TestResolveModel:
         assert cfg.resolve_model("code_analysis") == "openai/special"
 
 
+_MINIMAL_ENV = {
+    "VDENTIFY_LLM_MODEL": "anthropic/claude-sonnet-4",
+    "VDENTIFY_LLM_API_KEY": "sk-test",
+    "VDENTIFY_LLM_BASE_URL": "https://llm.example/v1",
+}
+
+
 class TestAppConfig:
     def test_defaults(self):
         cfg = make_app_config()
@@ -178,7 +185,8 @@ class TestAppConfig:
         assert cfg.candidate_function_count == 10
         assert cfg.candidate_concurrency == 1
         assert cfg.expand_frontier_depth == 1
-        assert cfg.loop_accept_threshold == 0.7
+        assert cfg.report_quality_threshold == 0.7
+        assert cfg.max_evidence_rounds == 2
         assert cfg.benchmark_concurrency == 1
         assert cfg.benchmark_mcp_base_port == 18891
 
@@ -188,6 +196,7 @@ class TestAppConfig:
             "VDENTIFY_LLM_API_KEY": "sk-test",
             "VDENTIFY_LLM_BASE_URL": "https://llm.example/v1",
             "VDENTIFY_LLM_TEMPERATURE": "0.5",
+            "VDENTIFY_LLM_TRUNCATED_RESPONSE_RETRIES": "4",
             "VDENTIFY_LLM_REASONING_EFFORT": "high",
             "VDENTIFY_LLM_STRUCTURED_OUTPUT_MODE": "json_object",
             "VDENTIFY_AGENT_MAX_ITERATIONS": "20",
@@ -202,15 +211,45 @@ class TestAppConfig:
         assert cfg.llm.model == "anthropic/claude-sonnet-4"
         assert cfg.llm.api_key == "sk-test"
         assert cfg.llm.temperature == 0.5
+        assert cfg.llm.truncated_response_retries == 4
         assert cfg.llm.reasoning_effort == "high"
         assert cfg.llm.structured_output_mode == StructuredOutputMode.JSON_OBJECT
         assert cfg.agent_max_iterations == 20
         assert cfg.candidate_function_count == 5
         assert cfg.candidate_concurrency == 3
         assert cfg.expand_frontier_depth == 2
-        assert cfg.loop_accept_threshold == 0.8
+        # Supplied under its retired name; the alias keeps existing .env files working.
+        assert cfg.report_quality_threshold == 0.8
         assert cfg.benchmark_concurrency == 4
         assert cfg.benchmark_mcp_base_port == 19891
+
+    def test_retired_env_names_are_still_honored(self):
+        """The old names described a report-refinement loop that no longer exists.
+
+        ``max_refinement_iterations`` bounds a candidate's evidence rounds and the
+        threshold only labels the final report's quality score — nothing re-runs
+        when it is not met. Renaming them must not break an existing ``.env``.
+        """
+        cfg = AppConfig.from_env({
+            **_MINIMAL_ENV,
+            "VDENTIFY_MAX_REFINEMENT_ITERATIONS": "5",
+            "VDENTIFY_LOOP_ACCEPT_THRESHOLD": "0.9",
+        })
+
+        assert cfg.max_evidence_rounds == 5
+        assert cfg.report_quality_threshold == 0.9
+
+    def test_current_env_name_wins_over_its_retired_alias(self):
+        cfg = AppConfig.from_env({
+            **_MINIMAL_ENV,
+            "VDENTIFY_MAX_EVIDENCE_ROUNDS": "7",
+            "VDENTIFY_MAX_REFINEMENT_ITERATIONS": "5",
+            "VDENTIFY_REPORT_QUALITY_THRESHOLD": "0.3",
+            "VDENTIFY_LOOP_ACCEPT_THRESHOLD": "0.9",
+        })
+
+        assert cfg.max_evidence_rounds == 7
+        assert cfg.report_quality_threshold == 0.3
 
 
 class TestBuildLlm:
@@ -389,6 +428,95 @@ class TestCompatibleCompletion:
 
         assert result == self.Result(status="ok")
         assert call.call_args.kwargs["response_model"] is None
+
+    def test_retries_truncated_structured_response(self):
+        from crewai.llms.providers.openai.completion import OpenAICompletion
+        from vdentify.config.compatible_llm import CompatibleCompletion
+
+        with pytest.raises(ValidationError) as captured:
+            self.Result.model_validate_json('{"status":"tru')
+
+        completion = CompatibleCompletion(
+            model="deepseek-v4-flash",
+            api_key="sk-test",
+            base_url="https://opencode.ai/zen/go/v1",
+            structured_output_mode=StructuredOutputMode.JSON_SCHEMA,
+            truncated_response_retries=1,
+        )
+        with (
+            patch.object(
+                OpenAICompletion,
+                "call",
+                side_effect=[captured.value, self.Result(status="ok")],
+            ) as call,
+            patch("vdentify.config.compatible_llm.time.sleep"),
+        ):
+            result = completion.call(
+                messages="Return JSON",
+                response_model=self.Result,
+            )
+
+        assert result == self.Result(status="ok")
+        assert call.call_count == 2
+
+    @pytest.mark.asyncio
+    async def test_async_retries_truncated_structured_response(self):
+        from crewai.llms.providers.openai.completion import OpenAICompletion
+        from vdentify.config.compatible_llm import CompatibleCompletion
+
+        with pytest.raises(ValidationError) as captured:
+            self.Result.model_validate_json('{"status":"tru')
+
+        completion = CompatibleCompletion(
+            model="deepseek-v4-flash",
+            api_key="sk-test",
+            base_url="https://opencode.ai/zen/go/v1",
+            structured_output_mode=StructuredOutputMode.JSON_SCHEMA,
+            truncated_response_retries=1,
+        )
+        with (
+            patch.object(
+                OpenAICompletion,
+                "acall",
+                new_callable=AsyncMock,
+                side_effect=[captured.value, self.Result(status="ok")],
+            ) as call,
+            patch("vdentify.config.compatible_llm.asyncio.sleep", new_callable=AsyncMock),
+        ):
+            result = await completion.acall(
+                messages="Return JSON",
+                response_model=self.Result,
+            )
+
+        assert result == self.Result(status="ok")
+        assert call.call_count == 2
+
+    def test_does_not_retry_complete_json_with_wrong_schema(self):
+        from crewai.llms.providers.openai.completion import OpenAICompletion
+        from vdentify.config.compatible_llm import CompatibleCompletion
+
+        with pytest.raises(ValidationError) as captured:
+            self.Result.model_validate_json('{"unexpected":"value"}')
+
+        completion = CompatibleCompletion(
+            model="deepseek-v4-flash",
+            api_key="sk-test",
+            base_url="https://opencode.ai/zen/go/v1",
+            structured_output_mode=StructuredOutputMode.JSON_SCHEMA,
+            truncated_response_retries=2,
+        )
+        with patch.object(
+            OpenAICompletion,
+            "call",
+            side_effect=captured.value,
+        ) as call:
+            with pytest.raises(type(captured.value)):
+                completion.call(
+                    messages="Return JSON",
+                    response_model=self.Result,
+                )
+
+        assert call.call_count == 1
 
     def test_auto_mode_probes_in_order_and_caches_result(self):
         from vdentify.config.compatible_llm import CompatibleCompletion

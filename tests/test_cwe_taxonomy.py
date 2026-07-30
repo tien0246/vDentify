@@ -78,6 +78,22 @@ def test_classification_scope_excludes_invalid_and_unrelated_ids() -> None:
     assert "CWE-20" not in scope
 
 
+def test_classification_scope_admits_relatives_the_seeds_do_not_name() -> None:
+    """The scope gate is deliberately wider than the hypothesis seed list.
+
+    ``vdentify.cli`` gates the classifier's answer on this scope, so a relative
+    of a seed is a legitimate classification. ``CandidatePipeline`` must not
+    re-narrow the answer to the seeds themselves — see
+    ``test_classified_cwe_may_be_a_taxonomy_relative_of_the_hypothesis_seeds``.
+    """
+    taxonomy = get_cwe_taxonomy()
+    seeds = {"CWE-787", "CWE-120"}
+    scope = taxonomy.classification_scope(seeds)
+
+    assert seeds < scope
+    assert "CWE-121" in scope
+
+
 def test_families_use_roots_from_the_official_graph() -> None:
     taxonomy = get_cwe_taxonomy()
 

@@ -398,6 +398,110 @@ def _validate_report_provenance(
         )
 
 
+def _correlation_can_change_findings(
+    assessments: list[Any],
+    verified_direct_edges: frozenset[tuple[str, str, str, str, str]],
+) -> bool:
+    """Whether any correlated finding could survive :func:`_validate_report_provenance`.
+
+    Correlation is only ever accepted when a finding subsumes two or more candidate
+    findings whose functions the gate considers connected. When that is impossible
+    the correlation stage can only echo its input, so the LLM call is skipped and a
+    deterministic pass-through is substituted instead.
+
+    The two ways the gate accepts a merge are mirrored exactly here:
+
+    * two candidate findings share one ``(function_name, function_address)`` — the
+      gate's connectivity check is vacuous for a single node, so no call edge is
+      needed;
+    * otherwise a verified before-role direct call edge must join two distinct
+      finding functions.
+
+    Identity is compared on raw address strings because that is what
+    ``_finding_identity`` and ``components_connected`` compare; canonicalizing here
+    could declare a merge impossible that the gate would have allowed.
+    """
+    findings = [
+        finding for assessment in assessments for finding in assessment.findings
+    ]
+    if len(findings) < 2:
+        return False
+    nodes = {
+        (finding.function_name, finding.function_address) for finding in findings
+    }
+    if len(nodes) < len(findings):
+        return True
+    return any(
+        (caller, caller_address) in nodes and (callee, callee_address) in nodes
+        for role, caller, caller_address, callee, callee_address in verified_direct_edges
+        if role == "before"
+    )
+
+
+class _DeterministicReportResult:
+    """Stand-in for a CrewAI crew result when no LLM stage was needed.
+
+    Exposes the same surface the finalization steps read: the typed report in
+    ``pydantic``, its serialized forms, and a zero token usage.
+    """
+
+    class _TokenUsage:
+        prompt_tokens = 0
+        completion_tokens = 0
+        total_tokens = 0
+
+    def __init__(self, report: Any) -> None:
+        self.pydantic = report
+        self.json_dict = report.model_dump(mode="json")
+        self.raw = report.model_dump_json()
+        self.token_usage = self._TokenUsage()
+
+
+def _build_report_without_findings(diff_result: Any) -> Any:
+    """Build the report for a run that classified no vulnerability.
+
+    With no findings there is nothing to correlate and nothing to narrate: the
+    executive summary, risk assessment, and recommendations are fully determined
+    by the deterministic patch scope. Spending two LLM calls to restate that
+    invited fabrication — the report writer's only remaining freedom was to
+    describe findings that do not exist.
+    """
+    from vdentify.schemas.models import VulnerabilityReport
+
+    candidate_count = len(getattr(diff_result, "candidate_functions", []) or [])
+    summary = (getattr(diff_result, "summary", "") or "").strip()
+    return VulnerabilityReport(
+        executive_summary=(
+            f"Deterministic patch comparison selected {candidate_count} candidate "
+            "function(s) for analysis. No candidate produced an evidence-backed "
+            "vulnerability classification, so this report contains no findings. "
+            "This is not proof that the patch is not security relevant: it means "
+            "the static evidence collected in this run did not establish a "
+            "violated invariant, a causal operation, and a demonstrated effect for "
+            "any candidate. Review the diagnostics for candidates whose required "
+            "evidence was unavailable."
+        ),
+        binary_info=(
+            summary
+            or f"Deterministic patch comparison over {candidate_count} candidate "
+            "function(s)."
+        ),
+        total_findings=0,
+        findings=[],
+        overall_risk_assessment=(
+            "No risk level is assigned. No finding reached classification, so "
+            "there is no evidence-backed severity to aggregate and no attack "
+            "surface claim this run can support."
+        ),
+        recommendations=[
+            "Apply the analyzed patch to all deployed instances.",
+            "Review the analysis diagnostics for candidates whose required "
+            "semantic evidence was unavailable, and re-run those candidates once "
+            "the missing evidence can be collected.",
+        ],
+    )
+
+
 # Evidence fields a standalone report finding must inherit verbatim from its source
 # candidate finding. Excludes severity/cvss_estimate (set deterministically in
 # finalize_cvss), patch_description (report-only narrative), and correlated_from.
@@ -524,7 +628,7 @@ def run_analysis(
     seed_min_conf = float(get_config_value("deterministic_seed_min_confidence", 0.2))
     seed_min_conf = max(0.0, min(1.0, seed_min_conf))
 
-    max_refinements = get_config_value("max_refinement_iterations", 2)
+    max_evidence_rounds = get_config_value("max_evidence_rounds", 2)
     candidate_concurrency = int(get_config_value("candidate_concurrency", 1))
 
     # Connect to MCP servers and run crew with tools
@@ -625,15 +729,22 @@ def run_analysis(
             create_candidate_investigation_crew,
             create_evidence_report_crew,
         )
+        from vdentify.agents.evidence_binding import (
+            bind_assessment_evidence,
+            bind_investigation_evidence,
+            supporting_evidence_ids,
+        )
         from vdentify.knowledge_loader import (
             get_cwe_classification_reference,
             get_cwe_classification_scope,
         )
         from vdentify.schemas.models import (
             CandidateAssessment,
+            CandidateClassification,
             CandidateInvestigation,
             CandidateRunMetrics,
             TargetedEvidence,
+            WeaknessHypothesis,
         )
         from vdentify.tools.codeql_builder import (
             _address_sort_key,
@@ -896,7 +1007,7 @@ def run_analysis(
         pipeline = CandidatePipeline(
             evidence.candidates,
             output_dir / "analysis-state.json",
-            max_evidence_rounds=max(1, max_refinements),
+            max_evidence_rounds=max(1, max_evidence_rounds),
             concurrency=candidate_concurrency,
             work_order_executor=execute_work_orders,
             compatible_evidence_digests=frozenset({
@@ -982,6 +1093,7 @@ def run_analysis(
                         "Candidate investigation ID does not match the scheduled "
                         "candidate"
                     )
+                bind_investigation_evidence(candidate, investigation)
                 investigation_cache.put(
                     candidate,
                     investigation,
@@ -1015,6 +1127,32 @@ def run_analysis(
                         data={"round": call.round_number},
                     )
             investigation = investigation.model_copy(deep=True)
+            bind_investigation_evidence(candidate, investigation)
+            change_ids = [unit.change_id for unit in candidate.change_units]
+            # A refuted hypothesis is dropped from the carried-forward set here so
+            # later rounds neither re-present it to the classifier nor keep any
+            # finding built on it. The refutation itself still reaches the ledger
+            # via the assessment, which is what makes the withdrawal durable.
+            refuted_ids = {
+                refutation.hypothesis_id
+                for refutation in investigation.hypothesis_refutations
+            }
+            retained_hypotheses = {
+                hypothesis.hypothesis_id: WeaknessHypothesis.model_validate(
+                    hypothesis.model_dump(mode="json")
+                )
+                for hypothesis in call.prior_hypotheses
+                if hypothesis.action in {"propose", "support"}
+                and hypothesis.hypothesis_id not in refuted_ids
+            }
+            retained_hypotheses.update({
+                hypothesis.hypothesis_id: hypothesis.model_copy(
+                    update={"action": "support", "change_ids": change_ids}
+                )
+                for hypothesis in investigation.weakness_hypotheses
+                if hypothesis.hypothesis_id not in refuted_ids
+            })
+            investigation.weakness_hypotheses = list(retained_hypotheses.values())
             investigation.evidence_requests = _unfulfilled_evidence_requests(
                 investigation.evidence_requests,
                 candidate.targeted_evidence,
@@ -1022,7 +1160,7 @@ def run_analysis(
             classifiable_hypotheses = [
                 hypothesis
                 for hypothesis in investigation.weakness_hypotheses
-                if hypothesis.action in {"propose", "support"}
+                if hypothesis.evidence_ids
             ]
             if not classifiable_hypotheses:
                 return (
@@ -1032,7 +1170,14 @@ def run_analysis(
                         findings=[],
                         evidence_requests=investigation.evidence_requests,
                         weakness_hypotheses=investigation.weakness_hypotheses,
-                        change_coverage=investigation.change_coverage,
+                        hypothesis_refutations=(
+                            investigation.hypothesis_refutations
+                        ),
+                        conclusion=investigation.conclusion,
+                        conclusion_reason=investigation.conclusion_reason,
+                        conclusion_evidence_ids=(
+                            investigation.conclusion_evidence_ids
+                        ),
                     ),
                     investigation_metrics,
                 )
@@ -1107,15 +1252,21 @@ def run_analysis(
                     )
             if classification_result.pydantic is None:
                 raise RuntimeError(
-                    f"Candidate {candidate.candidate_id} produced no typed assessment"
+                    f"Candidate {candidate.candidate_id} produced no typed "
+                    "classification"
                 )
             classification_usage = classification_result.token_usage
-            assessment = CandidateAssessment.model_validate(
+            classification = CandidateClassification.model_validate(
                 classification_result.pydantic.model_dump()
             )
+            if classification.candidate_id != candidate.candidate_id:
+                raise RuntimeError(
+                    f"Candidate {candidate.candidate_id} received a classification "
+                    f"for {classification.candidate_id!r}"
+                )
             out_of_scope_cwes = sorted({
                 finding.cwe_id
-                for finding in assessment.findings
+                for finding in classification.findings
                 if finding.cwe_id not in cwe_scope
             })
             if out_of_scope_cwes:
@@ -1123,16 +1274,28 @@ def run_analysis(
                     "Candidate classification used CWE records outside the retrieved "
                     f"taxonomy scope: {', '.join(out_of_scope_cwes)}"
                 )
-            assessment.analyses = investigation.analyses
-            assessment.weakness_hypotheses = investigation.weakness_hypotheses
-            assessment.change_coverage = investigation.change_coverage
-            assessment.evidence_requests = list({
-                CandidatePipeline._request_key(request): request
-                for request in (
-                    investigation.evidence_requests
-                    + assessment.evidence_requests
-                )
-            }.values())
+            # The assessment is composed here rather than returned by the classifier:
+            # everything except the findings and their adjudications is an evidence
+            # decision the investigation already made.
+            assessment = CandidateAssessment(
+                candidate_id=investigation.candidate_id,
+                analyses=investigation.analyses,
+                findings=classification.findings,
+                cwe_adjudications=classification.cwe_adjudications,
+                weakness_hypotheses=investigation.weakness_hypotheses,
+                hypothesis_refutations=investigation.hypothesis_refutations,
+                conclusion=investigation.conclusion,
+                conclusion_reason=investigation.conclusion_reason,
+                conclusion_evidence_ids=investigation.conclusion_evidence_ids,
+                evidence_requests=list({
+                    CandidatePipeline._request_key(request): request
+                    for request in (
+                        investigation.evidence_requests
+                        + classification.evidence_requests
+                    )
+                }.values()),
+            )
+            bind_assessment_evidence(candidate, assessment)
             return (
                 assessment,
                 CandidateRunMetrics(
@@ -1384,7 +1547,7 @@ def run_analysis(
                     round_pipeline = CandidatePipeline(
                         round_candidates,
                         output_dir / f"analysis-state-expand-{depth + 1}.json",
-                        max_evidence_rounds=max(1, max_refinements),
+                        max_evidence_rounds=max(1, max_evidence_rounds),
                         concurrency=candidate_concurrency,
                         work_order_executor=execute_work_orders,
                         observer=(
@@ -1435,28 +1598,14 @@ def run_analysis(
                 encoding="utf-8",
             )
 
-        with _runtime_scope(
-            "report:correlation", "report", "Preparing finding correlation"
-        ):
-            report_crew = create_evidence_report_crew(
-                prebuilt_diff_result,
-                all_assessments,
-            )
-        from vdentify.agents.llm_hooks import get_tool_call_count
-
-        finalization_started = time.monotonic()
-        finalization_tool_calls_before = get_tool_call_count()
-
-        with _runtime_scope("report:writer", "report", "Writing final report"):
-            with audit_scope(stage="finalization"):
-                result = cast(Any, report_crew.kickoff())
-        if result.pydantic is None:
-            raise RuntimeError("Report writer produced no typed VulnerabilityReport")
         from vdentify.agents.llm_hooks import (
+            get_tool_call_count,
             get_value_flow_functions,
             get_verified_direct_edges,
         )
 
+        # Collected before the report stages because the correlation gate below is
+        # decided from the same verified edges that _validate_report_provenance uses.
         run_verified_direct_edges = (
             pipeline.verified_direct_edges() | get_verified_direct_edges()
         )
@@ -1470,6 +1619,52 @@ def run_analysis(
             run_value_flow_functions = (
                 run_value_flow_functions | round_pipeline.value_flow_functions()
             )
+
+        finalization_started = time.monotonic()
+        finalization_tool_calls_before = get_tool_call_count()
+        candidate_finding_count = sum(
+            len(assessment.findings) for assessment in all_assessments
+        )
+        correlate = _correlation_can_change_findings(
+            all_assessments,
+            run_verified_direct_edges,
+        )
+        if candidate_finding_count == 0:
+            logger.info(
+                "No candidate produced a classified finding; building the report "
+                "deterministically and skipping both report LLM stages"
+            )
+            with _runtime_scope(
+                "report:writer", "report", "Building finding-free report"
+            ):
+                result = cast(
+                    Any,
+                    _DeterministicReportResult(
+                        _build_report_without_findings(prebuilt_diff_result)
+                    ),
+                )
+        else:
+            if not correlate:
+                logger.info(
+                    "No verified call edge links two of the %d candidate finding(s); "
+                    "skipping the correlation LLM stage",
+                    candidate_finding_count,
+                )
+            with _runtime_scope(
+                "report:correlation", "report", "Preparing finding correlation"
+            ):
+                report_crew = create_evidence_report_crew(
+                    prebuilt_diff_result,
+                    all_assessments,
+                    correlate=correlate,
+                )
+            with _runtime_scope("report:writer", "report", "Writing final report"):
+                with audit_scope(stage="finalization"):
+                    result = cast(Any, report_crew.kickoff())
+            if result.pydantic is None:
+                raise RuntimeError(
+                    "Report writer produced no typed VulnerabilityReport"
+                )
         # Pin standalone findings to their source candidates, then gate the set.
         with _runtime_scope(
             "finalization:reconcile", "finalization", "Reconciling standalone findings"
@@ -1513,10 +1708,9 @@ def run_analysis(
         from vdentify.agents.llm_hooks import get_tool_diagnostics
 
         static_evidence_ids = frozenset(
-            side.code_reference.evidence_id
+            evidence_id
             for candidate in all_evidence_candidates
-            for side in (candidate.before, candidate.after)
-            if side is not None and side.code_reference is not None
+            for evidence_id in supporting_evidence_ids(candidate)
         )
         tool_diagnostics = (
             tuple(get_tool_diagnostics())
@@ -1528,7 +1722,7 @@ def run_analysis(
             )
             + expansion_diagnostics
         )
-        acceptance_threshold = float(get_config_value("loop_accept_threshold", 0.7))
+        acceptance_threshold = float(get_config_value("report_quality_threshold", 0.7))
         with _runtime_scope(
             "finalization:cvss",
             "finalization",

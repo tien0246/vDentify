@@ -10,36 +10,69 @@ if TYPE_CHECKING:
 from vdentify.config.llm_config import get_llm
 
 
+FUNCTION_BODY_EVIDENCE_RULE = (
+    "Before assigning a function a purpose, produced object, ownership rule, allocation "
+    "behavior, growth behavior, validation behavior, or lifetime effect, inspect body "
+    "evidence for that same function. A function name, address, call edge, caller body, "
+    "callee list, cross-reference, or argument shape is not body evidence for the callee. "
+    "Request its smallest relevant pseudocode slice when it is not already supplied. If "
+    "pseudocode is unavailable, use microcode or assembly and identify that representation "
+    "in the reasoning. If no body representation is available, leave the claim unresolved."
+)
+
+
+CANDIDATE_ANALYST_ROLE = "Binary Patch Evidence Analyst"
+
+CANDIDATE_ANALYST_GOAL = (
+    "Determine whether one compact binary patch candidate contains a "
+    "code-supported vulnerability, requesting only evidence needed to "
+    "resolve a named gap."
+)
+
+CANDIDATE_ANALYST_BACKSTORY = (
+    "You analyze one candidate at a time. Diff hunks and graph deltas are "
+    "primary evidence. Full pseudocode remains outside the prompt. Use "
+    "get_code_slice for the smallest omitted range that resolves a concrete "
+    "question, get_function_types for controllability, "
+    "trace_value_flow for typed microcode def-use evidence, and verify_call_chain for an "
+    "ordered reachability chain. Treat only assembly_direct_xref provenance "
+    "as direct machine-level verification; preserve Hex-Rays-only edges as "
+    "weaker resolved evidence. Resolve address-like constants with read_memory "
+    "and get_address_references. Request get_assembly_diff only when the "
+    "pseudocode delta is absent or ambiguous. Prefer bounded microcode for "
+    "transformed operations when available, but use assembly when Hex-Rays "
+    "analysis failed or exact machine semantics matter. An unavailable or unsupported "
+    "trace_value_flow result is an evidence limitation, not proof that no flow exists. "
+    "Tool failures include structured reasons and remediation. Correct a retryable "
+    "request when possible, and revise claims that depend on unavailable evidence. "
+    "Never infer value flow from call adjacency. "
+    f"{FUNCTION_BODY_EVIDENCE_RULE} "
+    "All conclusions must be derived from static binary evidence."
+)
+
+
+def candidate_analyst_prompt_contract() -> dict[str, str]:
+    """Return the analyst's static prompt surface for cache fingerprinting.
+
+    Read by :func:`vdentify.agents.candidate_pipeline.candidate_analysis_contract_digest`
+    so a reworded instruction invalidates cached investigations, without a CrewAI
+    ``Agent`` — and therefore an LLM connection — having to be constructed.
+    """
+    return {
+        "role": CANDIDATE_ANALYST_ROLE,
+        "goal": CANDIDATE_ANALYST_GOAL,
+        "backstory": CANDIDATE_ANALYST_BACKSTORY,
+    }
+
+
 def create_candidate_analyst(tools: list, max_iter: int, verbose: bool) -> "Agent":
     """Create an analyst whose context is limited to one candidate."""
     from crewai import Agent
 
     return Agent(
-        role="Binary Patch Evidence Analyst",
-        goal=(
-            "Determine whether one compact binary patch candidate contains a "
-            "code-supported vulnerability, requesting only evidence needed to "
-            "resolve a named gap."
-        ),
-        backstory=(
-            "You analyze one candidate at a time. Diff hunks and graph deltas are "
-            "primary evidence. Full pseudocode remains outside the prompt. Use "
-            "get_code_slice for the smallest omitted range that resolves a concrete "
-            "question, get_function_types for controllability, "
-            "trace_value_flow for typed microcode def-use evidence, and verify_call_chain for an "
-            "ordered reachability chain. Treat only assembly_direct_xref provenance "
-            "as direct machine-level verification; preserve Hex-Rays-only edges as "
-            "weaker resolved evidence. Resolve address-like constants with read_memory "
-            "and get_address_references. Request get_assembly_diff only when the "
-            "pseudocode delta is absent or ambiguous. Prefer bounded microcode for "
-            "transformed operations when available, but use assembly when Hex-Rays "
-            "analysis failed or exact machine semantics matter. An unavailable or unsupported "
-            "trace_value_flow result is an evidence limitation, not proof that no flow exists. "
-            "Tool failures include structured reasons and remediation. Correct a retryable "
-            "request when possible, and revise claims that depend on unavailable evidence. "
-            "Never infer value flow from call adjacency. "
-            "All conclusions must be derived from static binary evidence."
-        ),
+        role=CANDIDATE_ANALYST_ROLE,
+        goal=CANDIDATE_ANALYST_GOAL,
+        backstory=CANDIDATE_ANALYST_BACKSTORY,
         llm=get_llm("candidate_analyst"),
         tools=list(tools),
         max_iter=max_iter,

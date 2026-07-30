@@ -124,6 +124,7 @@ class _FakeAgent:
 
 def test_active_security_prompts_do_not_embed_cwe_decision_tables():
     from vdentify.agents.candidate_analyst import (
+        FUNCTION_BODY_EVIDENCE_RULE,
         create_candidate_analyst,
         create_candidate_classifier,
     )
@@ -139,6 +140,9 @@ def test_active_security_prompts_do_not_embed_cwe_decision_tables():
     prompts = "\n".join((analyst.backstory, classifier.backstory, REPORT_TASK))
     assert re.search(r"CWE-\d+", prompts) is None
     assert "KNOWLEDGE BASE" not in prompts
+    assert FUNCTION_BODY_EVIDENCE_RULE in analyst.backstory
+    assert "caller body" in FUNCTION_BODY_EVIDENCE_RULE
+    assert "leave the claim unresolved" in FUNCTION_BODY_EVIDENCE_RULE
 
 
 class TestReportWriterAgent:

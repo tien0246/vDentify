@@ -1,0 +1,266 @@
+"""Deterministic binding of internal evidence provenance.
+
+Opaque evidence identifiers belong to the pipeline ledger, not to the model
+contract. This module attaches them after structured model output has been
+parsed, using the evidence records actually owned by the current candidate.
+"""
+
+from __future__ import annotations
+
+from typing import Any, cast
+
+from vdentify.schemas.models import (
+    CandidateAssessment,
+    CandidateInvestigation,
+    FunctionEvidencePair,
+)
+from vdentify.tools.codeql_builder import _canonical_address
+
+
+def available_evidence_ids(candidate: FunctionEvidencePair) -> list[str]:
+    """Return the candidate's currently materialized evidence identifiers."""
+    identifiers = {
+        side.code_reference.evidence_id
+        for side in (candidate.before, candidate.after)
+        if side is not None and side.code_reference is not None
+    }
+    identifiers.update(
+        evidence.evidence_id
+        for evidence in candidate.targeted_evidence
+        if evidence.evidence_id
+    )
+    return sorted(identifiers)
+
+
+def body_evidence_ids(candidate: FunctionEvidencePair) -> list[str]:
+    """Return the changed function bodies both sides of the comparison provide.
+
+    Every hypothesis about a candidate is derived from these bodies, so they are
+    attributed to each one automatically. Tool evidence is not: it counts only
+    for the hypothesis that cites it.
+    """
+    return sorted({
+        side.code_reference.evidence_id
+        for side in (candidate.before, candidate.after)
+        if side is not None and side.code_reference is not None
+    })
+
+
+def supporting_evidence_ids(candidate: FunctionEvidencePair) -> list[str]:
+    """Return evidence records that contain successfully materialized analysis data."""
+    identifiers = {
+        side.code_reference.evidence_id
+        for side in (candidate.before, candidate.after)
+        if side is not None and side.code_reference is not None
+    }
+    identifiers.update(
+        evidence.evidence_id
+        for evidence in candidate.targeted_evidence
+        if evidence.evidence_id and evidence.payload.get("status") == "success"
+    )
+    return sorted(identifiers)
+
+
+def bind_assessment_evidence(
+    candidate: FunctionEvidencePair,
+    assessment: CandidateAssessment,
+    evidence_ids: set[str] | frozenset[str] | None = None,
+) -> CandidateAssessment:
+    """Attach provenance to an assessment without trusting model-supplied IDs."""
+    supporting_ids = set(supporting_evidence_ids(candidate))
+    owned_ids = sorted(
+        supporting_ids
+        if evidence_ids is None
+        else supporting_ids.intersection(evidence_ids)
+    )
+    _bind_investigation_fields(candidate, assessment, owned_ids)
+
+    hypotheses = {
+        hypothesis.hypothesis_id: hypothesis
+        for hypothesis in assessment.weakness_hypotheses
+    }
+    for adjudication in assessment.cwe_adjudications:
+        hypothesis = hypotheses.get(adjudication.hypothesis_id)
+        adjudication.evidence_ids = (
+            list(hypothesis.evidence_ids) if hypothesis is not None else []
+        )
+
+    for finding in assessment.findings:
+        for step in finding.ordered_evidence:
+            step.evidence_id = _resolve_step_evidence_id(
+                candidate,
+                step.role,
+                step.function_name,
+                step.function_address,
+                set(owned_ids),
+            )
+    return assessment
+
+
+def bind_investigation_evidence(
+    candidate: FunctionEvidencePair,
+    investigation: CandidateInvestigation,
+    evidence_ids: set[str] | frozenset[str] | None = None,
+) -> CandidateInvestigation:
+    """Attach candidate-owned provenance immediately after investigation parsing."""
+    supporting_ids = set(supporting_evidence_ids(candidate))
+    owned_ids = sorted(
+        supporting_ids
+        if evidence_ids is None
+        else supporting_ids.intersection(evidence_ids)
+    )
+    _bind_investigation_fields(candidate, investigation, owned_ids)
+    return investigation
+
+
+def _bind_investigation_fields(
+    candidate: FunctionEvidencePair,
+    investigation: CandidateInvestigation | CandidateAssessment,
+    owned_ids: list[str],
+) -> None:
+    """Attribute each hypothesis the evidence it actually rests on.
+
+    Assigning every owned identifier to every hypothesis made provenance
+    meaningless: one successful tool call appeared to support every competing
+    claim, and the ``CweAdjudication.evidence_ids`` that reach the final report
+    named records the adjudication never consulted. A hypothesis now gets the
+    changed function bodies — which by construction underpin any claim about
+    this candidate — plus whatever it cites through ``evidence_refs``.
+
+    A citation is resolved against ``owned_ids`` only, so naming a record that
+    was never collected adds nothing instead of manufacturing support.
+    """
+    owned = set(owned_ids)
+    body_ids = [
+        evidence_id
+        for evidence_id in body_evidence_ids(candidate)
+        if evidence_id in owned
+    ]
+    for hypothesis in investigation.weakness_hypotheses:
+        cited = {
+            evidence_id
+            for reference in hypothesis.evidence_refs
+            for evidence_id in _matching_evidence_ids(
+                candidate,
+                reference.role,
+                reference.function_name,
+                reference.function_address,
+                owned,
+            )
+        }
+        hypothesis.evidence_ids = sorted(cited.union(body_ids))
+
+    if investigation.conclusion == "rejected":
+        investigation.conclusion_evidence_ids = list(owned_ids)
+    elif investigation.conclusion == "supported":
+        investigation.conclusion_evidence_ids = sorted({
+            evidence_id
+            for hypothesis in investigation.weakness_hypotheses
+            for evidence_id in hypothesis.evidence_ids
+        })
+    else:
+        investigation.conclusion_evidence_ids = list(owned_ids)
+
+
+def _matching_evidence_ids(
+    candidate: FunctionEvidencePair,
+    role: str,
+    function_name: str,
+    function_address: str,
+    owned_ids: set[str],
+) -> list[str]:
+    """Resolve a (role, function) natural key to every owned evidence record."""
+    requested_name = function_name.strip()
+    requested_address = _normalize_address(function_address)
+    if not requested_name and not requested_address:
+        return []
+    records = _evidence_records(candidate)
+    return sorted({
+        evidence_id
+        for evidence_id, record_role, record_name, record_address in records
+        if evidence_id in owned_ids
+        and record_role == role
+        and (
+            (
+                requested_name
+                and record_name
+                and requested_name == record_name
+            )
+            or (
+                requested_address
+                and record_address
+                and requested_address == record_address
+            )
+        )
+    })
+
+
+def _resolve_step_evidence_id(
+    candidate: FunctionEvidencePair,
+    role: str,
+    function_name: str,
+    function_address: str,
+    owned_ids: set[str],
+) -> str:
+    """Resolve an ordered step to matching body/tool evidence deterministically."""
+    matches = _matching_evidence_ids(
+        candidate,
+        role,
+        function_name,
+        function_address,
+        owned_ids,
+    )
+    return matches[0] if matches else ""
+
+
+def _evidence_records(
+    candidate: FunctionEvidencePair,
+) -> list[tuple[str, str, str, str]]:
+    records: list[tuple[str, str, str, str]] = []
+    for side in (candidate.before, candidate.after):
+        if side is None or side.code_reference is None:
+            continue
+        reference = side.code_reference
+        records.append((
+            reference.evidence_id,
+            reference.role,
+            reference.function_name,
+            _normalize_address(reference.function_address),
+        ))
+    for evidence in candidate.targeted_evidence:
+        if not evidence.evidence_id or evidence.payload.get("status") != "success":
+            continue
+        request = evidence.request
+        payload = evidence.payload
+        records.append((
+            evidence.evidence_id,
+            request.role,
+            str(payload.get("function_name", "")),
+            _normalize_address(str(payload.get("function_address", ""))),
+        ))
+    return records
+
+
+def _normalize_address(value: str) -> str:
+    return _canonical_address(value)
+
+
+def strip_internal_evidence_ids(value: Any) -> Any:
+    """Remove opaque provenance keys before serializing context for an LLM."""
+    if type(value) is dict:
+        return {
+            key: strip_internal_evidence_ids(item)
+            for key, item in value.items()
+            if key not in {"evidence_id", "evidence_ids", "conclusion_evidence_ids"}
+        }
+    if type(value) is list:
+        return [strip_internal_evidence_ids(item) for item in value]
+    return value
+
+
+def model_context_without_evidence_ids(model: Any) -> dict[str, Any]:
+    """Serialize a Pydantic artifact without exposing its provenance keys."""
+    return cast(
+        dict[str, Any],
+        strip_internal_evidence_ids(model.model_dump(mode="json")),
+    )

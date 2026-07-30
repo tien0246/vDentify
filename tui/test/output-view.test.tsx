@@ -152,7 +152,7 @@ test("renders the candidate's investigation conclusion as formatted panels, not 
                       summary: "Confirms a bounds-check addition guarding the write.",
                     },
                   ],
-                  change_coverage: [{ change_id: "change-1", status: "supports" }],
+                  conclusion: "supported",
                   weakness_hypotheses: [],
                   evidence_requests: [],
                 },

@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from vdentify.schemas.models import (
+    MIN_VERIFICATION_EVIDENCE_CHARS,
     AnalysisDiagnostic,
     AnalysisQuality,
     DiagnosticCategory,
@@ -107,7 +108,10 @@ def _has_corroborated_verification(
     verified_direct_edges: frozenset[tuple[str, str, str, str, str]] | None = None,
     static_evidence_ids: frozenset[str] | None = None,
 ) -> bool:
-    if not finding.verified or len(finding.verification_evidence) < 40:
+    if (
+        not finding.verified
+        or len(finding.verification_evidence) < MIN_VERIFICATION_EVIDENCE_CHARS
+    ):
         return False
     if not finding.call_chain:
         if len(finding.ordered_evidence) < 2:

@@ -127,6 +127,7 @@ class LLMConfig(BaseModel):
     base_url: str = Field(min_length=1)
     temperature: float = Field(default=0.1, ge=0.0, le=2.0)
     max_tokens: Optional[int] = Field(default=None, gt=0)
+    truncated_response_retries: int = Field(default=2, ge=0, le=10)
     reasoning_effort: Optional[str] = Field(default=None, min_length=1)
     structured_output_mode: StructuredOutputMode = StructuredOutputMode.AUTO
     agent_models: dict[str, str] = Field(default_factory=dict)
@@ -203,6 +204,7 @@ class LLMConfig(BaseModel):
         from vdentify.config.compatible_llm import CompatibleCompletion
 
         kwargs["structured_output_mode"] = self.structured_output_mode
+        kwargs["truncated_response_retries"] = self.truncated_response_retries
         compatible_llm = CompatibleCompletion(**kwargs)
 
         logger.info(
@@ -217,6 +219,13 @@ class LLMConfig(BaseModel):
             f" (agent={agent_name})" if agent_name else "",
         )
         return compatible_llm
+
+
+_APP_FIELD_ALIASES = {
+    "VDENTIFY_MAX_REFINEMENT_ITERATIONS": "max_evidence_rounds",
+    "VDENTIFY_LOOP_ACCEPT_THRESHOLD": "report_quality_threshold",
+}
+"""Retired environment variable names, still honored so existing .env files work."""
 
 
 class AppConfig(BaseModel):
@@ -236,8 +245,13 @@ class AppConfig(BaseModel):
     candidate_function_count: int = Field(default=10, gt=0)
     candidate_concurrency: int = Field(default=1, gt=0)
     deterministic_seed_min_confidence: float = Field(default=0.2, ge=0.0, le=1.0)
-    max_refinement_iterations: int = Field(default=2, ge=0)
-    loop_accept_threshold: float = Field(default=0.7, ge=0.0, le=1.0)
+    # Named for what they do. The former names described a report-refinement loop
+    # that no longer exists: max_refinement_iterations bounds a candidate's
+    # evidence rounds, and the threshold only labels the final report's quality
+    # score — nothing re-runs when it is not met. The old environment variables
+    # remain accepted (see _APP_FIELD_ALIASES).
+    max_evidence_rounds: int = Field(default=2, ge=0)
+    report_quality_threshold: float = Field(default=0.7, ge=0.0, le=1.0)
     expand_frontier_depth: int = Field(default=1, ge=0)
     expand_max_new_functions: int = Field(default=15, gt=0)
 
@@ -259,6 +273,7 @@ class AppConfig(BaseModel):
         optional_llm_fields = {
             "VDENTIFY_LLM_TEMPERATURE": "temperature",
             "VDENTIFY_LLM_MAX_TOKENS": "max_tokens",
+            "VDENTIFY_LLM_TRUNCATED_RESPONSE_RETRIES": "truncated_response_retries",
             "VDENTIFY_LLM_REASONING_EFFORT": "reasoning_effort",
             "VDENTIFY_LLM_STRUCTURED_OUTPUT_MODE": "structured_output_mode",
             "VDENTIFY_LLM_STREAM": "stream",
@@ -283,8 +298,8 @@ class AppConfig(BaseModel):
             "VDENTIFY_CANDIDATE_FUNCTION_COUNT": "candidate_function_count",
             "VDENTIFY_CANDIDATE_CONCURRENCY": "candidate_concurrency",
             "VDENTIFY_DETERMINISTIC_SEED_MIN_CONFIDENCE": "deterministic_seed_min_confidence",
-            "VDENTIFY_MAX_REFINEMENT_ITERATIONS": "max_refinement_iterations",
-            "VDENTIFY_LOOP_ACCEPT_THRESHOLD": "loop_accept_threshold",
+            "VDENTIFY_MAX_EVIDENCE_ROUNDS": "max_evidence_rounds",
+            "VDENTIFY_REPORT_QUALITY_THRESHOLD": "report_quality_threshold",
             "VDENTIFY_EXPAND_FRONTIER_DEPTH": "expand_frontier_depth",
             "VDENTIFY_EXPAND_MAX_NEW_FUNCTIONS": "expand_max_new_functions",
             "VDENTIFY_BENCHMARK_CONCURRENCY": "benchmark_concurrency",
@@ -293,6 +308,10 @@ class AppConfig(BaseModel):
         }
         for env_key, field_name in optional_app_fields.items():
             if value := raw.get(env_key):
+                app_fields[field_name] = value
+        # Deprecated names still work; the current name wins when both are set.
+        for env_key, field_name in _APP_FIELD_ALIASES.items():
+            if field_name not in app_fields and (value := raw.get(env_key)):
                 app_fields[field_name] = value
 
         return cls.model_validate(app_fields)

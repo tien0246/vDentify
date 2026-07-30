@@ -7,6 +7,7 @@ from contextvars import ContextVar
 from enum import Enum
 import logging
 from threading import Lock
+import time
 from typing import Any
 
 from openai import APIStatusError
@@ -35,6 +36,15 @@ _JSON_OBJECT_REQUEST: ContextVar[bool] = ContextVar(
 )
 
 
+def _is_truncated_json(error: ValidationError) -> bool:
+    """Return whether structured output ended before its JSON value completed."""
+    return any(
+        detail["type"] == "json_invalid"
+        and "EOF while parsing" in str(detail.get("ctx", {}).get("error", ""))
+        for detail in error.errors(include_url=False)
+    )
+
+
 class CompatibleCompletion(OpenAICompletion):
     """Negotiate structured output without coupling behavior to a provider name.
 
@@ -46,6 +56,7 @@ class CompatibleCompletion(OpenAICompletion):
     """
 
     structured_output_mode: StructuredOutputMode = StructuredOutputMode.AUTO
+    truncated_response_retries: int = 2
 
     def call(
         self,
@@ -58,6 +69,42 @@ class CompatibleCompletion(OpenAICompletion):
         response_model: type[Any] | None = None,
     ) -> str | Any:
         mode = self._mode_for_call(tools, response_model)
+        for attempt in range(self.truncated_response_retries + 1):
+            try:
+                return self._call_once(
+                    mode=mode,
+                    messages=messages,
+                    tools=tools,
+                    callbacks=callbacks,
+                    available_functions=available_functions,
+                    from_task=from_task,
+                    from_agent=from_agent,
+                    response_model=response_model,
+                )
+            except ValidationError as error:
+                if not _is_truncated_json(error) or attempt >= self.truncated_response_retries:
+                    raise
+                logger.warning(
+                    "Structured LLM response was truncated; retrying identical request "
+                    "(attempt %d/%d)",
+                    attempt + 1,
+                    self.truncated_response_retries,
+                )
+                time.sleep(min(2**attempt, 4))
+        raise AssertionError("structured-output retry loop exited unexpectedly")
+
+    def _call_once(
+        self,
+        *,
+        mode: StructuredOutputMode,
+        messages: Any,
+        tools: list[dict[str, Any]] | None,
+        callbacks: list[Any] | None,
+        available_functions: dict[str, Any] | None,
+        from_task: Any,
+        from_agent: Any,
+        response_model: type[Any] | None,
+    ) -> str | Any:
         if mode == StructuredOutputMode.JSON_OBJECT:
             token = _JSON_OBJECT_REQUEST.set(True)
             try:
@@ -99,6 +146,42 @@ class CompatibleCompletion(OpenAICompletion):
         response_model: type[Any] | None = None,
     ) -> str | Any:
         mode = await self._amode_for_call(tools, response_model)
+        for attempt in range(self.truncated_response_retries + 1):
+            try:
+                return await self._acall_once(
+                    mode=mode,
+                    messages=messages,
+                    tools=tools,
+                    callbacks=callbacks,
+                    available_functions=available_functions,
+                    from_task=from_task,
+                    from_agent=from_agent,
+                    response_model=response_model,
+                )
+            except ValidationError as error:
+                if not _is_truncated_json(error) or attempt >= self.truncated_response_retries:
+                    raise
+                logger.warning(
+                    "Structured LLM response was truncated; retrying identical request "
+                    "(attempt %d/%d)",
+                    attempt + 1,
+                    self.truncated_response_retries,
+                )
+                await asyncio.sleep(min(2**attempt, 4))
+        raise AssertionError("structured-output retry loop exited unexpectedly")
+
+    async def _acall_once(
+        self,
+        *,
+        mode: StructuredOutputMode,
+        messages: Any,
+        tools: list[dict[str, Any]] | None,
+        callbacks: list[Any] | None,
+        available_functions: dict[str, Any] | None,
+        from_task: Any,
+        from_agent: Any,
+        response_model: type[Any] | None,
+    ) -> str | Any:
         if mode == StructuredOutputMode.JSON_OBJECT:
             token = _JSON_OBJECT_REQUEST.set(True)
             try:

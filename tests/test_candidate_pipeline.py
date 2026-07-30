@@ -6,7 +6,6 @@ import time
 from types import SimpleNamespace
 
 import pytest
-from pydantic import ValidationError
 
 from vdentify.agents.candidate_pipeline import (
     CandidateInvestigationCache,
@@ -20,7 +19,6 @@ from vdentify.schemas.models import (
     CandidateState,
     CandidateWorkState,
     CallEdgeEvidence,
-    ChangeCoverage,
     CodeDiffHunk,
     CweAdjudication,
     CVSS31Metrics,
@@ -28,10 +26,13 @@ from vdentify.schemas.models import (
     EvidenceRequest,
     FunctionEvidencePair,
     FunctionSideEvidence,
+    HypothesisEvidenceRef,
+    HypothesisRefutation,
     HypothesisRevision,
     SemanticChangeInstance,
     SemanticChangeUnit,
     SeverityLevel,
+    StaticEvidenceStep,
     TargetedEvidence,
     VulnerabilityFinding,
     WeaknessHypothesis,
@@ -43,6 +44,18 @@ def _candidate(candidate_id: str = "candidate-1") -> FunctionEvidencePair:
         candidate_id=candidate_id,
         similarity=0.5,
         confidence=0.9,
+        before=FunctionSideEvidence(
+            role="before",
+            function_name="copy_field",
+            function_address="0x1000",
+            code_reference=EvidenceReference(
+                evidence_id="before-code-evidence",
+                role="before",
+                function_name="copy_field",
+                function_address="0x1000",
+                kind="decompiled_code",
+            ),
+        ),
     )
 
 
@@ -99,6 +112,10 @@ def _rejected(candidate_id: str = "candidate-1") -> CandidateAssessment:
         candidate_id=candidate_id,
         analyses=[],
         findings=[],
+        conclusion="rejected",
+        conclusion_reason=(
+            "The fixture contains no semantic change requiring additional analysis."
+        ),
     )
 
 
@@ -109,23 +126,30 @@ def _non_security_assessment(
         candidate_id=candidate_id,
         analyses=[],
         findings=[],
-        change_coverage=[
-            ChangeCoverage(
-                change_id="change-1",
-                status="non_security",
-                operation_kind="control_flow",
-                control_flow_effect="preserved",
-                memory_effect="not_present",
-                evidence_ids=["before-code-evidence"],
-                rationale="The changed operation preserves the relevant security invariant.",
-            )
-        ],
+        conclusion="rejected",
+        conclusion_reason=(
+            "The changed operation preserves the relevant security invariant."
+        ),
+        conclusion_evidence_ids=["before-code-evidence"],
     )
 
 
 def _verified_with_flow_claim(
     candidate_id: str = "candidate-1",
 ) -> CandidateAssessment:
+    hypothesis = WeaknessHypothesis(
+        hypothesis_id="copy-overflow-hypothesis",
+        invariant="The destination must remain within its allocated object.",
+        causal_operation="A caller-controlled length reaches a fixed-size copy.",
+        exploitation_primitive="Write beyond the destination object boundary.",
+        demonstrated_effect="Adjacent memory can be overwritten by the copy.",
+        causal_chain=[
+            "The caller controls the copy length.",
+            "The copy writes beyond the destination object.",
+        ],
+        candidate_cwe_ids=["CWE-120"],
+        evidence_ids=["before-code-evidence"],
+    )
     return CandidateAssessment(
         candidate_id=candidate_id,
         analyses=[],
@@ -133,6 +157,7 @@ def _verified_with_flow_claim(
             VulnerabilityFinding(
                 function_name="copy_field",
                 function_address="0x1000",
+                hypothesis_id=hypothesis.hypothesis_id,
                 vulnerability_type="Buffer Overflow",
                 cwe_id="CWE-120",
                 root_cause="A caller-controlled length reaches a fixed-size copy.",
@@ -174,6 +199,18 @@ def _verified_with_flow_claim(
                 ),
             )
         ],
+        weakness_hypotheses=[hypothesis],
+        conclusion="supported",
+        cwe_adjudications=[
+            CweAdjudication(
+                hypothesis_id=hypothesis.hypothesis_id,
+                selected_cwe_id="CWE-120",
+                evidence_ids=["before-code-evidence"],
+                rationale=(
+                    "The evidence supports an unbounded copy into a fixed destination."
+                ),
+            )
+        ],
     )
 
 
@@ -189,44 +226,39 @@ def test_rejected_candidate_is_checkpointed_and_not_reanalyzed(tmp_path):
         return _rejected(candidate.candidate_id), CandidateRunMetrics(total_tokens=10)
 
     first = CandidatePipeline([_candidate()], checkpoint)
-    assert first.run(analyze) == [_rejected()]
+    first_results = first.run(analyze)
+    assert len(first_results) == 1
+    assert first_results[0].conclusion == "rejected"
+    assert first_results[0].conclusion_evidence_ids == ["before-code-evidence"]
     assert first.states["candidate-1"].state is CandidateState.REJECTED
     assert first.states["candidate-1"].metrics.total_tokens == 10
     assert first.states["candidate-1"].metrics.rounds == 1
 
     resumed = CandidatePipeline([_candidate()], checkpoint)
-    assert resumed.run(analyze) == [_rejected()]
+    resumed_results = resumed.run(analyze)
+    assert len(resumed_results) == 1
+    assert resumed_results[0].conclusion == "rejected"
+    assert resumed_results[0].conclusion_evidence_ids == ["before-code-evidence"]
     assert calls == 1
 
 
-def test_negative_assessment_requires_semantic_change_coverage(tmp_path):
-    candidate = _semantic_candidate()
-    pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
+def test_negative_assessment_requires_semantic_evidence_review(tmp_path):
+    """The review is scoped to what changed, not to every tool the server offers.
 
-    pipeline.run(
-        lambda _call: (
-            _rejected(candidate.candidate_id),
-            CandidateRunMetrics(total_tokens=10),
-        )
+    This candidate changes pseudocode only, so it owes type and microcode evidence
+    for both sides — four queries. Call-graph evidence is not owed: the call
+    structure did not change and the deterministic bundle already carries this
+    function's callers and callees untruncated.
+    """
+    candidate = _semantic_candidate()
+    pipeline = CandidatePipeline(
+        [candidate],
+        tmp_path / "state.json",
+        work_order_executor=lambda requests: [
+            TargetedEvidence(request=request, payload={"status": "success"})
+            for request in requests
+        ],
     )
-
-    assert pipeline.states[candidate.candidate_id].state is CandidateState.INSUFFICIENT
-    assert pipeline.reportable_assessments() == []
-
-
-def test_non_security_coverage_requires_control_and_memory_review():
-    with pytest.raises(ValidationError, match="resolved control-flow and memory effects"):
-        ChangeCoverage(
-            change_id="change-1",
-            status="non_security",
-            evidence_ids=["before-code-evidence"],
-            rationale="The changed operation appears unrelated to a security boundary.",
-        )
-
-
-def test_negative_assessment_with_complete_change_coverage_is_rejected(tmp_path):
-    candidate = _semantic_candidate()
-    pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
 
     pipeline.run(
         lambda _call: (
@@ -236,88 +268,320 @@ def test_negative_assessment_with_complete_change_coverage_is_rejected(tmp_path)
     )
 
     assert pipeline.states[candidate.candidate_id].state is CandidateState.REJECTED
-    assert pipeline.reportable_assessments() == [
-        _non_security_assessment(candidate.candidate_id)
+    assert pipeline.states[candidate.candidate_id].metrics.tool_calls == 4
+    assert {
+        evidence.request.kind
+        for evidence in pipeline.states[candidate.candidate_id].targeted_evidence
+    } == {"type_context", "microcode_slice"}
+    reportable = pipeline.reportable_assessments()
+    assert len(reportable) == 1
+    assert reportable[0].conclusion == "rejected"
+    assert "before-code-evidence" in reportable[0].conclusion_evidence_ids
+
+
+def test_negative_review_uses_assembly_when_microcode_is_unavailable(tmp_path):
+    candidate = _semantic_candidate()
+
+    def execute(requests):
+        return [
+            TargetedEvidence(
+                request=request,
+                payload={
+                    "status": (
+                        "unavailable"
+                        if request.kind == "microcode_slice"
+                        else "success"
+                    )
+                },
+            )
+            for request in requests
+        ]
+
+    pipeline = CandidatePipeline(
+        [candidate],
+        tmp_path / "state.json",
+        max_evidence_rounds=3,
+        work_order_executor=execute,
+    )
+
+    pipeline.run(
+        lambda _call: (
+            _non_security_assessment(candidate.candidate_id),
+            CandidateRunMetrics(total_tokens=10),
+        )
+    )
+
+    state = pipeline.states[candidate.candidate_id]
+    assert state.state is CandidateState.REJECTED
+    # Round 1 issues the four scoped queries; microcode comes back unavailable on
+    # both sides, so round 2 issues only the assembly-diff substitute. The failed
+    # microcode queries are not re-issued — only successful evidence is recorded as
+    # completed, so retrying would consume every remaining round.
+    assert state.metrics.tool_calls == 5
+    assert any(
+        evidence.request.kind == "assembly_diff"
+        for evidence in state.targeted_evidence
+    )
+    assert (
+        sum(
+            evidence.request.kind == "microcode_slice"
+            for evidence in state.targeted_evidence
+        )
+        == 2
+    )
+
+
+def _change_unit(
+    representations: list[str],
+    provenance: str = "normalized_pseudocode",
+    change_id: str = "change-1",
+) -> SemanticChangeUnit:
+    return SemanticChangeUnit(
+        change_id=change_id,
+        fingerprint=f"fingerprint-{change_id}",
+        instances=[
+            SemanticChangeInstance(
+                candidate_id="candidate-1",
+                before_start=10,
+                before_end=12,
+                after_start=10,
+                after_end=13,
+                representations=representations,
+            )
+        ],
+        occurrence_count=1,
+        provenance=provenance,
+    )
+
+
+def _requirement_kinds(candidate: FunctionEvidencePair) -> set[str]:
+    return {
+        kind
+        for kind, _role, _selector, _reason in (
+            CandidatePipeline._negative_review_requirements(candidate)
+        )
+    }
+
+
+def test_string_only_change_owes_no_type_call_or_microcode_evidence():
+    """A changed string reference raises none of the memory-semantics questions."""
+    candidate = _semantic_candidate()
+    candidate.change_units = [_change_unit(["strings"])]
+
+    assert _requirement_kinds(candidate) == set()
+
+
+def test_call_graph_change_owes_call_context_evidence():
+    candidate = _semantic_candidate()
+    candidate.change_units = [_change_unit(["call_graph"])]
+
+    assert _requirement_kinds(candidate) == {"callers", "callees"}
+
+
+def test_truncated_call_context_owes_call_evidence_even_without_a_graph_change():
+    """The prefetched bundle only substitutes for the tool when it is complete."""
+    candidate = _semantic_candidate()
+    candidate.before.context_truncated = True
+
+    requirements = CandidatePipeline._negative_review_requirements(candidate)
+
+    assert ("callers", "before", "0x00001000") in {
+        (kind, role, selector) for kind, role, selector, _reason in requirements
+    }
+    assert ("callers", "after", "0x00001020") not in {
+        (kind, role, selector) for kind, role, selector, _reason in requirements
+    }
+
+
+def test_representation_delta_owes_microcode_without_a_body_hunk():
+    """No line-level hunk means pseudocode cannot localize the change."""
+    candidate = _semantic_candidate()
+    candidate.change_units = [
+        _change_unit(["analysis_status"], provenance="representation_delta")
     ]
 
+    assert _requirement_kinds(candidate) == {"microcode_slice"}
 
-def test_candidate_disposition_is_derived_from_change_coverage(tmp_path):
+
+def test_unavailable_evidence_the_change_never_needed_does_not_block_rejection():
+    """An unrelated tool gap is a diagnostic, not grounds to withhold a rejection.
+
+    Blocking on a fixed set of kinds meant a candidate whose change never raised a
+    call-graph question was still failed as a pipeline limitation when the callers
+    query happened to be unsupported.
+    """
     candidate = _semantic_candidate()
-    pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
-    state = pipeline.states[candidate.candidate_id]
-
-    assert pipeline._candidate_disposition(candidate, state) == "unresolved"
-
-    state.change_coverage = _non_security_assessment().change_coverage
-    assert pipeline._candidate_disposition(candidate, state) == "non_security"
-
-    state.change_coverage = [
-        ChangeCoverage(
-            change_id="change-1",
-            status="supports",
-            evidence_ids=["before-code-evidence"],
-            rationale="The changed operation supports a concrete security hypothesis.",
+    candidate.targeted_evidence = [
+        TargetedEvidence(
+            request=EvidenceRequest(
+                kind="callers",
+                role="before",
+                function_name_or_address="0x00001000",
+                reason="Inspect incoming semantic context.",
+            ),
+            payload={"status": "unsupported"},
         )
     ]
-    assert pipeline._candidate_disposition(candidate, state) == "security_relevant"
+
+    assert "callers" not in _requirement_kinds(candidate)
+    assert not CandidatePipeline._negative_review_is_blocked(candidate)
 
 
-def test_supporting_change_requires_active_hypothesis(tmp_path):
+def test_unavailable_required_evidence_still_blocks_rejection():
     candidate = _semantic_candidate()
-    pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
-    assessment = CandidateAssessment(
-        candidate_id=candidate.candidate_id,
+    candidate.targeted_evidence = [
+        TargetedEvidence(
+            request=EvidenceRequest(
+                kind="type_context",
+                role="before",
+                function_name_or_address="0x00001000",
+                reason="Resolve object and value types.",
+            ),
+            payload={"status": "unavailable"},
+        )
+    ]
+
+    assert "type_context" in _requirement_kinds(candidate)
+    assert CandidatePipeline._negative_review_is_blocked(candidate)
+
+
+def test_candidate_without_semantic_changes_is_never_blocked():
+    candidate = _scoped_candidate()
+
+    assert CandidatePipeline._negative_review_requirements(candidate) == []
+    assert not CandidatePipeline._negative_review_is_blocked(candidate)
+
+
+class TestContractDigest:
+    """The investigation cache key tracks the contract, not the whole repository.
+
+    Hashing entire source files meant an argparse help string or a vendored CWE
+    catalog update discarded every cached investigation. The catalog especially has
+    no bearing: the investigation completes before taxonomy retrieval.
+    """
+
+    def test_digest_ignores_modules_the_investigation_does_not_depend_on(self):
+        from vdentify.agents.candidate_pipeline import (
+            candidate_analysis_contract_digest,
+        )
+
+        baseline = candidate_analysis_contract_digest()
+
+        import vdentify.cli  # noqa: F401
+        from vdentify.cwe_taxonomy import get_cwe_taxonomy
+
+        get_cwe_taxonomy()
+
+        assert candidate_analysis_contract_digest() == baseline
+
+    def test_reworded_instructions_invalidate_the_cache(self, monkeypatch):
+        from vdentify.agents import crew
+        from vdentify.agents.candidate_pipeline import (
+            candidate_analysis_contract_digest,
+        )
+
+        baseline = candidate_analysis_contract_digest()
+        monkeypatch.setattr(
+            crew,
+            "INVESTIGATION_TASK_TEMPLATE",
+            crew.INVESTIGATION_TASK_TEMPLATE + "\nAn added instruction.\n",
+        )
+
+        assert candidate_analysis_contract_digest() != baseline
+
+    def test_changed_tool_set_invalidates_the_cache(self, monkeypatch):
+        from vdentify.agents import crew
+        from vdentify.agents.candidate_pipeline import (
+            candidate_analysis_contract_digest,
+        )
+
+        baseline = candidate_analysis_contract_digest()
+        monkeypatch.setattr(
+            crew,
+            "DEEP_ANALYSIS_TOOLS",
+            crew.DEEP_ANALYSIS_TOOLS | {"a_newly_exposed_tool"},
+        )
+
+        assert candidate_analysis_contract_digest() != baseline
+
+    def test_changed_agent_prompt_invalidates_the_cache(self, monkeypatch):
+        from vdentify.agents import candidate_analyst
+        from vdentify.agents.candidate_pipeline import (
+            candidate_analysis_contract_digest,
+        )
+
+        baseline = candidate_analysis_contract_digest()
+        monkeypatch.setattr(
+            candidate_analyst,
+            "candidate_analyst_prompt_contract",
+            lambda: {"role": "Someone Else", "goal": "", "backstory": ""},
+        )
+
+        assert candidate_analysis_contract_digest() != baseline
+
+    def test_manual_version_bump_invalidates_the_cache(self, monkeypatch):
+        """The escape hatch for a semantic change the digest cannot observe."""
+        from vdentify.agents import candidate_pipeline
+        from vdentify.agents.candidate_pipeline import (
+            candidate_analysis_contract_digest,
+        )
+
+        baseline = candidate_analysis_contract_digest()
+        monkeypatch.setattr(
+            candidate_pipeline,
+            "CANDIDATE_CONTRACT_VERSION",
+            candidate_pipeline.CANDIDATE_CONTRACT_VERSION + 1,
+        )
+
+        assert candidate_analysis_contract_digest() != baseline
+
+    def test_cache_is_dropped_when_the_contract_changes(self, tmp_path, monkeypatch):
+        """A stale contract must not resurrect an investigation from disk."""
+        from vdentify.agents import crew
+
+        candidate = _candidate()
+        investigation = CandidateInvestigation(
+            candidate_id=candidate.candidate_id,
+            analyses=[],
+            conclusion="rejected",
+            conclusion_reason=(
+                "The fixture establishes equivalent behavior on both binary sides."
+            ),
+        )
+        path = tmp_path / "investigations.json"
+        CandidateInvestigationCache(path).put(candidate, investigation)
+
+        assert CandidateInvestigationCache(path).get(candidate) == investigation
+
+        monkeypatch.setattr(
+            crew,
+            "INVESTIGATION_TASK_TEMPLATE",
+            crew.INVESTIGATION_TASK_TEMPLATE + "\nAn added instruction.\n",
+        )
+
+        assert CandidateInvestigationCache(path).get(candidate) is None
+
+
+def test_candidate_disposition_is_derived_from_analysis_conclusion():
+    assert (
+        CandidatePipeline._candidate_disposition(_rejected()) == "non_security"
+    )
+    unresolved = CandidateAssessment(
+        candidate_id="candidate-1",
         analyses=[],
         findings=[],
-        change_coverage=[
-            ChangeCoverage(
-                change_id="change-1",
-                status="supports",
-                evidence_ids=["before-code-evidence"],
-                rationale=(
-                    "The changed operation appears to restore a security invariant."
-                ),
+        evidence_requests=[
+            EvidenceRequest(
+                kind="type_context",
+                role="before",
+                function_name_or_address="0x1000",
+                reason="Resolve the changed object's type before classification.",
             )
         ],
     )
-
-    error = CandidatePipeline._merge_round_artifacts(
-        candidate,
-        pipeline.states[candidate.candidate_id],
-        assessment,
-    )
-
-    assert error == (
-        "Security-supporting changes require an active weakness hypothesis: change-1"
-    )
-
-
-def test_unresolved_change_requires_targeted_evidence_request(tmp_path):
-    candidate = _semantic_candidate()
-    pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
-    assessment = CandidateAssessment(
-        candidate_id=candidate.candidate_id,
-        analyses=[],
-        findings=[],
-        change_coverage=[
-            ChangeCoverage(
-                change_id="change-1",
-                status="unresolved",
-                evidence_ids=[],
-                rationale="The available representation cannot resolve the memory effect.",
-            )
-        ],
-    )
-
-    error = CandidatePipeline._merge_round_artifacts(
-        candidate,
-        pipeline.states[candidate.candidate_id],
-        assessment,
-    )
-
-    assert error == (
-        "Unresolved semantic changes require a targeted evidence request: change-1"
-    )
+    assert CandidatePipeline._candidate_disposition(unresolved) == "unresolved"
+    supported = _verified_with_flow_claim()
+    assert CandidatePipeline._candidate_disposition(supported) == "security_relevant"
 
 
 def test_investigation_cache_is_scoped_to_targeted_evidence(tmp_path):
@@ -326,6 +590,11 @@ def test_investigation_cache_is_scoped_to_targeted_evidence(tmp_path):
     initial_investigation = CandidateInvestigation(
         candidate_id=candidate.candidate_id,
         analyses=[],
+        conclusion="rejected",
+        conclusion_reason=(
+            "The fixture establishes equivalent behavior on both binary sides."
+        ),
+        conclusion_evidence_ids=["fixture-evidence"],
     )
     cache.put(candidate, initial_investigation)
 
@@ -346,6 +615,11 @@ def test_investigation_cache_is_scoped_to_targeted_evidence(tmp_path):
     refined_investigation = CandidateInvestigation(
         candidate_id=candidate.candidate_id,
         analyses=[],
+        conclusion="rejected",
+        conclusion_reason=(
+            "The refined fixture establishes equivalent behavior on both sides."
+        ),
+        conclusion_evidence_ids=["fixture-evidence"],
         evidence_requests=[],
     )
     resumed.put(candidate, refined_investigation)
@@ -669,7 +943,9 @@ def test_agent_output_error_is_isolated_and_checkpointed(tmp_path):
     pipeline = CandidatePipeline([first, second], tmp_path / "state.json")
     assessments = pipeline.run(analyze)
 
-    assert assessments == [_rejected("second")]
+    assert len(assessments) == 1
+    assert assessments[0].candidate_id == "second"
+    assert assessments[0].conclusion_evidence_ids == ["before-code-evidence"]
     assert pipeline.states["first"].state is CandidateState.AGENT_ERROR
     assert pipeline.states["second"].state is CandidateState.REJECTED
     assert pipeline.diagnostics()[0][:2] == (
@@ -678,7 +954,7 @@ def test_agent_output_error_is_isolated_and_checkpointed(tmp_path):
     )
 
 
-def test_invalid_evidence_reference_is_retried_without_fabricating_provenance(
+def test_model_supplied_evidence_ids_are_replaced_by_internal_provenance(
     tmp_path,
 ):
     candidate = _semantic_candidate()
@@ -686,26 +962,18 @@ def test_invalid_evidence_reference_is_retried_without_fabricating_provenance(
         candidate_id=candidate.candidate_id,
         analyses=[],
         findings=[],
-        change_coverage=[
-            ChangeCoverage(
-                change_id="change-1",
-                status="unresolved",
-                evidence_ids=["change-1"],
-                rationale=(
-                    "The first response confused a semantic change identifier "
-                    "with an evidence record identifier."
-                ),
-            )
-        ],
+        conclusion="rejected",
+        conclusion_reason=(
+            "The first response cites a semantic change identifier as evidence."
+        ),
+        conclusion_evidence_ids=["change-1"],
     )
     calls = 0
 
     def analyze(_call):
         nonlocal calls
         calls += 1
-        if calls == 1:
-            return invalid_assessment, CandidateRunMetrics(total_tokens=10)
-        return _non_security_assessment(), CandidateRunMetrics(total_tokens=10)
+        return invalid_assessment, CandidateRunMetrics(total_tokens=10)
 
     pipeline = CandidatePipeline(
         [candidate],
@@ -715,13 +983,326 @@ def test_invalid_evidence_reference_is_retried_without_fabricating_provenance(
     pipeline.run(analyze)
 
     state = pipeline.states[candidate.candidate_id]
-    assert calls == 2
-    assert state.state is CandidateState.REJECTED
-    assert state.failure_category == ""
-    assert state.failure_reason == ""
-    assert pipeline.assessments[candidate.candidate_id].change_coverage[0].evidence_ids == [
+    assert calls == 1
+    assert state.state is CandidateState.INSUFFICIENT
+    assert state.failure_category == "pipeline_limitation"
+    assert pipeline.assessments[candidate.candidate_id].conclusion_evidence_ids == [
         "before-code-evidence"
     ]
+
+
+def test_internal_binding_resolves_hypothesis_adjudication_and_ordered_step():
+    from vdentify.agents.evidence_binding import bind_assessment_evidence
+
+    candidate = _semantic_candidate()
+    assessment = _verified_with_flow_claim()
+    hypothesis = assessment.weakness_hypotheses[0]
+    hypothesis.evidence_ids = ["fabricated"]
+    assessment.cwe_adjudications[0].evidence_ids = ["fabricated"]
+    assessment.findings[0].ordered_evidence = [
+        StaticEvidenceStep(
+            role="before",
+            function_name="copy_field",
+            function_address="0x1000",
+            kind="memory_write",
+            evidence_id="fabricated",
+            description="The changed operation writes through the destination pointer.",
+        )
+    ]
+
+    bind_assessment_evidence(candidate, assessment)
+
+    assert hypothesis.evidence_ids == ["before-code-evidence"]
+    assert assessment.cwe_adjudications[0].evidence_ids == [
+        "before-code-evidence"
+    ]
+    assert assessment.findings[0].ordered_evidence[0].evidence_id == (
+        "before-code-evidence"
+    )
+
+
+def _candidate_with_tool_evidence(
+    candidate_id: str = "candidate-1",
+) -> FunctionEvidencePair:
+    """A candidate whose successful tool evidence covers two distinct functions."""
+    candidate = _semantic_candidate(candidate_id)
+    candidate.targeted_evidence = [
+        TargetedEvidence(
+            request=EvidenceRequest(
+                kind="microcode_slice",
+                role="before",
+                function_name_or_address="0x00001000",
+                reason="Resolve the transformed memory operation.",
+            ),
+            payload={
+                "status": "success",
+                "function_name": "copy_field",
+                "function_address": "0x00001000",
+            },
+        ),
+        TargetedEvidence(
+            request=EvidenceRequest(
+                kind="callers",
+                role="before",
+                function_name_or_address="0x00002000",
+                reason="Resolve the incoming semantic context.",
+            ),
+            payload={
+                "status": "success",
+                "function_name": "unrelated_helper",
+                "function_address": "0x00002000",
+            },
+        ),
+    ]
+    return candidate
+
+
+def _hypothesis(
+    hypothesis_id: str,
+    causal_operation: str,
+    *,
+    evidence_refs: list[HypothesisEvidenceRef] | None = None,
+) -> WeaknessHypothesis:
+    return WeaknessHypothesis(
+        hypothesis_id=hypothesis_id,
+        action="support",
+        invariant="The destination must remain within its allocated object.",
+        causal_operation=causal_operation,
+        exploitation_primitive="Write beyond the destination object boundary.",
+        demonstrated_effect="Adjacent object state can be overwritten.",
+        causal_chain=["The changed length reaches the memory operation."],
+        candidate_cwe_ids=["CWE-120"],
+        change_ids=["change-1"],
+        evidence_refs=evidence_refs or [],
+    )
+
+
+def test_hypothesis_evidence_is_bound_from_its_own_citations():
+    """Tool evidence counts only for the hypothesis that cites it.
+
+    Binding every owned identifier to every hypothesis made one successful tool
+    call look like support for every competing claim, and pushed records the
+    adjudication never consulted into the final report's provenance.
+    """
+    from vdentify.agents.evidence_binding import bind_investigation_evidence
+
+    candidate = _candidate_with_tool_evidence()
+    microcode_id = candidate.targeted_evidence[0].evidence_id
+    callers_id = candidate.targeted_evidence[1].evidence_id
+    citing = _hypothesis(
+        "hypothesis-cites-microcode",
+        "The changed length bypasses the destination bound.",
+        evidence_refs=[
+            HypothesisEvidenceRef(
+                role="before",
+                function_name="copy_field",
+                function_address="0x00001000",
+            )
+        ],
+    )
+    silent = _hypothesis(
+        "hypothesis-cites-nothing",
+        "The changed length is accepted without validation.",
+    )
+    investigation = CandidateInvestigation(
+        candidate_id=candidate.candidate_id,
+        analyses=[],
+        weakness_hypotheses=[citing, silent],
+        conclusion="supported",
+    )
+
+    bind_investigation_evidence(candidate, investigation)
+
+    # The changed body underpins any claim about this candidate, so both get it.
+    assert "before-code-evidence" in citing.evidence_ids
+    assert silent.evidence_ids == ["before-code-evidence"]
+    # Only the citing hypothesis earns the microcode record...
+    assert microcode_id in citing.evidence_ids
+    # ...and neither earns evidence for a function no hypothesis named.
+    assert callers_id not in citing.evidence_ids
+    assert callers_id not in silent.evidence_ids
+
+
+def test_hypothesis_citation_to_uncollected_evidence_adds_nothing():
+    """A citation cannot manufacture provenance the run never collected."""
+    from vdentify.agents.evidence_binding import bind_investigation_evidence
+
+    candidate = _candidate_with_tool_evidence()
+    hypothesis = _hypothesis(
+        "hypothesis-1",
+        "The changed length bypasses the destination bound.",
+        evidence_refs=[
+            HypothesisEvidenceRef(
+                role="after",
+                function_name="never_analyzed",
+                function_address="0x00009999",
+            )
+        ],
+    )
+    investigation = CandidateInvestigation(
+        candidate_id=candidate.candidate_id,
+        analyses=[],
+        weakness_hypotheses=[hypothesis],
+        conclusion="supported",
+    )
+
+    bind_investigation_evidence(candidate, investigation)
+
+    assert hypothesis.evidence_ids == ["before-code-evidence"]
+
+
+def test_unsuccessful_tool_evidence_is_never_bound_to_a_citing_hypothesis():
+    """An unavailable tool result is not negative — and not positive — evidence."""
+    from vdentify.agents.evidence_binding import bind_investigation_evidence
+
+    candidate = _candidate_with_tool_evidence()
+    candidate.targeted_evidence[0].payload["status"] = "unavailable"
+    microcode_id = candidate.targeted_evidence[0].evidence_id
+    hypothesis = _hypothesis(
+        "hypothesis-1",
+        "The changed length bypasses the destination bound.",
+        evidence_refs=[
+            HypothesisEvidenceRef(
+                role="before",
+                function_name="copy_field",
+                function_address="0x00001000",
+            )
+        ],
+    )
+    investigation = CandidateInvestigation(
+        candidate_id=candidate.candidate_id,
+        analyses=[],
+        weakness_hypotheses=[hypothesis],
+        conclusion="supported",
+    )
+
+    bind_investigation_evidence(candidate, investigation)
+
+    assert microcode_id not in hypothesis.evidence_ids
+    assert hypothesis.evidence_ids == ["before-code-evidence"]
+
+
+def test_refutation_appends_a_ledger_revision_that_drops_its_findings(tmp_path):
+    """A withdrawn hypothesis stops propagating into later rounds.
+
+    Before this channel existed the model had no way to signal a contradiction:
+    ``action`` was hidden from its schema and every emitted hypothesis was forced
+    to ``support``, so a wrong first-round conclusion survived to the report.
+    """
+    candidate = _semantic_candidate()
+    pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
+    state = pipeline.states[candidate.candidate_id]
+    hypothesis = _hypothesis(
+        "hypothesis-1",
+        "The changed length bypasses the destination bound.",
+    )
+    hypothesis.evidence_ids = ["before-code-evidence"]
+    finding = _verified_with_flow_claim().findings[0]
+    finding.hypothesis_id = hypothesis.hypothesis_id
+    finding.verified = False
+    first_round = CandidateAssessment(
+        candidate_id=candidate.candidate_id,
+        analyses=[],
+        findings=[finding],
+        weakness_hypotheses=[hypothesis],
+        cwe_adjudications=[
+            CweAdjudication(
+                hypothesis_id=hypothesis.hypothesis_id,
+                selected_cwe_id="CWE-120",
+                evidence_ids=["before-code-evidence"],
+                rationale=(
+                    "The seeded abstraction matches the recorded causal operation."
+                ),
+            )
+        ],
+    )
+
+    assert CandidatePipeline._merge_round_artifacts(
+        candidate, state, first_round
+    ) == ""
+
+    second_round = CandidateAssessment(
+        candidate_id=candidate.candidate_id,
+        analyses=[],
+        findings=[],
+        weakness_hypotheses=[],
+        hypothesis_refutations=[
+            HypothesisRefutation(
+                hypothesis_id="hypothesis-1",
+                reason=(
+                    "The microcode shows the destination is reallocated to the "
+                    "requested length before the copy."
+                ),
+            )
+        ],
+        conclusion="rejected",
+        conclusion_reason=(
+            "The changed operation preserves the destination bound invariant."
+        ),
+    )
+
+    assert CandidatePipeline._merge_round_artifacts(
+        candidate, state, second_round
+    ) == ""
+    assert [
+        (revision.hypothesis_id, revision.action)
+        for revision in state.hypothesis_ledger
+    ] == [("hypothesis-1", "support"), ("hypothesis-1", "refute")]
+
+    merged = CandidatePipeline._merge_assessments(first_round, second_round, state)
+
+    assert merged.findings == []
+
+
+def test_refutation_of_an_unknown_hypothesis_is_rejected(tmp_path):
+    candidate = _semantic_candidate()
+    pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
+    assessment = CandidateAssessment(
+        candidate_id=candidate.candidate_id,
+        analyses=[],
+        findings=[],
+        hypothesis_refutations=[
+            HypothesisRefutation(
+                hypothesis_id="never-proposed",
+                reason="The evidence contradicts a claim that was never recorded.",
+            )
+        ],
+        conclusion="rejected",
+        conclusion_reason=(
+            "The changed operation preserves the destination bound invariant."
+        ),
+    )
+
+    assert CandidatePipeline._merge_round_artifacts(
+        candidate,
+        pipeline.states[candidate.candidate_id],
+        assessment,
+    ) == "Refutation targets unknown hypothesis never-proposed"
+
+
+def test_investigation_cannot_refute_and_retain_the_same_hypothesis():
+    hypothesis = _hypothesis(
+        "hypothesis-1",
+        "The changed length bypasses the destination bound.",
+    )
+
+    with pytest.raises(
+        ValueError, match="cannot be refuted and retained in one round"
+    ):
+        CandidateInvestigation(
+            candidate_id="candidate-1",
+            analyses=[],
+            weakness_hypotheses=[hypothesis],
+            hypothesis_refutations=[
+                HypothesisRefutation(
+                    hypothesis_id="hypothesis-1",
+                    reason=(
+                        "The microcode contradicts the recorded causal operation."
+                    ),
+                )
+            ],
+            conclusion="supported",
+        )
 
 
 def test_out_of_scope_finding_is_rejected(tmp_path):
@@ -870,7 +1451,10 @@ def test_transient_structured_output_error_is_retried(tmp_path):
 
     pipeline = CandidatePipeline([_candidate()], tmp_path / "state.json")
 
-    assert pipeline.run(analyze) == [_rejected()]
+    results = pipeline.run(analyze)
+    assert len(results) == 1
+    assert results[0].conclusion == "rejected"
+    assert results[0].conclusion_evidence_ids == ["before-code-evidence"]
     assert calls == 2
     assert pipeline.states["candidate-1"].state is CandidateState.REJECTED
 
@@ -882,7 +1466,8 @@ def test_agent_error_is_terminal_but_not_reportable(tmp_path):
     pipeline = CandidatePipeline([_candidate()], tmp_path / "state.json")
     pipeline.run(analyze)
 
-    pipeline.require_complete()
+    with pytest.raises(RuntimeError, match="candidate-1=agent_error"):
+        pipeline.require_complete()
 
     assert pipeline.reportable_assessments() == []
     assert pipeline.states["candidate-1"].state is CandidateState.AGENT_ERROR
@@ -997,7 +1582,8 @@ def test_agent_error_assessment_is_not_reportable(tmp_path):
     pipeline.states["candidate-1"].state = CandidateState.AGENT_ERROR
 
     assert pipeline.reportable_assessments() == []
-    pipeline.require_complete()
+    with pytest.raises(RuntimeError, match="candidate-1=agent_error"):
+        pipeline.require_complete()
 
 
 def test_last_valid_assessment_survives_later_agent_output_error(tmp_path):
@@ -1033,7 +1619,8 @@ def test_last_valid_assessment_survives_later_agent_output_error(tmp_path):
 
     assert pipeline.run(analyze) == [assessment]
     assert pipeline.states["candidate-1"].state is CandidateState.AGENT_ERROR
-    pipeline.require_complete()
+    with pytest.raises(RuntimeError, match="candidate-1=agent_error"):
+        pipeline.require_complete()
 
 
 def test_repeated_targeted_evidence_stops_without_another_llm_round(tmp_path):
@@ -1139,14 +1726,6 @@ def test_supported_gate_requires_primitive_chain_and_cwe_adjudication(tmp_path):
         analyses=[],
         findings=[finding],
         weakness_hypotheses=[hypothesis],
-        change_coverage=[
-            ChangeCoverage(
-                change_id="change-1",
-                status="supports",
-                evidence_ids=["before-code-evidence"],
-                rationale="The changed copy operation weakens the destination bound.",
-            )
-        ],
         cwe_adjudications=[
             CweAdjudication(
                 hypothesis_id=hypothesis.hypothesis_id,
@@ -1196,14 +1775,6 @@ def test_cwe_adjudication_must_compare_every_hypothesis_alternative(tmp_path):
         analyses=[],
         findings=[finding],
         weakness_hypotheses=[hypothesis],
-        change_coverage=[
-            ChangeCoverage(
-                change_id="change-1",
-                status="supports",
-                evidence_ids=["before-code-evidence"],
-                rationale="The changed copy operation weakens the destination bound.",
-            )
-        ],
         cwe_adjudications=[
             CweAdjudication(
                 hypothesis_id=hypothesis.hypothesis_id,
@@ -1224,6 +1795,115 @@ def test_cwe_adjudication_must_compare_every_hypothesis_alternative(tmp_path):
     )
 
     assert error == (
+        "CWE adjudication for hypothesis-1 did not compare alternatives: CWE-120"
+    )
+
+
+def test_classified_cwe_may_be_a_taxonomy_relative_of_the_hypothesis_seeds(tmp_path):
+    """Hypothesis CWEs are retrieval keys, not the permitted answer set.
+
+    ``CweTaxonomy.classification_scope`` hands the classifier each seed's
+    ancestors, children, and same-parent alternatives, and ``vdentify.cli``
+    rejects anything outside that scope. Re-checking exact seed membership here
+    contradicted that gate: it discarded a better-matching relative and, because
+    a security-relevant candidate with no finding fails as a pipeline
+    limitation, dropped the candidate from the report entirely.
+    """
+    candidate = _semantic_candidate()
+    pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
+    hypothesis = WeaknessHypothesis(
+        hypothesis_id="hypothesis-1",
+        action="support",
+        invariant="The destination must remain within its allocated object.",
+        causal_operation="The changed copy length bypasses the destination bound.",
+        exploitation_primitive="Write beyond the destination object boundary.",
+        demonstrated_effect="Adjacent stack state can be overwritten.",
+        causal_chain=[
+            "Caller-controlled length reaches the changed copy.",
+            "The copy writes past the end of a stack buffer.",
+        ],
+        candidate_cwe_ids=["CWE-787", "CWE-120"],
+        change_ids=["change-1"],
+        evidence_ids=["before-code-evidence"],
+    )
+    finding = _verified_with_flow_claim().findings[0]
+    finding.hypothesis_id = hypothesis.hypothesis_id
+    # A relative of the seeds rather than one of the seeds themselves.
+    finding.cwe_id = "CWE-121"
+    finding.verified = False
+    assessment = CandidateAssessment(
+        candidate_id=candidate.candidate_id,
+        analyses=[],
+        findings=[finding],
+        weakness_hypotheses=[hypothesis],
+        cwe_adjudications=[
+            CweAdjudication(
+                hypothesis_id=hypothesis.hypothesis_id,
+                selected_cwe_id="CWE-121",
+                rejected_cwe_ids=["CWE-787", "CWE-120"],
+                evidence_ids=["before-code-evidence"],
+                rationale=(
+                    "The evidence localizes the overwritten object to the stack "
+                    "frame, which the seeded abstractions do not capture."
+                ),
+            )
+        ],
+    )
+
+    assert CandidatePipeline._merge_round_artifacts(
+        candidate,
+        pipeline.states[candidate.candidate_id],
+        assessment,
+    ) == ""
+
+
+def test_non_seed_cwe_still_must_compare_every_seed_alternative(tmp_path):
+    """Widening the answer set does not relax the adjudication requirement."""
+    candidate = _semantic_candidate()
+    pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
+    hypothesis = WeaknessHypothesis(
+        hypothesis_id="hypothesis-1",
+        action="support",
+        invariant="The destination must remain within its allocated object.",
+        causal_operation="The changed copy length bypasses the destination bound.",
+        exploitation_primitive="Write beyond the destination object boundary.",
+        demonstrated_effect="Adjacent stack state can be overwritten.",
+        causal_chain=[
+            "Caller-controlled length reaches the changed copy.",
+            "The copy writes past the end of a stack buffer.",
+        ],
+        candidate_cwe_ids=["CWE-787", "CWE-120"],
+        change_ids=["change-1"],
+        evidence_ids=["before-code-evidence"],
+    )
+    finding = _verified_with_flow_claim().findings[0]
+    finding.hypothesis_id = hypothesis.hypothesis_id
+    finding.cwe_id = "CWE-121"
+    finding.verified = False
+    assessment = CandidateAssessment(
+        candidate_id=candidate.candidate_id,
+        analyses=[],
+        findings=[finding],
+        weakness_hypotheses=[hypothesis],
+        cwe_adjudications=[
+            CweAdjudication(
+                hypothesis_id=hypothesis.hypothesis_id,
+                selected_cwe_id="CWE-121",
+                rejected_cwe_ids=["CWE-787"],
+                evidence_ids=["before-code-evidence"],
+                rationale=(
+                    "The evidence localizes the overwritten object to the stack "
+                    "frame but leaves one seeded alternative uncompared."
+                ),
+            )
+        ],
+    )
+
+    assert CandidatePipeline._merge_round_artifacts(
+        candidate,
+        pipeline.states[candidate.candidate_id],
+        assessment,
+    ) == (
         "CWE adjudication for hypothesis-1 did not compare alternatives: CWE-120"
     )
 
@@ -1289,14 +1969,6 @@ def test_overlapping_supported_hypotheses_cannot_emit_two_findings(tmp_path):
         analyses=[],
         findings=findings,
         weakness_hypotheses=hypotheses,
-        change_coverage=[
-            ChangeCoverage(
-                change_id="change-1",
-                status="supports",
-                evidence_ids=["before-code-evidence"],
-                rationale="The changed operation supports both unresolved hypotheses.",
-            )
-        ],
         cwe_adjudications=adjudications,
     )
     state = pipeline.states[candidate.candidate_id]

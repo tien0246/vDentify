@@ -32,6 +32,33 @@ MAX_BATCH_CANDIDATES = 100
 MAX_CONTEXT_ITEMS = 64
 MAX_CODE_SLICE_LINES = 200
 MAX_PAGE_SIZE = 200
+# Paging is a transport detail, not part of the question a caller is asking, so
+# omitting it must succeed rather than fail. The default page matches what the
+# deterministic executor requests explicitly.
+#
+# Both an omitted argument and an explicit null resolve to these values. The null
+# case is not hypothetical: CrewAI's MCP adapter turns every optional parameter
+# into ``Optional[int] = None`` and forwards ``offset=None`` when the model leaves
+# it out, so a parameter that merely carries a default would still be rejected by
+# schema validation before the tool body ran.
+DEFAULT_PAGE_OFFSET = 0
+DEFAULT_PAGE_SIZE = MAX_PAGE_SIZE
+
+_INVALID_PAGINATION = json.dumps(
+    {"status": "failure", "error": "invalid pagination"}
+)
+
+
+def _resolve_pagination(
+    offset: int | None,
+    limit: int | None,
+) -> tuple[int, int] | None:
+    """Normalize a page request, or return ``None`` when it is out of bounds."""
+    resolved_offset = DEFAULT_PAGE_OFFSET if offset is None else offset
+    resolved_limit = DEFAULT_PAGE_SIZE if limit is None else limit
+    if resolved_offset < 0 or resolved_limit < 1 or resolved_limit > MAX_PAGE_SIZE:
+        return None
+    return resolved_offset, resolved_limit
 MAX_MEMORY_READ_BYTES = 4096
 MAX_MEMORY_READ_CACHE_ENTRIES = 1024
 
@@ -978,12 +1005,14 @@ def read_memory(role: InputRole, address: str, length: int) -> str:
 def get_address_references(
     role: InputRole,
     address: str,
-    offset: int,
-    limit: int,
+    offset: int | None = None,
+    limit: int | None = None,
 ) -> str:
     """Return IR references to a hexadecimal address or extracted symbol."""
-    if offset < 0 or limit < 1 or limit > MAX_PAGE_SIZE:
-        return json.dumps({"status": "failure", "error": "invalid pagination"})
+    page = _resolve_pagination(offset, limit)
+    if page is None:
+        return _INVALID_PAGINATION
+    offset, limit = page
     try:
         canonical = f"0x{_resolve_address_selector(role, address):016x}"
         query = f"""
@@ -1059,13 +1088,15 @@ def get_address_references(
 def get_microcode_slice(
     role: InputRole,
     function_name_or_address: str,
-    offset: int,
-    limit: int,
-    start_address: str,
+    offset: int | None = None,
+    limit: int | None = None,
+    start_address: str | None = None,
 ) -> str:
     """Return bounded top-level Hex-Rays microcode instructions for one function."""
-    if offset < 0 or limit < 1 or limit > MAX_PAGE_SIZE:
-        return json.dumps({"status": "failure", "error": "invalid pagination"})
+    page = _resolve_pagination(offset, limit)
+    if page is None:
+        return _INVALID_PAGINATION
+    offset, limit = page
     try:
         address_filter = (
             f"instruction.getAddress() >= "
@@ -1429,12 +1460,14 @@ def get_code_slice(
 def get_function_types(
     role: InputRole,
     function_name_or_address: str,
-    offset: int,
-    limit: int,
+    offset: int | None = None,
+    limit: int | None = None,
 ) -> str:
     """Return typed return, argument, and local-variable metadata."""
-    if offset < 0 or limit < 1 or limit > MAX_PAGE_SIZE:
-        return json.dumps({"status": "failure", "error": "invalid pagination"})
+    page = _resolve_pagination(offset, limit)
+    if page is None:
+        return _INVALID_PAGINATION
+    offset, limit = page
     query = f"""
         import Binary
         from Binary::BinaryInput input, Binary::Function f, string kind,
@@ -1497,8 +1530,8 @@ def get_function_types(
 def trace_value_flow(
     role: InputRole,
     function_name_or_address: str,
-    offset: int,
-    limit: int,
+    offset: int | None = None,
+    limit: int | None = None,
 ) -> str:
     """Return normalized typed microcode def-use edges for one function.
 
@@ -1507,8 +1540,10 @@ def trace_value_flow(
     operands are interned into column-described tables so repeated edge endpoints
     do not duplicate their full metadata.
     """
-    if offset < 0 or limit < 1 or limit > MAX_PAGE_SIZE:
-        return json.dumps({"status": "failure", "error": "invalid pagination"})
+    page = _resolve_pagination(offset, limit)
+    if page is None:
+        return _INVALID_PAGINATION
+    offset, limit = page
     status_query = f"""
         import Binary
         from Binary::BinaryInput input, Binary::Function f,

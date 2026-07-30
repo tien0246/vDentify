@@ -14,10 +14,10 @@ from vdentify.cli import _evidence_failure_payload
 _CONFIG_DEFAULTS = {
     "candidate_function_count": 10,
     "deterministic_seed_min_confidence": 0.2,
-    "max_refinement_iterations": 2,
+    "max_evidence_rounds": 2,
     "expand_frontier_depth": 0,  # disable frontier expansion in fast unit tests
     "expand_max_new_functions": 15,
-    "loop_accept_threshold": 0.0,  # accept any result
+    "report_quality_threshold": 0.0,  # accept any result
     "agent_max_iterations": 15,
     "agent_verbose": True,
 }
@@ -730,6 +730,182 @@ class TestFinalFindingGate:
                 assessments,
                 verified_direct_edges=verified_direct_edges,
             )
+
+
+class TestCorrelationGate:
+    """The correlation LLM stage runs only when a merge could actually be accepted.
+
+    Every case that reports "impossible" is paired with the real gate rejecting
+    the corresponding merge, so skipping the stage cannot lose a finding.
+    """
+
+    @staticmethod
+    def _finding(name: str, address: str = "0x1000", cwe_id: str = "CWE-416"):
+        return SimpleNamespace(
+            function_name=name,
+            function_address=address,
+            vulnerability_type="Use-After-Free",
+            cwe_id=cwe_id,
+            verified=True,
+            correlated_from=[],
+        )
+
+    def test_no_findings_cannot_correlate(self):
+        from vdentify.cli import _correlation_can_change_findings
+
+        assert not _correlation_can_change_findings([], frozenset())
+
+    def test_single_finding_cannot_correlate(self):
+        from vdentify.cli import _correlation_can_change_findings
+
+        assessments = [SimpleNamespace(findings=[self._finding("parse")])]
+
+        assert not _correlation_can_change_findings(assessments, frozenset())
+
+    def test_unlinked_findings_cannot_correlate_and_the_gate_agrees(self):
+        from vdentify.cli import (
+            _correlation_can_change_findings,
+            _validate_report_provenance,
+        )
+
+        source = self._finding("src")
+        sink = self._finding("dst")
+        assessments = [SimpleNamespace(findings=[source, sink])]
+
+        assert not _correlation_can_change_findings(assessments, frozenset())
+
+        # The gate would have rejected the merge the skipped stage could produce.
+        correlated = self._finding("dst")
+        correlated.correlated_from = [source, sink]
+        with pytest.raises(RuntimeError, match="lacks connected verified"):
+            _validate_report_provenance(
+                SimpleNamespace(findings=[correlated]),
+                assessments,
+                verified_direct_edges=frozenset(),
+            )
+
+    def test_verified_before_edge_between_findings_enables_correlation(self):
+        from vdentify.cli import _correlation_can_change_findings
+
+        assessments = [
+            SimpleNamespace(findings=[self._finding("src"), self._finding("dst")])
+        ]
+        edges = frozenset({("before", "src", "0x1000", "dst", "0x1000")})
+
+        assert _correlation_can_change_findings(assessments, edges)
+
+    def test_after_role_edge_does_not_enable_correlation(self):
+        from vdentify.cli import _correlation_can_change_findings
+
+        assessments = [
+            SimpleNamespace(findings=[self._finding("src"), self._finding("dst")])
+        ]
+        edges = frozenset({("after", "src", "0x1000", "dst", "0x1000")})
+
+        assert not _correlation_can_change_findings(assessments, edges)
+
+    def test_edge_to_a_function_without_a_finding_does_not_enable_correlation(self):
+        from vdentify.cli import _correlation_can_change_findings
+
+        assessments = [
+            SimpleNamespace(findings=[self._finding("src"), self._finding("dst")])
+        ]
+        edges = frozenset({("before", "src", "0x1000", "unrelated", "0x9000")})
+
+        assert not _correlation_can_change_findings(assessments, edges)
+
+    def test_two_findings_in_one_function_can_correlate_without_any_edge(self):
+        """The gate's connectivity check is vacuous for a single node.
+
+        Two findings sharing one ``(name, address)`` can be merged with no call
+        edge at all, so the stage must still run — reporting "impossible" here
+        would discard a merge the gate accepts.
+        """
+        from vdentify.cli import (
+            _correlation_can_change_findings,
+            _validate_report_provenance,
+        )
+
+        first = self._finding("parse", cwe_id="CWE-416")
+        second = self._finding("parse", cwe_id="CWE-415")
+        assessments = [SimpleNamespace(findings=[first, second])]
+
+        assert _correlation_can_change_findings(assessments, frozenset())
+
+        correlated = self._finding("parse", cwe_id="CWE-416")
+        correlated.correlated_from = [first, second]
+        _validate_report_provenance(
+            SimpleNamespace(findings=[correlated]),
+            assessments,
+            verified_direct_edges=frozenset(),
+        )
+
+    def test_raw_addresses_are_compared_exactly(self):
+        """Identity uses raw address strings, matching the gate it stands in for."""
+        from vdentify.cli import _correlation_can_change_findings
+
+        assessments = [
+            SimpleNamespace(
+                findings=[
+                    self._finding("src", address="0x00001000"),
+                    self._finding("dst", address="0x1000"),
+                ]
+            )
+        ]
+        # The edge names the source with a differently formatted address, which the
+        # gate would not match either.
+        edges = frozenset({("before", "src", "0x1000", "dst", "0x1000")})
+
+        assert not _correlation_can_change_findings(assessments, edges)
+
+
+class TestReportWithoutFindings:
+    """A run that classified nothing gets a code-built report, not an LLM call."""
+
+    def test_report_is_schema_valid_and_claims_nothing(self):
+        from vdentify.cli import _build_report_without_findings
+
+        diff_result = SimpleNamespace(
+            candidate_functions=[object(), object()],
+            summary="Two functions changed in libfoo.so.",
+        )
+
+        report = _build_report_without_findings(diff_result)
+
+        assert report.total_findings == 0
+        assert report.findings == []
+        assert "2 candidate function(s)" in report.executive_summary
+        assert "not proof" in report.executive_summary
+        assert report.binary_info == "Two functions changed in libfoo.so."
+        assert "No risk level is assigned" in report.overall_risk_assessment
+        assert any("Apply the analyzed patch" in item for item in report.recommendations)
+
+    def test_report_survives_a_diff_result_without_a_summary(self):
+        from vdentify.cli import _build_report_without_findings
+
+        report = _build_report_without_findings(
+            SimpleNamespace(candidate_functions=[], summary="")
+        )
+
+        assert report.total_findings == 0
+        assert "0 candidate function(s)" in report.binary_info
+
+    def test_deterministic_result_exposes_the_crew_result_surface(self):
+        from vdentify.cli import (
+            _DeterministicReportResult,
+            _build_report_without_findings,
+        )
+
+        report = _build_report_without_findings(
+            SimpleNamespace(candidate_functions=[], summary="")
+        )
+
+        result = _DeterministicReportResult(report)
+
+        assert result.pydantic is report
+        assert result.json_dict["total_findings"] == 0
+        assert '"total_findings":0' in result.raw.replace(" ", "")
+        assert result.token_usage.total_tokens == 0
 
 
 class TestReconcileStandaloneFindings:

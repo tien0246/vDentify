@@ -55,3 +55,4 @@ def test_cli_server_executes_multiple_commands_in_one_process() -> None:
         assert client._process is process
     finally:
         client.close()
+

@@ -11,20 +11,22 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, Protocol, cast
+from typing import Any, Literal, Protocol, cast
 
 from vdentify.agents.analysis_loop import recompute_finding_scores
+from vdentify.agents.evidence_binding import (
+    available_evidence_ids,
+    bind_assessment_evidence,
+)
 from vdentify.schemas.models import (
     CandidateAssessment,
     CandidateInvestigation,
     CandidateRunMetrics,
     CandidateState,
     CandidateWorkState,
-    ChangeCoverage,
     EvidenceRequest,
     FunctionEvidencePair,
     HypothesisRevision,
-    ProofObligation,
     TargetedEvidence,
     VulnerabilityFinding,
 )
@@ -58,26 +60,6 @@ CandidateDisposition = Literal[
     "non_security",
     "unresolved",
 ]
-
-
-def _change_obligations(candidate: FunctionEvidencePair) -> list[ProofObligation]:
-    """Create one negative-proof obligation for every semantic change unit."""
-    return [
-        ProofObligation(
-            obligation_id=hashlib.sha256(
-                f"{candidate.candidate_id}\0change_coverage\0{unit.change_id}".encode(
-                    "utf-8"
-                )
-            ).hexdigest()[:24],
-            kind="change_coverage",
-            change_id=unit.change_id,
-            description=(
-                "Determine whether this semantic change supports a weakness or is "
-                "non-security-relevant using concrete changed-region evidence."
-            ),
-        )
-        for unit in candidate.change_units
-    ]
 
 
 def _initial_evidence_ids(candidate: FunctionEvidencePair) -> list[str]:
@@ -203,26 +185,51 @@ class NullCandidatePipelineObserver:
         pass
 
 
+CANDIDATE_CONTRACT_VERSION = 1
+"""Manual escape hatch for a semantic change the digest below cannot observe.
+
+Bump this when a cached investigation must be discarded for a reason that is not a
+change to the investigation schema, prompt, or tool set — for example a change in
+how the deterministic evidence bundle is built.
+"""
+
+
 def candidate_analysis_contract_digest() -> str:
-    """Fingerprint code and data that define persisted candidate semantics."""
-    package_root = Path(__file__).resolve().parents[1]
-    repository_root = package_root.parents[1]
-    paths = (
-        Path(__file__).resolve(),
-        package_root / "agents" / "candidate_analyst.py",
-        package_root / "agents" / "crew.py",
-        package_root / "cli.py",
-        package_root / "cwe_taxonomy.py",
-        package_root / "knowledge_loader.py",
-        package_root / "schemas" / "models.py",
-        repository_root / "mcp_servers" / "binql" / "server.py",
-        repository_root / "knowledge" / "cwe-catalog.json",
+    """Fingerprint what a cached investigation actually depends on.
+
+    A cached ``CandidateInvestigation`` is only invalid when something the analyst
+    was asked or given has changed: the output schema it had to satisfy, the
+    instructions it was written under, or the tools it could call.
+
+    Hashing whole source files instead — ``cli.py``, ``crew.py``, ``models.py``,
+    the BinQL server, and the CWE catalog — meant editing an argparse help string
+    or vendoring a catalog update discarded every investigation in the cache. The
+    catalog in particular has no bearing here: the investigation completes before
+    taxonomy retrieval and never consults it.
+    """
+    from vdentify.agents.candidate_analyst import (
+        FUNCTION_BODY_EVIDENCE_RULE,
+        candidate_analyst_prompt_contract,
     )
-    digest = hashlib.sha256()
-    for path in paths:
-        digest.update(str(path.relative_to(repository_root)).encode("utf-8"))
-        digest.update(path.read_bytes())
-    return digest.hexdigest()
+    from vdentify.agents.crew import (
+        DEEP_ANALYSIS_TOOLS,
+        INVESTIGATION_TASK_TEMPLATE,
+    )
+
+    contract = {
+        "version": CANDIDATE_CONTRACT_VERSION,
+        # The schema the model must satisfy, including every nested definition.
+        "investigation_schema": CandidateInvestigation.model_json_schema(),
+        # The instructions it is written under.
+        "task_template": INVESTIGATION_TASK_TEMPLATE,
+        "function_body_evidence_rule": FUNCTION_BODY_EVIDENCE_RULE,
+        "agent_prompt": candidate_analyst_prompt_contract(),
+        # The evidence it can acquire for itself.
+        "tools": sorted(DEEP_ANALYSIS_TOOLS),
+    }
+    return hashlib.sha256(
+        json.dumps(contract, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
 
 
 class CandidateInvestigationCache:
@@ -349,7 +356,6 @@ class CandidatePipeline:
             candidate.candidate_id: CandidateWorkState(
                 candidate_id=candidate.candidate_id,
                 state=CandidateState.CONTEXT_READY,
-                proof_obligations=_change_obligations(candidate),
                 evidence_ids=_initial_evidence_ids(candidate),
             )
             for candidate in candidates
@@ -587,6 +593,11 @@ class CandidatePipeline:
                     )
                     self._checkpoint_unlocked()
                     break
+                bind_assessment_evidence(
+                    candidate,
+                    assessment,
+                    set(state.evidence_ids),
+                )
                 scope_error = self._assessment_scope_error(candidate, assessment)
                 if scope_error:
                     self._set_state(candidate, state, CandidateState.AGENT_ERROR)
@@ -646,8 +657,30 @@ class CandidatePipeline:
                         self._checkpoint_unlocked()
                         continue
                     state.evidence_requests = []
-                    disposition = self._candidate_disposition(candidate, state)
+                    disposition = self._candidate_disposition(assessment)
                     if disposition == "non_security":
+                        negative_review = self._derive_negative_review_work_orders(
+                            candidate,
+                            state,
+                        )
+                        if negative_review:
+                            state.evidence_requests = negative_review
+                            requests = tuple(negative_review)
+                            self._checkpoint_unlocked()
+                            continue
+                        if self._negative_review_is_blocked(candidate):
+                            self._fail_candidate(
+                                candidate,
+                                state,
+                                CandidateState.INSUFFICIENT,
+                                "pipeline_limitation",
+                                (
+                                    "Required semantic evidence is unavailable; "
+                                    "negative assessment cannot be proven"
+                                ),
+                            )
+                            self._checkpoint_unlocked()
+                            break
                         self._set_state(candidate, state, CandidateState.REJECTED)
                     elif disposition == "security_relevant":
                         self._fail_candidate(
@@ -784,9 +817,14 @@ class CandidatePipeline:
     ) -> str:
         """Reduce one round into append-only evidence and hypothesis state."""
         available_evidence = set(state.evidence_ids)
-        known_hypotheses = {
-            revision.hypothesis_id for revision in state.hypothesis_ledger
-        }
+        unknown_conclusion_evidence = sorted(
+            set(assessment.conclusion_evidence_ids) - available_evidence
+        )
+        if unknown_conclusion_evidence:
+            return (
+                "Candidate conclusion references unknown evidence IDs: "
+                + ", ".join(unknown_conclusion_evidence)
+            )
         serialized_revisions = {
             json.dumps(
                 revision.model_dump(mode="json"),
@@ -795,6 +833,36 @@ class CandidatePipeline:
             )
             for revision in state.hypothesis_ledger
         }
+        # Withdrawals are recorded before this round's retained hypotheses so a
+        # refutation can only target a claim that already exists in the ledger.
+        # The revision copies the ledger entry verbatim and only flips the
+        # action, so the refutation always lands on the intended hypothesis_id.
+        for refutation in assessment.hypothesis_refutations:
+            withdrawn = next(
+                (
+                    revision
+                    for revision in reversed(state.hypothesis_ledger)
+                    if revision.hypothesis_id == refutation.hypothesis_id
+                ),
+                None,
+            )
+            if withdrawn is None:
+                return (
+                    "Refutation targets unknown hypothesis "
+                    f"{refutation.hypothesis_id}"
+                )
+            revision = withdrawn.model_copy(
+                update={"action": "refute", "uncertainty": refutation.reason}
+            )
+            encoded = json.dumps(
+                revision.model_dump(mode="json"),
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+            if encoded not in serialized_revisions:
+                state.hypothesis_ledger.append(revision)
+                serialized_revisions.add(encoded)
+
         round_hypothesis_ids: set[str] = set()
         for hypothesis in assessment.weakness_hypotheses:
             revision = HypothesisRevision.model_validate(
@@ -823,7 +891,7 @@ class CandidatePipeline:
                 )
             if (
                 candidate.change_units
-                and revision.action in {"propose", "support", "supersede"}
+                and revision.action in {"propose", "support"}
                 and not revision.change_ids
             ):
                 return (
@@ -834,22 +902,6 @@ class CandidatePipeline:
                 return (
                     f"Supported hypothesis {revision.hypothesis_id} has no evidence IDs"
                 )
-            if (
-                revision.action == "refute"
-                and revision.hypothesis_id not in known_hypotheses
-            ):
-                return (
-                    f"Refutation targets unknown hypothesis {revision.hypothesis_id}"
-                )
-            if revision.action == "supersede":
-                unknown_superseded = sorted(
-                    set(revision.supersedes) - known_hypotheses
-                )
-                if unknown_superseded:
-                    return (
-                        "Supersede revision references unknown hypotheses: "
-                        + ", ".join(unknown_superseded)
-                    )
             encoded = json.dumps(
                 revision.model_dump(mode="json"),
                 sort_keys=True,
@@ -858,101 +910,6 @@ class CandidatePipeline:
             if encoded not in serialized_revisions:
                 state.hypothesis_ledger.append(revision)
                 serialized_revisions.add(encoded)
-            known_hypotheses.add(revision.hypothesis_id)
-
-        obligations = {
-            obligation.obligation_id: obligation
-            for obligation in state.proof_obligations
-        }
-        for hypothesis in assessment.weakness_hypotheses:
-            if hypothesis.action not in {"propose", "support"}:
-                continue
-            requirements = {
-                "root_cause": True,
-                "primitive": bool(hypothesis.exploitation_primitive),
-                "causal_chain": len(hypothesis.causal_chain) >= 2,
-                "classification": False,
-            }
-            for kind, satisfied in requirements.items():
-                obligation_id = hashlib.sha256(
-                    (
-                        f"{candidate.candidate_id}\0{hypothesis.hypothesis_id}"
-                        f"\0{kind}"
-                    ).encode("utf-8")
-                ).hexdigest()[:24]
-                obligation = obligations.get(obligation_id)
-                if obligation is None:
-                    obligation = ProofObligation(
-                        obligation_id=obligation_id,
-                        kind=cast(
-                            Literal[
-                                "root_cause",
-                                "primitive",
-                                "causal_chain",
-                                "classification",
-                            ],
-                            kind,
-                        ),
-                        hypothesis_id=hypothesis.hypothesis_id,
-                        description=(
-                            f"Establish {kind.replace('_', ' ')} for hypothesis "
-                            f"{hypothesis.hypothesis_id}."
-                        ),
-                    )
-                    obligations[obligation_id] = obligation
-                if hypothesis.action == "support" and satisfied:
-                    obligation.status = "satisfied"
-                    obligation.evidence_ids = list(hypothesis.evidence_ids)
-
-        known_changes = {unit.change_id for unit in candidate.change_units}
-        coverage_by_id = {
-            coverage.change_id: coverage for coverage in state.change_coverage
-        }
-        round_coverage_ids: set[str] = set()
-        for coverage in assessment.change_coverage:
-            if coverage.change_id in round_coverage_ids:
-                return (
-                    f"Round contains multiple coverage records for "
-                    f"{coverage.change_id}"
-                )
-            round_coverage_ids.add(coverage.change_id)
-            if coverage.change_id not in known_changes:
-                return f"Coverage references unknown semantic change {coverage.change_id}"
-            unknown_evidence = sorted(
-                set(coverage.evidence_ids) - available_evidence
-            )
-            if unknown_evidence:
-                return (
-                    f"Coverage for {coverage.change_id} references unknown evidence "
-                    f"IDs: {', '.join(unknown_evidence)}"
-                )
-            if coverage.status != "unresolved" and not coverage.evidence_ids:
-                return (
-                    f"Coverage for {coverage.change_id} requires concrete evidence"
-                )
-            previous = coverage_by_id.get(coverage.change_id)
-            if previous is None or CandidatePipeline._coverage_has_new_information(
-                previous,
-                coverage,
-            ):
-                coverage_by_id[coverage.change_id] = coverage
-        state.change_coverage = [
-            coverage_by_id[change_id] for change_id in sorted(coverage_by_id)
-        ]
-
-        coverage_status = {
-            coverage.change_id: coverage for coverage in state.change_coverage
-        }
-        for obligation in state.proof_obligations:
-            if obligation.kind != "change_coverage":
-                continue
-            change_coverage = coverage_status.get(obligation.change_id)
-            if change_coverage is None or change_coverage.status == "unresolved":
-                obligation.status = "open"
-                obligation.evidence_ids = []
-            else:
-                obligation.status = "satisfied"
-                obligation.evidence_ids = list(change_coverage.evidence_ids)
 
         adjudications = {
             adjudication.hypothesis_id: adjudication
@@ -996,11 +953,13 @@ class CandidatePipeline:
                         f"CWE adjudication for {finding.hypothesis_id} did not compare "
                         f"alternatives: {', '.join(missing_rejections)}"
                     )
-                if finding.cwe_id not in finding_hypothesis.candidate_cwe_ids:
-                    return (
-                        f"Finding CWE {finding.cwe_id} was not proposed by hypothesis "
-                        f"{finding.hypothesis_id}"
-                    )
+                # The selected CWE is NOT required to be one of the hypothesis
+                # seeds. Seeds are retrieval keys: the taxonomy reference handed
+                # to the classifier spans each seed's ancestors, children, and
+                # same-parent alternatives (CweTaxonomy.classification_scope), so
+                # a better-matching relative is a legitimate outcome. The scope
+                # gate in vdentify.cli is what bounds the choice; requiring exact
+                # seed membership here contradicted it and rejected valid work.
                 unknown_evidence = sorted(
                     set(adjudication.evidence_ids) - available_evidence
                 )
@@ -1009,69 +968,8 @@ class CandidatePipeline:
                         f"CWE adjudication references unknown evidence IDs: "
                         f"{', '.join(unknown_evidence)}"
                     )
-                classification_obligation = next(
-                    (
-                        obligation
-                        for obligation in obligations.values()
-                        if obligation.kind == "classification"
-                        and obligation.hypothesis_id == finding.hypothesis_id
-                    ),
-                    None,
-                )
-                if classification_obligation is not None:
-                    classification_obligation.status = "satisfied"
-                    classification_obligation.evidence_ids = list(
-                        adjudication.evidence_ids
-                    )
-
-        state.proof_obligations = [
-            obligations[obligation_id] for obligation_id in sorted(obligations)
-        ]
         state.metrics.evidence_records = len(state.evidence_ids)
         state.metrics.hypothesis_revisions = len(state.hypothesis_ledger)
-        state.metrics.semantic_changes_covered = sum(
-            coverage.status != "unresolved" for coverage in state.change_coverage
-        )
-
-        latest_hypotheses = CandidatePipeline._latest_hypothesis_actions(state)
-        active_change_ids = {
-            change_id
-            for revision in latest_hypotheses.values()
-            if revision.action in {"propose", "support"}
-            for change_id in revision.change_ids
-        }
-        supported_change_ids = {
-            coverage.change_id
-            for coverage in state.change_coverage
-            if coverage.status == "supports"
-        }
-        unsupported_changes = sorted(supported_change_ids - active_change_ids)
-        if unsupported_changes:
-            return (
-                "Security-supporting changes require an active weakness hypothesis: "
-                + ", ".join(unsupported_changes)
-            )
-        contradictory_changes = sorted({
-            coverage.change_id
-            for coverage in state.change_coverage
-            if coverage.status == "non_security"
-            and coverage.change_id in active_change_ids
-        })
-        if contradictory_changes:
-            return (
-                "Active weakness hypotheses reference non-security changes: "
-                + ", ".join(contradictory_changes)
-            )
-        unresolved_changes = {
-            coverage.change_id
-            for coverage in state.change_coverage
-            if coverage.status == "unresolved"
-        }
-        if unresolved_changes and not assessment.evidence_requests:
-            return (
-                "Unresolved semantic changes require a targeted evidence request: "
-                + ", ".join(sorted(unresolved_changes))
-            )
 
         state.progress_digest = hashlib.sha256(
             json.dumps(
@@ -1079,10 +977,6 @@ class CandidatePipeline:
                     "hypotheses": [
                         revision.model_dump(mode="json")
                         for revision in state.hypothesis_ledger
-                    ],
-                    "coverage": [
-                        coverage.model_dump(mode="json")
-                        for coverage in state.change_coverage
                     ],
                     "evidence_ids": state.evidence_ids,
                 },
@@ -1093,36 +987,19 @@ class CandidatePipeline:
         return ""
 
     @staticmethod
-    def _coverage_has_new_information(
-        previous: ChangeCoverage,
-        current: ChangeCoverage,
-    ) -> bool:
-        if previous.status == "unresolved" and current.status != "unresolved":
-            return True
-        return bool(set(current.evidence_ids) - set(previous.evidence_ids))
-
-    @staticmethod
     def _latest_hypothesis_actions(
         state: CandidateWorkState,
     ) -> dict[str, HypothesisRevision]:
+        """Return the standing action for every hypothesis in the ledger.
+
+        The ledger is append-only and ordered, so the last revision for an ID is
+        the one in force. ``_merge_round_artifacts`` appends a ``refute`` revision
+        for each withdrawal, which is how a wrong early conclusion stops
+        propagating into later rounds.
+        """
         latest: dict[str, HypothesisRevision] = {}
         for revision in state.hypothesis_ledger:
             latest[revision.hypothesis_id] = revision
-            if revision.action == "supersede":
-                for hypothesis_id in revision.supersedes:
-                    latest[hypothesis_id] = HypothesisRevision(
-                        hypothesis_id=hypothesis_id,
-                        action="refute",
-                        invariant=revision.invariant,
-                        causal_operation=revision.causal_operation,
-                        exploitation_primitive=revision.exploitation_primitive,
-                        demonstrated_effect=revision.demonstrated_effect,
-                        causal_chain=revision.causal_chain,
-                        candidate_cwe_ids=revision.candidate_cwe_ids,
-                        change_ids=revision.change_ids,
-                        evidence_ids=revision.evidence_ids,
-                        uncertainty=revision.uncertainty,
-                    )
         return latest
 
     @staticmethod
@@ -1154,9 +1031,7 @@ class CandidatePipeline:
     ) -> CandidateAssessment:
         """Select the strongest admissible finding instead of the latest prose."""
         if previous is None:
-            return current.model_copy(
-                update={"change_coverage": list(state.change_coverage)}
-            )
+            return current
 
         latest_actions = CandidatePipeline._latest_hypothesis_actions(state)
         refuted = {
@@ -1181,7 +1056,9 @@ class CandidatePipeline:
             findings=list(findings.values()),
             evidence_requests=current.evidence_requests,
             weakness_hypotheses=current.weakness_hypotheses,
-            change_coverage=list(state.change_coverage),
+            conclusion=current.conclusion,
+            conclusion_reason=current.conclusion_reason,
+            conclusion_evidence_ids=current.conclusion_evidence_ids,
             cwe_adjudications=(
                 current.cwe_adjudications or previous.cwe_adjudications
             ),
@@ -1189,21 +1066,15 @@ class CandidatePipeline:
 
     @staticmethod
     def _candidate_disposition(
-        candidate: FunctionEvidencePair,
-        state: CandidateWorkState,
+        assessment: CandidateAssessment,
     ) -> CandidateDisposition:
-        if not candidate.change_units:
-            return "non_security"
-        coverage = {item.change_id: item for item in state.change_coverage}
-        expected_ids = {unit.change_id for unit in candidate.change_units}
-        if expected_ids - coverage.keys():
-            return "unresolved"
-        statuses = {
-            coverage[change_id].status for change_id in expected_ids
-        }
-        if "supports" in statuses:
+        if assessment.findings or assessment.weakness_hypotheses:
             return "security_relevant"
-        if statuses == {"non_security"}:
+        if assessment.evidence_requests or assessment.conclusion == "unresolved":
+            return "unresolved"
+        if assessment.conclusion == "supported":
+            return "security_relevant"
+        if assessment.conclusion == "rejected":
             return "non_security"
         return "unresolved"
 
@@ -1212,14 +1083,7 @@ class CandidatePipeline:
         assessment: CandidateAssessment,
         state: CandidateWorkState,
     ) -> bool:
-        if not state.proof_obligations:
-            return True
-        change_obligations = [
-            obligation
-            for obligation in state.proof_obligations
-            if obligation.kind == "change_coverage"
-        ]
-        if any(obligation.status != "satisfied" for obligation in change_obligations):
+        if not assessment.weakness_hypotheses:
             return False
         latest = CandidatePipeline._latest_hypothesis_actions(state)
         adjudications = {
@@ -1238,24 +1102,14 @@ class CandidatePipeline:
                 or adjudication.selected_cwe_id != finding.cwe_id
             ):
                 return False
+            if (
+                not revision.exploitation_primitive
+                or len(revision.causal_chain) < 2
+            ):
+                return False
             if claimed_changes.intersection(revision.change_ids):
                 return False
             claimed_changes.update(revision.change_ids)
-            coverage = {
-                item.change_id: item.status for item in state.change_coverage
-            }
-            if any(coverage.get(change_id) != "supports" for change_id in revision.change_ids):
-                return False
-            finding_obligations = [
-                obligation
-                for obligation in state.proof_obligations
-                if obligation.hypothesis_id == finding.hypothesis_id
-            ]
-            if not finding_obligations or any(
-                obligation.status != "satisfied"
-                for obligation in finding_obligations
-            ):
-                return False
         return True
 
     def require_complete(self) -> None:
@@ -1268,6 +1122,8 @@ class CandidatePipeline:
                 CandidateState.PENDING,
                 CandidateState.CONTEXT_READY,
                 CandidateState.INVESTIGATING,
+                CandidateState.INSUFFICIENT,
+                CandidateState.AGENT_ERROR,
             }
         ]
         if not incomplete:
@@ -1298,11 +1154,7 @@ class CandidatePipeline:
         candidate: FunctionEvidencePair,
         assessment: CandidateAssessment,
     ) -> str:
-        available = {
-            side.code_reference.evidence_id
-            for side in (candidate.before, candidate.after)
-            if side is not None and side.code_reference is not None
-        }
+        available = set(available_evidence_ids(candidate))
         for finding in assessment.findings:
             if not finding.verified or finding.call_chain:
                 continue
@@ -1401,14 +1253,6 @@ class CandidatePipeline:
         for candidate_id, state in self.states.items():
             requires_graph = any(
                 request.kind in graph_kinds for request in state.evidence_requests
-            ) or any(
-                # Of the obligation kinds this pipeline actually creates
-                # (change_coverage, root_cause, causal_chain, primitive,
-                # classification), only causal_chain needs call-graph frontier
-                # expansion to be discharged.
-                obligation.status == "open"
-                and obligation.kind == "causal_chain"
-                for obligation in state.proof_obligations
             )
             candidate = candidates_by_id[candidate_id]
             if (
@@ -1444,9 +1288,6 @@ class CandidatePipeline:
             ),
             "hypothesis_revisions": sum(
                 state.metrics.hypothesis_revisions for state in self.states.values()
-            ),
-            "semantic_changes_covered": sum(
-                state.metrics.semantic_changes_covered for state in self.states.values()
             ),
         }
         return {"aggregate": aggregate, "candidates": per_candidate}
@@ -1556,6 +1397,185 @@ class CandidatePipeline:
                         )
                     )
         return CandidatePipeline._dedupe_requests(requests)
+
+    @staticmethod
+    def _negative_review_requirements(
+        candidate: FunctionEvidencePair,
+    ) -> list[tuple[str, str, str, str]]:
+        """Return the (kind, role, selector, reason) evidence a rejection must rest on.
+
+        Scoped to what the patch actually changed. Requesting type, call-graph, and
+        microcode evidence for both sides of every candidate spent four tool calls
+        per side on questions the change never raised — and because a missing
+        result blocks the rejection, an unavailable tool that had no bearing on the
+        change turned a legitimately non-security candidate into a lost one.
+
+        Both the work-order derivation and :meth:`_negative_review_is_blocked` read
+        this single list, so what is demanded and what blocks can no longer drift.
+        """
+        if not candidate.change_units:
+            return []
+        representations = {
+            representation
+            for unit in candidate.change_units
+            for instance in unit.instances
+            for representation in instance.representations
+        }
+        provenance = {unit.provenance for unit in candidate.change_units}
+        body_changed = bool(
+            representations & {"function", "pseudocode", "assembly"}
+        )
+        # A representation_delta unit carries no line-level hunk, so pseudocode
+        # alone cannot localize the change and exact machine semantics are needed.
+        needs_microcode = body_changed or "representation_delta" in provenance
+        call_structure_changed = "call_graph" in representations
+        requirements: list[tuple[str, str, str, str]] = []
+        for side in (candidate.before, candidate.after):
+            if side is None or not side.function_address:
+                continue
+            role = side.role
+            selector = side.function_address
+            if body_changed:
+                requirements.append((
+                    "type_context",
+                    role,
+                    selector,
+                    "Resolve object and value types before accepting a negative "
+                    "assessment.",
+                ))
+            # The deterministic bundle already carries this side's callers and
+            # callees. Re-asking adds evidence only when the call structure itself
+            # changed or the prefetched context was cut short.
+            if call_structure_changed or side.context_truncated:
+                requirements.append((
+                    "callers",
+                    role,
+                    selector,
+                    "Inspect incoming semantic context before accepting a negative "
+                    "assessment.",
+                ))
+                requirements.append((
+                    "callees",
+                    role,
+                    selector,
+                    "Resolve changed callee semantics before accepting a negative "
+                    "assessment.",
+                ))
+            if needs_microcode:
+                requirements.append((
+                    "microcode_slice",
+                    role,
+                    selector,
+                    "Inspect transformed memory and lifetime operations before "
+                    "rejection.",
+                ))
+        return requirements
+
+    @staticmethod
+    def _unavailable_evidence_keys(
+        candidate: FunctionEvidencePair,
+    ) -> set[tuple[str, str, str]]:
+        """Return (kind, role, selector) queries this run could not answer."""
+        return {
+            (
+                evidence.request.kind,
+                evidence.request.role,
+                evidence.request.function_name_or_address,
+            )
+            for evidence in candidate.targeted_evidence
+            if evidence.payload.get("status") in {"unavailable", "unsupported"}
+        }
+
+    @staticmethod
+    def _derive_negative_review_work_orders(
+        candidate: FunctionEvidencePair,
+        state: CandidateWorkState,
+    ) -> list[EvidenceRequest]:
+        """Require semantic evidence before accepting a negative assessment."""
+        requirements = CandidatePipeline._negative_review_requirements(candidate)
+        if not requirements:
+            return []
+        completed = set(state.completed_work_orders)
+        unavailable = CandidatePipeline._unavailable_evidence_keys(candidate)
+        requests: list[EvidenceRequest] = []
+        for kind, role, selector, reason in requirements:
+            if f"{kind}:{role}:{selector}" in completed:
+                continue
+            # Only successful evidence is recorded as completed, so re-issuing a
+            # query the run already failed would spend every remaining round on it.
+            # Whether the gap blocks the rejection is decided separately.
+            if (kind, role, selector) in unavailable:
+                continue
+            requests.append(
+                EvidenceRequest(
+                    kind=cast(Any, kind),
+                    role=cast(Any, role),
+                    function_name_or_address=selector,
+                    reason=reason,
+                )
+            )
+        required_microcode = {
+            (kind, role, selector)
+            for kind, role, selector, _reason in requirements
+            if kind == "microcode_slice"
+        }
+        if (
+            required_microcode & unavailable
+            and candidate.before is not None
+            and candidate.after is not None
+            and candidate.before.function_address
+            and candidate.after.function_address
+            and (
+                f"assembly_diff:before:{candidate.before.function_address}"
+                not in completed
+            )
+            and (
+                ("assembly_diff", "before", candidate.before.function_address)
+                not in unavailable
+            )
+        ):
+            requests.append(
+                EvidenceRequest(
+                    kind="assembly_diff",
+                    role="before",
+                    function_name_or_address=candidate.before.function_address,
+                    paired_function_name_or_address=candidate.after.function_address,
+                    reason=(
+                        "Microcode is unavailable; exact machine semantics are required "
+                        "before accepting a negative assessment."
+                    ),
+                )
+            )
+        return CandidatePipeline._dedupe_requests(requests, candidate)
+
+    @staticmethod
+    def _negative_review_is_blocked(candidate: FunctionEvidencePair) -> bool:
+        """Whether a required semantic question went unanswered for this candidate.
+
+        Only evidence this candidate's change actually required can block. An
+        unavailable tool the change never depended on is a diagnostic, not a
+        reason to withhold a rejection.
+        """
+        requirements = CandidatePipeline._negative_review_requirements(candidate)
+        if not requirements:
+            return False
+        unavailable = CandidatePipeline._unavailable_evidence_keys(candidate)
+        missing = {
+            (kind, role, selector)
+            for kind, role, selector, _reason in requirements
+            if (kind, role, selector) in unavailable
+        }
+        if not missing:
+            return False
+        if any(kind != "microcode_slice" for kind, _role, _selector in missing):
+            return True
+        # Microcode has a documented substitute: an assembly diff establishes the
+        # same machine semantics for the changed region.
+        return not any(
+            evidence.request.kind == "assembly_diff"
+            and evidence.payload.get("status") == "success"
+            for evidence in candidate.targeted_evidence
+        )
 
     @staticmethod
     def _derive_work_orders(

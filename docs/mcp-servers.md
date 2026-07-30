@@ -47,7 +47,7 @@ Each agent receives tools from the appropriate MCP server:
 |-------|------------|-------|
 | BinDiff candidate selection (deterministic) | Diff (8891) | `get_diff_summary`, `list_matched_functions`, `list_unmatched_functions` |
 | Compact evidence per candidate (deterministic) | BinQL (8892) | `compare_function_evidence_batch` |
-| Investigation (LLM) | BinQL (8892) | the 10 tools in `_DEEP_ANALYSIS_TOOLS` (see below) |
+| Investigation (LLM) | BinQL (8892) | the 10 tools in `DEEP_ANALYSIS_TOOLS` (see below) |
 | Frontier expansion (deterministic) | Diff (8891) + BinQL (8892) | `list_matched_functions`, `list_unmatched_functions`, `compare_function_evidence_batch` |
 
 Classification and the Evidence Report crew receive no MCP tools.
@@ -197,10 +197,19 @@ no arbitrary-query tool. Every tool returns a JSON string whose `status` is
 hexadecimal address; `address` selectors accept a `0x…` address or an extracted
 symbol name.
 
+Per-function paging (`offset`, `limit`) is optional on `get_address_references`,
+`get_function_types`, `get_microcode_slice`, and `trace_value_flow`. Omitting it — or
+passing `null`, which CrewAI's MCP adapter does for any optional parameter the model
+leaves out — returns a full page (`limit` = 200) from the start. An explicitly
+out-of-range page is still refused with `{"status": "failure", "error": "invalid
+pagination"}`. The bounded-range arguments on `compare_function_evidence_batch` and
+`get_assembly_diff` stay required: they shape how much of a diff is returned, so a
+caller must state them.
+
 ### Tools
 
 The server exposes 11 tools. One is for the deterministic orchestrator; the other
-10 form the investigation agent's allowlist (`_DEEP_ANALYSIS_TOOLS` in
+10 form the investigation agent's allowlist (`DEEP_ANALYSIS_TOOLS` in
 `src/vdentify/agents/crew.py`).
 
 | Tool | Consumer |
@@ -270,7 +279,12 @@ are never stored in CodeQL.
 #### `get_address_references`
 
 ```python
-get_address_references(role: InputRole, address: str, offset: int, limit: int) -> str
+get_address_references(
+    role: InputRole,
+    address: str,
+    offset: int | None = None,
+    limit: int | None = None,
+) -> str
 ```
 
 Returns IR references to an address or symbol. Paginated (`limit` <= 200); returns
@@ -284,9 +298,9 @@ site_address, item_index, text}`, where `kind` is `assembly_operand`,
 get_microcode_slice(
     role: InputRole,
     function_name_or_address: str,
-    offset: int,
-    limit: int,
-    start_address: str,
+    offset: int | None = None,
+    limit: int | None = None,
+    start_address: str | None = None,
 ) -> str
 ```
 
@@ -339,8 +353,8 @@ An address selector also resolves through any instruction the function owns;
 get_function_types(
     role: InputRole,
     function_name_or_address: str,
-    offset: int,
-    limit: int,
+    offset: int | None = None,
+    limit: int | None = None,
 ) -> str
 ```
 
@@ -354,8 +368,8 @@ Typed return and local-variable metadata (`limit` <= 200). Returns `entries` of
 trace_value_flow(
     role: InputRole,
     function_name_or_address: str,
-    offset: int,
-    limit: int,
+    offset: int | None = None,
+    limit: int | None = None,
 ) -> str
 ```
 

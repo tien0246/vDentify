@@ -17,26 +17,13 @@ Your Final Answer MUST be a single, valid JSON object and NOTHING ELSE.
 Violation of these rules will cause a parsing failure.
 """
 
-ITERATION_FEEDBACK_CONTRACT = """
-
-ITERATION FEEDBACK INPUT:
-{iteration_feedback}
-
-The value above is a JSON object with this contract:
-• contract_version: integer schema version (currently 1)
-• iteration: the iteration this task is about to run
-• prior_quality_score: previous report score, or null on the first run
-• directives: ordered verification questions left unresolved by the prior run
-• previous_findings: prior finding identifiers and verification status
-
-Use directives to prioritize evidence collection in this run. They are questions,
-not evidence: do not copy them into findings or mark a claim verified unless this
-run's typed context or tool results independently support it. An empty directives
-list means there is no prior-iteration feedback.
-"""
+# ITERATION_FEEDBACK_CONTRACT was removed with the report-refinement loop it
+# described. The pipeline no longer re-runs the report writer against a prior
+# quality score, so nothing populated {iteration_feedback} and the only caller
+# opted out of it. Per-candidate evidence rounds carry unresolved questions
+# forward instead — see CandidatePipeline and EvidenceRequest.
 
 __all__ = [
     "create_report_writing_task",
     "JSON_OUTPUT_CONSTRAINT",
-    "ITERATION_FEEDBACK_CONTRACT",
 ]

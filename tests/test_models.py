@@ -42,8 +42,10 @@ def test_candidate_investigation_normalizes_cwe_hypotheses():
                 causal_operation="The changed operation consumes an unchecked state.",
                 demonstrated_effect="An unsupported state reaches the operation.",
                 candidate_cwe_ids=["cwe-020", "CWE-20", "CWE-703"],
+                evidence_ids=["before-code-evidence"],
             )
         ],
+        conclusion="supported",
     )
 
     assert investigation.weakness_hypotheses[0].candidate_cwe_ids == [
@@ -61,6 +63,77 @@ def test_candidate_assessment_schema_has_no_bug_class_examples():
     assert "CWE-120" not in schema
     assert "memcpy" not in schema
     assert "Use-After-Free" not in schema
+    assert '"evidence_id"' not in schema
+    assert '"evidence_ids"' not in schema
+    assert '"conclusion_evidence_ids"' not in schema
+
+
+def test_investigation_schema_hides_internal_ledger_fields():
+    import json
+
+    schema = json.dumps(CandidateInvestigation.model_json_schema())
+
+    assert '"action"' not in schema
+    assert '"supersedes"' not in schema
+    assert '"change_ids"' not in schema
+    assert '"change_coverage"' not in schema
+    assert '"obligation_id"' not in schema
+    assert '"evidence_ids"' not in schema
+    assert '"conclusion_evidence_ids"' not in schema
+
+
+def test_investigation_schema_exposes_citation_and_withdrawal_channels():
+    """The model needs both channels the ledger machinery depends on.
+
+    ``evidence_refs`` lets a hypothesis say which records support it, so tool
+    evidence is not credited to every competing claim. ``hypothesis_refutations``
+    lets a later round withdraw an earlier claim — without it, ``action`` was
+    hidden and forced to ``support``, so a wrong first-round conclusion could
+    never be retracted.
+    """
+    schema = CandidateInvestigation.model_json_schema()
+    hypothesis = schema["$defs"]["WeaknessHypothesis"]["properties"]
+
+    assert "hypothesis_refutations" in schema["properties"]
+    assert "evidence_refs" in hypothesis
+    reference = schema["$defs"]["HypothesisEvidenceRef"]["properties"]
+    # Cited by natural key, never by an opaque identifier the model could invent.
+    assert set(reference) == {"role", "function_name", "function_address"}
+
+
+def test_classification_schema_excludes_what_the_investigation_already_decided():
+    """The classifier contributes findings and taxonomy decisions, nothing else.
+
+    Returning a whole CandidateAssessment meant restating the analyses,
+    hypotheses, and conclusion that the pipeline then overwrote from the
+    investigation — pure schema surface, and an invitation to reword an evidence
+    decision that was not the classifier's to make.
+    """
+    from vdentify.schemas.models import CandidateClassification
+
+    properties = set(CandidateClassification.model_json_schema()["properties"])
+
+    assert properties == {
+        "candidate_id",
+        "findings",
+        "cwe_adjudications",
+        "evidence_requests",
+    }
+
+
+def test_hypothesis_revision_has_no_supersede_action():
+    """``supersede`` had no producer and no use case, so it is gone.
+
+    Withdrawal is expressed by ``refute``, which ``hypothesis_refutations``
+    populates. Keeping a fourth action alive meant carrying validation and merge
+    branches that could never execute.
+    """
+    from vdentify.schemas.models import HypothesisRevision
+
+    action = HypothesisRevision.model_fields["action"]
+
+    assert set(action.annotation.__args__) == {"propose", "support", "refute"}
+    assert "supersedes" not in HypothesisRevision.model_fields
 
 
 class TestCandidateFunction:

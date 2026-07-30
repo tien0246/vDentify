@@ -113,7 +113,8 @@ patch operations collapse into one content-addressed unit. A `SemanticChangeUnit
 `change_id`, `fingerprint`, at least one `SemanticChangeInstance`, an `occurrence_count`
 (`ge=1`), and a `provenance` of `normalized_pseudocode` or `representation_delta`. Each
 instance names the `candidate_id`, the affected line ranges, and which representations
-show the change. The `change_id` is what `ChangeCoverage` and `ProofObligation` refer to.
+show the change. The `change_id` is what a hypothesis' `change_ids` and the negative-review scoping in
+`CandidatePipeline._negative_review_requirements` refer to.
 
 ### `FunctionAnalysisStatus`
 
@@ -181,8 +182,7 @@ Everything the pipeline needs to resume one candidate: `candidate_id`, `state`, 
 accumulated `evidence_requests` and `targeted_evidence`, `completed_work_orders`,
 `failure_reason` and `failure_category`, `metrics`, verified direct call edges and
 value-flow functions collected from tool results, the append-only `hypothesis_ledger`,
-`change_coverage`, `proof_obligations`, `evidence_ids`, and a `progress_digest` used to
-detect rounds that made no progress.
+`evidence_ids`, and a `progress_digest` used to detect rounds that made no progress.
 
 ### `CandidateRunMetrics`
 
@@ -190,30 +190,33 @@ Non-negative counters for one candidate: rounds, elapsed seconds, tool calls, pr
 completion / total tokens, evidence records, hypothesis revisions, and semantic changes
 covered. Aggregated by the CLI into `analysis-metrics.json`.
 
-### `ProofObligation`
-
-A concrete evidence requirement gating adjudication: `obligation_id`, `kind`
-(`change_coverage`, `root_cause`, `causal_chain`, `primitive`, `classification`), the
-`change_id` or `hypothesis_id` it belongs to, `status` (`open`, `satisfied`, `blocked`),
-supporting `evidence_ids`, and a `description` (`min_length=10`). Seeded from the semantic
-change units by `_change_obligations`.
-
-### `ChangeCoverage`
-
-The analyst's disposition of one semantic change unit: `change_id`, `status`
-(`unresolved`, `supports`, `non_security`), `operation_kind`, `control_flow_effect`,
-`memory_effect`, `evidence_ids`, and a `rationale` (`min_length=10`). The
-`validate_negative_proof` model validator rejects a `non_security` disposition whose
-`operation_kind` is still `unknown` or whose control-flow or memory effect is still
-`unresolved` — dismissing a change requires having inspected it.
-
 ### `HypothesisRevision`
 
-The append-only ledger entry: `hypothesis_id`, `action` (`propose`, `support`, `refute`,
-`supersede`), `invariant`, `causal_operation`, `exploitation_primitive`,
+The append-only ledger entry: `hypothesis_id`, `action` (`propose`, `support`,
+`refute`), `invariant`, `causal_operation`, `exploitation_primitive`,
 `demonstrated_effect`, `causal_chain`, `candidate_cwe_ids` (1–5), `change_ids`,
-`evidence_ids`, `supersedes`, `uncertainty`. `WeaknessHypothesis` subclasses it to add
-descriptions, defaults, and validators for LLM output.
+`evidence_refs`, `evidence_ids`, `uncertainty`. `WeaknessHypothesis` subclasses it to
+add descriptions, defaults, and validators for LLM output.
+
+`action` is assigned by the pipeline, never by the model. A round's hypotheses are all
+claims it stands behind (`support`); withdrawal comes through
+`CandidateInvestigation.hypothesis_refutations`, which `_merge_round_artifacts` turns
+into a `refute` revision copied from the ledger entry it targets.
+`_latest_hypothesis_actions` then treats the last revision per ID as the one in force,
+and `_merge_assessments` drops every finding whose hypothesis stands refuted.
+
+### `HypothesisEvidenceRef`
+
+A hypothesis' citation to one evidence record, by natural key: `role`
+(`before`/`after`), `function_name`, `function_address`. The model never quotes an
+opaque `evidence_id`; `_bind_investigation_fields` resolves each citation against the
+records the candidate owns, so naming a record that was never collected contributes
+nothing rather than fabricating provenance. The changed function bodies are attributed
+to every hypothesis automatically — only additional tool evidence needs citing.
+
+### `HypothesisRefutation`
+
+A withdrawal: `hypothesis_id` (from an earlier round) and `reason` (`min_length=20`).
 
 ---
 
@@ -230,8 +233,14 @@ The stage's `output_pydantic`.
 | `candidate_id` | `str` | required | Candidate under investigation |
 | `analyses` | `list[DeepAnalysisEntry]` | required | Per-function change analysis |
 | `weakness_hypotheses` | `list[WeaknessHypothesis]` | `[]` | Code-supported security concerns |
+| `hypothesis_refutations` | `list[HypothesisRefutation]` | `[]` | Earlier hypotheses this round's evidence contradicts |
 | `evidence_requests` | `list[EvidenceRequest]` | `[]` | Gaps to fill before the next round |
-| `change_coverage` | `list[ChangeCoverage]` | `[]` | Disposition of each semantic change unit |
+| `conclusion` | `Literal["supported","rejected","unresolved"]` | `"unresolved"` | Round outcome |
+| `conclusion_reason` | `str` | `""` | Rationale; `min_length=20` when `rejected` |
+
+`validate_conclusion` requires a hypothesis for `supported`, forbids hypotheses and
+evidence requests for `rejected`, requires an evidence request for `unresolved`, and
+rejects a round that both refutes and retains the same `hypothesis_id`.
 
 ### `WeaknessHypothesis`
 
@@ -240,7 +249,7 @@ A candidate weakness awaiting taxonomy comparison. Subclass of `HypothesisRevisi
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `hypothesis_id` | `str` | `""` (derived) | Filled by `assign_hypothesis_id` |
-| `action` | `Literal["propose","support","refute","supersede"]` | `"propose"` | Ledger action |
+| `action` | `Literal["propose","support","refute"]` | `"support"` | Ledger action; pipeline-assigned, hidden from the model |
 | `invariant` | `str` | required, `min_length=10` | Security invariant the evidence may establish |
 | `causal_operation` | `str` | required, `min_length=5` | Operation that may violate the invariant |
 | `exploitation_primitive` | `str` | `""` | Capability established by static evidence |
@@ -248,8 +257,8 @@ A candidate weakness awaiting taxonomy comparison. Subclass of `HypothesisRevisi
 | `causal_chain` | `list[str]` | `[]` | Ordered steps from violation to effect |
 | `candidate_cwe_ids` | `list[str]` | required, 1–5 entries | Retrieval keys, not classifications |
 | `change_ids` | `list[str]` | `[]` | Semantic change units involved |
-| `evidence_ids` | `list[str]` | `[]` | Supporting evidence records |
-| `supersedes` | `list[str]` | `[]` | Hypothesis IDs this revision replaces |
+| `evidence_refs` | `list[HypothesisEvidenceRef]` | `[]` | Records this hypothesis relies on, cited by side and function |
+| `evidence_ids` | `list[str]` | `[]` | Resolved from `evidence_refs`; pipeline-assigned |
 | `uncertainty` | `str` | `""` | Evidence gap distinguishing the alternatives |
 
 Validators:
@@ -260,8 +269,7 @@ Validators:
 - `assign_hypothesis_id` (model validator) sets `hypothesis_id` to the first 24 hex
   characters of the sha256 of the canonical JSON of `{invariant, causal_operation,
   demonstrated_effect}` when it is empty, so the same claim keeps one identity across
-  rounds. It also rejects a `refute` or `supersede` revision with no `evidence_ids`, and a
-  `supersede` revision with no `supersedes` entries.
+  rounds.
 
 ### `DeepAnalysisEntry`
 
@@ -281,18 +289,37 @@ accumulated investigation results to the report writer.
 Produced by `create_candidate_classification_crew` (agent LLM key `candidate_analyst`,
 no tools).
 
+### `CandidateClassification`
+
+The stage's `output_pydantic` — only what the taxonomy comparison itself contributes.
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `candidate_id` | `str` | required | Candidate classified; cross-checked against the input |
+| `findings` | `list[VulnerabilityFinding]` | `[]` | Classified findings, possibly empty |
+| `cwe_adjudications` | `list[CweAdjudication]` | `[]` | One decision per finding, keyed by `hypothesis_id` |
+| `evidence_requests` | `list[EvidenceRequest]` | `[]` | Evidence still needed to separate taxonomy candidates |
+
+The selected CWE must lie inside `CweTaxonomy.classification_scope` of the hypotheses'
+`candidate_cwe_ids` — which spans each seed's ancestors, children, and same-parent
+alternatives. It need **not** be one of the seeds themselves: the seeds are retrieval
+keys, and a relative that matches the evidence more closely is the correct answer. The
+adjudication must still list every seed it did not select in `rejected_cwe_ids`.
+
 ### `CandidateAssessment`
 
-The stage's `output_pydantic` and the checkpointed result of one candidate.
+The checkpointed result of one candidate, composed by the CLI from the investigation
+plus the classification above. Not an LLM output: every field except `findings` and
+`cwe_adjudications` is an evidence decision the investigation already made.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `candidate_id` | `str` | required | Candidate assessed |
 | `analyses` | `list[DeepAnalysisEntry]` | required | Carried forward from investigation |
-| `findings` | `list[VulnerabilityFinding]` | required | Classified findings, possibly empty |
-| `evidence_requests` | `list[EvidenceRequest]` | `[]` | Remaining gaps |
-| `weakness_hypotheses` | `list[WeaknessHypothesis]` | `[]` | Hypotheses considered |
-| `change_coverage` | `list[ChangeCoverage]` | `[]` | Semantic change dispositions |
+| `findings` | `list[VulnerabilityFinding]` | required | From the classification |
+| `evidence_requests` | `list[EvidenceRequest]` | `[]` | Investigation and classification gaps, deduplicated |
+| `weakness_hypotheses` | `list[WeaknessHypothesis]` | `[]` | Carried forward, minus refuted ones |
+| `hypothesis_refutations` | `list[HypothesisRefutation]` | `[]` | Carried forward to the ledger |
 | `cwe_adjudications` | `list[CweAdjudication]` | `[]` | Taxonomy decisions per hypothesis |
 
 ### `VulnerabilityFinding`
@@ -386,7 +413,8 @@ state_transition, lifetime, check, dereference, cleanup, …), an `evidence_id`
 
 Produced by `create_evidence_report_crew`: a correlation agent (LLM key `vuln_analysis`)
 emitting `VulnAnalysisResult`, then a report writer (LLM key `report_writer`) emitting
-`VulnerabilityReport`.
+`VulnerabilityReport`. Both stages are skipped when the candidate findings make them
+provably redundant — see *Stage ③* in `agents.md`.
 
 ### `VulnAnalysisResult`
 
@@ -475,7 +503,7 @@ capability was missing), so the two failure modes stay machine-distinguishable.
 ### `AnalysisQuality`
 
 `score` and `acceptance_threshold` (both `0.0 ≤ x ≤ 1.0`) plus `meets_threshold`. Computed
-against `loop_accept_threshold`; reported, not used to drive a re-run loop.
+against `report_quality_threshold`; reported, not used to drive a re-run loop.
 
 ---
 

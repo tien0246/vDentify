@@ -52,7 +52,7 @@ delta are dropped as semantic no-ops before any LLM runs.
 ## Stage ① — Candidate Investigation
 
 **Crew:** `create_candidate_investigation_crew` · **Agent:** `create_candidate_analyst`
-· **Tools:** focused BinQL MCP tools (`_DEEP_ANALYSIS_TOOLS`: code slices, call
+· **Tools:** focused BinQL MCP tools (`DEEP_ANALYSIS_TOOLS`: code slices, call
 neighbours, value flow, chain verification, assembly/microcode, memory).
 
 The analyst reasons over one candidate's compact evidence. It first reconstructs the
@@ -64,7 +64,7 @@ evidence is missing it emits a precise `EvidenceRequest` instead of guessing.
 
 `CandidatePipeline` fulfils outstanding evidence requests deterministically (via the
 BinQL work-order executor) and re-runs the stage for a bounded number of rounds
-(`max_refinement_iterations`, default 2). Reachability (`verify_call_chain`) is kept
+(`max_evidence_rounds`, default 2). Reachability (`verify_call_chain`) is kept
 distinct from value flow (`trace_value_flow`); only assembly-verified edges count as
 direct machine-level transitions.
 
@@ -141,6 +141,14 @@ distinct claims rather than being inferred from a shared progress label.
 
 **Crew:** `create_evidence_report_crew` · **Agents:** `create_finding_correlation_agent`
 then `create_report_writer_agent` · **Tools:** none.
+
+Both stages are conditional. When no candidate produced a finding the whole report is
+built in code (`_build_report_without_findings`) and neither agent runs — there is
+nothing to correlate and nothing to narrate. When findings exist but no correlated
+finding could pass the provenance gate, the correlation agent is replaced by a
+deterministic pass-through of the candidate findings; `_correlation_can_change_findings`
+decides this from the same verified call edges the gate itself uses, so no accepted
+merge is ever skipped.
 
 The correlation agent receives every candidate assessment as a
 `CandidateAssessmentBundle`. Each candidate finding must appear in the output exactly

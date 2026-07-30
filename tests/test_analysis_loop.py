@@ -2,7 +2,6 @@
 
 from types import SimpleNamespace
 
-import pytest
 
 from vdentify.agents.analysis_loop import (
     _enforce_tool_provenance,
@@ -417,6 +416,13 @@ class TestToolEvidenceRegistry:
         assert qs.has_verification == 0.5
 
     def test_verified_flag_without_edge_evidence_is_not_corroborated(self):
+        """A call chain with no edge evidence downgrades instead of aborting.
+
+        Raising here would discard the whole report — and with it every
+        candidate's work — because the report writer's output is parsed before
+        ``_reconcile_standalone_findings`` restores the pipeline's own
+        verification state. Downgrading keeps the same guarantee.
+        """
         entry = _make_entry(
             verified=True,
             verification_evidence=(
@@ -425,8 +431,10 @@ class TestToolEvidenceRegistry:
         )
         entry.edge_evidence = []
 
-        with pytest.raises(Exception, match="edge_evidence"):
-            _make_report(findings=[entry])
+        parsed = VulnerabilityReportEntry.model_validate(entry.model_dump())
+
+        assert parsed.verified is False
+        assert score_report(_make_report(findings=[parsed])).has_verification == 0.0
 
     def test_inferred_edge_cannot_support_verification(self):
         entry = _make_entry(
@@ -437,8 +445,18 @@ class TestToolEvidenceRegistry:
         )
         entry.edge_evidence[1].kind = "inferred"
 
-        with pytest.raises(Exception, match="edge_evidence"):
-            _make_report(findings=[entry])
+        parsed = VulnerabilityReportEntry.model_validate(entry.model_dump())
+
+        assert parsed.verified is False
+        assert score_report(_make_report(findings=[parsed])).has_verification == 0.0
+
+    def test_short_verification_evidence_downgrades_report_entry(self):
+        """The shared threshold applies identically to findings and report entries."""
+        entry = _make_entry(verified=True, verification_evidence="too short")
+
+        parsed = VulnerabilityReportEntry.model_validate(entry.model_dump())
+
+        assert parsed.verified is False
 
 
 class TestFinalizeResult:

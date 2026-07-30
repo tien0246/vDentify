@@ -19,8 +19,23 @@ def test_select_tools_uses_stage_allowlist():
     assert [tool.name for tool in selected] == ["get_callers"]
 
 
+def test_llm_context_strips_internal_evidence_identifiers():
+    from vdentify.agents.evidence_binding import strip_internal_evidence_ids
+
+    context = strip_internal_evidence_ids({
+        "evidence_id": "internal-root",
+        "nested": {
+            "evidence_ids": ["internal-child"],
+            "conclusion_evidence_ids": ["internal-conclusion"],
+            "reasoning": "retained",
+        },
+    })
+
+    assert context == {"nested": {"reasoning": "retained"}}
+
+
 def test_deep_analysis_tool_set_matches_surviving_binql_tools():
-    from vdentify.agents.crew import _DEEP_ANALYSIS_TOOLS
+    from vdentify.agents.crew import DEEP_ANALYSIS_TOOLS
 
     focused_tools = {
         "get_address_references",
@@ -34,7 +49,7 @@ def test_deep_analysis_tool_set_matches_surviving_binql_tools():
         "trace_value_flow",
         "verify_call_chain",
     }
-    assert _DEEP_ANALYSIS_TOOLS == focused_tools
+    assert DEEP_ANALYSIS_TOOLS == focused_tools
 
 
 def test_zero_agent_iterations_means_unbounded(monkeypatch):
@@ -180,3 +195,96 @@ class TestTaskCompletionCallback:
         )
 
         _task_completion_callback(output)
+
+
+def _report_finding(function_name: str, function_address: str):
+    from vdentify.schemas.models import (
+        CVSS31Metrics,
+        SeverityLevel,
+        VulnerabilityFinding,
+    )
+
+    return VulnerabilityFinding(
+        function_name=function_name,
+        function_address=function_address,
+        hypothesis_id="hypothesis-1",
+        vulnerability_type="Buffer Overflow",
+        cwe_id="CWE-120",
+        root_cause="A caller-controlled length reaches a fixed-size copy.",
+        severity=SeverityLevel.MEDIUM,
+        cvss_estimate=6.2,
+        cvss_metrics=CVSS31Metrics(
+            attack_vector="local",
+            attack_complexity="low",
+            privileges_required="none",
+            user_interaction="none",
+            scope="unchanged",
+            confidentiality="none",
+            integrity="none",
+            availability="high",
+        ),
+        exploitability="An oversized argument terminates the process.",
+        attack_vectors=["Oversized command-line argument"],
+        confidence=0.8,
+    )
+
+
+def _report_crew(*, correlate: bool):
+    from unittest.mock import patch
+
+    from vdentify.agents import crew as crew_module
+    from vdentify.schemas.models import CandidateAssessment, DiffCheckResult
+
+    diff_result = DiffCheckResult(
+        total_functions=2,
+        candidate_functions=[],
+        summary="Two functions changed.",
+    )
+    assessments = [
+        CandidateAssessment(
+            candidate_id="candidate-1",
+            analyses=[],
+            findings=[_report_finding("parse_record", "0x1000")],
+        )
+    ]
+    with (
+        patch.object(
+            crew_module, "get_config_value", lambda key, default=None: default
+        ),
+        patch("vdentify.agents.vuln_analysis.get_llm", return_value=None),
+        patch("vdentify.agents.report_writer.get_llm", return_value=None),
+    ):
+        return crew_module.create_evidence_report_crew(
+            diff_result, assessments, correlate=correlate
+        )
+
+
+def test_report_crew_runs_correlation_when_a_merge_is_possible():
+    crew = _report_crew(correlate=True)
+
+    assert len(crew.tasks) == 2
+    assert len(crew.agents) == 2
+    # No prebuilt output: the correlation task is executed by its agent.
+    assert crew.tasks[0].output is None
+
+
+def test_report_crew_substitutes_a_deterministic_correlation_pass_through():
+    """With no possible merge the correlator can only echo its input.
+
+    The report task still reads the correlation task's output, so it is filled in
+    from the candidate findings rather than paid for with an LLM call.
+    """
+    crew = _report_crew(correlate=False)
+
+    assert len(crew.tasks) == 1
+    assert len(crew.agents) == 1
+
+    correlation_task = crew.tasks[0].context[0]
+    assert correlation_task.output is not None
+    assert [
+        finding.function_name for finding in correlation_task.output.pydantic.findings
+    ] == ["parse_record"]
+    # Standalone: the pass-through must not invent a cross-function merge.
+    assert correlation_task.output.pydantic.findings[0].correlated_from == []
+    # Provenance keys stay out of the prompt, as with every other prebuilt context.
+    assert '"evidence_id"' not in correlation_task.output.raw

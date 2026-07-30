@@ -19,8 +19,10 @@ for both engineering and security stakeholders.
 
 INPUT ARTIFACTS (from context):
 • DiffCheckResult: patch scope, candidate function list, summary
-• DeepAnalysisResult: detailed code changes with security relevance assessments, \
-  data flow paths, call chain research, and pattern analysis
+• DeepAnalysisResult: one entry per analyzed function, each carrying \
+  change_description, evidence-backed reasoning, interesting_patterns, and summary. \
+  It contains no call chains, data-flow paths, or security disposition — those live \
+  only on the VulnAnalysisResult findings.
 • VulnAnalysisResult: classified findings with CWE, CVSS, and exploitability
 
 CONSTRAINTS:
@@ -73,7 +75,7 @@ REPORT STRUCTURE:
    • call_chain: from the finding — ordered reachability path; do not reinterpret it
      as value flow
    • edge_evidence: from the finding — preserve every edge and transition kind
-   • ordered_evidence: from the finding — preserve every static event and evidence ID
+   • ordered_evidence: from the finding — preserve every static event
    • confidence: from the finding — a float between 0.0 and 1.0 indicating
      analysis confidence in this vulnerability. Preserve
      the value exactly as given.
@@ -103,11 +105,18 @@ REPORT STRUCTURE:
    • Note any mitigating factors
 
 5. RECOMMENDATIONS (recommendations):
-   Provide actionable, prioritized remediation steps:
-   • Immediate: "Apply the security patch to all deployed instances"
-   • Short-term: "Enable ASLR, stack canaries, and CFI if not already active"
-   • Long-term: "Conduct a focused code audit of the [affected subsystem]"
-   • Monitoring: "Deploy IDS rules to detect exploitation attempts"
+   Provide actionable, prioritized remediation steps derived from THIS run's
+   findings. Applying the analyzed patch is always the first recommendation.
+   Every further step must name the finding or evidence gap that motivates it:
+   • Derive hardening advice from the finding's own root_cause and
+     exploitation_primitive — recommend a mitigation only when the recorded
+     primitive is one it actually constrains.
+   • Derive audit scope from feature_context, naming the affected subsystem.
+   • For a suspected (verified=false) finding, recommend the specific evidence
+     that would confirm or dismiss it.
+   Do not recommend generic platform hardening, monitoring, or detection controls
+   that no finding's evidence connects to. If a finding supports no
+   recommendation beyond applying the patch, say nothing further about it.
 
 DATA INTEGRITY RULES:
 • NEVER fabricate data that wasn't provided by upstream agents
@@ -140,8 +149,6 @@ def create_report_writing_task(
     vuln_analysis_task: Task,
     deep_analysis_task: Task,
     diff_context_task: Task | None = None,
-    *,
-    include_iteration_feedback: bool = True,
 ) -> Task:
     """Create the Report Writing task.
 
@@ -152,20 +159,14 @@ def create_report_writing_task(
         diff_context_task: Optional task whose output contains the DiffCheckResult.
     """
     from crewai import Task
-    from vdentify.agents.tasks import (
-        ITERATION_FEEDBACK_CONTRACT,
-        JSON_OUTPUT_CONSTRAINT,
-    )
+    from vdentify.agents.tasks import JSON_OUTPUT_CONSTRAINT
 
     context = [vuln_analysis_task, deep_analysis_task]
     if diff_context_task:
         context.append(diff_context_task)
 
-    iteration_contract = (
-        ITERATION_FEEDBACK_CONTRACT if include_iteration_feedback else ""
-    )
     return Task(
-        description=DESCRIPTION + iteration_contract + JSON_OUTPUT_CONSTRAINT,
+        description=DESCRIPTION + JSON_OUTPUT_CONSTRAINT,
         expected_output=EXPECTED_OUTPUT,
         agent=agent,
         context=context,
