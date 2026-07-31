@@ -29,14 +29,18 @@ VDENTIFY_LLM_TEMPERATURE=0.1
 VDENTIFY_LLM_MAX_TOKENS=
 VDENTIFY_LLM_REASONING_EFFORT=
 VDENTIFY_LLM_STRUCTURED_OUTPUT_MODE=auto
+VDENTIFY_LLM_API_FLAVOR=auto
 VDENTIFY_LLM_STREAM=false
+VDENTIFY_LLM_REQUEST_TIMEOUT_SECONDS=300
+VDENTIFY_LLM_CONTEXT_WINDOW_TOKENS=0
 VDENTIFY_LLM_AGENT_MODELS={}
 VDENTIFY_LLM_AGENT_TEMPERATURES={}
 ```
 
-Model identifiers containing `claude` use Anthropic's native Messages API. All model
-identifiers are passed through unchanged. Other model identifiers require an
-OpenAI-compatible chat-completions endpoint.
+Under the default `VDENTIFY_LLM_API_FLAVOR=auto`, model identifiers containing
+`claude` use Anthropic's native Messages API and all others require an
+OpenAI-compatible chat-completions endpoint; set the flavor explicitly to override
+that inference. All model identifiers are passed through unchanged.
 Per-agent maps use JSON objects keyed by agent name. The three keys the pipeline
 requests are `candidate_analyst` (investigation and classification),
 `vuln_analysis` (finding correlation), and `report_writer`:
@@ -61,6 +65,71 @@ Native Claude uses CrewAI's Anthropic structured-output implementation instead o
 `VDENTIFY_LLM_STRUCTURED_OUTPUT_MODE`. The configured base URL must expose the
 Anthropic Messages API, not an OpenAI-compatible proxy route.
 
+`VDENTIFY_LLM_API_FLAVOR` (default `auto`; `auto` | `anthropic` | `openai`) states
+which wire protocol the endpoint speaks. Under `auto` it is inferred from the model
+identifier — anything containing `claude` takes the native Anthropic path — which is
+only a heuristic. Set it explicitly whenever a gateway serves a Claude model over an
+OpenAI-compatible route, because inference otherwise selects the native adapter for
+an endpoint that never exposed the Messages API.
+
+Prefer `openai` when the endpoint offers both. The two paths do not have equal
+structured-output guarantees: the OpenAI-compatible adapter negotiates real
+`json_schema` mode, so the schema is enforced, while CrewAI's Anthropic provider
+requests structured output as a *non-strict* tool call and nothing enforces required
+fields. A measured run on the native path had every candidate fail
+`CandidateInvestigation` validation on omitted fields (`candidate_id`, `analyses`,
+`evidence_requests[].role`) and produced zero hypotheses; the same model on the
+OpenAI-compatible route is constrained by the schema. The native path also did not
+populate audit token usage, which breaks per-run cost attribution.
+
+`VDENTIFY_LLM_REQUEST_TIMEOUT_SECONDS` (default `300`, `0` waits indefinitely) is
+the per-request HTTP timeout, applied to both adapters. Retries multiply it, so the
+worst case for one call is `timeout * (1 + retries)` — raising it makes the pipeline
+slower to notice a hang, not merely more patient. The default is sized against
+measured latency over 171 calls of a reasoning model at high effort: median 27s, p99
+125s, slowest 155s.
+
+`VDENTIFY_LLM_STREAM` decides what that timeout measures, so the two settings have
+to be chosen together. With streaming the timeout bounds the gap between chunks;
+without it the timeout bounds the whole exchange.
+
+Prefer streaming whenever the endpoint is reached through a reverse proxy. A proxy
+enforces its own response read timeout, and that timeout is often shorter than a slow
+reasoning completion: Cloudflare returns `HTTP 524 origin_response_timeout` after
+120s, while completions in this pipeline reach ~155s. A non-streaming call that
+exceeds the proxy's window fails regardless of how generous the client timeout is,
+because the proxy — not the client — gives up. Streaming keeps bytes flowing and the
+window never elapses.
+
+The cost is that streaming cannot bound total time: a stream that stays open with
+keep-alive traffic and never completes looks the same as a slow model. Reach for a
+non-streaming call only against an endpoint you connect to directly, where bounding
+the whole exchange is both possible and useful.
+
+`VDENTIFY_LLM_CONTEXT_WINDOW_TOKENS` (default `0`, `ge=0`) is the endpoint's real
+context window in tokens. `0` lets CrewAI infer it from the model identifier,
+which a gateway alias defeats — one alias resolved to 890,439 tokens against a
+gateway that refused a 261,781-token prompt.
+
+State it, because this number does more than document the limit: CrewAI sizes
+context-summarization chunks by it. When a request overflows, the agent executor
+summarizes the history and retries instead of failing, but it splits that history
+into chunks of this size. An over-estimate produces a single chunk holding
+everything, so the compaction call overflows in turn and the run is lost anyway.
+
+Overflow detection reads the structured `code` field of the error body, not its
+message text, because gateways localize the prose. CrewAI's own matcher is a list
+of English phrases containing `context_length_exceeded` but not
+`context_too_large`, so a localized overflow was invisible to it; the adapter
+translates such an error into CrewAI's own `LLMContextLengthExceededError` so the
+existing summarize-and-continue path runs.
+
+Budget `VDENTIFY_LLM_MAX_TOKENS` against this window rather than against the
+model's advertised maximum. The reserved output counts toward the limit, so a
+generous reservation is subtracted from the prompt budget on every call: 128000
+reserved 15.9x the largest completion ever measured in this pipeline (8074
+tokens) while removing 128000 tokens of usable context.
+
 ## Analysis Settings
 
 ```dotenv
@@ -81,7 +150,7 @@ defaults used when a variable is absent or empty:
 
 | Variable | `.env.example` | Code default | Constraint |
 |----------|----------------|--------------|------------|
-| `VDENTIFY_AGENT_MAX_ITERATIONS` | `10` | `0` | `ge=0` |
+| `VDENTIFY_AGENT_MAX_ITERATIONS` | `10` | `10` | `ge=0` |
 | `VDENTIFY_AGENT_VERBOSE` | `true` | `true` | — |
 | `VDENTIFY_CANDIDATE_FUNCTION_COUNT` | `10` | `10` | `gt=0` |
 | `VDENTIFY_CANDIDATE_CONCURRENCY` | `5` | `1` | `gt=0` |
@@ -92,11 +161,20 @@ defaults used when a variable is absent or empty:
 | `VDENTIFY_EXPAND_MAX_NEW_FUNCTIONS` | `15` | `15` | `gt=0` |
 | `VDENTIFY_LOG_LEVEL` | `INFO` | `INFO` | — |
 
+`VDENTIFY_AGENT_MAX_ITERATIONS` bounds the tool-calling turns of one crew
+kickoff. `0` means unbounded and is the setting to avoid: every turn resends the
+accumulated tool transcript, so prompt cost grows quadratically in the turn
+count. An unbounded run over nine candidates was measured at 9.7M prompt tokens
+across 217 turns, most of them re-fetching code slices the agent had already
+read. Raise it when candidates legitimately end on a forced answer; do not
+disable it to buy depth.
+
 ## Benchmark Settings
 
 ```dotenv
 VDENTIFY_BENCHMARK_CONCURRENCY=4
 VDENTIFY_BENCHMARK_MCP_BASE_PORT=18891
+VDENTIFY_BENCHMARK_CASE_MEMORY_MB=0
 ```
 
 `VDENTIFY_BENCHMARK_CONCURRENCY` (default `1`, `gt=0`) is how many benchmark
@@ -105,6 +183,25 @@ cases run at once. `VDENTIFY_BENCHMARK_MCP_BASE_PORT` (default `18891`, must be
 concurrent slot takes two consecutive ports (diff, then BinQL), so the runner
 reserves `base_port` through `base_port + 2 × jobs - 1` and refuses to start if
 any of them is already bound or the range leaves the valid port space.
+
+`VDENTIFY_BENCHMARK_CASE_MEMORY_MB` (default `0`, `ge=0`) is one lane's
+preprocessing container memory in MiB. `0` divides host memory across lanes
+(`host x 0.90 / lanes`). CodeQL is given the same budget, not a fraction of it:
+IDA export finishes before the CodeQL build starts, so the two never hold memory
+at once, and halving would cap CodeQL at 3 GiB inside a 6 GiB container.
+
+A lane below 4096 MiB is refused, since neither IDA export nor a CodeQL build
+completes below that. Because derivation divides by lane count, raising
+concurrency alone can cross that floor and fail the run before any case starts —
+on a 94 GiB host, 16 lanes derive 5414 MiB. State the budget instead once peak
+usage is known: 16 lanes at 6144 MiB each is `CONCURRENCY=16` plus
+`CASE_MEMORY_MB=6144`.
+
+Lane budgets are container *limits*, not reservations, so `lanes x per-lane` may
+exceed host memory and is not refused. It holds only while lanes do not peak
+together. Each lane also runs two MCP server containers outside this budget — the
+BinQL server holds a CodeQL database and can reach several GiB — so leave
+headroom beyond the arithmetic.
 
 ## MCP Settings
 

@@ -80,6 +80,7 @@ def test_run_case_failures_do_not_abort_evaluation(
         lambda: SimpleNamespace(
             benchmark_concurrency=4,
             benchmark_mcp_base_port=18891,
+            benchmark_case_memory_mb=0,
         ),
     )
     monkeypatch.setattr("vdentify.benchmark.cli._selected_cases", lambda *_args, **_kwargs: ())

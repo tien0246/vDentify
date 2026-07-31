@@ -234,7 +234,7 @@ class TestConfigWiring:
             encoding="utf-8",
         )
         load_llm_config(env_path)
-        assert get_config_value("agent_max_iterations", 15) == 0
+        assert get_config_value("agent_max_iterations", 15) == 10
         assert get_config_value("agent_verbose", True) is True
         assert get_config_value("candidate_function_count", 10) == 10
         assert get_config_value("log_level", "INFO") == "INFO"
@@ -967,7 +967,7 @@ class TestReconcileStandaloneFindings:
 
 
 class TestUnfulfilledEvidenceRequests:
-    """The CLI filter must use the pipeline's request identity, line window included."""
+    """The CLI filter must use the pipeline's complete-function request identity."""
 
     @staticmethod
     def _request(**overrides):
@@ -982,12 +982,11 @@ class TestUnfulfilledEvidenceRequests:
         base.update(overrides)
         return EvidenceRequest(**base)
 
-    def test_slices_differing_only_by_line_window_are_distinct(self):
+    def test_different_functions_are_distinct(self):
         from vdentify.cli import _unfulfilled_evidence_requests
 
-        answered = self._request(start_line=1, line_count=80)
-        # Same function and role, different region of the decompilation.
-        pending = self._request(start_line=81, line_count=80)
+        answered = self._request(function_name_or_address="parse_header")
+        pending = self._request(function_name_or_address="parse_body")
 
         remaining = _unfulfilled_evidence_requests(
             [answered, pending],
@@ -999,8 +998,8 @@ class TestUnfulfilledEvidenceRequests:
     def test_exact_repeat_request_is_dropped(self):
         from vdentify.cli import _unfulfilled_evidence_requests
 
-        answered = self._request(start_line=10, line_count=40)
-        repeat = self._request(start_line=10, line_count=40, reason="asking once more")
+        answered = self._request()
+        repeat = self._request(reason="asking once more")
 
         remaining = _unfulfilled_evidence_requests(
             [repeat],

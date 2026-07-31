@@ -152,6 +152,7 @@ def execute(args: argparse.Namespace) -> int:
             force=args.force,
             skip_preprocessing=args.skip_preprocessing,
             rerun_analysis=args.rerun_analysis,
+            case_memory_mb=config.benchmark_case_memory_mb,
         )
         run_failures = [
             record for record in run_records if record.status != "complete"

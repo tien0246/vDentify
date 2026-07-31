@@ -62,6 +62,67 @@ def test_zero_agent_iterations_means_unbounded(monkeypatch):
     assert crew._agent_max_iterations() == sys.maxsize
 
 
+def test_investigation_task_states_the_patch_direction():
+    from vdentify.agents.crew import INVESTIGATION_TASK_TEMPLATE
+
+    # Normalized because the template is hard-wrapped, so a phrase may span lines.
+    template = " ".join(INVESTIGATION_TASK_TEMPLATE.lower().split())
+    # A 1-day diff is analyzed against the vulnerable build: an after-only operation
+    # is the remediation, so the weakness is the before side's missing invariant.
+    assert "before side is the vulnerable build" in template
+    assert "after side is the fixed build" in template
+    assert "remediation" in template
+    # Object lifetime is a first-class invariant family, not a footnote to bounds.
+    assert "object lifetime and reclamation" in template
+    # A collector is not co-located with the allocator, so finding no release in the
+    # allocation or resize path is not grounds to withdraw a reclamation hypothesis.
+    assert "unresolved is not refuted" in template
+    assert "allocation-time check" in template
+
+
+def test_candidate_scope_block_lists_both_side_identities():
+    from vdentify.agents.crew import candidate_scope_block
+    from vdentify.schemas.models import FunctionEvidencePair, FunctionSideEvidence
+
+    candidate = FunctionEvidencePair(
+        candidate_id="candidate-1",
+        similarity=0.5,
+        confidence=0.9,
+        before=FunctionSideEvidence(
+            role="before",
+            function_name="parse_chunk",
+            function_address="0x1000",
+        ),
+        after=FunctionSideEvidence(
+            role="after",
+            function_name="parse_chunk_fixed",
+            function_address="0x1020",
+        ),
+    )
+
+    assert candidate_scope_block(candidate) == (
+        "  before: parse_chunk@0x1000\n  after: parse_chunk_fixed@0x1020"
+    )
+
+
+def test_candidate_scope_block_omits_an_absent_side():
+    from vdentify.agents.crew import candidate_scope_block
+    from vdentify.schemas.models import FunctionEvidencePair, FunctionSideEvidence
+
+    candidate = FunctionEvidencePair(
+        candidate_id="candidate-1",
+        similarity=0.5,
+        confidence=0.9,
+        after=FunctionSideEvidence(
+            role="after",
+            function_name="added_check",
+            function_address="0x2000",
+        ),
+    )
+
+    assert candidate_scope_block(candidate) == "  after: added_check@0x2000"
+
+
 def test_classification_evidence_references_raw_value_flow():
     from vdentify.agents.crew import _classification_evidence
     from vdentify.schemas.models import (

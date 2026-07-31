@@ -30,7 +30,6 @@ mcp = FastMCP("BinQL MCP Server")
 
 MAX_BATCH_CANDIDATES = 100
 MAX_CONTEXT_ITEMS = 64
-MAX_CODE_SLICE_LINES = 200
 MAX_PAGE_SIZE = 200
 # Paging is a transport detail, not part of the question a caller is asking, so
 # omitting it must succeed rather than fail. The default page matches what the
@@ -1268,6 +1267,11 @@ def _query_assembly(role: InputRole, selector: str) -> tuple[str, str, list[dict
     return function_name, function_address, instructions
 
 
+# Hunks are returned whole, so the bound goes on how many a single call may ask
+# for; hunk_offset still reaches the rest.
+_ASSEMBLY_DIFF_HUNK_LIMIT = 20
+
+
 def _assembly_line(instruction: dict, include_address: bool) -> str:
     operands = ", ".join(instruction["operands"])
     body = instruction["mnemonic"] + (f" {operands}" if operands else "")
@@ -1285,8 +1289,20 @@ def get_assembly_diff(
     """Return paginated assembly hunks for one paired function on demand."""
     if context_lines < 0 or context_lines > 20:
         return json.dumps({"status": "failure", "error": "invalid context_lines"})
-    if hunk_limit < 1:
-        return json.dumps({"status": "failure", "error": "invalid hunk_limit"})
+    # Bound the request instead of the response. Hunks are never truncated once
+    # selected, because a machine-level diff missing the instruction that changed
+    # reads as evidence of no change. Capping how many may be asked for keeps a
+    # single call bounded while `hunk_offset` still reaches every hunk: one
+    # measured call returned 6156 instructions in a 698 KB payload, which on its
+    # own accounted for most of a context_too_large failure.
+    if hunk_limit < 1 or hunk_limit > _ASSEMBLY_DIFF_HUNK_LIMIT:
+        return json.dumps({
+            "status": "failure",
+            "error": (
+                f"invalid hunk_limit; request between 1 and "
+                f"{_ASSEMBLY_DIFF_HUNK_LIMIT} hunks and page with hunk_offset"
+            ),
+        })
     if hunk_offset < 0:
         return json.dumps({"status": "failure", "error": "invalid hunk_offset"})
     try:
@@ -1306,46 +1322,34 @@ def get_assembly_diff(
         selected_groups = groups[hunk_offset : hunk_offset + hunk_limit]
         hunks = []
         for group in selected_groups:
-            before_indexes = sorted(
-                {
-                    index
-                    for _, before_start, before_end, _, _ in group
+            # Emit one labelled text line per instruction, in diff order, rather
+            # than a JSON object per instruction split across separate before and
+            # after arrays. The object form spent ~113 bytes to carry a ~30
+            # character instruction, and listing the sides separately made the
+            # reader re-align them; interleaving keeps a changed pair adjacent.
+            lines: list[str] = []
+            for tag, before_start, before_end, after_start, after_end in group:
+                if tag == "equal":
+                    lines.extend(
+                        f"both: {_assembly_line(before_instructions[index], True)}"
+                        for index in range(before_start, before_end)
+                    )
+                    continue
+                lines.extend(
+                    f"before: {_assembly_line(before_instructions[index], True)}"
                     for index in range(before_start, before_end)
-                }
-            )
-            after_indexes = sorted(
-                {
-                    index
-                    for _, _, _, after_start, after_end in group
+                )
+                lines.extend(
+                    f"after: {_assembly_line(after_instructions[index], True)}"
                     for index in range(after_start, after_end)
-                }
-            )
+                )
             hunks.append(
                 {
-                    "operations": [
-                        {
-                            "tag": tag,
-                            "before_start": before_start,
-                            "before_end": before_end,
-                            "after_start": after_start,
-                            "after_end": after_end,
-                        }
-                        for tag, before_start, before_end, after_start, after_end in group
-                    ],
-                    "before": [
-                        {
-                            "index": index,
-                            **before_instructions[index],
-                        }
-                        for index in before_indexes
-                    ],
-                    "after": [
-                        {
-                            "index": index,
-                            **after_instructions[index],
-                        }
-                        for index in after_indexes
-                    ],
+                    "before_start": group[0][1],
+                    "before_end": group[-1][2],
+                    "after_start": group[0][3],
+                    "after_end": group[-1][4],
+                    "lines": lines,
                 }
             )
         return json.dumps(
@@ -1370,24 +1374,8 @@ def get_assembly_diff(
 def get_code_slice(
     role: InputRole,
     function_name_or_address: str,
-    start_line: int,
-    line_count: int,
 ) -> str:
-    """Return a compact, numbered pseudocode range for one function."""
-    if start_line < 1 or line_count < 1:
-        return json.dumps(
-            {
-                "status": "failure",
-                "error": "start_line and line_count must be positive",
-            }
-        )
-    if line_count > MAX_CODE_SLICE_LINES:
-        return json.dumps(
-            {
-                "status": "failure",
-                "error": f"line_count exceeds maximum {MAX_CODE_SLICE_LINES}",
-            }
-        )
+    """Return the complete numbered pseudocode for one function."""
     query = f"""
         import Binary
         from Binary::BinaryInput input, Binary::Function f, Binary::DecompiledCode d
@@ -1417,22 +1405,10 @@ def get_code_slice(
         else:
             resolved_by = "function_name"
         lines = code.splitlines()
-        if start_line > len(lines) and lines:
-            return json.dumps(
-                {
-                    "status": "failure",
-                    "error": (f"start_line {start_line} exceeds function length {len(lines)}"),
-                    "remediation": (f"Retry with start_line between 1 and {len(lines)}."),
-                }
-            )
-        start_index = min(start_line - 1, len(lines))
-        selected = lines[start_index : start_index + line_count]
-        end_line = start_index + len(selected)
         numbered_code = "\n".join(
-            f"{start_index + index + 1}\t{text}" for index, text in enumerate(selected)
+            f"{index + 1}\t{text}" for index, text in enumerate(lines)
         )
         content_digest = hashlib.sha256(code.encode("utf-8")).hexdigest()
-        slice_digest = hashlib.sha256(numbered_code.encode("utf-8")).hexdigest()
         return json.dumps(
             {
                 "status": "success",
@@ -1440,14 +1416,8 @@ def get_code_slice(
                 "resolved_by": resolved_by,
                 "function_name": name,
                 "function_address": address,
-                "start_line": start_index + 1,
-                "end_line": end_line,
-                "returned_lines": len(selected),
-                "total_lines": len(lines),
-                "has_more": end_line < len(lines),
-                "next_start_line": end_line + 1 if end_line < len(lines) else 0,
+                "line_count": len(lines),
                 "content_digest": content_digest,
-                "slice_digest": slice_digest,
                 "code": numbered_code,
             }
         )

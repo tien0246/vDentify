@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import sys
 from types import ModuleType, SimpleNamespace
@@ -740,8 +741,14 @@ class TestBoundedBinaryEvidenceTools:
 
         assert result["status"] == "success"
         assert len(result["hunks"]) == 1
-        assert result["hunks"][0]["before"][0]["address"] == "0x1000"
-        assert result["hunks"][0]["after"][0]["address"] == "0x2000"
+        # One labelled text line per instruction, interleaved in diff order, so a
+        # changed pair stays adjacent and the side is named rather than implied.
+        lines = result["hunks"][0]["lines"]
+        assert "before: 0x1000: mov x0, #1" in lines
+        assert "after: 0x2000: mov x0, #2" in lines
+        assert all(
+            line.startswith(("before: ", "after: ", "both: ")) for line in lines
+        )
 
     def test_assembly_diff_does_not_truncate_large_hunks(self, binql_server, monkeypatch):
         before = [
@@ -758,11 +765,14 @@ class TestBoundedBinaryEvidenceTools:
 
         monkeypatch.setattr(binql_server, "_query_assembly", query)
 
-        result = json.loads(binql_server.get_assembly_diff("f", "f", 3, 21, 0))
+        result = json.loads(binql_server.get_assembly_diff("f", "f", 3, 20, 0))
 
         assert result["status"] == "success"
-        assert len(result["hunks"][0]["before"]) == 121
-        assert len(result["hunks"][0]["after"]) == 121
+        # A machine-level diff missing the instruction that changed reads as
+        # evidence of no change, so a selected hunk is never trimmed.
+        lines = result["hunks"][0]["lines"]
+        assert sum(line.startswith("before: ") for line in lines) == 121
+        assert sum(line.startswith("after: ") for line in lines) == 121
         assert "truncated" not in result["hunks"][0]
         assert "hunks_truncated" not in result
 
@@ -776,16 +786,22 @@ class TestBoundedBinaryEvidenceTools:
 
         monkeypatch.setattr(binql_server, "_run_json_query", run_query)
 
-        result = json.loads(binql_server.get_code_slice("before", "0x1010", 1, 20))
+        result = json.loads(binql_server.get_code_slice("before", "0x1010"))
 
         assert result["status"] == "success"
         assert result["resolved_by"] == "instruction_address"
         assert result["function_name"] == "containing_function"
         assert result["code"] == "1\tline one\n2\tline two"
-        assert result["returned_lines"] == 2
-        assert result["next_start_line"] == 0
+        assert result["line_count"] == 2
+        assert "has_more" not in result
         assert "lines" not in result
         assert "selectedInstruction.getFunction() = f" in captured_query
+
+    def test_code_slice_contract_has_only_function_identity(self, binql_server):
+        assert list(inspect.signature(binql_server.get_code_slice).parameters) == [
+            "role",
+            "function_name_or_address",
+        ]
 
     def test_code_slice_reports_function_entry_resolution(self, binql_server, monkeypatch):
         monkeypatch.setattr(
@@ -794,22 +810,23 @@ class TestBoundedBinaryEvidenceTools:
             lambda query: [["function", "0x1000", "return 0;"]],
         )
 
-        result = json.loads(binql_server.get_code_slice("after", "0x1000", 1, 20))
+        result = json.loads(binql_server.get_code_slice("after", "0x1000"))
 
         assert result["status"] == "success"
         assert result["resolved_by"] == "function_entry"
 
-    def test_code_slice_rejects_a_range_beyond_the_function(self, binql_server, monkeypatch):
+    def test_code_slice_returns_complete_function(self, binql_server, monkeypatch):
         monkeypatch.setattr(
             binql_server,
             "_run_json_query",
             lambda query: [["function", "0x1000", "line one\nline two"]],
         )
 
-        result = json.loads(binql_server.get_code_slice("before", "function", 3, 20))
+        result = json.loads(binql_server.get_code_slice("before", "function"))
 
-        assert result["status"] == "failure"
-        assert result["remediation"] == "Retry with start_line between 1 and 2."
+        assert result["status"] == "success"
+        assert result["line_count"] == 2
+        assert result["code"] == "1\tline one\n2\tline two"
 
     def test_microcode_slice_is_paginated(self, binql_server, monkeypatch):
         def run_query(query):
@@ -1208,3 +1225,105 @@ class TestDeterministicCandidateOrdering:
             "0x4000",
             "0x1000",
         ]
+
+
+class TestHunkSideLabels:
+    """Hunk lines name their side instead of encoding it in a diff sign.
+
+    A ``-``/``+`` sign has to be decoded correctly on every line. One measured
+    run did not: the analyst read a bare integer argument that appears on the
+    ``+`` side as belonging to the before build, inverted the patch direction,
+    and published the resulting false positive as a verified finding.
+    """
+
+    def test_signs_become_side_labels(self):
+        from vdentify.tools.codeql_builder import _label_hunk_line
+
+        assert _label_hunk_line('-  v2 = f("Redis ver. ", 11);') == (
+            'before:   v2 = f("Redis ver. ", 11);'
+        )
+        assert _label_hunk_line("+  v2 = f(3084288, 11);") == (
+            "after:   v2 = f(3084288, 11);"
+        )
+        assert _label_hunk_line("   unchanged();") == "both:   unchanged();"
+
+    def test_file_headers_are_left_alone(self):
+        from vdentify.tools.codeql_builder import _label_hunk_line
+
+        assert _label_hunk_line("--- before") == "--- before"
+        assert _label_hunk_line("+++ after") == "+++ after"
+
+    def test_fingerprint_still_separates_changed_from_context(self):
+        """Relabelling must not silently make every hunk fingerprint alike.
+
+        The fingerprint filters for changed lines; had it kept matching on
+        ``+``/``-`` after relabelling it would have selected nothing and grouped
+        unrelated edits into one semantic change.
+        """
+        from vdentify.schemas.models import CodeDiffHunk
+        from vdentify.tools.codeql_builder import _hunk_fingerprint, _label_hunk_line
+
+        def fingerprint(before: str, after: str) -> str:
+            lines = [_label_hunk_line(line) for line in (before, after, "   same();")]
+            return _hunk_fingerprint(
+                CodeDiffHunk(
+                    before_start=1, before_end=2, after_start=1, after_end=2, lines=lines
+                )
+            )
+
+        anchored = fingerprint("-  x = 1;", "+  x = 2;")
+        different = fingerprint("-  y = alloc();", "+  free(y);")
+        context_only = _hunk_fingerprint(
+            CodeDiffHunk(
+                before_start=1,
+                before_end=2,
+                after_start=1,
+                after_end=2,
+                lines=[_label_hunk_line("   same();")],
+            )
+        )
+
+        assert anchored != different
+        assert context_only != anchored
+
+
+class TestAssemblyDiffRequestBound:
+    """`hunk_limit` had no upper bound, only a `< 1` check.
+
+    This bounds the *request*, not the response: a selected hunk is still
+    returned whole, and `hunk_offset` still reaches every hunk. It is
+    defence-in-depth against an absurd ask, not the fix for a large payload —
+    one measured call asked for a legal number of hunks and still returned 6156
+    instructions, because the hunks themselves were enormous.
+    """
+
+    def test_absurd_hunk_limit_is_refused_with_guidance(
+        self, binql_server, monkeypatch
+    ):
+        monkeypatch.setattr(
+            binql_server,
+            "_query_assembly",
+            lambda role, selector: ("f", "0x1000", []),
+        )
+
+        result = json.loads(
+            binql_server.get_assembly_diff("f", "f", 3, 10_000, 0)
+        )
+
+        assert result["status"] == "failure"
+        assert "hunk_offset" in result["error"]
+
+    def test_limit_at_the_bound_is_accepted(self, binql_server, monkeypatch):
+        monkeypatch.setattr(
+            binql_server,
+            "_query_assembly",
+            lambda role, selector: ("f", "0x1000", []),
+        )
+
+        result = json.loads(
+            binql_server.get_assembly_diff(
+                "f", "f", 3, binql_server._ASSEMBLY_DIFF_HUNK_LIMIT, 0
+            )
+        )
+
+        assert result["status"] == "success"

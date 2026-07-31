@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 import threading
 import time
 from collections.abc import Callable
@@ -31,6 +32,34 @@ from vdentify.schemas.models import (
     VulnerabilityFinding,
 )
 from vdentify.tools.codeql_builder import _canonical_address
+
+
+_RequestKey = tuple[str, str, str, tuple[str, ...], str, int | None]
+
+_IDENTITY_LABEL_SEPARATOR = re.compile(r"\s*[/|]\s*")
+_IDENTITY_ROLE_ANNOTATION = re.compile(r"\((?:before|after)\)", re.IGNORECASE)
+_IDENTITY_HEX_ADDRESS = re.compile(r"0x[0-9a-fA-F]+")
+
+
+def _identity_name_tokens(value: str) -> set[str]:
+    """Split a composite function label into the individual names it mentions.
+
+    Only reached after an exact identity comparison already failed, so a real name
+    that itself contains a separator is never split apart.
+    """
+    stripped = _IDENTITY_ROLE_ANNOTATION.sub(" ", value)
+    return {
+        token.strip()
+        for token in _IDENTITY_LABEL_SEPARATOR.split(stripped)
+        if token.strip()
+    }
+
+
+def _identity_address_tokens(value: str) -> set[str]:
+    """Return every canonical hex address a composite address label mentions."""
+    return {
+        _canonical_address(match) for match in _IDENTITY_HEX_ADDRESS.findall(value)
+    }
 
 
 @dataclass(frozen=True)
@@ -389,6 +418,36 @@ class CandidatePipeline:
         self._set_state(candidate, state, state_value)
         self.observer.candidate_failed(candidate, category, state.failure_reason)
 
+    def _retain_accepted_assessment(
+        self,
+        candidate: FunctionEvidencePair,
+        state: CandidateWorkState,
+    ) -> None:
+        """Close a candidate whose last round produced unusable output.
+
+        Rounds refine one candidate, so an output error in a later round does not
+        retract the assessment an earlier round already passed through every gate.
+        Dropping it let one mislabelled record erase evidence-backed findings, so an
+        accepted assessment keeps the terminal state its own gates earn — the same
+        rule the no-pending-requests path applies — while ``failure_category``
+        stays ``agent_error`` so the failed round is still reported as a diagnostic.
+        A candidate with nothing accepted is a plain agent-output failure.
+
+        The caller has already recorded ``failure_category`` and ``failure_reason``.
+        """
+        accepted = self.assessments.get(candidate.candidate_id)
+        if accepted is None:
+            self._set_state(candidate, state, CandidateState.AGENT_ERROR)
+        elif accepted.findings and self._supported_gate_satisfied(accepted, state):
+            self._set_state(candidate, state, CandidateState.SUPPORTED)
+        else:
+            self._set_state(candidate, state, CandidateState.INSUFFICIENT)
+        self.observer.candidate_failed(
+            candidate,
+            "agent_error",
+            state.failure_reason,
+        )
+
     def run(self, analyzer: CandidateAnalyzer) -> list[CandidateAssessment]:
         """Analyze each candidate and persist progress after every transition."""
         wall_started = time.monotonic()
@@ -565,10 +624,7 @@ class CandidatePipeline:
                             )
                             self._checkpoint_unlocked()
                             continue
-                        self._set_state(candidate, state, CandidateState.AGENT_ERROR)
-                        self.observer.candidate_failed(
-                            candidate, "agent_error", state.failure_reason
-                        )
+                        self._retain_accepted_assessment(candidate, state)
                         self._checkpoint_unlocked()
                     break
             if assessment is not None:
@@ -580,17 +636,21 @@ class CandidatePipeline:
                 self._capture_hook_provenance(state, trace)
                 if assessment is None or token_metrics is None:
                     state.failure_category = "agent_error"
-                    self._set_state(candidate, state, CandidateState.AGENT_ERROR)
+                    state.failure_reason = (
+                        state.failure_reason
+                        or "Analyzer returned no typed assessment for this round"
+                    )
+                    self._retain_accepted_assessment(candidate, state)
                     break
                 state.metrics.prompt_tokens += token_metrics.prompt_tokens
                 state.metrics.completion_tokens += token_metrics.completion_tokens
                 state.metrics.total_tokens += token_metrics.total_tokens
                 if assessment.candidate_id != candidate.candidate_id:
-                    self._set_state(candidate, state, CandidateState.AGENT_ERROR)
                     state.failure_category = "agent_error"
                     state.failure_reason = (
                         "Candidate assessment ID does not match the scheduled candidate"
                     )
+                    self._retain_accepted_assessment(candidate, state)
                     self._checkpoint_unlocked()
                     break
                 bind_assessment_evidence(
@@ -598,31 +658,18 @@ class CandidatePipeline:
                     assessment,
                     set(state.evidence_ids),
                 )
-                scope_error = self._assessment_scope_error(candidate, assessment)
-                if scope_error:
-                    self._set_state(candidate, state, CandidateState.AGENT_ERROR)
+                output_error = self._assessment_scope_error(
+                    candidate, assessment
+                ) or self._invalid_static_evidence_reference(candidate, assessment)
+                if not output_error:
+                    output_error = self._merge_round_artifacts(
+                        candidate,
+                        state,
+                        assessment,
+                    )
+                if output_error:
                     state.failure_category = "agent_error"
-                    state.failure_reason = scope_error
-                    self._checkpoint_unlocked()
-                    break
-                invalid_reference = self._invalid_static_evidence_reference(
-                    candidate,
-                    assessment,
-                )
-                if invalid_reference:
-                    self._set_state(candidate, state, CandidateState.AGENT_ERROR)
-                    state.failure_category = "agent_error"
-                    state.failure_reason = invalid_reference
-                    self._checkpoint_unlocked()
-                    break
-                ledger_error = self._merge_round_artifacts(
-                    candidate,
-                    state,
-                    assessment,
-                )
-                if ledger_error:
-                    state.failure_category = "agent_error"
-                    state.failure_reason = ledger_error
+                    state.failure_reason = output_error
                     if round_index + 1 < self.max_evidence_rounds:
                         self._set_state(
                             candidate,
@@ -632,11 +679,11 @@ class CandidatePipeline:
                         self.observer.candidate_failed(
                             candidate,
                             "agent_error",
-                            ledger_error,
+                            output_error,
                         )
                         self._checkpoint_unlocked()
                         continue
-                    self._set_state(candidate, state, CandidateState.AGENT_ERROR)
+                    self._retain_accepted_assessment(candidate, state)
                     self._checkpoint_unlocked()
                     break
                 state.failure_category = ""
@@ -644,7 +691,35 @@ class CandidatePipeline:
                 self._apply_cvss(assessment)
                 previous = self.assessments.get(candidate.candidate_id)
                 assessment = self._merge_assessments(previous, assessment, state)
+                # Drop findings their own hypothesis and adjudication do not support
+                # before any disposition is read off the list, so an unsupported
+                # finding cannot carry a candidate to a terminal state and cannot
+                # suppress a sibling that the evidence does support.
+                kept, unsupported = self._gate_findings(assessment, state)
+                had_findings = bool(assessment.findings)
+                if unsupported:
+                    assessment = assessment.model_copy(update={"findings": kept})
+                    state.failure_category = "agent_error"
+                    state.failure_reason = (
+                        "Dropped unsupported finding(s): " + "; ".join(unsupported)
+                    )[:1000]
+                    self.observer.candidate_failed(
+                        candidate, "agent_error", state.failure_reason
+                    )
                 self.assessments[candidate.candidate_id] = assessment
+                if had_findings and not kept:
+                    # Every finding was an agent output error. That is not evidence the
+                    # change is benign, so this must not reach the no-findings
+                    # disposition below, which can conclude "rejected".
+                    if round_index + 1 < self.max_evidence_rounds:
+                        self._set_state(
+                            candidate, state, CandidateState.CONTEXT_READY
+                        )
+                        self._checkpoint_unlocked()
+                        continue
+                    self._retain_accepted_assessment(candidate, state)
+                    self._checkpoint_unlocked()
+                    break
 
                 if not assessment.findings:
                     pending = self._dedupe_requests(
@@ -1085,36 +1160,107 @@ class CandidatePipeline:
     ) -> bool:
         if not assessment.weakness_hypotheses:
             return False
+        kept, _ = CandidatePipeline._gate_findings(assessment, state)
+        return len(kept) == len(assessment.findings)
+
+    @staticmethod
+    def _gate_findings(
+        assessment: CandidateAssessment,
+        state: CandidateWorkState,
+    ) -> tuple[list[VulnerabilityFinding], tuple[str, ...]]:
+        """Split findings into those their own evidence supports and those it does not.
+
+        A finding qualifies when the latest round still supports its hypothesis, that
+        hypothesis cites evidence and names an exploitation primitive with a causal
+        chain, and the finding carries exactly the CWE its adjudication selected. One
+        semantic change may back only one finding, so a finding claiming an
+        already-claimed change is dropped rather than counted as a second
+        vulnerability — competing interpretations of a single changed hunk are not two
+        bugs.
+
+        Every criterion is a property of one finding, so the result selects rather
+        than vetoes. A single finding that contradicts its own adjudication used to
+        sink every sibling in the assessment with it: the candidate fell to
+        ``insufficient``, and a well-supported finding never reached the report even
+        though nothing was wrong with its own evidence.
+        """
         latest = CandidatePipeline._latest_hypothesis_actions(state)
         adjudications = {
             adjudication.hypothesis_id: adjudication
             for adjudication in assessment.cwe_adjudications
         }
-        claimed_changes: set[str] = set()
-        for finding in assessment.findings:
+
+        def _label(finding: VulnerabilityFinding) -> str:
+            return (
+                f"{finding.function_name} {finding.cwe_id} "
+                f"(hypothesis {finding.hypothesis_id or 'unset'})"
+            )
+
+        # Pass 1 — criteria that depend only on the finding and its own hypothesis.
+        eligible: list[tuple[int, VulnerabilityFinding, HypothesisRevision]] = []
+        dropped: list[str] = []
+        for index, finding in enumerate(assessment.findings):
             revision = latest.get(finding.hypothesis_id)
             adjudication = adjudications.get(finding.hypothesis_id)
-            if (
-                revision is None
-                or revision.action != "support"
-                or not revision.evidence_ids
-                or adjudication is None
-                or adjudication.selected_cwe_id != finding.cwe_id
-            ):
-                return False
-            if (
-                not revision.exploitation_primitive
-                or len(revision.causal_chain) < 2
-            ):
-                return False
+            if revision is None or revision.action != "support":
+                dropped.append(f"{_label(finding)}: no hypothesis the latest round supports")
+            elif not revision.evidence_ids:
+                dropped.append(f"{_label(finding)}: supporting hypothesis cites no evidence")
+            elif adjudication is None:
+                dropped.append(f"{_label(finding)}: hypothesis carries no CWE adjudication")
+            elif adjudication.selected_cwe_id != finding.cwe_id:
+                dropped.append(
+                    f"{_label(finding)}: adjudication selected "
+                    f"{adjudication.selected_cwe_id}"
+                )
+            elif not revision.exploitation_primitive or len(revision.causal_chain) < 2:
+                dropped.append(
+                    f"{_label(finding)}: hypothesis names no exploitation primitive and chain"
+                )
+            else:
+                eligible.append((index, finding, revision))
+
+        # Pass 2 — one semantic change backs one finding. Competing interpretations of
+        # a single changed hunk are not two vulnerabilities, so the strongest claim
+        # takes the change and the rest are dropped. Resolving by _finding_rank rather
+        # than by position keeps this from turning on the order the model happened to
+        # emit; the original index only breaks exact ties, so the result is stable.
+        claimed_changes: set[str] = set()
+        survivors: set[int] = set()
+        for index, finding, revision in sorted(
+            eligible,
+            key=lambda item: (CandidatePipeline._finding_rank(item[1]), -item[0]),
+            reverse=True,
+        ):
             if claimed_changes.intersection(revision.change_ids):
-                return False
+                dropped.append(
+                    f"{_label(finding)}: its semantic change already backs a "
+                    f"better-supported finding"
+                )
+                continue
             claimed_changes.update(revision.change_ids)
-        return True
+            survivors.add(index)
+
+        kept = [
+            finding
+            for index, finding, _ in eligible
+            if index in survivors
+        ]
+        return kept, tuple(dropped)
 
     def require_complete(self) -> None:
-        """Reject finalization while a candidate remains in a non-terminal state."""
-        incomplete = [
+        """Reject finalization while a candidate was never scheduled to an outcome.
+
+        ``INSUFFICIENT`` and ``AGENT_ERROR`` are *outcomes*: the candidate ran, and
+        its evidence gap or malformed output is already excluded from
+        :meth:`reportable_assessments` and already published by :meth:`diagnostics`.
+        Treating them as an incomplete run aborted the whole analysis over one
+        candidate — discarding every other candidate's accepted assessment and the
+        report that names the gap. Only ``PENDING``, ``CONTEXT_READY``, and
+        ``INVESTIGATING`` mean the scheduler itself did not finish, which is an
+        invariant violation rather than an analysis result.
+        """
+        unscheduled = [
             state
             for state in self.states.values()
             if state.state
@@ -1122,15 +1268,13 @@ class CandidatePipeline:
                 CandidateState.PENDING,
                 CandidateState.CONTEXT_READY,
                 CandidateState.INVESTIGATING,
-                CandidateState.INSUFFICIENT,
-                CandidateState.AGENT_ERROR,
             }
         ]
-        if not incomplete:
+        if not unscheduled:
             return
         details = "; ".join(
             f"{state.candidate_id}={state.state.value}: {state.failure_reason}"
-            for state in incomplete
+            for state in unscheduled
         )
         raise RuntimeError(
             f"Candidate analysis is incomplete; refusing to produce a clean final report. {details}"
@@ -1171,16 +1315,31 @@ class CandidatePipeline:
         candidate: FunctionEvidencePair,
         assessment: CandidateAssessment,
     ) -> str:
-        """Reject output that is not owned by the scheduled function pair."""
-        identities = {
-            (
-                side.function_name,
-                _canonical_address(side.function_address),
-            )
+        """Reject output that is not owned by the scheduled function pair.
+
+        The gate compares *which* functions an item names, not how it spells them.
+        A pair whose sides were renamed or relocated has two legitimate identities,
+        and an agent that labels such an item ``"before_name / after_name"`` at
+        ``"before_addr (before) / after_addr (after)"`` has still analyzed exactly
+        the scheduled pair — only its label is composite. Requiring one
+        ``(name, address)`` tuple to match exactly turned that formatting choice
+        into a terminal candidate failure. An item therefore passes when its
+        identity matches a side exactly, and otherwise when every name and every
+        address its label mentions belongs to the pair. Naming any other function —
+        a caller, callee, or the neighbouring candidate — is still rejected as an
+        agent output error.
+        """
+        scoped_names = {
+            side.function_name
             for side in (candidate.before, candidate.after)
-            if side is not None and side.function_name and side.function_address
+            if side is not None and side.function_name
         }
-        if not identities:
+        scoped_addresses = {
+            _canonical_address(side.function_address)
+            for side in (candidate.before, candidate.after)
+            if side is not None and side.function_address
+        }
+        if not scoped_names or not scoped_addresses:
             return ""
 
         scoped_items = [
@@ -1191,15 +1350,24 @@ class CandidatePipeline:
             for item in assessment.findings
         ]
         for item_kind, function_name, function_address in scoped_items:
-            identity = (
-                function_name,
-                _canonical_address(function_address),
+            if (
+                function_name in scoped_names
+                and _canonical_address(function_address) in scoped_addresses
+            ):
+                continue
+            names = _identity_name_tokens(function_name)
+            addresses = _identity_address_tokens(function_address)
+            if (
+                names
+                and names <= scoped_names
+                and addresses
+                and addresses <= scoped_addresses
+            ):
+                continue
+            return (
+                f"Candidate {candidate.candidate_id} returned {item_kind} for "
+                f"out-of-scope function {function_name}@{function_address}"
             )
-            if identity not in identities:
-                return (
-                    f"Candidate {candidate.candidate_id} returned {item_kind} for "
-                    f"out-of-scope function {function_name}@{function_address}"
-                )
         return ""
 
     @staticmethod
@@ -1586,20 +1754,15 @@ class CandidatePipeline:
         requests: list[EvidenceRequest] = []
         truncated_hunks = [hunk for hunk in candidate.diff_hunks if hunk.truncated]
         if before_selector and truncated_hunks:
-            first_hunk = truncated_hunks[0]
-            start_line = max(1, first_hunk.before_start - 10)
-            line_count = min(
-                200,
-                max(1, first_hunk.before_end - start_line + 10),
-            )
             requests.append(
                 EvidenceRequest(
                     kind="code_slice",
                     role="before",
                     function_name_or_address=before_selector,
-                    start_line=start_line,
-                    line_count=line_count,
-                    reason="The compact diff omits code needed to verify the proposed root cause.",
+                    reason=(
+                        "The compact diff omits function body evidence needed to verify "
+                        "the proposed root cause."
+                    ),
                 )
             )
         if (
@@ -1725,10 +1888,7 @@ class CandidatePipeline:
         candidate: FunctionEvidencePair | None = None,
     ) -> list[EvidenceRequest]:
         requests = CandidatePipeline._normalize_requests(requests, candidate)
-        unique: dict[
-            tuple[str, str, str, tuple[str, ...], str, int | None, int, int],
-            EvidenceRequest,
-        ] = {}
+        unique: dict[_RequestKey, EvidenceRequest] = {}
         completed_requests = CandidatePipeline._normalize_requests(
             [
                 evidence.request
@@ -1769,7 +1929,7 @@ class CandidatePipeline:
     @staticmethod
     def _request_key(
         request: EvidenceRequest,
-    ) -> tuple[str, str, str, tuple[str, ...], str, int | None, int, int]:
+    ) -> _RequestKey:
         """Identify an immutable evidence query independently of its rationale."""
         return (
             request.kind,
@@ -1778,8 +1938,6 @@ class CandidatePipeline:
             tuple(request.related_functions),
             request.paired_function_name_or_address,
             request.length,
-            request.start_line,
-            request.line_count,
         )
 
     def _checkpoint(self) -> None:

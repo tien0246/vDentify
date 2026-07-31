@@ -2,6 +2,8 @@ import json
 import threading
 from pathlib import Path
 
+import pytest
+
 from vdentify.benchmark.models import BenchmarkCase, BuildRecord, RunRecord
 from vdentify.benchmark.runner import (
     CaseRuntime,
@@ -40,7 +42,7 @@ def test_run_stage_supports_parallel_processes(monkeypatch, tmp_path: Path) -> N
     )
     monkeypatch.setattr(
         "vdentify.benchmark.runner._case_resources",
-        lambda *_args: (4096, 2867, 1024),
+        lambda *_args, **_kwargs: (4096, 2867, 1024),
     )
     monkeypatch.setattr(
         "vdentify.benchmark.runner.stop_mcp_servers", lambda **_kwargs: True
@@ -66,20 +68,42 @@ def test_run_stage_supports_parallel_processes(monkeypatch, tmp_path: Path) -> N
     assert len({item[1:] for item in observed}) == 2
 
 
-def test_codeql_uses_half_of_each_case_memory_budget(
+def test_codeql_gets_the_whole_lane_not_a_fraction(
     monkeypatch, tmp_path: Path
 ) -> None:
+    """A 6 GiB lane must give CodeQL 6 GiB.
+
+    IDA export finishes before the CodeQL build starts, so halving the lane would
+    cap CodeQL at half the container it runs inside for no benefit.
+    """
     workspace = BenchmarkWorkspace(tmp_path)
     workspace.ensure()
     monkeypatch.setattr(
-        "vdentify.benchmark.runner._docker_memory_mb",
-        lambda: 24_000,
+        "vdentify.benchmark.runner._docker_memory_mb", lambda: 24_000
     )
 
-    case_memory_mb, codeql_ram_mb, _ = _case_resources(workspace, jobs=2)
+    derived_memory, derived_codeql, _ = _case_resources(workspace, jobs=2)
+    assert (derived_memory, derived_codeql) == (10_800, 10_800)
 
-    assert case_memory_mb == 10_800
-    assert codeql_ram_mb == 5_400
+    stated_memory, stated_codeql, _ = _case_resources(
+        workspace, jobs=16, case_memory_mb=6144
+    )
+    assert (stated_memory, stated_codeql) == (6144, 6144)
+
+
+def test_lane_below_the_floor_is_rejected(monkeypatch, tmp_path: Path) -> None:
+    """Derivation shrinks with lane count, so 32 lanes on 24 GiB starve."""
+    workspace = BenchmarkWorkspace(tmp_path)
+    workspace.ensure()
+    monkeypatch.setattr(
+        "vdentify.benchmark.runner._docker_memory_mb", lambda: 24_000
+    )
+
+    with pytest.raises(ValueError, match="below the 4096 MiB floor"):
+        _case_resources(workspace, jobs=32)
+
+    with pytest.raises(ValueError, match="below the 4096 MiB floor"):
+        _case_resources(workspace, jobs=1, case_memory_mb=2048)
 
 
 def test_runner_reads_full_pipeline_metrics(tmp_path: Path) -> None:

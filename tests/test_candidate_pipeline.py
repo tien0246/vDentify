@@ -633,18 +633,16 @@ def test_investigation_cache_is_scoped_to_targeted_evidence(tmp_path):
     assert resumed.get(candidate) is None
 
 
-def test_work_order_deduplication_preserves_distinct_code_ranges():
+def test_work_order_deduplication_reuses_complete_function_body():
     first = EvidenceRequest(
         kind="code_slice",
         role="before",
         function_name_or_address="0x1000",
-        start_line=1,
-        line_count=40,
-        reason="Inspect the first unresolved operation in this function.",
+        reason="Inspect the unresolved operation in this function.",
     )
-    second = first.model_copy(update={"start_line": 81})
+    second = first.model_copy(update={"reason": "Inspect the same function body again."})
 
-    assert CandidatePipeline._dedupe_requests([first, second]) == [first, second]
+    assert CandidatePipeline._dedupe_requests([first, second]) == [second]
 
 
 def test_work_order_deduplication_reuses_completed_immutable_evidence():
@@ -679,7 +677,7 @@ def test_work_order_deduplication_canonicalizes_candidate_name_and_address():
     ]
 
 
-def test_truncated_hunk_requests_only_its_pseudocode_window():
+def test_truncated_hunk_requests_complete_pseudocode():
     candidate = _scoped_candidate()
     candidate.diff_hunks = [
         CodeDiffHunk(
@@ -695,8 +693,9 @@ def test_truncated_hunk_requests_only_its_pseudocode_window():
     requests = CandidatePipeline._derive_work_orders(candidate, _rejected())
     code_request = next(request for request in requests if request.kind == "code_slice")
 
-    assert code_request.start_line == 290
-    assert code_request.line_count == 60
+    assert code_request.function_name_or_address == "0x00001000"
+    assert "start_line" not in type(code_request).model_fields
+    assert "line_count" not in type(code_request).model_fields
 
 
 def test_unclassified_candidate_can_request_evidence_before_rejection(tmp_path):
@@ -1324,6 +1323,194 @@ def test_out_of_scope_finding_is_rejected(tmp_path):
     assert candidate.candidate_id not in pipeline.assessments
 
 
+def _renamed_pair_candidate(candidate_id: str = "candidate-1") -> FunctionEvidencePair:
+    """A pair whose sides carry different names and addresses, as BinDiff reports."""
+    candidate = _candidate(candidate_id)
+    candidate.after = FunctionSideEvidence(
+        role="after",
+        function_name="copy_field_fixed",
+        function_address="0x1020",
+    )
+    return candidate
+
+
+def test_composite_pair_label_stays_in_scope():
+    assessment = _verified_with_flow_claim()
+    assessment.findings[0].function_name = "copy_field / copy_field_fixed"
+    assessment.findings[0].function_address = "0x1000 (before) / 0x1020 (after)"
+
+    assert (
+        CandidatePipeline._assessment_scope_error(
+            _renamed_pair_candidate(), assessment
+        )
+        == ""
+    )
+
+
+def test_partly_out_of_scope_composite_label_is_rejected():
+    assessment = _verified_with_flow_claim()
+    assessment.findings[0].function_name = "copy_field / caller_of_copy_field"
+    assessment.findings[0].function_address = "0x1000 (before) / 0x2000 (after)"
+
+    assert "out-of-scope function" in CandidatePipeline._assessment_scope_error(
+        _renamed_pair_candidate(), assessment
+    )
+
+
+def test_scope_error_is_retried_while_evidence_rounds_remain(tmp_path):
+    candidate = _renamed_pair_candidate()
+    calls = 0
+
+    def analyze(call):
+        nonlocal calls
+        calls += 1
+        assessment = _verified_with_flow_claim()
+        if calls == 1:
+            assessment.findings[0].function_name = "caller_of_copy_field"
+            assessment.findings[0].function_address = "0x2000"
+        return assessment, CandidateRunMetrics(total_tokens=10)
+
+    def execute(requests):
+        return [
+            TargetedEvidence(
+                request=request,
+                payload={
+                    "status": "success",
+                    "role": "before",
+                    "function_name": request.function_name_or_address,
+                    "function_address": "0x2000",
+                    "edges": [{"source": {}, "sink": {}}],
+                },
+            )
+            for request in requests
+        ]
+
+    pipeline = CandidatePipeline(
+        [candidate],
+        tmp_path / "state.json",
+        max_evidence_rounds=3,
+        work_order_executor=execute,
+    )
+    state = pipeline.states[candidate.candidate_id]
+    state.verified_direct_edges = [
+        ("before", "main", "0x2000", "copy_field", "0x1000"),
+        ("before", "copy_field", "0x1000", "memcpy", "0x3000"),
+    ]
+    state.value_flow_functions = [("before", "copy_field", "0x1000")]
+
+    pipeline.run(analyze)
+
+    # Round 1's mislabelled finding costs a round, not the candidate.
+    assert calls == 3
+    assert state.state is CandidateState.VERIFIED
+    assert state.failure_category == ""
+    assert candidate.candidate_id in pipeline.assessments
+
+
+def _two_finding_assessment():
+    """One strong and one weak finding, each consistent with its own adjudication.
+
+    The weak finding is emitted first, so anything resolving a conflict by list
+    order rather than by evidence would keep it.
+    """
+    assessment = _verified_with_flow_claim()
+    strong = assessment.findings[0]
+    strong.hypothesis_id = "strong-hypothesis"
+    weak = strong.model_copy(
+        update={
+            "hypothesis_id": "weak-hypothesis",
+            "cwe_id": "CWE-121",
+            "verified": False,
+            "confidence": 0.4,
+            "edge_evidence": [],
+            "ordered_evidence": [],
+        }
+    )
+    assessment.findings = [weak, strong]
+    base = assessment.weakness_hypotheses[0]
+    assessment.weakness_hypotheses = [
+        base.model_copy(update={"hypothesis_id": "strong-hypothesis"}),
+        base.model_copy(
+            update={
+                "hypothesis_id": "weak-hypothesis",
+                "candidate_cwe_ids": ["CWE-121"],
+            }
+        ),
+    ]
+    adjudication = assessment.cwe_adjudications[0]
+    assessment.cwe_adjudications = [
+        adjudication.model_copy(update={"hypothesis_id": "strong-hypothesis"}),
+        adjudication.model_copy(
+            update={
+                "hypothesis_id": "weak-hypothesis",
+                "selected_cwe_id": "CWE-121",
+            }
+        ),
+    ]
+    return assessment
+
+
+def _ledger_state(*, shared_change: bool):
+    state = CandidateWorkState(candidate_id="candidate-1")
+    revision = HypothesisRevision(
+        hypothesis_id="strong-hypothesis",
+        action="support",
+        invariant="The destination must remain within its allocated object.",
+        causal_operation="A caller-controlled length reaches a fixed-size copy.",
+        exploitation_primitive="Write beyond the destination object boundary.",
+        demonstrated_effect="Adjacent memory can be overwritten by the copy.",
+        causal_chain=["The caller controls the length.", "The copy overflows."],
+        candidate_cwe_ids=["CWE-120"],
+        evidence_ids=["before-code-evidence"],
+        change_ids=["change-1"],
+    )
+    state.hypothesis_ledger = [
+        revision,
+        revision.model_copy(
+            update={
+                "hypothesis_id": "weak-hypothesis",
+                "candidate_cwe_ids": ["CWE-121"],
+                "change_ids": ["change-1"] if shared_change else ["change-2"],
+            }
+        ),
+    ]
+    return state
+
+
+def test_finding_contradicting_its_adjudication_does_not_sink_its_sibling():
+    assessment = _two_finding_assessment()
+    # Only the weak finding now disagrees with what its own adjudication selected.
+    assessment.findings[0].cwe_id = "CWE-787"
+    state = _ledger_state(shared_change=False)
+
+    kept, dropped = CandidatePipeline._gate_findings(assessment, state)
+
+    assert [finding.cwe_id for finding in kept] == ["CWE-120"]
+    assert any("adjudication selected CWE-121" in reason for reason in dropped)
+
+
+def test_shared_semantic_change_keeps_the_stronger_finding_not_the_first():
+    """Competing readings of one changed hunk are one finding, chosen by strength."""
+    assessment = _two_finding_assessment()
+    state = _ledger_state(shared_change=True)
+
+    kept, dropped = CandidatePipeline._gate_findings(assessment, state)
+
+    # The weak finding is emitted first but is unverified with no evidence records.
+    assert [finding.cwe_id for finding in kept] == ["CWE-120"]
+    assert any("better-supported finding" in reason for reason in dropped)
+
+
+def test_distinct_semantic_changes_keep_both_findings():
+    assessment = _two_finding_assessment()
+    state = _ledger_state(shared_change=False)
+
+    kept, dropped = CandidatePipeline._gate_findings(assessment, state)
+
+    assert sorted(finding.cwe_id for finding in kept) == ["CWE-120", "CWE-121"]
+    assert dropped == ()
+
+
 def test_resume_discards_out_of_scope_checkpoint_assessment(tmp_path):
     candidate = _scoped_candidate()
     checkpoint = tmp_path / "state.json"
@@ -1466,11 +1653,16 @@ def test_agent_error_is_terminal_but_not_reportable(tmp_path):
     pipeline = CandidatePipeline([_candidate()], tmp_path / "state.json")
     pipeline.run(analyze)
 
-    with pytest.raises(RuntimeError, match="candidate-1=agent_error"):
-        pipeline.require_complete()
+    # An agent output error is a candidate outcome, not an unfinished run: it stays
+    # out of the report through reportable_assessments and is published as a
+    # diagnostic instead of aborting finalization.
+    pipeline.require_complete()
 
     assert pipeline.reportable_assessments() == []
     assert pipeline.states["candidate-1"].state is CandidateState.AGENT_ERROR
+    assert any(
+        category == "agent_error" for category, _, _ in pipeline.diagnostics()
+    )
 
 
 def test_single_function_call_chain_becomes_bidirectional_discovery():
@@ -1582,7 +1774,14 @@ def test_agent_error_assessment_is_not_reportable(tmp_path):
     pipeline.states["candidate-1"].state = CandidateState.AGENT_ERROR
 
     assert pipeline.reportable_assessments() == []
-    with pytest.raises(RuntimeError, match="candidate-1=agent_error"):
+    pipeline.require_complete()
+
+
+def test_unscheduled_candidate_still_blocks_finalization(tmp_path):
+    pipeline = CandidatePipeline([_candidate()], tmp_path / "state.json")
+    pipeline.states["candidate-1"].state = CandidateState.INVESTIGATING
+
+    with pytest.raises(RuntimeError, match="candidate-1=investigating"):
         pipeline.require_complete()
 
 
@@ -1618,9 +1817,14 @@ def test_last_valid_assessment_survives_later_agent_output_error(tmp_path):
     )
 
     assert pipeline.run(analyze) == [assessment]
-    assert pipeline.states["candidate-1"].state is CandidateState.AGENT_ERROR
-    with pytest.raises(RuntimeError, match="candidate-1=agent_error"):
-        pipeline.require_complete()
+    # The accepted round-1 assessment keeps the terminal state its own gates earn
+    # instead of being erased by the later round's malformed output, and the failed
+    # round is still published as an agent-output diagnostic.
+    state = pipeline.states["candidate-1"]
+    assert state.state is CandidateState.SUPPORTED
+    assert state.failure_category == "agent_error"
+    assert pipeline.reportable_assessments() == [assessment]
+    pipeline.require_complete()
 
 
 def test_repeated_targeted_evidence_stops_without_another_llm_round(tmp_path):

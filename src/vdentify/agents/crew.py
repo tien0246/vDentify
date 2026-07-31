@@ -59,13 +59,64 @@ DEEP_ANALYSIS_TOOLS = {
 INVESTIGATION_TASK_TEMPLATE = """\
 Investigate exactly candidate {candidate_id}.
 
+This candidate is one function pair and nothing else:
+{scope_block}
+Set function_name and function_address on every record you emit to one of those
+identities, copied verbatim. Never combine the two sides into a single label, and never
+emit a record for a caller, callee, or neighbouring function — name those in the
+reasoning text instead.
+
 Reconstruct the changed security invariant from the supplied FunctionEvidencePair.
 Changed hunks are evidence; omitted code is unknown. Focus on the concrete operation,
 object, lifetime or bounds invariant, before behavior, after behavior, and demonstrated
 effect. Do not classify the CWE in this stage.
 
-Use tools only to answer a named evidence gap. Prefer the smallest code slice. Use type
-and microcode evidence for ambiguous memory, lifetime, ownership, or value semantics.
+Patch direction: the before side is the vulnerable build, the after side is the fixed
+build. Every hypothesis must state a weakness that exists in the before side. Code that
+appears only in the after side is the remediation — evidence of the invariant the fix
+restores, never a defect of its own. For each added, removed, or reordered operation,
+first name the invariant it enforces, then state how the before side violates that
+invariant by not performing it. An added guard, ordering, or bookkeeping step whose own
+operands are constrained by construction is not a weakness in the after side.
+
+Name the restored invariant's family before proposing a hypothesis, and say which
+operand the before side leaves unconstrained:
+  - bounds or capacity: a length, index, or remaining-space value is constrained before
+    a read or write;
+  - object lifetime and reclamation: an object stays valid across an operation that can
+    release, reuse, or reclaim memory — publishing it into the structure an allocator,
+    collector, or runtime consults to decide liveness, taking or dropping a reference or
+    ownership count, or moving a release relative to its last use;
+  - initialization, clearing, or reset of a reused buffer or field;
+  - type or tag agreement between the producer of a value and its consumers;
+  - arithmetic domain: overflow, truncation, sign, or a zero divisor;
+  - authorization or a state precondition guarding the operation.
+
+Read a paired publish/unpublish bracket as lifetime protection. When the after side
+registers a freshly produced object into a structure reached from a parameter or global,
+runs a region of calls, then unregisters it, the invariant is that the object must stay
+valid across that region; the before side omits the bracket, so state that outlives the
+object keeps referencing it while the bracketed callees may release it. Establish what
+inside the bracket can release the object by inspecting the bracketed callees' bodies,
+then report the later use of the released object as the effect. Check the reverse
+direction too: an after-only release, clear, or counter decrement means the before side
+leaked or double-owned the object instead.
+
+Refuting a reclamation hypothesis takes evidence about the mechanism that reclaims the
+object, not evidence about the allocator. A managed runtime reclaims from a separate
+collector that an allocation-time check invokes, so no release appears in the
+allocation function, in an interning or lookup routine, or in a container's resize
+path even when a collector exists — finding none there refutes nothing. Locate the
+allocation-time check and the routine it calls before concluding that nothing reclaims
+the object, and when neither can be located leave the hypothesis standing with the gap
+recorded in uncertainty: unresolved is not refuted. A structure that several callers
+publish typed entries into and pop after use is a root set such a collector scans;
+that it also serves as a value, operand, or argument stack does not make it something
+else.
+
+Use tools only to answer a named evidence gap. get_code_slice returns the complete
+pseudocode body. Use type and microcode evidence for ambiguous memory, lifetime,
+ownership, or value semantics.
 Use assembly only when pseudocode is absent or ambiguous. Call adjacency proves
 reachability, not value flow; verify ordered chains and use trace_value_flow for
 source/sink claims. An unavailable tool result is not negative evidence.
@@ -115,6 +166,15 @@ investigation was produced under.
 def _select_tools(tools: list, allowed_names: set[str]) -> list:
     """Select the MCP tools relevant to one analysis stage."""
     return [tool for tool in tools if tool.name in allowed_names]
+
+
+def candidate_scope_block(evidence: Any) -> str:
+    lines = [
+        f"  {side.role or role}: {side.function_name}@{side.function_address}"
+        for role, side in (("before", evidence.before), ("after", evidence.after))
+        if side is not None and side.function_name and side.function_address
+    ]
+    return "\n".join(lines) if lines else "  (no resolved function identity)"
 
 
 def _agent_max_iterations() -> int:
@@ -215,6 +275,7 @@ def create_candidate_investigation_crew(
     investigation_task = Task(
         description=INVESTIGATION_TASK_TEMPLATE.format(
             candidate_id=evidence.candidate_id,
+            scope_block=candidate_scope_block(evidence),
             function_body_evidence_rule=FUNCTION_BODY_EVIDENCE_RULE,
             work_order_json=work_order_json,
             prior_hypothesis_json=prior_hypothesis_json,
@@ -296,6 +357,14 @@ advisory label. A record from the reference that is not one of the hypothesis' o
 candidate_cwe_ids is a legitimate choice when it matches the evidence more closely.
 If the supplied taxonomy records cannot support a classification, request the missing
 evidence or return no finding.
+
+Every finding describes the vulnerable before build, so name the weakness the before
+side carries rather than the operation the after side adds. This candidate covers one
+function pair and nothing else:
+{candidate_scope_block(evidence)}
+Copy one of those identities verbatim into each finding's function_name and
+function_address, preferring the before identity, and never combine the two sides into
+one label.
 
 Return CandidateClassification with the exact candidate_id. Adjudicate the strongest
 causal primitive before selecting its CWE. Emit a VulnerabilityFinding for any

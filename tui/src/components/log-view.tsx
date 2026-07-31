@@ -64,9 +64,22 @@ export function LogView(props: LogViewProps) {
   }
 
   props.registerJump?.(jump)
+  // Restore a remembered offset once per scope, and never again for that
+  // scope. `restoreOffset` is fed by the same `onScrollState` this view calls
+  // on every wheel notch, so an effect that simply reacted to it re-entered
+  // on the user's own scrolling: each notch wrote the new offset to the
+  // store, which changed `restoreOffset`, which scrolled the box back to
+  // where it already was and re-reported it — a forced re-scroll, a relayout
+  // and a second store write for every single notch, all of it fighting the
+  // gesture in progress.
+  let restoredScopeKey: string | undefined
+  let hasRestored = false
   createEffect(() => {
-    props.scopeKey
+    const scopeKey = props.scopeKey
     const offset = props.restoreOffset
+    if (hasRestored && scopeKey === restoredScopeKey) return
+    hasRestored = true
+    restoredScopeKey = scopeKey
     queueMicrotask(() => {
       if (!scrollbox) return
       if (offset === undefined) jump()

@@ -5,7 +5,7 @@ import {
   useTerminalDimensions,
 } from "@opentui/solid"
 import { createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js"
-import { reconcile, type SetStoreFunction } from "solid-js/store"
+import { type SetStoreFunction } from "solid-js/store"
 import { isAbsolute, resolve } from "node:path"
 
 import {
@@ -15,13 +15,14 @@ import {
   parseAuditNdjson,
 } from "./audit"
 import { startBackend, type BackendHandle } from "./backend"
-import { appendStderrLine, dispatchEvent } from "./reducer"
+import { applyBackendUpdates, type BackendUpdate } from "./reducer"
 import { copyText } from "./services/clipboard"
 import {
   buildGanttRows,
   candidateDisplayStatus,
   candidateScopes,
   currentCandidateScope,
+  groupScopesByCandidate,
   selectScope,
 } from "./selectors"
 import {
@@ -60,6 +61,10 @@ const filters: FilterValue[] = ["All", "Running", "Failed", "Candidates", "Syste
 // with "Failed to create TextBuffer" during a long real run — so every
 // list below is capped to its most recent entries, oldest first.
 const MAX_RENDERED_ENTRIES = 400
+// One frame at the renderer's 30 fps target (see index.tsx). Backend updates
+// that arrive within the same frame are folded into a single store write, so
+// the reactive graph runs at the frame rate rather than the event rate.
+const UPDATE_FLUSH_INTERVAL_MS = 33
 const tabNames: Record<SelectedTab, DetailTab> = {
   logs: "Activity",
   stream: "Full Log",
@@ -113,6 +118,26 @@ function operationsForScopes(state: FrontendState, scopes: ScopeState[]): Operat
     .map((id) => state.operations[id])
     .filter((operation): operation is OperationState => operation !== undefined)
     .sort((left, right) => left.startedAt.localeCompare(right.startedAt))
+}
+
+/** Names of the in-flight operations, bucketed by the scope they belong to.
+ *
+ * The sidebar only ever shows what a candidate is doing *right now*, but it
+ * used to get there by materialising every operation of every candidate
+ * (`operationsForScopes` per row) and filtering for the running ones — a full
+ * pass over the run's entire call history to find the two or three calls
+ * actually in flight. `runningOperationIds` is already exactly that short
+ * list, so one pass over it replaces the whole scan. */
+function runningOperationNamesByScope(state: FrontendState): Map<string, string[]> {
+  const byScope = new Map<string, string[]>()
+  for (const id of state.runningOperationIds) {
+    const operation = state.operations[id]
+    if (operation === undefined) continue
+    const names = byScope.get(operation.scopeId)
+    if (names === undefined) byScope.set(operation.scopeId, [operation.name])
+    else names.push(operation.name)
+  }
+  return byScope
 }
 
 // `run.elapsedSeconds` only ever gets a value from the backend's own
@@ -227,15 +252,16 @@ export function buildWorkflowItems(state: FrontendState): WorkUnitItem[] {
   if (finalReportScope && !afterCandidateItems.some((item) => item.scopeId === finalReportScope.id)) {
     afterCandidateItems.push(scopeItem(finalReportScope, "report"))
   }
+  const scopesByCandidate = groupScopesByCandidate(state)
+  const runningByScope = runningOperationNamesByScope(state)
   const candidateItems = state.candidateOrder.flatMap((candidateId, index) => {
     const candidate = state.candidates[candidateId]
     if (!candidate) return []
-    const scopes = candidateScopes(state, candidateId)
+    const scopes = scopesByCandidate.get(candidateId) ?? []
     const current = currentCandidateScope(scopes)
     if (!current) return []
     const round = current.round ? ` R${current.round}` : ""
-    const operations = operationsForScopes(state, scopes)
-    const active = operations.filter((operation) => operation.status === "running")
+    const active = scopes.flatMap((scope) => runningByScope.get(scope.id) ?? [])
     const ordinal = String(index + 1).padStart(2, "0")
     const displayStatus = candidateDisplayStatus(candidate, current)
     const description = displayStatus === "queued"
@@ -252,7 +278,7 @@ export function buildWorkflowItems(state: FrontendState): WorkUnitItem[] {
       candidateId,
       address: candidate.beforeAddress || candidate.afterAddress,
       workflow: candidateWorkflow(scopes),
-      activeOperations: active.map((operation) => operation.name).join("  ·  "),
+      activeOperations: active.join("  ·  "),
       issueCount: scopes.reduce(
         (total, scope) => total + scope.errorCount + scope.warningCount,
         0,
@@ -502,9 +528,17 @@ export function Dashboard(props: DashboardProps) {
           : undefined,
       })),
   )
-  const artifactPaths = createMemo(() => [
-    ...new Set(selectedScopes().flatMap((scope) => scope.artifactPaths)),
-  ])
+  // Compared by contents, not array identity. `selectedScopes()` rebuilds on
+  // every event (its inputs are fresh objects each time), so an identity-
+  // compared memo here handed a "new" path list to the effect below on every
+  // event and made it re-read every artifact off disk continuously, even
+  // though the paths themselves change only a handful of times per run.
+  const artifactPaths = createMemo(
+    () => [...new Set(selectedScopes().flatMap((scope) => scope.artifactPaths))],
+    undefined,
+    { equals: (before, after) =>
+        before.length === after.length && before.every((path, index) => path === after[index]) },
+  )
   const resultArtifactPaths = createMemo(() =>
     filterResultArtifactPaths(artifactPaths(), selectedScopes()),
   )
@@ -530,52 +564,20 @@ export function Dashboard(props: DashboardProps) {
         }
       }),
   )
-  const activeOperations = createMemo(() =>
-    Object.values(props.state.operations).filter((operation) => operation.status === "running"),
-  )
-  // Every LLM/tool call across the whole run, not just the selected
-  // candidate — a live count computed straight from the operations already
-  // streamed in, independent of the one-shot `llm_usage` summary that only
-  // arrives with the final report.
-  const liveCallCounts = createMemo(() => {
-    const operations = Object.values(props.state.operations)
-    return {
-      llm: operations.filter((operation) => operation.kind === "llm").length,
-      tool: operations.filter((operation) => operation.kind === "tool").length,
-    }
-  })
-  // Token counts and the model/endpoint in use, accumulated live from each
-  // LLM operation's own started/completed event data — the same source
-  // liveCallCounts reads from — rather than waiting for the one-shot
-  // `llm_usage` summary that only arrives with the final report.
-  const liveLlmInfo = createMemo(() => {
-    let inputTokens = 0
-    let outputTokens = 0
-    let cachedTokens = 0
-    let model: string | null = null
-    let baseUrl: string | null = null
-    for (const operation of Object.values(props.state.operations)) {
-      if (operation.kind !== "llm") continue
-      const details = operation.details
-      if (typeof details.input_tokens === "number") inputTokens += details.input_tokens
-      if (typeof details.output_tokens === "number") outputTokens += details.output_tokens
-      if (typeof details.cached_tokens === "number") cachedTokens += details.cached_tokens
-      if (typeof details.model === "string" && details.model.length > 0) model = details.model
-      if (typeof details.base_url === "string" && details.base_url.length > 0) baseUrl = details.base_url
-    }
-    return { inputTokens, outputTokens, cachedTokens, model, baseUrl }
-  })
+  // Call counts, token totals and the model/endpoint in use are all
+  // maintained incrementally by the reducer now (see LiveTotals). They used
+  // to be memos that scanned the entire operations map, which meant three
+  // full passes over the run's whole call history on every incoming event.
+  const activeOperationCount = createMemo(() => props.state.runningOperationIds.length)
   // Reuses the same nowTick signal as liveElapsedSeconds so still-running
   // rows' bars grow in step with the rest of the live Summary tab.
   const ganttRows = createMemo(() => buildGanttRows(props.state, nowTick()))
-  const issueCount = createMemo(() =>
-    props.state.diagnostics.filter((diagnostic) => diagnostic.level !== "info").length,
-  )
-  const activeCandidateCount = createMemo(() =>
-    props.state.candidateOrder.filter((id) =>
-      candidateScopes(props.state, id).some((scope) => scope.status === "running"),
-    ).length,
-  )
+  const activeCandidateCount = createMemo(() => {
+    const scopesByCandidate = groupScopesByCandidate(props.state)
+    return props.state.candidateOrder.filter((id) =>
+      scopesByCandidate.get(id)?.some((scope) => scope.status === "running"),
+    ).length
+  })
   const phase = createMemo(() => {
     if (props.state.run.status === "failed") return "Run failed"
     if (props.state.run.status === "completed") return "Analysis complete"
@@ -622,12 +624,38 @@ export function Dashboard(props: DashboardProps) {
     const paths = [...artifactPaths()]
     void readArtifacts(paths, props.state.run.outputDir).then(setArtifacts)
   })
+  // Re-read the audit NDJSON only when a call in the current selection has
+  // actually started or finished — those are the only two moments a record
+  // is appended to those files. Keying this off `lastSequence` instead meant
+  // re-reading and re-parsing both files (which reach tens of MB on a real
+  // run, since they hold full prompts and responses) on literally every
+  // backend event, blocking the loop that draws and scrolls the Full Log tab.
+  const auditReadKey = createMemo<{ dir: string; started: number; settled: number } | null>(
+    () => {
+      if (props.state.view.selectedTab !== "stream") return null
+      const dir = props.state.run.outputDir
+      if (!dir) return null
+      const operations = selectedOperations()
+      return {
+        dir,
+        started: operations.length,
+        settled: operations.filter((operation) => operation.status !== "running").length,
+      }
+    },
+    null,
+    {
+      equals: (before, after) =>
+        before !== null &&
+        after !== null &&
+        before.dir === after.dir &&
+        before.started === after.started &&
+        before.settled === after.settled,
+    },
+  )
   createEffect(() => {
-    if (props.state.view.selectedTab !== "stream") return
-    props.state.lastSequence
-    const dir = props.state.run.outputDir
-    if (!dir) return
-    void readAuditPairs(dir).then(setAuditPairs)
+    const key = auditReadKey()
+    if (key === null) return
+    void readAuditPairs(key.dir).then(setAuditPairs)
   })
 
   const selectScopeId = (id: string, open: boolean) => {
@@ -738,8 +766,8 @@ export function Dashboard(props: DashboardProps) {
         total={props.state.run.candidateTotal}
         elapsedSeconds={liveElapsedSeconds()}
         compact={lowHeight()}
-        activeOperations={activeOperations().length}
-        issueCount={issueCount()}
+        activeOperations={activeOperationCount()}
+        issueCount={props.state.totals.issueCount}
       />
       <box flexGrow={1} flexDirection="row" minHeight={1}>
           <box
@@ -867,15 +895,15 @@ export function Dashboard(props: DashboardProps) {
                     candidateTotal={props.state.run.candidateTotal}
                     candidateCompleted={props.state.run.candidateCompleted}
                     activeCandidates={activeCandidateCount()}
-                    activeOperations={activeOperations().length}
-                    issueCount={issueCount()}
-                    liveLlmCalls={liveCallCounts().llm}
-                    liveToolCalls={liveCallCounts().tool}
-                    model={liveLlmInfo().model}
-                    baseUrl={liveLlmInfo().baseUrl}
-                    liveInputTokens={liveLlmInfo().inputTokens}
-                    liveOutputTokens={liveLlmInfo().outputTokens}
-                    liveCachedTokens={liveLlmInfo().cachedTokens}
+                    activeOperations={activeOperationCount()}
+                    issueCount={props.state.totals.issueCount}
+                    liveLlmCalls={props.state.totals.llmCalls}
+                    liveToolCalls={props.state.totals.toolCalls}
+                    model={props.state.totals.model}
+                    baseUrl={props.state.totals.baseUrl}
+                    liveInputTokens={props.state.totals.inputTokens}
+                    liveOutputTokens={props.state.totals.outputTokens}
+                    liveCachedTokens={props.state.totals.cachedTokens}
                     qualityScore={props.state.run.qualityScore}
                     findingCount={props.state.run.findingCount}
                     llmUsage={props.state.run.llmUsage}
@@ -937,15 +965,32 @@ export function App() {
   const renderer = useRenderer()
   let backend: BackendHandle | undefined
 
+  const pending: BackendUpdate[] = []
+  let flushTimer: ReturnType<typeof setTimeout> | undefined
+  const flushUpdates = () => {
+    if (flushTimer !== undefined) {
+      clearTimeout(flushTimer)
+      flushTimer = undefined
+    }
+    if (pending.length === 0) return
+    applyBackendUpdates(store, pending.splice(0, pending.length))
+  }
+  const queueUpdate = (update: BackendUpdate) => {
+    pending.push(update)
+    if (flushTimer === undefined) flushTimer = setTimeout(flushUpdates, UPDATE_FLUSH_INTERVAL_MS)
+  }
+  onCleanup(() => {
+    if (flushTimer !== undefined) clearTimeout(flushTimer)
+  })
+
   onMount(() => {
     try {
       backend = startBackend(process.argv.slice(2), {
-        onEvent: (event) => dispatchEvent(store, event),
-        onDiagnostic: (line) => store.setState(reconcile(appendStderrLine(store.state, line))),
-        onProtocolError: (error) => {
-          store.setState(reconcile(appendStderrLine(store.state, error.message)))
-        },
+        onEvent: (event) => queueUpdate({ kind: "event", event }),
+        onDiagnostic: (line) => queueUpdate({ kind: "stderr", line }),
+        onProtocolError: (error) => queueUpdate({ kind: "stderr", line: error.message }),
         onExit: (exitCode) => {
+          flushUpdates()
           if (exitCode === 0) {
             store.setState("run", "status", "completed")
             const reportScope = [...store.state.scopeOrder]
@@ -961,15 +1006,15 @@ export function App() {
           store.setState("run", "status", exitCode === 130 ? "cancelled" : "failed")
           if (exitCode === 130) return
           store.setState("view", "selectedTab", "errors")
-          store.setState(reconcile(appendStderrLine(
-            store.state,
-            `[ERROR] Backend exited with code ${exitCode}. Press q or choose Exit.`,
-          )))
+          applyBackendUpdates(store, [{
+            kind: "stderr",
+            line: `[ERROR] Backend exited with code ${exitCode}. Press q or choose Exit.`,
+          }])
         },
       })
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
-      store.setState(reconcile(appendStderrLine(store.state, message)))
+      applyBackendUpdates(store, [{ kind: "stderr", line: message }])
       store.setState("run", "status", "failed")
     }
   })

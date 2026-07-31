@@ -62,9 +62,34 @@ then proposes a `WeaknessHypothesis` for each code-supported security concern, e
 naming up to five candidate CWE IDs as *retrieval keys*, not classifications. When
 evidence is missing it emits a precise `EvidenceRequest` instead of guessing.
 
+The task states the **patch direction** explicitly: `before` is the vulnerable build
+and `after` is the fixed build, so an operation present only in `after` is the
+remediation and the reportable weakness is `before`'s failure to maintain the
+invariant that operation enforces. Without that statement the analyst is free to read
+an added guard as a defect *in the patch* and classify the fix instead of the bug. The
+task also enumerates the invariant families a patch can restore — bounds/capacity,
+object lifetime and reclamation, initialization, type/tag agreement, arithmetic
+domain, and authorization — so object lifetime is a first-class hypothesis rather than
+a footnote to bounds checking, and it reads a paired publish/unpublish bracket around
+a region of calls as lifetime protection in both directions.
+
+The task opens with the candidate's **scope block**: the `name@address` identity of
+each side, rendered by `crew.candidate_scope_block` in exactly the form
+`CandidatePipeline._assessment_scope_error` accepts. A renamed or relocated pair has
+two legitimate identities, and the gate compares which functions an item names rather
+than how it spells them, so a composite `"before / after"` label naming only this pair
+passes while a caller, callee, or neighbouring candidate is still rejected.
+
 `CandidatePipeline` fulfils outstanding evidence requests deterministically (via the
 BinQL work-order executor) and re-runs the stage for a bounded number of rounds
-(`max_evidence_rounds`, default 2). Reachability (`verify_call_chain`) is kept
+(`max_evidence_rounds`, default 2). Because rounds refine one candidate, an
+agent-output error — a malformed identity, an unknown evidence reference, or a ledger
+violation — costs a round rather than the candidate: the pipeline records it and
+retries while rounds remain. On the final round, an assessment an earlier round already
+passed through every gate is retained and keeps the terminal state its own gates earn
+(`_retain_accepted_assessment`), with `failure_category` left at `agent_error` so the
+failed round still surfaces as a diagnostic. Only a candidate with nothing accepted
+becomes `agent_error`. Reachability (`verify_call_chain`) is kept
 distinct from value flow (`trace_value_flow`); only assembly-verified edges count as
 direct machine-level transitions.
 
@@ -83,10 +108,27 @@ and same-parent alternatives — and the classifier compares each hypothesis aga
 that neighbourhood. A final CWE is chosen only when its definition and abstraction
 match the recorded invariant, causal operation, and effect. Findings that name a CWE
 outside the retrieved scope, or reference a function outside the scheduled candidate,
-are rejected as agent errors.
+are rejected as agent errors. The classification task repeats the candidate's scope
+block and the patch direction, so a finding names the weakness the `before` side
+carries under the `before` identity rather than the operation the `after` side adds.
 
 **Output:** `CandidateAssessment` (findings with CWE and `CVSS31Metrics`; the numeric
 CVSS score is computed deterministically in code).
+
+Before any disposition is read off the finding list, `_gate_findings` keeps only the
+findings their own evidence supports: the latest round must still support the
+hypothesis, that hypothesis must cite evidence and name an exploitation primitive with
+a causal chain, and the finding must carry exactly the CWE its adjudication selected.
+One semantic change may back only one finding — two hypotheses over a single changed
+hunk are competing readings, not two vulnerabilities — so the strongest claim by
+`_finding_rank` takes the change and the others are dropped. Resolving by rank rather
+than by list position keeps the outcome independent of the order the model emitted.
+The gate *selects* rather than vetoes: these are all per-finding properties, and a
+whole-assessment veto meant one finding that contradicted its own adjudication, or
+merely shared a change id with a sibling, dropped the candidate to `insufficient` and
+took a well-supported finding down with it. Dropped findings are reported as
+agent-output diagnostics, and a round whose findings are *all* dropped is retried
+rather than read as evidence that the change is benign.
 
 ---
 
@@ -190,6 +232,15 @@ Two deterministic gates run around the report crew (`vdentify.cli` and
   `verified` claim or source/sink label that the tool evidence collected during this
   run does not corroborate, and attach diagnostics and a completeness `QualityScore`
   (reported, not used to drive any re-run loop).
+
+`CandidatePipeline.require_complete` runs before finalization and blocks only on
+`pending`, `context_ready`, and `investigating` — states that mean the scheduler
+itself did not finish, which is an invariant violation. `insufficient` and
+`agent_error` are candidate *outcomes*: already excluded from
+`reportable_assessments`, already published by `diagnostics`, and already reflected in
+the `QualityScore`. Treating them as an incomplete run aborted the whole analysis over
+one candidate and discarded every other candidate's accepted assessment together with
+the report that would have named the gap.
 
 ## Knowledge Base Integration
 

@@ -73,6 +73,26 @@ export function candidateScopes(state: FrontendState, candidateId: string): Scop
     .filter((scope): scope is ScopeState => scope?.candidateId === candidateId);
 }
 
+/** Every candidate's scopes, from a single pass over `scopeOrder`.
+ *
+ * Callers that need this for ALL candidates (the sidebar, the Gantt chart,
+ * the active-candidate count) used to call `candidateScopes` once per
+ * candidate, each call rescanning every scope in the run — O(candidates x
+ * scopes) work repeated on every rebuild. Frontier expansion pushes both of
+ * those counts into the hundreds, so that product is what made the sidebar
+ * progressively more expensive to redraw as a run went on. */
+export function groupScopesByCandidate(state: FrontendState): Map<string, ScopeState[]> {
+  const grouped = new Map<string, ScopeState[]>();
+  for (const id of state.scopeOrder) {
+    const scope = state.scopes[id];
+    if (scope === undefined || scope.candidateId === null) continue;
+    const scopes = grouped.get(scope.candidateId);
+    if (scopes === undefined) grouped.set(scope.candidateId, [scope]);
+    else scopes.push(scope);
+  }
+  return grouped;
+}
+
 export function currentCandidateScope(scopes: ScopeState[]): ScopeState | null {
   const rank = (scope: ScopeState): number => {
     if (scope.status === "running") return 4;
@@ -153,10 +173,11 @@ export function buildGanttRows(state: FrontendState, nowMs: number): GanttRow[] 
     });
   }
 
+  const scopesByCandidate = groupScopesByCandidate(state);
   for (const candidateId of state.candidateOrder) {
     const candidate = state.candidates[candidateId];
     if (!candidate) continue;
-    const scopes = candidateScopes(state, candidateId);
+    const scopes = scopesByCandidate.get(candidateId) ?? [];
     const current = currentCandidateScope(scopes);
     if (!current) continue;
     const startTimestamps = scopes

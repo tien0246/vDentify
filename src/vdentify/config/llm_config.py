@@ -7,7 +7,7 @@ agents can use different model identifiers on the same configured endpoint.
 import json
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any, Literal, Optional
 
 from dotenv import dotenv_values
 from pydantic import BaseModel, Field
@@ -27,8 +27,11 @@ _REQUIRED_LLM_KEYS = (
 )
 
 
-def _uses_anthropic_adapter(model: str) -> bool:
-    """Return whether a model identifier should use Anthropic's native API."""
+def _uses_anthropic_adapter(model: str, api_flavor: str = "auto") -> bool:
+    if api_flavor == "anthropic":
+        return True
+    if api_flavor == "openai":
+        return False
     return "claude" in model.casefold()
 
 
@@ -44,13 +47,13 @@ def model_supports_tool_calling(model_name: str | None = None) -> bool:
     model = model_name or cfg.resolve_model()
     api_key = cfg.api_key
 
-    if _uses_anthropic_adapter(model):
+    if _uses_anthropic_adapter(model, cfg.api_flavor):
         from anthropic import Anthropic
 
         anthropic_client = Anthropic(
             api_key=api_key,
             base_url=cfg.base_url,
-            timeout=None,
+            timeout=cfg.resolve_timeout(),
         )
         try:
             anthropic_client.messages.create(
@@ -84,7 +87,7 @@ def model_supports_tool_calling(model_name: str | None = None) -> bool:
     openai_client = OpenAI(
         api_key=api_key,
         base_url=cfg.base_url,
-        timeout=None,
+        timeout=cfg.resolve_timeout(),
     )
 
     messages: list[ChatCompletionMessageParam] = [
@@ -130,11 +133,14 @@ class LLMConfig(BaseModel):
     truncated_response_retries: int = Field(default=2, ge=0, le=10)
     reasoning_effort: Optional[str] = Field(default=None, min_length=1)
     structured_output_mode: StructuredOutputMode = StructuredOutputMode.AUTO
+    api_flavor: Literal["auto", "anthropic", "openai"] = "auto"
     agent_models: dict[str, str] = Field(default_factory=dict)
     # Per-agent temperature overrides.
     agent_temperatures: dict[str, float] = Field(default_factory=dict)
     # Enable streaming responses from the LLM.
     stream: bool = False
+    request_timeout_seconds: float = Field(default=300.0, ge=0.0)
+    context_window_tokens: int = Field(default=0, ge=0)
 
     def resolve_model(self, agent_name: Optional[str] = None) -> str:
         """Resolve the final model string for a given agent.
@@ -156,6 +162,10 @@ class LLMConfig(BaseModel):
             return self.agent_temperatures[agent_name]
         return self.temperature
 
+    def resolve_timeout(self) -> Optional[float]:
+        """Return the per-request HTTP timeout, or ``None`` to wait indefinitely."""
+        return self.request_timeout_seconds or None
+
     def build_llm(self, agent_name: Optional[str] = None) -> "BaseLLM":
         """Build a CrewAI LLM instance for the specified agent.
 
@@ -169,7 +179,7 @@ class LLMConfig(BaseModel):
         kwargs: dict[str, Any] = {
             "model": model,
             "temperature": temperature,
-            "timeout": None,
+            "timeout": self.resolve_timeout(),
             "api_key": api_key,
             "base_url": self.base_url,
         }
@@ -178,7 +188,7 @@ class LLMConfig(BaseModel):
         if self.stream:
             kwargs["stream"] = True
 
-        if _uses_anthropic_adapter(model):
+        if _uses_anthropic_adapter(model, self.api_flavor):
             from crewai.llms.providers.anthropic.completion import AnthropicCompletion
 
             anthropic_llm = AnthropicCompletion(**kwargs)
@@ -205,6 +215,7 @@ class LLMConfig(BaseModel):
 
         kwargs["structured_output_mode"] = self.structured_output_mode
         kwargs["truncated_response_retries"] = self.truncated_response_retries
+        kwargs["context_window_tokens"] = self.context_window_tokens
         compatible_llm = CompatibleCompletion(**kwargs)
 
         logger.info(
@@ -238,7 +249,7 @@ class AppConfig(BaseModel):
     mcp_binql_server_url: str = "http://localhost:8892"
 
     # Agent settings
-    agent_max_iterations: int = Field(default=0, ge=0)
+    agent_max_iterations: int = Field(default=10, ge=0)
     agent_verbose: bool = True
 
     # Analysis
@@ -257,6 +268,7 @@ class AppConfig(BaseModel):
 
     # Benchmark
     benchmark_concurrency: int = Field(default=1, gt=0)
+    benchmark_case_memory_mb: int = Field(default=0, ge=0)
     benchmark_mcp_base_port: int = Field(default=18891, ge=1024, le=65534)
 
     # Logging
@@ -277,6 +289,9 @@ class AppConfig(BaseModel):
             "VDENTIFY_LLM_REASONING_EFFORT": "reasoning_effort",
             "VDENTIFY_LLM_STRUCTURED_OUTPUT_MODE": "structured_output_mode",
             "VDENTIFY_LLM_STREAM": "stream",
+            "VDENTIFY_LLM_REQUEST_TIMEOUT_SECONDS": "request_timeout_seconds",
+            "VDENTIFY_LLM_CONTEXT_WINDOW_TOKENS": "context_window_tokens",
+            "VDENTIFY_LLM_API_FLAVOR": "api_flavor",
         }
         for env_key, field_name in optional_llm_fields.items():
             if value := raw.get(env_key):
@@ -303,6 +318,7 @@ class AppConfig(BaseModel):
             "VDENTIFY_EXPAND_FRONTIER_DEPTH": "expand_frontier_depth",
             "VDENTIFY_EXPAND_MAX_NEW_FUNCTIONS": "expand_max_new_functions",
             "VDENTIFY_BENCHMARK_CONCURRENCY": "benchmark_concurrency",
+            "VDENTIFY_BENCHMARK_CASE_MEMORY_MB": "benchmark_case_memory_mb",
             "VDENTIFY_BENCHMARK_MCP_BASE_PORT": "benchmark_mcp_base_port",
             "VDENTIFY_LOG_LEVEL": "log_level",
         }

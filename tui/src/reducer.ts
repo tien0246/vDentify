@@ -1,11 +1,13 @@
-import { reconcile } from "solid-js/store";
+import { batch } from "solid-js";
+import { reconcile, unwrap } from "solid-js/store";
 
-import type { EventEnvelope, JsonValue } from "./protocol";
+import type { EventData, EventEnvelope, JsonValue } from "./protocol";
 import type {
   CandidateState,
   DiagnosticState,
   FrontendState,
   FrontendStore,
+  LiveTotals,
   LlmUsageSummary,
   OperationState,
   ScopeState,
@@ -43,6 +45,32 @@ function llmUsageValue(value: JsonValue | undefined): LlmUsageSummary | null {
     totalTokens: integerValue(record.total_tokens) ?? 0,
     cachedPromptTokens: integerValue(record.cached_prompt_tokens) ?? 0,
     reasoningTokens: integerValue(record.reasoning_tokens) ?? 0,
+  };
+}
+
+function tokenValue(details: EventData | null, key: string): number {
+  const value = details?.[key];
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
+/** An operation's `details` accumulate across its own started/progress/
+ * completed events, so a run-wide token total has to add the DELTA between
+ * an operation's previous and next details. Adding the raw value on every
+ * event would count the same tokens once per event the operation emits. */
+function totalsForOperation(
+  totals: LiveTotals,
+  previousDetails: EventData | null,
+  nextDetails: EventData,
+): LiveTotals {
+  const delta = (key: string): number =>
+    tokenValue(nextDetails, key) - tokenValue(previousDetails, key);
+  return {
+    ...totals,
+    inputTokens: totals.inputTokens + delta("input_tokens"),
+    outputTokens: totals.outputTokens + delta("output_tokens"),
+    cachedTokens: totals.cachedTokens + delta("cached_tokens"),
+    model: stringValue(nextDetails.model) || totals.model,
+    baseUrl: stringValue(nextDetails.base_url) || totals.baseUrl,
   };
 }
 
@@ -190,6 +218,7 @@ function startOperation(state: FrontendState, event: EventEnvelope): FrontendSta
   if (isNewOperation) {
     scope.operationIds = [...scope.operationIds, event.operation_id];
   }
+  const previous = state.operations[event.operation_id];
   const operation: OperationState = {
     id: event.operation_id,
     scopeId: event.scope_id,
@@ -201,11 +230,24 @@ function startOperation(state: FrontendState, event: EventEnvelope): FrontendSta
     message: event.message,
     details: event.data,
   };
+  let totals = totalsForOperation(state.totals, previous?.details ?? null, operation.details);
+  if (isNewOperation) {
+    totals = {
+      ...totals,
+      llmCalls: totals.llmCalls + (operation.kind === "llm" ? 1 : 0),
+      toolCalls: totals.toolCalls + (operation.kind === "tool" ? 1 : 0),
+    };
+  }
+  const wasRunning = previous !== undefined && previous.status === "running";
   return {
     ...state,
     scopes: { ...state.scopes, [scope.id]: scope },
     scopeOrder: isNewScope ? [...state.scopeOrder, scope.id] : state.scopeOrder,
     operations: { ...state.operations, [operation.id]: operation },
+    runningOperationIds: wasRunning
+      ? state.runningOperationIds
+      : [...state.runningOperationIds, operation.id],
+    totals,
   };
 }
 
@@ -227,7 +269,12 @@ function finishOperation(state: FrontendState, event: EventEnvelope): FrontendSt
     message: event.message,
     details: { ...previous.details, ...event.data },
   };
-  return { ...state, operations: { ...state.operations, [operation.id]: operation } };
+  return {
+    ...state,
+    operations: { ...state.operations, [operation.id]: operation },
+    runningOperationIds: state.runningOperationIds.filter((id) => id !== operation.id),
+    totals: totalsForOperation(state.totals, previous.details, operation.details),
+  };
 }
 
 /** The backend still emits live-streaming chunks as `operation.progress`
@@ -243,7 +290,11 @@ function progressOperation(state: FrontendState, event: EventEnvelope): Frontend
     ...previous,
     details: { ...previous.details, ...event.data },
   };
-  return { ...state, operations: { ...state.operations, [operation.id]: operation } };
+  return {
+    ...state,
+    operations: { ...state.operations, [operation.id]: operation },
+    totals: totalsForOperation(state.totals, previous.details, operation.details),
+  };
 }
 
 function registerArtifact(state: FrontendState, event: EventEnvelope): FrontendState {
@@ -319,7 +370,16 @@ function addProtocolDiagnostic(
     if (level === "warning") scope.warningCount += 1;
     scopes = { ...scopes, [scope.id]: scope };
   }
-  return { ...state, scopes, scopeOrder, diagnostics: [...state.diagnostics, diagnostic] };
+  return {
+    ...state,
+    scopes,
+    scopeOrder,
+    diagnostics: [...state.diagnostics, diagnostic],
+    totals: {
+      ...state.totals,
+      issueCount: state.totals.issueCount + (level === "info" ? 0 : 1),
+    },
+  };
 }
 
 /** The only protocol-semantic transition function used by the frontend. */
@@ -339,8 +399,67 @@ export function reduceEvent(state: FrontendState, event: EventEnvelope): Fronten
   return { ...next, lastSequence: event.sequence };
 }
 
+export type BackendUpdate =
+  | { kind: "event"; event: EventEnvelope }
+  | { kind: "stderr"; line: string };
+
+const RECORD_KEYS = ["scopes", "operations", "candidates"] as const;
+
+type RecordKey = (typeof RECORD_KEYS)[number];
+
+function applyRecord(store: FrontendStore, key: RecordKey, next: FrontendState[RecordKey]): void {
+  const previous = unwrap(store.state)[key] as Record<string, unknown>;
+  if (previous === next) return;
+  const setEntry = store.setState as unknown as (
+    key: RecordKey,
+    id: string,
+    value: unknown,
+  ) => void;
+  for (const [id, value] of Object.entries(next)) {
+    if (previous[id] === value) continue;
+    setEntry(key, id, previous[id] === undefined ? value : reconcile(value as never));
+  }
+  for (const id of Object.keys(previous)) {
+    if (!(id in next)) setEntry(key, id, undefined);
+  }
+}
+
+export function applyBackendUpdates(
+  store: FrontendStore,
+  updates: readonly BackendUpdate[],
+): void {
+  if (updates.length === 0) return;
+  const previous: FrontendState = unwrap(store.state);
+  let next: FrontendState = previous;
+  for (const update of updates) {
+    next = update.kind === "event"
+      ? reduceEvent(next, update.event)
+      : appendStderrLine(next, update.line);
+  }
+  if (next === previous) return;
+  batch(() => {
+    for (const key of RECORD_KEYS) applyRecord(store, key, next[key]);
+    if (next.diagnostics !== previous.diagnostics) {
+      store.setState("diagnostics", next.diagnostics);
+    }
+    if (next.scopeOrder !== previous.scopeOrder) store.setState("scopeOrder", next.scopeOrder);
+    if (next.candidateOrder !== previous.candidateOrder) {
+      store.setState("candidateOrder", next.candidateOrder);
+    }
+    if (next.runningOperationIds !== previous.runningOperationIds) {
+      store.setState("runningOperationIds", next.runningOperationIds);
+    }
+    if (next.run !== previous.run) store.setState("run", reconcile(next.run));
+    if (next.totals !== previous.totals) store.setState("totals", reconcile(next.totals));
+    if (next.view !== previous.view) store.setState("view", reconcile(next.view));
+    if (next.lastSequence !== previous.lastSequence) {
+      store.setState("lastSequence", next.lastSequence);
+    }
+  });
+}
+
 export function dispatchEvent(store: FrontendStore, event: EventEnvelope): void {
-  store.setState(reconcile(reduceEvent(store.state, event)));
+  applyBackendUpdates(store, [{ kind: "event", event }]);
 }
 
 export function appendStderrLine(state: FrontendState, line: string): FrontendState {
@@ -361,6 +480,9 @@ export function appendStderrLine(state: FrontendState, line: string): FrontendSt
   return {
     ...state,
     diagnostics: [...state.diagnostics, diagnostic],
-    view: { ...state.view, stderrLines: [...state.view.stderrLines, line] },
+    totals: {
+      ...state.totals,
+      issueCount: state.totals.issueCount + (level === "info" ? 0 : 1),
+    },
   };
 }

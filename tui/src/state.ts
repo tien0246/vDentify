@@ -19,6 +19,26 @@ export interface LlmUsageSummary {
   reasoningTokens: number;
 }
 
+/** Run-wide counters kept up to date incrementally by the reducer.
+ *
+ * Every one of these used to be a `createMemo` that scanned the whole
+ * `operations` map (or the whole `diagnostics` array) from scratch. Because
+ * those memos depend on the collection itself, each one re-ran on every
+ * single incoming event, so the cost of showing "1,203 LLM calls" grew
+ * linearly with the number of calls already made — the run got slower the
+ * longer it ran. A counter the reducer bumps once per event is O(1) instead. */
+export interface LiveTotals {
+  llmCalls: number;
+  toolCalls: number;
+  inputTokens: number;
+  outputTokens: number;
+  cachedTokens: number;
+  model: string | null;
+  baseUrl: string | null;
+  /** Diagnostics whose level is not "info", i.e. what the Issues tab counts. */
+  issueCount: number;
+}
+
 export interface RunState {
   runId: string | null;
   status: RunStatus;
@@ -110,7 +130,6 @@ export interface ViewState {
   selectedScreen: SelectedScreen;
   dialog: Dialog;
   toast: string | null;
-  stderrLines: string[];
 }
 
 export interface FrontendState {
@@ -118,9 +137,15 @@ export interface FrontendState {
   scopes: Record<string, ScopeState>;
   scopeOrder: string[];
   operations: Record<string, OperationState>;
+  /** IDs of the operations currently in flight. Bounded by the run's actual
+   * concurrency (a handful), unlike `operations`, which keeps every call ever
+   * made — so "what is running right now" is a short list read instead of a
+   * full scan of the whole run's history. */
+  runningOperationIds: string[];
   candidates: Record<string, CandidateState>;
   candidateOrder: string[];
   diagnostics: DiagnosticState[];
+  totals: LiveTotals;
   view: ViewState;
   lastSequence: number | null;
 }
@@ -149,9 +174,20 @@ export function createInitialState(): FrontendState {
     scopes: {},
     scopeOrder: [],
     operations: {},
+    runningOperationIds: [],
     candidates: {},
     candidateOrder: [],
     diagnostics: [],
+    totals: {
+      llmCalls: 0,
+      toolCalls: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      cachedTokens: 0,
+      model: null,
+      baseUrl: null,
+      issueCount: 0,
+    },
     view: {
       selectedScopeId: null,
       selectedTab: "logs",
@@ -162,7 +198,6 @@ export function createInitialState(): FrontendState {
       selectedScreen: "scopes",
       dialog: null,
       toast: null,
-      stderrLines: [],
     },
     lastSequence: null,
   };

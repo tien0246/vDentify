@@ -242,8 +242,7 @@ def _unfulfilled_evidence_requests(
     """Keep the requests whose exact evidence query has not been answered yet.
 
     Identity comes from ``CandidatePipeline._request_key`` so the CLI and the
-    pipeline agree on what "the same request" means — two code slices of the same
-    function that ask for different line windows are distinct queries.
+    pipeline agree on what "the same request" means.
     """
     from vdentify.agents.candidate_pipeline import CandidatePipeline
 
@@ -900,8 +899,6 @@ def run_analysis(
                         binql_tools_by_name["get_code_slice"],
                         role=work_order.role,
                         function_name_or_address=selector,
-                        start_line=work_order.start_line,
-                        line_count=work_order.line_count,
                     )
                 elif work_order.kind == "type_context":
                     raw = call_tool(

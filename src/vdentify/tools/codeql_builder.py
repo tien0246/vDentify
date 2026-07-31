@@ -78,14 +78,42 @@ def _candidate_id(before_address: str, after_address: str) -> str:
     return hashlib.sha256(identity).hexdigest()[:24]
 
 
+_HUNK_SIDE_LABELS = {"-": "before: ", "+": "after: ", " ": "both: "}
+_CHANGED_HUNK_LABELS = ("before: ", "after: ")
+_ALL_HUNK_LABELS = ("before: ", "after: ", "both: ")
+
+
+def _label_hunk_line(line: str) -> str:
+    if line.startswith(("+++", "---")):
+        return line
+    label = _HUNK_SIDE_LABELS.get(line[:1])
+    return f"{label}{line[1:]}" if label is not None else line
+
+
+def _split_hunk_line(line: str) -> tuple[str, str]:
+    for label in _ALL_HUNK_LABELS:
+        if line.startswith(label):
+            return label, line[len(label):]
+    if not line.startswith(("+++", "---")):
+        sign_label = _HUNK_SIDE_LABELS.get(line[:1])
+        if sign_label is not None:
+            return sign_label, line[1:]
+    return "", line
+
+
+def _is_changed_hunk_line(line: str) -> bool:
+    """Return whether a hunk line belongs to exactly one side of the diff."""
+    return _split_hunk_line(line)[0] in _CHANGED_HUNK_LABELS
+
+
 def _normalize_changed_line(
     line: str,
     normalized_identifiers: dict[str, str],
 ) -> str:
     """Normalize one pseudocode edit while retaining its operation structure."""
-    prefix = line[:1] if line[:1] in {"+", "-"} else " "
+    prefix, code = _split_hunk_line(line)
     tokens: list[str] = []
-    source_tokens = _PSEUDOCODE_TOKEN.findall(line[1:] if prefix != " " else line)
+    source_tokens = _PSEUDOCODE_TOKEN.findall(code)
     for index, token in enumerate(source_tokens):
         if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", token):
             previous_token = source_tokens[index - 1] if index else ""
@@ -117,7 +145,7 @@ def _hunk_fingerprint(hunk) -> str:
     changed_lines = [
         _normalize_changed_line(line, normalized_identifiers)
         for line in hunk.lines
-        if line.startswith(("+", "-")) and not line.startswith(("+++", "---"))
+        if _is_changed_hunk_line(line)
     ]
     encoded = json.dumps(changed_lines, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
@@ -355,6 +383,12 @@ def build_deterministic_evidence_bundle(
         )
         collected_candidates.extend(unmatched_candidates)
         unresolved_identities.extend(unmatched_unresolved)
+
+    for payload in collected_candidates:
+        for hunk in payload.get("diff_hunks") or []:
+            hunk["lines"] = [
+                _label_hunk_line(line) for line in hunk.get("lines") or []
+            ]
 
     if not collected_candidates:
         return EvidenceBundle(

@@ -83,10 +83,11 @@ Coverage is organised by pipeline layer rather than by file:
 | Benchmark harness | `test_benchmark_*.py` (build, cli, dataset, diffmap, language, oracle, runner, scoring) |
 | Structured runtime and TUI backend contract | `test_runtime_events.py`, `test_runtime_event_sink.py`, `test_structured_backend.py`, `test_tui_instrumentation.py`, `test_logging_bridge.py`, `test_telemetry_policy.py` |
 
-Frontend tests live in `tui/test/`: 152 Bun tests across 19 files. Protocol and reducer
+Frontend tests live in `tui/test/`: 158 Bun tests across 20 files. Protocol and reducer
 tests use representative NDJSON under `tui/test/fixtures/`; layout tests render 160×45,
 110×30, 90×25, 70×22, and 50×16 terminals; interaction and clipboard tests cover focus,
-selection, scroll, filters, and stop.
+selection, scroll, filters, and stop; `live-totals.test.ts` pins the run counters the
+reducer maintains incrementally against a full scan of the state they summarise.
 
 ## Structured Runtime Development
 

@@ -177,10 +177,58 @@ _MINIMAL_ENV = {
 }
 
 
+class TestUnparseableJsonRetry:
+    """A response that never parsed is retryable; a wrong answer is not.
+
+    The endpoint applies a response format only to calls exposing no tools, so a
+    tool-using agent's final answer is merely prompt-constrained. A gateway that
+    does not truly honour ``json_schema`` therefore returns prose, an empty body,
+    or malformed JSON — all transient, all worth one cheap retry rather than a
+    whole pipeline round.
+    """
+
+    @staticmethod
+    def _error(raw: str) -> ValidationError:
+        class Payload(BaseModel):
+            candidate_id: str
+
+        try:
+            Payload.model_validate_json(raw)
+        except ValidationError as exc:
+            return exc
+        raise AssertionError(f"{raw!r} unexpectedly parsed")
+
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            "",                                   # empty content
+            "   ",                                # whitespace only
+            '{"candidate_id": "c1"',              # truncated mid-object
+            "Here is the investigation:",         # preamble, no JSON at all
+            '```json\n{"candidate_id": "c1"}\n```',  # markdown fence
+            '{"candidate_id" "c1"}',              # malformed mid-structure
+        ],
+    )
+    def test_parse_failures_are_retryable(self, raw):
+        from vdentify.config.compatible_llm import _is_unparseable_json
+
+        assert _is_unparseable_json(self._error(raw)) is True
+
+    def test_schema_mismatch_is_not_retryable(self):
+        """Valid JSON that omits a required field is a wrong answer, not a glitch.
+
+        Retrying would spend the budget re-requesting the same rejected content.
+        """
+        from vdentify.config.compatible_llm import _is_unparseable_json
+
+        assert _is_unparseable_json(self._error("{}")) is False
+        assert _is_unparseable_json(self._error('{"candidate_id": 42}')) is False
+
+
 class TestAppConfig:
     def test_defaults(self):
         cfg = make_app_config()
-        assert cfg.agent_max_iterations == 0
+        assert cfg.agent_max_iterations == 10
         assert cfg.agent_verbose is True
         assert cfg.candidate_function_count == 10
         assert cfg.candidate_concurrency == 1
@@ -190,12 +238,51 @@ class TestAppConfig:
         assert cfg.benchmark_concurrency == 1
         assert cfg.benchmark_mcp_base_port == 18891
 
+    def test_api_flavor_overrides_model_name_inference(self):
+        """A gateway may serve a Claude model over an OpenAI-compatible route.
+
+        Inferring the wire protocol from the model name then selects the native
+        Anthropic adapter for an endpoint that never exposed the Messages API — and
+        that adapter requests structured output as a non-strict tool call, so
+        nothing enforces the schema.
+        """
+        from vdentify.config.llm_config import _uses_anthropic_adapter
+
+        # Default: inference from the identifier, unchanged.
+        assert _uses_anthropic_adapter("claude-opus-4-8-je") is True
+        assert _uses_anthropic_adapter("deepseek-v4-pro") is False
+
+        # Explicit flavor wins in both directions.
+        assert _uses_anthropic_adapter("claude-opus-4-8-je", "openai") is False
+        assert _uses_anthropic_adapter("deepseek-v4-pro", "anthropic") is True
+        assert _uses_anthropic_adapter("claude-opus-4-8-je", "auto") is True
+
+    def test_api_flavor_defaults_to_auto(self):
+        assert make_app_config().llm.api_flavor == "auto"
+
+    def test_request_timeout_is_explicit_and_bounded_by_default(self):
+        """A stalled endpoint must not be able to hang a candidate forever.
+
+        Passing no timeout leaves whichever default the transport happens to carry
+        in force, which is not a value this project chose.
+        """
+        cfg = make_app_config()
+        assert cfg.llm.request_timeout_seconds == 300.0
+        assert cfg.llm.resolve_timeout() == 300.0
+
+    def test_zero_request_timeout_waits_indefinitely(self):
+        cfg = make_app_config()
+        cfg.llm.request_timeout_seconds = 0.0
+        assert cfg.llm.resolve_timeout() is None
+
     def test_from_env(self):
         raw = {
             "VDENTIFY_LLM_MODEL": "anthropic/claude-sonnet-4",
             "VDENTIFY_LLM_API_KEY": "sk-test",
             "VDENTIFY_LLM_BASE_URL": "https://llm.example/v1",
             "VDENTIFY_LLM_TEMPERATURE": "0.5",
+            "VDENTIFY_LLM_REQUEST_TIMEOUT_SECONDS": "120",
+            "VDENTIFY_LLM_API_FLAVOR": "openai",
             "VDENTIFY_LLM_TRUNCATED_RESPONSE_RETRIES": "4",
             "VDENTIFY_LLM_REASONING_EFFORT": "high",
             "VDENTIFY_LLM_STRUCTURED_OUTPUT_MODE": "json_object",
@@ -214,6 +301,8 @@ class TestAppConfig:
         assert cfg.llm.truncated_response_retries == 4
         assert cfg.llm.reasoning_effort == "high"
         assert cfg.llm.structured_output_mode == StructuredOutputMode.JSON_OBJECT
+        assert cfg.llm.request_timeout_seconds == 120.0
+        assert cfg.llm.api_flavor == "openai"
         assert cfg.agent_max_iterations == 20
         assert cfg.candidate_function_count == 5
         assert cfg.candidate_concurrency == 3
@@ -267,7 +356,7 @@ class TestBuildLlm:
         assert mock_llm.call_args.kwargs == {
             "model": "anthropic/claude-sonnet-4-5",
             "temperature": 0.1,
-            "timeout": None,
+            "timeout": 300.0,
             "api_key": "sk-ant-test",
             "base_url": "https://api.anthropic.com",
         }
@@ -325,7 +414,7 @@ class TestBuildLlm:
         assert kwargs["base_url"] == "https://custom.api/v1"
         assert kwargs["api_key"] == "sk-test"
         assert "provider" not in kwargs
-        assert kwargs["timeout"] is None
+        assert kwargs["timeout"] == 300.0
 
     def test_builds_model_identifier_containing_slash(self):
         cfg = make_llm_config(
@@ -613,3 +702,113 @@ class TestGetConfigValue:
 
     def test_missing_key_returns_default(self):
         assert get_config_value("nonexistent_key", 42) == 42
+
+
+class TestContextOverflowTranslation:
+    """A context overflow must reach CrewAI as the exception it acts on.
+
+    ``CrewAgentExecutor`` summarizes and continues on
+    ``LLMContextLengthExceededError`` and re-raises anything else, so an
+    untranslated overflow loses the whole run. Detection reads the structured
+    ``code`` field because gateways localize the message: CrewAI's own English
+    phrase list contains ``context_length_exceeded`` but not this gateway's
+    ``context_too_large``, and never matches its Chinese prose.
+    """
+
+    @staticmethod
+    def _status_error(body):
+        import httpx
+        from openai import APIStatusError
+
+        request = httpx.Request("POST", "https://gateway.invalid/v1/chat/completions")
+        response = httpx.Response(400, request=request)
+        return APIStatusError("boom", response=response, body=body)
+
+    def test_localized_gateway_code_is_detected(self):
+        from vdentify.config.compatible_llm import _context_overflow_code
+
+        error = self._status_error({
+            "error": {
+                "message": "请求内容过大，当前模型或商家无法处理。",
+                "type": "context_too_large",
+                "code": "context_too_large",
+            }
+        })
+
+        assert _context_overflow_code(error) == "context_too_large"
+
+    def test_openai_canonical_code_is_detected(self):
+        from vdentify.config.compatible_llm import _context_overflow_code
+
+        error = self._status_error({
+            "error": {"message": "...", "code": "context_length_exceeded"}
+        })
+
+        assert _context_overflow_code(error) == "context_length_exceeded"
+
+    def test_unrelated_and_malformed_bodies_are_not_claimed(self):
+        from vdentify.config.compatible_llm import _context_overflow_code
+
+        assert _context_overflow_code(
+            self._status_error({"error": {"code": "insufficient_quota"}})
+        ) == ""
+        assert _context_overflow_code(self._status_error({"error": "flat string"})) == ""
+        assert _context_overflow_code(self._status_error(None)) == ""
+        assert _context_overflow_code(self._status_error("not a dict")) == ""
+
+    def test_translation_is_the_exception_crewai_acts_on(self):
+        """The integration point: CrewAI's own matcher must accept the result."""
+        from crewai.utilities.agent_utils import is_context_length_exceeded
+
+        from vdentify.config.compatible_llm import _as_context_length_error
+
+        overflow = self._status_error({"error": {"code": "context_too_large"}})
+        translated = _as_context_length_error(overflow)
+
+        assert translated is not None
+        assert is_context_length_exceeded(translated) is True
+        # Untranslated, the same error is invisible to CrewAI and would be re-raised.
+        assert is_context_length_exceeded(overflow) is False
+
+    def test_other_errors_are_left_alone(self):
+        from vdentify.config.compatible_llm import _as_context_length_error
+
+        quota = self._status_error({"error": {"code": "insufficient_quota"}})
+
+        assert _as_context_length_error(quota) is None
+
+
+class TestStatedContextWindow:
+    """Summarization sizes its chunks by the reported window.
+
+    CrewAI infers the window from the model identifier, which a gateway alias
+    defeats — one alias resolved to 890,439 tokens against a gateway that refused
+    a 261,781-token prompt. An over-estimate collapses the history into a single
+    chunk that overflows again, so the compaction call itself fails.
+    """
+
+    def test_stated_window_has_the_usage_ratio_applied(self):
+        from crewai.llm import CONTEXT_WINDOW_USAGE_RATIO
+
+        from vdentify.config.compatible_llm import CompatibleCompletion
+
+        llm = CompatibleCompletion(
+            model="gateway-alias",
+            api_key="k",
+            base_url="https://gateway.invalid/v1",
+            context_window_tokens=262_144,
+        )
+
+        assert llm.get_context_window_size() == int(
+            262_144 * CONTEXT_WINDOW_USAGE_RATIO
+        )
+
+    def test_zero_defers_to_crewai_inference(self):
+        from vdentify.config.compatible_llm import CompatibleCompletion
+
+        stated = CompatibleCompletion(
+            model="gpt-4o", api_key="k", base_url="https://gateway.invalid/v1"
+        )
+
+        assert stated.context_window_tokens == 0
+        assert stated.get_context_window_size() > 0

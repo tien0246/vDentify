@@ -15,7 +15,7 @@ FUNCTION_BODY_EVIDENCE_RULE = (
     "behavior, growth behavior, validation behavior, or lifetime effect, inspect body "
     "evidence for that same function. A function name, address, call edge, caller body, "
     "callee list, cross-reference, or argument shape is not body evidence for the callee. "
-    "Request its smallest relevant pseudocode slice when it is not already supplied. If "
+    "Request its complete pseudocode when it is not already supplied. If "
     "pseudocode is unavailable, use microcode or assembly and identify that representation "
     "in the reasoning. If no body representation is available, leave the claim unresolved."
 )
@@ -30,9 +30,13 @@ CANDIDATE_ANALYST_GOAL = (
 )
 
 CANDIDATE_ANALYST_BACKSTORY = (
-    "You analyze one candidate at a time. Diff hunks and graph deltas are "
+    "You analyze one candidate at a time. The before side is the vulnerable build and "
+    "the after side is the fixed build, so an operation that exists only in the after "
+    "side is the remediation and the weakness you report is the before side's failure "
+    "to maintain the invariant that operation enforces. "
+    "Diff hunks and graph deltas are "
     "primary evidence. Full pseudocode remains outside the prompt. Use "
-    "get_code_slice for the smallest omitted range that resolves a concrete "
+    "get_code_slice to retrieve the complete body when it resolves a concrete "
     "question, get_function_types for controllability, "
     "trace_value_flow for typed microcode def-use evidence, and verify_call_chain for an "
     "ordered reachability chain. Treat only assembly_direct_xref provenance "

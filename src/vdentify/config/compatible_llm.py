@@ -36,11 +36,88 @@ _JSON_OBJECT_REQUEST: ContextVar[bool] = ContextVar(
 )
 
 
-def _is_truncated_json(error: ValidationError) -> bool:
-    """Return whether structured output ended before its JSON value completed."""
+_CONTEXT_OVERFLOW_CODES = frozenset({
+    "context_length_exceeded",
+    "context_too_large",
+    "string_above_max_length",
+})
+"""Machine-readable codes meaning the request did not fit the model's window.
+
+Gateways disagree on the prose and localize it, so matching the message text is
+unreliable: CrewAI's own English phrase list does not contain this gateway's
+``context_too_large`` and never sees its Chinese message, which turned a
+recoverable overflow into a lost run. The ``code`` field is part of the API
+contract, so it is what this reads.
+"""
+
+
+def _context_overflow_code(error: APIStatusError) -> str:
+    """Return the gateway's context-overflow code, or ``""`` for other errors.
+
+    The error body is provider-shaped rather than typed — the OpenAI SDK exposes
+    it as an already-decoded object of unspecified shape. That is the unavoidable
+    external boundary where a tolerant read is warranted rather than an explicit
+    contract; every branch here narrows the shape before indexing it.
+    """
+    body = getattr(error, "body", None)
+    if not isinstance(body, dict):
+        return ""
+    detail = body.get("error")
+    if not isinstance(detail, dict):
+        return ""
+    for field in ("code", "type"):
+        value = detail.get(field)
+        if isinstance(value, str) and value in _CONTEXT_OVERFLOW_CODES:
+            return value
+    return ""
+
+
+def _as_context_length_error(error: APIStatusError) -> Exception | None:
+    """Translate a context overflow into the exception CrewAI acts on.
+
+    ``CrewAgentExecutor`` summarizes and continues when it sees
+    ``LLMContextLengthExceededError`` and otherwise re-raises, so an untranslated
+    overflow loses the whole run. Raising the library's own typed exception is the
+    documented contract — the OpenAI provider does the same thing for the errors
+    its phrase list happens to match.
+    """
+    from crewai.utilities.exceptions.context_window_exceeding_exception import (
+        LLMContextLengthExceededError,
+    )
+
+    code = _context_overflow_code(error)
+    if not code:
+        return None
+    logger.warning(
+        "Endpoint rejected the request as too large (%s); handing it to CrewAI "
+        "to summarize and retry",
+        code,
+    )
+    return LLMContextLengthExceededError(str(error))
+
+
+def _is_unparseable_json(error: ValidationError) -> bool:
+    """Return whether structured output failed because it was not valid JSON.
+
+    Distinct from a schema mismatch: the response never parsed, so nothing about
+    the model's reasoning was rejected and re-requesting it is not re-litigating a
+    judgement. Retrying is worthwhile because the endpoint applies a response
+    format only to calls that expose no tools, so a tool-using agent's final
+    answer is merely prompt-constrained — and a gateway that does not truly honour
+    ``json_schema`` lets prose through. All three shapes observed from one
+    reasoning model over such a gateway are the same pydantic ``json_invalid``
+    error and all three are transient under retry:
+
+    - ``EOF while parsing a value at line 1 column 0`` — empty content,
+    - ``expected value at line 1 column 1`` — a preamble or markdown fence,
+    - ``expected ':' at line 40 column 18`` — malformed mid-structure.
+
+    A schema mismatch reports a per-field type such as ``missing`` instead, and is
+    deliberately excluded: repeating that request would just spend the retry
+    budget on the same wrong answer.
+    """
     return any(
         detail["type"] == "json_invalid"
-        and "EOF while parsing" in str(detail.get("ctx", {}).get("error", ""))
         for detail in error.errors(include_url=False)
     )
 
@@ -57,6 +134,25 @@ class CompatibleCompletion(OpenAICompletion):
 
     structured_output_mode: StructuredOutputMode = StructuredOutputMode.AUTO
     truncated_response_retries: int = 2
+    context_window_tokens: int = 0
+
+    def get_context_window_size(self) -> int:
+        """Return the stated window, falling back to CrewAI's inference.
+
+        CrewAI derives the window from the model identifier, which a gateway
+        alias defeats: ``gpt-5.6-luna`` resolved to 890,439 tokens while the
+        gateway refused a 261,781-token prompt. Summarization sizes its chunks by
+        this number, so an over-estimate collapses the history into a single
+        chunk that overflows again — the compaction call itself then fails.
+
+        The usage ratio is applied to a stated window for the same reason CrewAI
+        applies it to an inferred one: the reply has to fit alongside the prompt.
+        """
+        if not self.context_window_tokens:
+            return super().get_context_window_size()
+        from crewai.llm import CONTEXT_WINDOW_USAGE_RATIO
+
+        return int(self.context_window_tokens * CONTEXT_WINDOW_USAGE_RATIO)
 
     def call(
         self,
@@ -81,11 +177,16 @@ class CompatibleCompletion(OpenAICompletion):
                     from_agent=from_agent,
                     response_model=response_model,
                 )
+            except APIStatusError as error:
+                translated = _as_context_length_error(error)
+                if translated is None:
+                    raise
+                raise translated from error
             except ValidationError as error:
-                if not _is_truncated_json(error) or attempt >= self.truncated_response_retries:
+                if not _is_unparseable_json(error) or attempt >= self.truncated_response_retries:
                     raise
                 logger.warning(
-                    "Structured LLM response was truncated; retrying identical request "
+                    "Structured LLM response was not valid JSON; retrying identical request "
                     "(attempt %d/%d)",
                     attempt + 1,
                     self.truncated_response_retries,
@@ -158,11 +259,16 @@ class CompatibleCompletion(OpenAICompletion):
                     from_agent=from_agent,
                     response_model=response_model,
                 )
+            except APIStatusError as error:
+                translated = _as_context_length_error(error)
+                if translated is None:
+                    raise
+                raise translated from error
             except ValidationError as error:
-                if not _is_truncated_json(error) or attempt >= self.truncated_response_retries:
+                if not _is_unparseable_json(error) or attempt >= self.truncated_response_retries:
                     raise
                 logger.warning(
-                    "Structured LLM response was truncated; retrying identical request "
+                    "Structured LLM response was not valid JSON; retrying identical request "
                     "(attempt %d/%d)",
                     attempt + 1,
                     self.truncated_response_retries,

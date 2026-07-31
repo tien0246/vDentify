@@ -26,7 +26,8 @@ from vdentify.preprocessing.artifacts import PreprocessingArtifacts
 from vdentify.preprocessing.docker import stop_mcp_servers
 
 logger = logging.getLogger(__name__)
-MINIMUM_CASE_MEMORY_MB = 10240
+# Below this a lane cannot complete IDA export or a CodeQL database build.
+MINIMUM_CASE_MEMORY_MB = 4096
 
 
 @dataclass(frozen=True)
@@ -58,18 +59,34 @@ def _docker_memory_mb() -> int:
     )
 
 
-def _case_resources(workspace: BenchmarkWorkspace, jobs: int) -> tuple[int, int, int]:
-    available_memory_mb = int(_docker_memory_mb() * 0.90)
-    case_memory_mb = available_memory_mb // jobs
+def _case_resources(
+    workspace: BenchmarkWorkspace,
+    jobs: int,
+    *,
+    case_memory_mb: int = 0,
+) -> tuple[int, int, int]:
+    """Size one lane's container memory, CodeQL heap, and CodeQL disk cache.
+
+    ``case_memory_mb`` states the per-lane budget in MiB; ``0`` divides host
+    memory across lanes instead.
+
+    CodeQL gets the whole lane rather than a fraction of it. IDA export finishes
+    before the CodeQL build starts, so the two never hold memory at the same
+    time, and taking a fraction would cap CodeQL below the container it runs
+    inside — a 6 GiB lane would give CodeQL 3 GiB.
+    """
+    if not case_memory_mb:
+        case_memory_mb = int(_docker_memory_mb() * 0.90) // jobs
     if case_memory_mb < MINIMUM_CASE_MEMORY_MB:
         raise ValueError(
-            f"{jobs} concurrent cases leave only {case_memory_mb} MiB per case; "
-            f"at least {MINIMUM_CASE_MEMORY_MB} MiB is required"
+            f"{case_memory_mb} MiB per lane is below the "
+            f"{MINIMUM_CASE_MEMORY_MB} MiB floor; lower "
+            "VDENTIFY_BENCHMARK_CONCURRENCY or set "
+            "VDENTIFY_BENCHMARK_CASE_MEMORY_MB"
         )
-    codeql_ram_mb = int(case_memory_mb * 0.50)
     free_disk_mb = shutil.disk_usage(workspace.root).free // (1024 * 1024)
     codeql_disk_cache_mb = max(1024, int(free_disk_mb * 0.50) // jobs)
-    return case_memory_mb, codeql_ram_mb, codeql_disk_cache_mb
+    return case_memory_mb, case_memory_mb, codeql_disk_cache_mb
 
 
 def _validate_ports(base_port: int, jobs: int) -> None:
@@ -345,6 +362,7 @@ def run_cases(
     force: bool = False,
     skip_preprocessing: bool = False,
     rerun_analysis: bool = False,
+    case_memory_mb: int = 0,
 ) -> tuple[RunRecord, ...]:
     """Run cases concurrently with isolated Compose projects and MCP ports."""
     if jobs < 1:
@@ -358,6 +376,7 @@ def run_cases(
     case_memory_mb, codeql_ram_mb, codeql_disk_cache_mb = _case_resources(
         workspace,
         active_jobs,
+        case_memory_mb=case_memory_mb,
     )
     slots: queue.Queue[int] = queue.Queue()
     for slot in range(active_jobs):
