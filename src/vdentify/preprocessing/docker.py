@@ -224,6 +224,10 @@ def start_mcp_servers(
     )
     compose_env["VDENTIFY_MCP_DIFF_PORT"] = str(diff_port)
     compose_env["VDENTIFY_MCP_BINQL_PORT"] = str(binql_port)
+    preprocess_memory_mb = int(
+        os.getenv("VDENTIFY_PREPROCESS_MEMORY_MB", "16384")
+    )
+    compose_env["VDENTIFY_MCP_MEMORY_MB"] = str(preprocess_memory_mb // 2)
     command = ["docker", "compose", "-f", str(compose_file)]
     if project_name:
         command.extend(["--project-name", project_name])

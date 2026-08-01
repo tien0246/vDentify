@@ -219,3 +219,24 @@ Startup fails when `.env` is absent or any required LLM setting is empty.
 Values exported by the parent shell do not override LLM values read from the
 file. `load_llm_config(Path("alternative.env"))` may be used by tests or
 embedded callers that provide an explicit file.
+
+## CodeQL preprocessing memory
+
+`preprocessor/pipeline/codeql_builder.py` sizes CodeQL from the container's own cgroup
+limit rather than the host, so raising Docker Desktop's memory is what actually raises
+the budget. TRAP import is the peak of the run and the last step — extraction has
+finished by then, so `CODEQL_MEMORY_FRACTION` is `0.80`, leaving a fifth for the JVM's
+off-heap use because `--ram` budgets the heap rather than the process.
+
+A `Dataset import ... failed with code 99` / `CodeQL is out of memory` failure means the
+budget was too small for the binary pair. Give Docker more memory first; the container
+limit is the ceiling everything else is derived from. `VDENTIFY_CODEQL_RAM_MB` and
+`VDENTIFY_CODEQL_DISK_CACHE_MB` override the derived values when the limit cannot move.
+
+The benchmark runner starts the configured `VDENTIFY_BENCHMARK_CONCURRENCY`, bounded only
+by the number of selected cases. The preprocessing container and CodeQL each receive the
+full `VDENTIFY_BENCHMARK_CASE_MEMORY_MB` ceiling because they run sequentially. Once
+preprocessing exits, each MCP container receives half of that ceiling, so the two MCP
+containers together have the same maximum footprint as preprocessing. Docker memory
+limits are ceilings rather than reservations; operators may deliberately overcommit
+their sum when measured workloads remain below those ceilings.

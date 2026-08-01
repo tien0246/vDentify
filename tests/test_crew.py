@@ -80,6 +80,24 @@ def test_investigation_task_states_the_patch_direction():
     assert "allocation-time check" in template
 
 
+def test_investigation_task_discriminates_capacity_from_lifetime():
+    """Two families fit one instruction shape, so the task supplies a tie-breaker.
+
+    A bounds test, a store, and a cursor move are what both a capacity reservation and
+    a publication into a scanned structure compile to. Without a rule for choosing, the
+    same diff is read as bounds on one run and as lifetime on the next, and the CWE
+    scope handed to the classifier follows that coin flip.
+    """
+    from vdentify.agents.crew import INVESTIGATION_TASK_TEMPLATE
+
+    template = " ".join(INVESTIGATION_TASK_TEMPLATE.lower().split())
+    assert "when two families fit" in template
+    # Each discriminator is a property of the diff, not of what the code resembles.
+    assert "present on both sides, capacity is not what changed" in template
+    assert "never read is not a buffer" in template
+    assert "does not need to know what occupies" in template
+
+
 def test_candidate_scope_block_lists_both_side_identities():
     from vdentify.agents.crew import candidate_scope_block
     from vdentify.schemas.models import FunctionEvidencePair, FunctionSideEvidence

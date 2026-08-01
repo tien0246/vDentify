@@ -92,6 +92,20 @@ operand the before side leaves unconstrained:
   - arithmetic domain: overflow, truncation, sign, or a zero divisor;
   - authorization or a state precondition guarding the operation.
 
+One instruction sequence can fit more than one family. Reserving a slot with a capacity
+check and publishing a value into a structure another component scans compile to the
+same shape: a bounds test, a store, a cursor move. When two families fit, decide from
+what the diff changed, not from what the instructions resemble. Ask three questions.
+Does the after side add a path that rejects an input or grows storage where the before
+side has none — if the capacity test and its failure or growth path are present on both
+sides, capacity is not what changed. Does this function or any callee read the stored
+value back — storage whose contents are never read is not a buffer, and an entry written
+and then removed unread exists only to be observed by something else. Does the entry
+record the value's type or tag — capacity arithmetic does not need to know what occupies
+a slot, and a component that scans does. Two answers pointing away from capacity mean
+the restored invariant is lifetime, and the slot count or cursor move is the mechanism
+publication happens to use rather than the invariant itself.
+
 Read a paired publish/unpublish bracket as lifetime protection. When the after side
 registers a freshly produced object into a structure reached from a parameter or global,
 runs a region of calls, then unregisters it, the invariant is that the object must stay

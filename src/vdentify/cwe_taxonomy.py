@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from functools import lru_cache
 from pathlib import Path
 
@@ -118,17 +119,78 @@ class CweTaxonomy:
         return frozenset(related)
 
     def classification_scope(self, cwe_ids: set[str]) -> frozenset[str]:
-        """Return hypotheses, ancestors, children, and same-parent alternatives."""
+        """Return hypotheses, ancestors, alternatives, and their specializations.
+
+        A record the reference names as an alternative must itself be selectable, and
+        so must that record's specializations: the investigating stage's characteristic
+        error is the abstraction level rather than the branch, and the taxonomy stage
+        exists to correct it. Closing only over the proposed record's own children left
+        a sibling named but unreachable and everything below that sibling invisible, so
+        a hypothesis that landed one node away from the right answer could never be
+        moved onto it -- the stage meant to catch the error was bounded by the error.
+        """
         candidates = {
             canonical
             for value in cwe_ids
             if (canonical := canonical_cwe_id(value)) in self._entries
         }
         scoped = set(candidates)
+        alternatives: set[str] = set()
         for candidate in candidates:
             scoped.update(self.ancestors(candidate))
-            scoped.update(self.related(candidate))
+            alternatives.update(self.related(candidate))
+        scoped.update(alternatives)
+        for alternative in alternatives:
+            scoped.update(self.children(alternative))
         return frozenset(scoped)
+
+    def most_specific(self, cwe_ids: Iterable[str]) -> list[str]:
+        """Drop each proposed CWE that is an ancestor of another proposed CWE.
+
+        Proposing a record together with its own ancestor asks the taxonomy stage to
+        separate two abstraction levels of one claim. Evidence cannot do that, and the
+        stage is told to return no finding when it cannot separate candidates, so an
+        ancestor/descendant pair reliably yields nothing: five rounds proposing
+        ``CWE-416`` alongside its ancestor ``CWE-672`` produced no classified finding
+        at all, while every single-record proposal produced one.
+
+        Nothing is lost by pruning. The ancestor is still rendered in the surviving
+        record's ancestor chain, is still inside ``classification_scope``, and still
+        shares its root family, so the stage may select it when the specialization is
+        not established. Only the false choice is removed.
+
+        Order is preserved so the reference renders in the order the analyst proposed.
+        """
+        canonical: list[str] = []
+        for value in cwe_ids:
+            resolved = canonical_cwe_id(value)
+            if resolved in self._entries and resolved not in canonical:
+                canonical.append(resolved)
+        return [
+            candidate
+            for candidate in canonical
+            if not any(
+                candidate in self.ancestors(other)
+                for other in canonical
+                if other != candidate
+            )
+        ]
+
+    def shares_family(self, cwe_id: str, others: Iterable[str]) -> bool:
+        """Whether a CWE sits under the same root family as any of ``others``.
+
+        Root families partition the catalog by the kind of thing that goes wrong, so
+        two records sharing one are alternative readings of the same weakness rather
+        than unrelated claims. The taxonomy stage is explicitly invited to select a
+        record the investigation did not propose; gating that choice on the proposed
+        records' own neighbourhood contradicted the invitation, because a better
+        abstraction is frequently just outside it.
+        """
+        canonical = canonical_cwe_id(cwe_id)
+        if canonical not in self._entries:
+            return False
+        own = self.families(canonical)
+        return any(own & self.families(other) for other in others)
 
     def families(self, cwe_id: str) -> frozenset[str]:
         """Return root taxonomy families for a CWE."""

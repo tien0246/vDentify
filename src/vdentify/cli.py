@@ -736,6 +736,8 @@ def run_analysis(
         from vdentify.knowledge_loader import (
             get_cwe_classification_reference,
             get_cwe_classification_scope,
+            most_specific_cwe_ids,
+            shares_cwe_family,
         )
         from vdentify.schemas.models import (
             CandidateAssessment,
@@ -1179,11 +1181,15 @@ def run_analysis(
                     investigation_metrics,
                 )
 
-            candidate_cwe_ids = [
+            # Ancestors of other proposals are pruned so the taxonomy stage is never
+            # asked to separate two abstraction levels of one claim. It is told to
+            # return no finding when it cannot separate candidates, so a proposal
+            # naming both a record and its own ancestor reliably classified nothing.
+            candidate_cwe_ids = most_specific_cwe_ids(
                 cwe_id
                 for hypothesis in classifiable_hypotheses
                 for cwe_id in hypothesis.candidate_cwe_ids
-            ]
+            )
             cwe_reference = get_cwe_classification_reference(candidate_cwe_ids)
             cwe_scope = get_cwe_classification_scope(candidate_cwe_ids)
             classification_crew, _classification_task = (
@@ -1261,15 +1267,22 @@ def run_analysis(
                     f"Candidate {candidate.candidate_id} received a classification "
                     f"for {classification.candidate_id!r}"
                 )
-            out_of_scope_cwes = sorted({
+            # The task explicitly invites selecting a record the hypothesis did not
+            # propose when it matches the evidence more closely, so the check is that
+            # the choice stays inside the same root family rather than inside the
+            # proposed record's own neighbourhood. Requiring membership in that
+            # neighbourhood contradicted the instruction and made the invitation
+            # unusable: a better abstraction is routinely just outside it.
+            out_of_family_cwes = sorted({
                 finding.cwe_id
                 for finding in classification.findings
                 if finding.cwe_id not in cwe_scope
+                and not shares_cwe_family(finding.cwe_id, candidate_cwe_ids)
             })
-            if out_of_scope_cwes:
+            if out_of_family_cwes:
                 raise RuntimeError(
                     "Candidate classification used CWE records outside the retrieved "
-                    f"taxonomy scope: {', '.join(out_of_scope_cwes)}"
+                    f"taxonomy families: {', '.join(out_of_family_cwes)}"
                 )
             # The assessment is composed here rather than returned by the classifier:
             # everything except the findings and their adjudications is an evidence

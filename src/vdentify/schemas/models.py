@@ -360,6 +360,15 @@ class CandidateWorkState(BaseModel):
     hypothesis_ledger: list[HypothesisRevision] = Field(default_factory=list)
     evidence_ids: list[str] = Field(default_factory=list)
     progress_digest: str = ""
+    negative_review_rounds: int = Field(
+        default=0,
+        ge=0,
+        description=(
+            "Rounds that concluded the change was not security relevant and then "
+            "entered negative review. A later round may still report a finding, but "
+            "one that contradicts a completed negative review is not self-verifying"
+        ),
+    )
 
 
 # --- Function Research Agent Output ---

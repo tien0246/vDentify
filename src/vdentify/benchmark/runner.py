@@ -384,11 +384,12 @@ def run_cases(
 
     logger.info(
         "Running %d cases with concurrency=%d, memory=%d MiB/case, "
-        "CodeQL RAM=%d MiB/case",
+        "CodeQL RAM=%d MiB/case, MCP memory=%d MiB/container",
         len(cases),
         active_jobs,
         case_memory_mb,
         codeql_ram_mb,
+        case_memory_mb // 2,
     )
 
     def execute_case(case: BenchmarkCase) -> RunRecord:

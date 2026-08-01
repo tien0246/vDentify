@@ -41,6 +41,16 @@ def get_cwe_classification_scope(cwe_ids: Iterable[str]) -> frozenset[str]:
     return get_cwe_taxonomy().classification_scope(set(cwe_ids))
 
 
+def most_specific_cwe_ids(cwe_ids: Iterable[str]) -> list[str]:
+    """Return the proposed CWEs with ancestors of other proposals removed."""
+    return get_cwe_taxonomy().most_specific(cwe_ids)
+
+
+def shares_cwe_family(cwe_id: str, proposed: Iterable[str]) -> bool:
+    """Whether a chosen CWE sits under the same root family as a proposed one."""
+    return get_cwe_taxonomy().shares_family(cwe_id, proposed)
+
+
 def get_cwe_classification_reference(cwe_ids: Iterable[str]) -> str:
     """Render neutral taxonomy context for proposed CWE identifiers.
 
@@ -80,9 +90,16 @@ def get_cwe_classification_reference(cwe_ids: Iterable[str]) -> str:
             )
         if related:
             lines.append("Same-parent alternatives or direct children:")
-            lines.extend(
-                f"- {_label(item, taxonomy.record(item))}" for item in related
-            )
+            for item in related:
+                lines.append(f"- {_label(item, taxonomy.record(item))}")
+                # An alternative's specializations are selectable, so name them here.
+                # Listing an alternative without them let the classifier see that a
+                # neighbouring reading existed while hiding the record that actually
+                # matched the evidence one level below it.
+                lines.extend(
+                    f"  - {_label(child, taxonomy.record(child))}"
+                    for child in sorted(taxonomy.children(item), key=_sort_key)
+                )
 
     lines.extend((
         "",

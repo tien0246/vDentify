@@ -62,6 +62,124 @@ def _identity_address_tokens(value: str) -> set[str]:
     }
 
 
+# A finding's prose asserts addresses as fact. Four or more hex digits keeps small
+# structure offsets and field indices out of the scan; those are not addresses and
+# comparing them against evidence would only produce noise.
+_PROSE_ADDRESS = re.compile(r"0[xX][0-9a-fA-F]{4,}")
+
+# Instruction rows in a retained tool payload. The payload is a raw MCP result, so
+# its shape is an external boundary rather than a typed model; the reader below
+# walks it defensively and ignores anything that is not an instruction listing.
+_INSTRUCTION_LIST_KEYS = ("instructions", "microcode", "rows")
+_CONTROL_TRANSFER_OPCODES = frozenset(
+    {"CALL", "CALLI", "JCND", "JMP", "JUMP", "B", "BL", "BR", "BLR", "GOTO", "ICALL"}
+)
+
+
+# A tool that reports evidence as unavailable or unsupported is stating the record
+# cannot be produced, not that this attempt missed it.
+_UNOBTAINABLE_TOOL_STATUS = frozenset({"unavailable", "unsupported"})
+
+
+def _evidence_unobtainable(payload: dict[str, Any]) -> bool:
+    """Whether a work-order result says the evidence cannot be produced at all.
+
+    ``cli._evidence_failure_payload`` normalizes every tool failure to
+    ``status="failure"`` and moves the tool's own verdict to ``tool_status``, deriving
+    ``failure.retryable`` from it. A reader that inspects only ``status`` therefore
+    never sees permanent unavailability, re-issues the same request every round, and
+    gets back a byte-identical payload whose content-addressed evidence id is already
+    held -- which the no-new-evidence guard reads as a stalled candidate and fails.
+
+    Both shapes are accepted: a payload that never passed through that normalizer
+    keeps its raw status. ``payload`` is an untyped MCP result, so the mapping check on
+    ``failure`` is the external boundary where a shape test is unavoidable.
+    """
+    if payload.get("status") in _UNOBTAINABLE_TOOL_STATUS:
+        return True
+    if payload.get("tool_status") in _UNOBTAINABLE_TOOL_STATUS:
+        return True
+    failure = payload.get("failure")
+    return isinstance(failure, dict) and failure.get("retryable") is False
+
+
+def _evidence_attempt_settled(payload: dict[str, Any]) -> bool:
+    """Whether a work-order result closes its request instead of inviting a retry."""
+    return payload.get("status") == "success" or _evidence_unobtainable(payload)
+
+
+def _names_taxonomy_pillar(cwe_id: str) -> bool:
+    """Whether a CWE is a Pillar, which organizes the catalog rather than naming a flaw.
+
+    Pillars are the most abstract nodes in MITRE's hierarchy and exist to group Classes.
+    A finding that names one states only that some resource-lifetime or access rule was
+    broken -- strictly less than the evidence-derived hypothesis already said, since the
+    hypothesis proposed a specific record. Class is deliberately left alone: evidence
+    genuinely cannot always narrow past a Class, and refusing those would trade a real
+    finding for none.
+    """
+    from vdentify.knowledge_loader import get_cwe_taxonomy
+
+    record = get_cwe_taxonomy().record(cwe_id)
+    return record is not None and record.abstraction == "Pillar"
+
+
+def _prose_addresses(text: str) -> frozenset[int]:
+    """Return every address the supplied prose states as a numeric fact."""
+    return frozenset(int(match, 16) for match in _PROSE_ADDRESS.findall(text))
+
+
+def _instruction_rows(payload: object) -> list[dict[str, Any]]:
+    """Collect instruction listings from one retained tool payload.
+
+    ``TargetedEvidence.payload`` is an untyped MCP result, so this is the external
+    boundary where shape checks are unavoidable. Only mappings that carry both an
+    instruction address and its rendered text are treated as instruction rows; every
+    other structure is skipped rather than guessed at.
+    """
+    rows: list[dict[str, Any]] = []
+    pending: list[object] = [payload]
+    while pending:
+        current = pending.pop()
+        if isinstance(current, dict):
+            for key in _INSTRUCTION_LIST_KEYS:
+                listing = current.get(key)
+                if isinstance(listing, list):
+                    rows.extend(
+                        row
+                        for row in listing
+                        if isinstance(row, dict)
+                        and "address" in row
+                        and "text" in row
+                    )
+            pending.extend(current.values())
+        elif isinstance(current, list):
+            pending.extend(current)
+    return rows
+
+
+def _control_transfer_addresses(rows: list[dict[str, Any]]) -> frozenset[int]:
+    """Return addresses that appear only as the destination of a control transfer.
+
+    A decompiler lowers one call instruction into a constant materialization plus a
+    transfer, and both carry the same instruction address. So every literal written
+    at an instruction address whose group also holds a call or branch is a jump
+    destination, not a data operand -- treating it as an argument attributes a
+    function's own entry address to a value the code never passes.
+    """
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        grouped.setdefault(str(row.get("address", "")), []).append(row)
+    targets: set[int] = set()
+    for group in grouped.values():
+        opcodes = {str(row.get("opcode", "")).upper() for row in group}
+        if not opcodes & _CONTROL_TRANSFER_OPCODES:
+            continue
+        for row in group:
+            targets |= _prose_addresses(str(row.get("text", "")))
+    return frozenset(targets)
+
+
 @dataclass(frozen=True)
 class CandidateAnalysisCall:
     """One deterministic analyzer invocation and its pipeline coordinates."""
@@ -741,6 +859,7 @@ class CandidatePipeline:
                         if negative_review:
                             state.evidence_requests = negative_review
                             requests = tuple(negative_review)
+                            state.negative_review_rounds += 1
                             self._checkpoint_unlocked()
                             continue
                         if self._negative_review_is_blocked(candidate):
@@ -758,6 +877,25 @@ class CandidatePipeline:
                             break
                         self._set_state(candidate, state, CandidateState.REJECTED)
                     elif disposition == "security_relevant":
+                        # The investigation supports a hypothesis and the taxonomy stage
+                        # classified nothing from it. That is an agent-output shortfall,
+                        # not a limit of the pipeline, so it costs a round like any other
+                        # and the stage is asked again while rounds remain. Failing here
+                        # immediately abandoned candidates with rounds still unused, and
+                        # the same hypothesis did classify on a later attempt.
+                        if round_index + 1 < self.max_evidence_rounds:
+                            state.failure_category = "agent_error"
+                            state.failure_reason = (
+                                "Supported hypotheses produced no classified finding"
+                            )
+                            self._set_state(
+                                candidate, state, CandidateState.CONTEXT_READY
+                            )
+                            self.observer.candidate_failed(
+                                candidate, "agent_error", state.failure_reason
+                            )
+                            self._checkpoint_unlocked()
+                            continue
                         self._fail_candidate(
                             candidate,
                             state,
@@ -788,7 +926,26 @@ class CandidatePipeline:
                     and not assessment.evidence_requests
                     and not provenance_requests
                 ):
-                    self._set_state(candidate, state, CandidateState.VERIFIED)
+                    reversal = state.negative_review_rounds > 0
+                    self._set_state(
+                        candidate,
+                        state,
+                        (
+                            CandidateState.SUPPORTED
+                            if reversal
+                            else CandidateState.VERIFIED
+                        ),
+                    )
+                    if reversal:
+                        assessment = assessment.model_copy(
+                            update={
+                                "findings": [
+                                    finding.model_copy(update={"verified": False})
+                                    for finding in assessment.findings
+                                ]
+                            }
+                        )
+                        self.assessments[candidate.candidate_id] = assessment
                     state.evidence_requests = []
                     self._checkpoint_unlocked()
                     break
@@ -818,14 +975,29 @@ class CandidatePipeline:
                 requests = tuple(pending)
                 self._checkpoint_unlocked()
         else:
+            # Running out of rounds says refinement stopped, not that the findings are
+            # unsupported. This branch used to fail the candidate unconditionally, so a
+            # round that classified a finding and asked one more question lost the
+            # finding entirely: the request kept the loop going, the rounds ran out, and
+            # an assessment that had passed every gate was reported as insufficient.
+            # Apply the same terminal decision the in-loop exit applies.
             with self._state_lock:
-                self._fail_candidate(
-                    candidate,
-                    state,
-                    CandidateState.INSUFFICIENT,
-                    "pipeline_limitation",
-                    "Evidence rounds exhausted without verification",
-                )
+                assessment = self.assessments.get(candidate.candidate_id)
+                if assessment is not None and self._supported_gate_satisfied(
+                    assessment, state
+                ):
+                    self._set_state(candidate, state, CandidateState.SUPPORTED)
+                    state.failure_category = ""
+                    state.failure_reason = ""
+                    state.evidence_requests = []
+                else:
+                    self._fail_candidate(
+                        candidate,
+                        state,
+                        CandidateState.INSUFFICIENT,
+                        "pipeline_limitation",
+                        "Evidence rounds exhausted without verification",
+                    )
                 self._checkpoint_unlocked()
         # Every exit above already checkpointed to disk before reaching here,
         # so this always fires after the candidate's own files are written —
@@ -1164,19 +1336,91 @@ class CandidatePipeline:
         return len(kept) == len(assessment.findings)
 
     @staticmethod
+    def _retained_address_index(
+        state: CandidateWorkState,
+    ) -> tuple[dict[str, frozenset[int]], frozenset[int]]:
+        """Index the addresses each side's retained evidence actually contains.
+
+        Returns the per-role address sets and the addresses that only ever appear as
+        a control-transfer destination. Both are read off the retained payloads, so a
+        finding is checked against the evidence the run kept rather than against the
+        tool transcript the model saw and then paraphrased.
+        """
+        per_role: dict[str, set[int]] = {"before": set(), "after": set()}
+        transfer_targets: set[int] = set()
+        for evidence in state.targeted_evidence:
+            role = evidence.request.role
+            per_role[role] |= _prose_addresses(json.dumps(evidence.payload))
+            rows = _instruction_rows(evidence.payload)
+            transfer_targets |= _control_transfer_addresses(rows)
+        return (
+            {role: frozenset(values) for role, values in per_role.items()},
+            frozenset(transfer_targets),
+        )
+
+    @staticmethod
+    def _refuted_address_claim(
+        finding: VulnerabilityFinding,
+        per_role: dict[str, frozenset[int]],
+        transfer_targets: frozenset[int],
+    ) -> str:
+        """Return why the retained evidence refutes this finding's address claims.
+
+        Two claims are checkable without reading the model's reasoning. An address the
+        finding presents as the before side's distinguishing value cannot also sit
+        unchanged in the after side's evidence, because then it distinguishes nothing
+        and cannot carry a before-side-only defect. And an address that the evidence
+        only ever shows as a call or branch destination is a transfer target, so
+        describing it as a value the code passes or dereferences misreads the listing.
+
+        Empty when nothing is refuted, including when the prose states no address at
+        all -- a finding that argues from structure rather than from constants is
+        outside what this check can speak to.
+        """
+        claimed = _prose_addresses(
+            " ".join(
+                (
+                    finding.root_cause,
+                    finding.exploitability,
+                    finding.exploitation_primitive,
+                    finding.verification_evidence,
+                    finding.trigger_analysis,
+                )
+            )
+        )
+        for address in sorted(claimed & transfer_targets):
+            return (
+                f"cites {address:#x} as a data operand, but the retained evidence "
+                f"shows it only as a control-transfer destination"
+            )
+        for address in sorted(
+            claimed & per_role["before"] & per_role["after"]
+        ):
+            return (
+                f"cites {address:#x} as a side-specific value, but the retained "
+                f"evidence carries it unchanged on both sides"
+            )
+        return ""
+
+    @staticmethod
     def _gate_findings(
         assessment: CandidateAssessment,
         state: CandidateWorkState,
     ) -> tuple[list[VulnerabilityFinding], tuple[str, ...]]:
         """Split findings into those their own evidence supports and those it does not.
 
-        A finding qualifies when the latest round still supports its hypothesis, that
-        hypothesis cites evidence and names an exploitation primitive with a causal
-        chain, and the finding carries exactly the CWE its adjudication selected. One
-        semantic change may back only one finding, so a finding claiming an
-        already-claimed change is dropped rather than counted as a second
-        vulnerability — competing interpretations of a single changed hunk are not two
-        bugs.
+        A finding qualifies when the retained evidence does not refute the addresses it
+        states as fact, the latest round still supports its hypothesis, that hypothesis
+        cites evidence and names an exploitation primitive with a causal chain, and the
+        finding carries exactly the CWE its adjudication selected. One semantic change
+        may back only one finding, so a finding claiming an already-claimed change is
+        dropped rather than counted as a second vulnerability — competing
+        interpretations of a single changed hunk are not two bugs.
+
+        The address check runs first because it is the only criterion that can contradict
+        a finding the model considered fully verified: the others ask whether a claim was
+        argued properly, while this one asks whether the evidence says what the claim
+        says it says.
 
         Every criterion is a property of one finding, so the result selects rather
         than vetoes. A single finding that contradicts its own adjudication used to
@@ -1197,12 +1441,23 @@ class CandidatePipeline:
             )
 
         # Pass 1 — criteria that depend only on the finding and its own hypothesis.
+        per_role, transfer_targets = CandidatePipeline._retained_address_index(state)
         eligible: list[tuple[int, VulnerabilityFinding, HypothesisRevision]] = []
         dropped: list[str] = []
         for index, finding in enumerate(assessment.findings):
             revision = latest.get(finding.hypothesis_id)
             adjudication = adjudications.get(finding.hypothesis_id)
-            if revision is None or revision.action != "support":
+            refuted = CandidatePipeline._refuted_address_claim(
+                finding, per_role, transfer_targets
+            )
+            if refuted:
+                dropped.append(f"{_label(finding)}: {refuted}")
+            elif _names_taxonomy_pillar(finding.cwe_id):
+                dropped.append(
+                    f"{_label(finding)}: names a Pillar abstraction, which groups the "
+                    f"taxonomy rather than describing a weakness"
+                )
+            elif revision is None or revision.action != "support":
                 dropped.append(f"{_label(finding)}: no hypothesis the latest round supports")
             elif not revision.evidence_ids:
                 dropped.append(f"{_label(finding)}: supporting hypothesis cites no evidence")
@@ -1651,7 +1906,7 @@ class CandidatePipeline:
                 evidence.request.function_name_or_address,
             )
             for evidence in candidate.targeted_evidence
-            if evidence.payload.get("status") in {"unavailable", "unsupported"}
+            if _evidence_unobtainable(evidence.payload)
         }
 
     @staticmethod
@@ -1895,8 +2150,7 @@ class CandidatePipeline:
                 for evidence in (
                     candidate.targeted_evidence if candidate is not None else []
                 )
-                if evidence.payload.get("status")
-                in {"success", "unavailable", "unsupported"}
+                if _evidence_attempt_settled(evidence.payload)
             ],
             candidate,
         )

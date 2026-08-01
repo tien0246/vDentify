@@ -23,6 +23,7 @@ services:
       context: mcp_servers/diff
       dockerfile: Dockerfile
     init: true
+    mem_limit: "${VDENTIFY_MCP_MEMORY_MB:-8192}m"
     environment:
       - PORT=8891
       - HOST=0.0.0.0
@@ -48,6 +49,7 @@ services:
       platforms:
         - linux/amd64
     init: true
+    mem_limit: "${VDENTIFY_MCP_MEMORY_MB:-8192}m"
     environment:
       - PORT=8892
       - HOST=0.0.0.0

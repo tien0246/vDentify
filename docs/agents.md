@@ -89,7 +89,35 @@ retries while rounds remain. On the final round, an assessment an earlier round 
 passed through every gate is retained and keeps the terminal state its own gates earn
 (`_retain_accepted_assessment`), with `failure_category` left at `agent_error` so the
 failed round still surfaces as a diagnostic. Only a candidate with nothing accepted
-becomes `agent_error`. Reachability (`verify_call_chain`) is kept
+becomes `agent_error`.
+
+A supported hypothesis that the taxonomy stage classifies nothing from is an
+agent-output shortfall, not a limit of the pipeline, so it costs a round like any other
+and the stage is asked again while rounds remain. Failing at once abandoned candidates
+with rounds still unused — one run gave up at round 2 of 5 while holding a supported
+`CWE-416` hypothesis, and the same hypothesis did classify on other attempts.
+
+Running out of rounds means refinement stopped, not that the findings are unsupported,
+so exhaustion applies the same terminal decision the in-loop exit applies: `supported`
+when the retained assessment satisfies `_supported_gate_satisfied`, `insufficient` only
+otherwise. Failing unconditionally there discarded classified findings — a round that
+classified a finding *and* asked one further question kept the loop going on the request,
+the rounds ran out, and an assessment that had passed every gate was reported as
+insufficient and excluded from the report.
+
+A work order whose tool reports the record as **unobtainable** settles that request for
+good. `cli._evidence_failure_payload` normalizes every tool failure to
+`status="failure"`, moves the tool's own verdict to `tool_status`, and derives
+`failure.retryable` from it — so `_evidence_unobtainable` reads `tool_status` and
+`failure.retryable`, never `status` alone. A reader that inspected only `status` saw
+nothing but `"failure"`, so `_dedupe_requests` re-issued the same impossible request
+every round and `_unavailable_evidence_keys` matched nothing. The executor then returned
+a byte-identical payload whose content-addressed `evidence_id` was already held, and the
+no-new-evidence guard closed the candidate as `insufficient` — discarding a supported
+hypothesis over evidence that could never have existed. A retryable failure is still a
+missed attempt and is re-issued; only permanent unavailability closes the request.
+
+Reachability (`verify_call_chain`) is kept
 distinct from value flow (`trace_value_flow`); only assembly-verified edges count as
 direct machine-level transitions.
 
@@ -116,9 +144,22 @@ carries under the `before` identity rather than the operation the `after` side a
 CVSS score is computed deterministically in code).
 
 Before any disposition is read off the finding list, `_gate_findings` keeps only the
-findings their own evidence supports: the latest round must still support the
+findings their own evidence supports: the retained evidence must not refute the
+addresses the finding states as fact, the latest round must still support the
 hypothesis, that hypothesis must cite evidence and name an exploitation primitive with
 a causal chain, and the finding must carry exactly the CWE its adjudication selected.
+
+Two address claims are checkable in code, both read off `state.targeted_evidence`
+rather than off the tool transcript the model paraphrased. A decompiler lowers one call
+into a constant materialization plus a transfer, and both rows carry the same
+instruction address — so a constant written at an instruction address whose group also
+holds a call or branch is a *jump destination*, and a finding describing it as a value
+the code passes or dereferences has attributed a function's own entry address to an
+argument. Separately, an address the finding presents as one side's distinguishing
+value cannot also sit unchanged in the other side's evidence, because then it
+distinguishes nothing and cannot carry a before-side-only defect. A finding that states
+no address is untouched: an argument from structure is outside what an address check can
+speak to.
 One semantic change may back only one finding — two hypotheses over a single changed
 hunk are competing readings, not two vulnerabilities — so the strongest claim by
 `_finding_rank` takes the change and the others are dropped. Resolving by rank rather
@@ -129,6 +170,15 @@ merely shared a change id with a sibling, dropped the candidate to `insufficient
 took a well-supported finding down with it. Dropped findings are reported as
 agent-output diagnostics, and a round whose findings are *all* dropped is retried
 rather than read as evidence that the change is benign.
+
+A candidate whose round concluded the change was not security relevant enters *negative
+review*: `_derive_negative_review_work_orders` schedules the evidence that would prove
+the negative, and the next round re-reads the change with it. That round is free to
+overturn the conclusion — that is what negative review is for — but it cannot certify
+itself. `state.negative_review_rounds` records that a negative review completed, and a
+later round that reports findings lands on `supported` with `verified` cleared rather
+than on `verified`: the same evidence just carried the opposite reading, so the reversal
+is reported for review instead of published as confirmed.
 
 ---
 
@@ -248,8 +298,34 @@ Knowledge is retrieved after candidate investigation, never bulk-injected into a
 agent backstory. The investigation stage first records the changed invariant, causal
 operation, demonstrated effect, constraints, and uncertainty. It then proposes a small
 set of CWE hypotheses. `knowledge_loader.py` returns only those taxonomy records plus
-their ancestors and same-parent alternatives. A separate tool-free classification
-stage compares that scoped reference with the static evidence.
+their ancestors, same-parent alternatives, **and the specializations of those
+alternatives**. A separate tool-free classification stage compares that scoped
+reference with the static evidence.
+
+That last level matters because the taxonomy stage exists to correct the investigation's
+classification, while its search space is derived from that same classification. Closing
+only over a proposed record's own children made the correction circular: a hypothesis
+that read a lifetime change as a bounds change reached the alternative describing an
+expired pointer but never the use-after-free record one node below it, so the stage meant
+to catch the error was bounded by the error. The reference now names those
+specializations, and `cli` gates a finding's CWE on `shares_cwe_family` — the same root
+family as a proposed record — rather than on membership in the proposed record's own
+neighbourhood. Requiring that membership contradicted the task, which explicitly invites
+selecting a record the hypothesis did not propose when it matches the evidence more
+closely; a better abstraction is routinely just outside the neighbourhood. A genuinely
+unrelated family is still refused.
+
+Proposals are first reduced by `most_specific_cwe_ids`, which drops any proposed record
+that is an ancestor of another proposed record. The stage is told to return no finding
+when evidence cannot separate its candidates, and evidence can never separate a record
+from its own ancestor — they are two abstraction levels of one claim, not competing
+readings. Measured across every observed proposal: each one naming an ancestor/descendant
+pair classified nothing (`CWE-416` with `CWE-672` produced no finding in five consecutive
+rounds), and each one naming only unrelated records classified successfully. Pruning
+removes the false choice without removing the option — the dropped ancestor is still
+rendered in the survivor's ancestor chain, still inside `classification_scope`, and still
+passes `shares_cwe_family` — and it shortens the reference rather than lengthening it.
+Genuine siblings are both retained, because those are distinguishable claims.
 
 The local `knowledge/cwe-catalog.json` is generated from MITRE's CWE Comprehensive
 View. Refresh it with `uv run python tools/update_cwe_catalog.py`; analysis never
@@ -262,3 +338,12 @@ Different stages can use different LLM backends, keyed by agent name:
 ```dotenv
 VDENTIFY_LLM_AGENT_MODELS={"candidate_analyst":"anthropic/claude-sonnet-4-20250514","vuln_analysis":"gpt-4o","report_writer":"gpt-4o"}
 ```
+
+A finding must not name a **Pillar**. Pillars are the most abstract nodes in MITRE's
+hierarchy and exist to group Classes, so naming one states strictly less than the
+evidence-derived hypothesis already did — one run retreated from `CWE-416` to the
+`CWE-664` Pillar and reported "improper resource lifetime management", which is true of
+every lifetime bug. `_gate_findings` drops such a finding, so the round is retried like
+any other agent-output error. Class entries are deliberately left alone: evidence
+genuinely cannot always narrow past a Class, and refusing those would trade a real
+finding for none.

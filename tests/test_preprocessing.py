@@ -625,3 +625,18 @@ class TestStartMCPServers:
         ]
         assert environment["VDENTIFY_MCP_DIFF_PORT"] == "19001"
         assert environment["VDENTIFY_MCP_BINQL_PORT"] == "19002"
+        assert environment["VDENTIFY_MCP_MEMORY_MB"] == "8192"
+
+    @patch("vdentify.preprocessing.docker.subprocess.run")
+    def test_mcp_memory_is_half_the_preprocessing_limit(
+        self, mock_run, monkeypatch, tmp_path
+    ):
+        from vdentify.preprocessing import start_mcp_servers
+
+        compose = tmp_path / "docker-compose.yml"
+        compose.write_text("services: {}", encoding="utf-8")
+        monkeypatch.setenv("VDENTIFY_PREPROCESS_MEMORY_MB", "12000")
+
+        assert start_mcp_servers(compose, output_dir=tmp_path / "case")
+
+        assert mock_run.call_args.kwargs["env"]["VDENTIFY_MCP_MEMORY_MB"] == "6000"

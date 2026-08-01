@@ -20,7 +20,13 @@ logger = logging.getLogger(__name__)
 # CodeQL extractor pack: contains codeql-extractor.yml + binary.dbscheme
 # Structure: codeql-pack/binary/{codeql-extractor.yml, binary.dbscheme, tools/}
 CODEQL_PACK_DIR = Path(__file__).parent.parent / "codeql-pack"
-CODEQL_MEMORY_FRACTION = 0.50
+# TRAP import is the peak of the whole preprocessing run and it is the last step:
+# extraction has finished by then, so nothing else in the container is competing for
+# memory. Reserving half the container for those finished stages starved the import
+# and failed it with "CodeQL is out of memory" while several gigabytes sat unused.
+# The remaining fifth covers the JVM's own off-heap use, since --ram budgets the heap
+# rather than the process. Override with VDENTIFY_CODEQL_RAM_MB.
+CODEQL_MEMORY_FRACTION = 0.80
 CODEQL_DISK_CACHE_FRACTION = 0.50
 CGROUP_MEMORY_LIMIT_FILES = (
     Path("/sys/fs/cgroup/memory.max"),
