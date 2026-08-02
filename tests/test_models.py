@@ -54,6 +54,61 @@ def test_candidate_investigation_normalizes_cwe_hypotheses():
     ]
 
 
+def _hypothesis() -> WeaknessHypothesis:
+    return WeaknessHypothesis(
+        invariant="The state must remain within the accepted domain.",
+        causal_operation="The changed operation consumes an unchecked state.",
+        demonstrated_effect="An unsupported state reaches the operation.",
+        candidate_cwe_ids=["CWE-20"],
+        evidence_ids=["before-code-evidence"],
+    )
+
+
+def test_an_investigation_that_found_and_wants_nothing_is_a_rejection():
+    """The analyst finished; it did not fail to answer.
+
+    ``unresolved`` is the field default and the only value carrying a further
+    obligation, so an analyst that reported nothing used to emit an object that
+    could not validate at all.
+    """
+    investigation = CandidateInvestigation(
+        candidate_id="candidate-1",
+        analyses=[],
+        conclusion_reason=(
+            "Near-total function replacement retains no causal primitive."
+        ),
+    )
+
+    assert investigation.conclusion == "rejected"
+
+
+def test_a_hypothesis_with_nothing_left_to_ask_is_supported():
+    investigation = CandidateInvestigation(
+        candidate_id="candidate-1",
+        analyses=[],
+        weakness_hypotheses=[_hypothesis()],
+        conclusion="unresolved",
+    )
+
+    assert investigation.conclusion == "supported"
+
+
+def test_a_dismissal_without_a_rationale_buys_another_round():
+    """Dismissal ends a candidate, so an unexplained one must not stand.
+
+    Raising would only repeat the identical request; asking again is the only
+    response that can change the answer.
+    """
+    investigation = CandidateInvestigation(
+        candidate_id="candidate-1",
+        analyses=[],
+        conclusion="rejected",
+        conclusion_reason="n/a",
+    )
+
+    assert investigation.conclusion == "unresolved"
+
+
 def test_candidate_assessment_schema_has_no_bug_class_examples():
     import json
 

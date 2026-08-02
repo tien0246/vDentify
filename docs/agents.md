@@ -121,6 +121,20 @@ Reachability (`verify_call_chain`) is kept
 distinct from value flow (`trace_value_flow`); only assembly-verified edges count as
 direct machine-level transitions.
 
+`CandidateInvestigation.conclusion` is **derived, not declared**. The hypotheses and the
+evidence requests already fix the answer in three of the four cases: hypotheses with
+nothing left to ask is `supported`, no hypotheses with a request outstanding is
+`unresolved`, and neither is `rejected`. Only holding a hypothesis *while* still seeking
+evidence is a real judgement, so that is the one cell left to the analyst. Enforcing the
+stated label instead made the field's default (`unresolved`) the strictest option — it is
+the only value carrying a further obligation — so an analyst that finished with nothing to
+report and nothing left to ask emitted an object that could not validate at all. Because a
+schema violation surfaces as a call failure, the identical request was then retried until
+the candidate died rather than being recorded as a rejection. A dismissal whose
+`conclusion_reason` is shorter than `REJECTION_RATIONALE_MIN_CHARS` is downgraded to
+`unresolved` for the same reason: dismissal ends a candidate, so an unexplained one buys
+another round instead of standing, and raising would only repeat the same request.
+
 **Output:** `CandidateInvestigation` (analyses, weakness hypotheses, evidence requests).
 
 ---

@@ -5,10 +5,20 @@ from pathlib import Path
 
 
 def _is_codeql_database(path: Path) -> bool:
-    """Return whether a directory has the required nonempty CodeQL database markers."""
+    """Return whether a directory holds a CodeQL database that can serve queries.
+
+    ``binary.dbscheme.stats`` is the last artifact the build writes and the one
+    every query needs in order to compile, so a database missing it is
+    structurally present and functionally unusable. Leaving it out of the check
+    let a build that stopped after ``finalize`` pass as complete: preprocessing
+    was skipped as cached and the first query then failed with a
+    ``NoSuchFileException`` on the stats file — which reads as an analysis fault
+    rather than the truncated build it actually is.
+    """
     required_files = (
         path / "codeql-database.yml",
         path / "db-binary" / "binary.dbscheme",
+        path / "db-binary" / "binary.dbscheme.stats",
     )
     return path.is_dir() and all(
         marker.is_file() and marker.stat().st_size > 0 for marker in required_files
@@ -65,7 +75,11 @@ class PreprocessingArtifacts:
             self.before_binexport is not None
             and self.after_binexport is not None
             and _is_codeql_database(self.codeql_db)
-            and self.diff_file.exists()
+            # An empty diff is a BinDiff run that started and did not finish;
+            # the run record already judges it by size, so the reuse check has
+            # to apply the same standard or it hands the analysis a stub.
+            and self.diff_file.is_file()
+            and self.diff_file.stat().st_size > 0
         )
 
     def summary(self) -> str:

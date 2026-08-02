@@ -68,6 +68,23 @@ docker run --rm --platform linux/amd64 \
     --after /data/input/after_binary
 ```
 
+`PreprocessingArtifacts.is_complete` decides whether a later run may reuse these
+artifacts, so it judges them by the last thing each stage writes rather than the first.
+A CodeQL database needs `db-binary/binary.dbscheme.stats` — produced by step 4/4,
+`codeql dataset measure`, and required to compile any query — and `diff.BinDiff` must be
+non-empty. Checking only for the dbscheme let a build that stopped after `finalize` pass
+as complete: preprocessing was skipped as cached and the first query failed with
+`NoSuchFileException` on the stats file, which reads as an analysis fault rather than the
+truncated build it is.
+
+The container runs as root so IDA and CodeQL can write freely, but `/data/output` is a
+bind mount belonging to the invoking user. Before returning — on failure as well as
+success — `_hand_back_ownership` gives every produced artifact to whoever owns that
+mount. An artifact left owned by root is one the caller cannot remove, because deleting a
+file needs write permission on its *parent*: a root-owned subtree survives the caller's
+rebuild while the files directly under the mount do not, leaving the output neither old
+nor new. The owner is read from the mount itself, so no account is assumed.
+
 ### Pipeline Steps
 
 #### Steps 1/4 and 2/4: Isolated ida-domain Extraction

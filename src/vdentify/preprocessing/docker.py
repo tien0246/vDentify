@@ -17,6 +17,7 @@ from vdentify.preprocessing.cache import is_cached, write_cache_manifest
 
 logger = logging.getLogger("vdentify")
 PREPROCESSOR_PLATFORM = "linux/amd64"
+PREPROCESS_OUTPUT_LABEL = "com.vdentify.preprocess.output"
 CONTAINER_SIGNATURE_DATABASE_ROOT = Path("/data/signatures")
 SIGNATURE_DATABASE_ROOT = Path(__file__).resolve().parents[3] / "signatures"
 
@@ -124,6 +125,10 @@ def run_preprocessing(
         PREPROCESSOR_PLATFORM,
         "--name",
         container_name,
+        # The output directory identifies the work, so a caller that never
+        # learns the generated container name can still find and stop it.
+        "--label",
+        f"{PREPROCESS_OUTPUT_LABEL}={output_dir}",
     ]
     memory_mb = os.getenv("VDENTIFY_PREPROCESS_MEMORY_MB")
     if memory_mb:
@@ -251,6 +256,44 @@ def start_mcp_servers(
     except subprocess.CalledProcessError as e:
         logger.error("Failed to start MCP servers: %s", e.stderr)
         return False
+
+
+def stop_preprocess_containers(output_dir: Path) -> tuple[str, ...]:
+    """Remove any preprocessing container still writing to ``output_dir``.
+
+    ``docker run`` outlives the Python process that started it, and an
+    interrupt only ever reaches the main thread — a worker blocked on the
+    subprocess never sees it. Without this the container keeps extracting into
+    the output directory long after the run was abandoned, so the next attempt
+    races a writer it does not know about. Returns the containers removed.
+    """
+    listed = subprocess.run(
+        [
+            "docker",
+            "ps",
+            "--quiet",
+            "--filter",
+            f"label={PREPROCESS_OUTPUT_LABEL}={output_dir}",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    containers = tuple(listed.stdout.split())
+    if not containers:
+        return ()
+    subprocess.run(
+        ["docker", "rm", "--force", *containers],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    logger.warning(
+        "Removed %d abandoned preprocessing container(s) for %s",
+        len(containers),
+        output_dir,
+    )
+    return containers
 
 
 def stop_mcp_servers(

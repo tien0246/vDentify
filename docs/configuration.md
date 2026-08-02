@@ -61,6 +61,24 @@ that expose MCP tools do not use a response format; their final result is still
 validated against the task's Pydantic model. Set an explicit mode only to work
 around an endpoint that advertises a capability incorrectly.
 
+`VDENTIFY_LLM_STREAM` never applies to a call that carries a response schema, whatever it
+is set to. The OpenAI SDK's streaming helper re-parses the whole accumulated body after
+every chunk with a partial JSON parser, so a reply that opens with a preamble, a markdown
+fence, or a leaked reasoning block dies on its first content chunk — and it dies as a bare
+`ValueError` from the parser rather than a validation error, naming no field, discarding
+the body, and looking exactly like a transport fault. A structured reply cannot be
+consumed incrementally anyway, so it is requested whole; tool loops and free-text replies
+still stream.
+
+A structured response that arrives wrapped in prose — a preamble, a markdown fence, a
+leaked reasoning block — is read out rather than re-requested. Streaming validates the
+whole accumulated text, so one line before the object fails a response that is otherwise
+complete and correct, and the same prompt reproduces the same preamble on every retry.
+`_salvage_structured_output` extracts the first brace-balanced object (respecting string
+literals) and validates it against the same model, so nothing that fails the schema is
+admitted. Only when no object can be recovered does the call fall back to
+`VDENTIFY_LLM_TRUNCATED_RESPONSE_RETRIES`.
+
 Native Claude uses CrewAI's Anthropic structured-output implementation instead of
 `VDENTIFY_LLM_STRUCTURED_OUTPUT_MODE`. The configured base URL must expose the
 Anthropic Messages API, not an OpenAI-compatible proxy route.

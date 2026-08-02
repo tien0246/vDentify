@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterator
 from contextvars import ContextVar
 from enum import Enum
 import logging
@@ -122,6 +123,79 @@ def _is_unparseable_json(error: ValidationError) -> bool:
     )
 
 
+def _json_objects(text: str) -> Iterator[str]:
+    """Yield each brace-balanced object in ``text``, ignoring braces in strings.
+
+    Every top-level object is offered, not just the first: a leaked reasoning
+    block can hold braces of its own, and the answer is then the second object
+    rather than the first.
+    """
+    start = -1
+    depth = 0
+    in_string = False
+    escaped = False
+    for index, character in enumerate(text):
+        if in_string:
+            if escaped:
+                escaped = False
+            elif character == "\\":
+                escaped = True
+            elif character == '"':
+                in_string = False
+            continue
+        if character == '"':
+            in_string = True
+        elif character == "{":
+            if depth == 0:
+                start = index
+            depth += 1
+        elif character == "}" and depth:
+            depth -= 1
+            if depth == 0:
+                yield text[start : index + 1]
+
+
+def _salvage_structured_output(
+    error: ValidationError,
+    response_model: type[Any] | None,
+) -> Any | None:
+    """Recover an object the model wrapped in prose or a markdown fence.
+
+    Streaming structured output is validated by parsing the whole accumulated
+    text, so one line of preamble fails the call even though the object itself
+    is complete and correct. Re-requesting cannot help — the same prompt
+    produces the same preamble, which is how a single candidate burned its
+    entire retry budget three times over. The answer is already in hand, so it
+    is read out rather than asked for again.
+
+    ``input`` on a pydantic error detail is deliberately untyped, which is the
+    external boundary this narrows: only a string carries a response to
+    salvage.
+    """
+    if response_model is None:
+        return None
+    for detail in error.errors(include_url=False):
+        if detail["type"] != "json_invalid":
+            continue
+        raw = detail.get("input")
+        if not isinstance(raw, str):
+            continue
+        for candidate in _json_objects(raw):
+            if candidate == raw.strip():
+                continue
+            try:
+                salvaged = response_model.model_validate_json(candidate)
+            except ValidationError:
+                continue
+            logger.warning(
+                "Structured response carried %d extra character(s) around the "
+                "object; read the object out instead of re-requesting it",
+                len(raw) - len(candidate),
+            )
+            return salvaged
+    return None
+
+
 class CompatibleCompletion(OpenAICompletion):
     """Negotiate structured output without coupling behavior to a provider name.
 
@@ -183,6 +257,9 @@ class CompatibleCompletion(OpenAICompletion):
                     raise
                 raise translated from error
             except ValidationError as error:
+                salvaged = _salvage_structured_output(error, response_model)
+                if salvaged is not None:
+                    return salvaged
                 if not _is_unparseable_json(error) or attempt >= self.truncated_response_retries:
                     raise
                 logger.warning(
@@ -222,18 +299,18 @@ class CompatibleCompletion(OpenAICompletion):
                 _JSON_OBJECT_REQUEST.reset(token)
             return self._validate_json_object(result, response_model)
 
-        return super().call(
+        schema_model = (
+            response_model if mode == StructuredOutputMode.JSON_SCHEMA else None
+        )
+        return OpenAICompletion.call(
+            self._caller_for(schema_model),
             messages=messages,
             tools=tools,
             callbacks=callbacks,
             available_functions=available_functions,
             from_task=from_task,
             from_agent=from_agent,
-            response_model=(
-                response_model
-                if mode == StructuredOutputMode.JSON_SCHEMA
-                else None
-            ),
+            response_model=schema_model,
         )
 
     async def acall(
@@ -265,6 +342,9 @@ class CompatibleCompletion(OpenAICompletion):
                     raise
                 raise translated from error
             except ValidationError as error:
+                salvaged = _salvage_structured_output(error, response_model)
+                if salvaged is not None:
+                    return salvaged
                 if not _is_unparseable_json(error) or attempt >= self.truncated_response_retries:
                     raise
                 logger.warning(
@@ -304,19 +384,39 @@ class CompatibleCompletion(OpenAICompletion):
                 _JSON_OBJECT_REQUEST.reset(token)
             return self._validate_json_object(result, response_model)
 
-        return await super().acall(
+        schema_model = (
+            response_model if mode == StructuredOutputMode.JSON_SCHEMA else None
+        )
+        return await OpenAICompletion.acall(
+            self._caller_for(schema_model),
             messages=messages,
             tools=tools,
             callbacks=callbacks,
             available_functions=available_functions,
             from_task=from_task,
             from_agent=from_agent,
-            response_model=(
-                response_model
-                if mode == StructuredOutputMode.JSON_SCHEMA
-                else None
-            ),
+            response_model=schema_model,
         )
+
+    def _caller_for(self, response_model: type[Any] | None) -> "CompatibleCompletion":
+        """Return the view of this LLM that may carry a schema safely.
+
+        Streaming and structured output cannot be combined over the OpenAI SDK:
+        its streaming helper re-parses the whole accumulated body after every
+        chunk with a partial JSON parser, so a reply that opens with a preamble,
+        a markdown fence, or a leaked reasoning block dies on its first content
+        chunk. The failure is a bare ``ValueError`` from the parser rather than
+        a validation error, so it names no field, is indistinguishable from a
+        transport fault, and discards the body — leaving nothing to salvage and
+        no way to tell that a retry is even worth attempting.
+
+        A structured reply cannot be consumed incrementally anyway, so the
+        stream buys nothing here and is dropped for exactly these calls. Tool
+        loops and free-text replies keep streaming.
+        """
+        if response_model is None or not self.stream:
+            return self
+        return self.model_copy(update={"stream": False})
 
     def _prepare_completion_params(
         self,

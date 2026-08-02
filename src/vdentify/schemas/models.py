@@ -26,6 +26,14 @@ A shorter string cannot name an operation, an object, and an observed effect, so
 stops the report gate and the quality gate from disagreeing about the same finding.
 """
 
+REJECTION_RATIONALE_MIN_CHARS = 20
+"""Shortest ``conclusion_reason`` that can justify dismissing a candidate.
+
+Dismissal is terminal for a candidate, so it has to state why the change is
+safe rather than assert it. A reason below this length names no operation and
+no reason, and the investigation is asked for another round instead.
+"""
+
 
 # --- Diff Check Agent Output ---
 
@@ -575,19 +583,30 @@ class CandidateInvestigation(BaseModel):
 
     @model_validator(mode="after")
     def validate_conclusion(self) -> "CandidateInvestigation":
-        if self.conclusion == "supported" and not self.weakness_hypotheses:
-            raise ValueError("supported investigation requires a weakness hypothesis")
-        if self.conclusion == "rejected":
-            if self.weakness_hypotheses:
-                raise ValueError("rejected investigation cannot retain a weakness hypothesis")
-            if self.evidence_requests:
-                raise ValueError("rejected investigation cannot retain evidence requests")
-            if len(self.conclusion_reason.strip()) < 20:
-                raise ValueError(
-                    "rejected investigation requires a concrete safety rationale"
-                )
-        if self.conclusion == "unresolved" and not self.evidence_requests:
-            raise ValueError("unresolved investigation requires an evidence request")
+        # The conclusion restates what the hypotheses and evidence requests
+        # already establish, so derive it wherever they admit one consistent
+        # value instead of trusting the stated label. Enforcing the label made
+        # the field's default the strictest option: an analyst that finished
+        # with nothing to report and nothing left to ask produced an object
+        # that could not validate, and because a schema violation surfaces as a
+        # call failure the identical request was retried until the candidate
+        # died — three times per candidate in one benchmark case. Holding a
+        # hypothesis while still seeking evidence is the one genuine judgement
+        # here, so that is the only cell left to the analyst.
+        if not self.weakness_hypotheses:
+            self.conclusion = "unresolved" if self.evidence_requests else "rejected"
+        elif not self.evidence_requests:
+            self.conclusion = "supported"
+        elif self.conclusion == "rejected":
+            self.conclusion = "unresolved"
+        if (
+            self.conclusion == "rejected"
+            and len(self.conclusion_reason.strip()) < REJECTION_RATIONALE_MIN_CHARS
+        ):
+            # Dismissing a candidate ends its investigation, so an unexplained
+            # dismissal buys another round rather than standing. Raising would
+            # only repeat the same request; downgrading asks again.
+            self.conclusion = "unresolved"
         refuted = {
             refutation.hypothesis_id for refutation in self.hypothesis_refutations
         }

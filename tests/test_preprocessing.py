@@ -21,6 +21,8 @@ def _create_codeql_database(path: Path) -> None:
     (path / "db-binary").mkdir(parents=True)
     (path / "codeql-database.yml").write_text("primaryLanguage: binary\n")
     (path / "db-binary" / "binary.dbscheme").write_text("binary schema\n")
+    # Written last by `codeql dataset measure`; every query needs it to compile.
+    (path / "db-binary" / "binary.dbscheme.stats").write_text("<stats/>\n")
 
 
 class TestComputeBinaryHash:
@@ -79,10 +81,42 @@ class TestPreprocessingArtifacts:
         (before / "target.BinExport").touch()
         (after / "target.BinExport").touch()
         _create_codeql_database(tmp_path / "codeql-db")
-        (tmp_path / "diff.BinDiff").touch()
+        (tmp_path / "diff.BinDiff").write_bytes(b"diff")
 
         arts = PreprocessingArtifacts(tmp_path)
         assert arts.is_complete()
+
+    def test_a_database_without_query_statistics_is_not_reusable(self, tmp_path):
+        """`codeql dataset measure` writes the stats last; queries need them.
+
+        Accepting the database without them skipped preprocessing as cached and
+        then failed the first query on a missing file, which reads as an
+        analysis fault rather than the truncated build it is.
+        """
+        before = tmp_path / "inputs" / "before"
+        after = tmp_path / "inputs" / "after"
+        before.mkdir(parents=True)
+        after.mkdir()
+        (before / "target.BinExport").touch()
+        (after / "target.BinExport").touch()
+        _create_codeql_database(tmp_path / "codeql-db")
+        (tmp_path / "codeql-db" / "db-binary" / "binary.dbscheme.stats").unlink()
+        (tmp_path / "diff.BinDiff").write_bytes(b"diff")
+
+        assert not PreprocessingArtifacts(tmp_path).is_complete()
+
+    def test_an_empty_diff_is_not_reusable(self, tmp_path):
+        """A zero-byte diff is a BinDiff run that started and never finished."""
+        before = tmp_path / "inputs" / "before"
+        after = tmp_path / "inputs" / "after"
+        before.mkdir(parents=True)
+        after.mkdir()
+        (before / "target.BinExport").touch()
+        (after / "target.BinExport").touch()
+        _create_codeql_database(tmp_path / "codeql-db")
+        (tmp_path / "diff.BinDiff").touch()
+
+        assert not PreprocessingArtifacts(tmp_path).is_complete()
 
     def test_is_incomplete_missing_binexport(self, tmp_path):
         (tmp_path / "inputs" / "before").mkdir(parents=True)
@@ -383,7 +417,7 @@ class TestRunPreprocessingWithCache:
         (before_dir / "target.BinExport").touch()
         (after_dir / "target.BinExport").touch()
         _create_codeql_database(out / "codeql-db")
-        (out / "diff.BinDiff").touch()
+        (out / "diff.BinDiff").write_bytes(b"diff")
 
         run_preprocessing(v, p, out)
         mock_run.assert_not_called()

@@ -40,6 +40,15 @@ diagnostic mode and is not used for benchmark scoring because it changes the
 production analysis contract and can make rebuild-wide binary drift dominate
 LLM cost.
 
+`--force` verifies that the run directory actually went away instead of suppressing the
+errors. Removal is not all-or-nothing when part of the tree was written by another
+account, so a suppressed failure left the directory part old and part gone and
+preprocessing restarted on top of it; the case now reports which artifacts survived.
+Interrupting a batch removes the preprocessing containers before joining the pool —
+`docker run` outlives the process that started it and an interrupt only reaches the main
+thread, so a worker blocked on a container would otherwise wait for it to finish on its
+own while it kept writing into an abandoned run directory.
+
 ## Metrics
 
 - Dataset and build: metadata validity, build success, preprocessing success,

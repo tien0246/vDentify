@@ -384,6 +384,81 @@ def test_run_case_force_rebuilds_preprocessing(
     assert not preserved.exists()
 
 
+def test_interrupting_a_batch_takes_away_the_containers_it_left_running(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """A worker blocked on ``docker run`` never sees the interrupt itself.
+
+    Joining the pool first would wait for that container to finish on its own,
+    so the containers have to go before the shutdown.
+    """
+    workspace = BenchmarkWorkspace(tmp_path)
+    workspace.ensure()
+    case = _case()
+    stopped: list[Path] = []
+
+    def interrupted(*_args, **_kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("vdentify.benchmark.runner.run_case", interrupted)
+    monkeypatch.setattr(
+        "vdentify.benchmark.runner.stop_mcp_servers",
+        lambda **_kwargs: True,
+    )
+    monkeypatch.setattr(
+        "vdentify.benchmark.runner.stop_preprocess_containers",
+        lambda output_dir: stopped.append(output_dir) or (),
+    )
+
+    with pytest.raises(KeyboardInterrupt):
+        run_cases(workspace, [case], jobs=1)
+
+    assert stopped == [workspace.case_run_dir(case.case_id)]
+
+
+def test_force_reports_artifacts_it_cannot_delete_instead_of_rebuilding_over_them(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """A container writes artifacts as another account; the rebuild must stop.
+
+    Removal is not all-or-nothing when part of the tree is foreign-owned, so
+    proceeding would preprocess into a directory that is part old and part
+    gone.
+    """
+    workspace = BenchmarkWorkspace(tmp_path)
+    workspace.ensure()
+    case = _case()
+    build_dir = workspace.case_build_dir(case.case_id)
+    build_dir.mkdir(parents=True)
+    (build_dir / "before").write_bytes(b"before")
+    (build_dir / "after").write_bytes(b"after")
+    (build_dir / "oracle.json").write_text("{}", encoding="utf-8")
+    (build_dir / "build.json").write_text(
+        BuildRecord(case_id=case.case_id, ok=True).model_dump_json(),
+        encoding="utf-8",
+    )
+    run_dir = workspace.case_run_dir(case.case_id)
+    sealed = run_dir / "codeql-db"
+    sealed.mkdir(parents=True)
+    (sealed / "sentinel").write_text("stale", encoding="utf-8")
+    sealed.chmod(0o500)
+    commands: list[list[str]] = []
+
+    def fake_subprocess(command, **kwargs):
+        commands.append(command)
+        return __import__("subprocess").CompletedProcess(command, 0)
+
+    monkeypatch.setattr("vdentify.benchmark.runner.subprocess.run", fake_subprocess)
+    try:
+        record = run_case(workspace, case, force=True)
+    finally:
+        sealed.chmod(0o700)
+
+    assert record.status == "pipeline_error"
+    assert "survived the force clean" in record.detail
+    assert commands == []
+
+
 def test_run_case_preprocesses_when_artifacts_are_incomplete(
     monkeypatch, tmp_path: Path
 ) -> None:

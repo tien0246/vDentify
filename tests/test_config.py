@@ -225,6 +225,121 @@ class TestUnparseableJsonRetry:
         assert _is_unparseable_json(self._error('{"candidate_id": 42}')) is False
 
 
+class TestStructuredOutputIsNotStreamed:
+    """The SDK cannot stream a schema-constrained reply safely.
+
+    Its streaming helper re-parses the accumulated body after every chunk with
+    a partial JSON parser, so a reply opening with a preamble or a leaked
+    reasoning block dies on the first content chunk with a bare ``ValueError``
+    — no field named, no body kept, indistinguishable from a transport fault.
+    """
+
+    @staticmethod
+    def _llm(stream: bool):
+        from vdentify.config.compatible_llm import CompatibleCompletion
+
+        return CompatibleCompletion(model="probe", stream=stream)
+
+    def test_a_schema_call_drops_the_stream(self):
+        class Payload(BaseModel):
+            ok: bool
+
+        llm = self._llm(stream=True)
+        caller = llm._caller_for(Payload)
+
+        assert caller.stream is False
+        assert llm.stream is True, "the shared instance must not be mutated"
+
+    def test_a_call_without_a_schema_keeps_streaming(self):
+        llm = self._llm(stream=True)
+
+        assert llm._caller_for(None) is llm
+
+    def test_a_non_streaming_llm_is_used_as_is(self):
+        class Payload(BaseModel):
+            ok: bool
+
+        llm = self._llm(stream=False)
+
+        assert llm._caller_for(Payload) is llm
+
+
+class TestSalvagingStructuredOutput:
+    """A complete object wrapped in prose is an answer, not a failed call.
+
+    Streaming validates the whole accumulated text, so one line of preamble
+    fails a response that is otherwise correct. Re-requesting cannot help: the
+    same prompt produces the same preamble.
+    """
+
+    class Payload(BaseModel):
+        candidate_id: str
+
+    @classmethod
+    def _error(cls, raw: str) -> ValidationError:
+        try:
+            cls.Payload.model_validate_json(raw)
+        except ValidationError as exc:
+            return exc
+        raise AssertionError(f"{raw!r} unexpectedly parsed")
+
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            '```json\n{"candidate_id": "c1"}\n```',
+            'Here is the investigation:\n{"candidate_id": "c1"}',
+            '{"candidate_id": "c1"}\n\nLet me know if you need more.',
+            '<think>weighing the evidence</think>{"candidate_id": "c1"}',
+        ],
+    )
+    def test_an_object_surrounded_by_prose_is_read_out(self, raw):
+        from vdentify.config.compatible_llm import _salvage_structured_output
+
+        salvaged = _salvage_structured_output(self._error(raw), self.Payload)
+
+        assert salvaged is not None
+        assert salvaged.candidate_id == "c1"
+
+    def test_the_answer_is_found_past_a_reasoning_block_of_its_own_braces(self):
+        """A leaked reasoning block holds braces, so the first object is not it."""
+        from vdentify.config.compatible_llm import _salvage_structured_output
+
+        raw = '<think>{"draft": "c0"} on reflection</think>{"candidate_id": "c1"}'
+        salvaged = _salvage_structured_output(self._error(raw), self.Payload)
+
+        assert salvaged is not None
+        assert salvaged.candidate_id == "c1"
+
+    def test_a_brace_inside_a_string_does_not_end_the_object(self):
+        from vdentify.config.compatible_llm import _salvage_structured_output
+
+        raw = 'Result:\n{"candidate_id": "a}b"}'
+        salvaged = _salvage_structured_output(self._error(raw), self.Payload)
+
+        assert salvaged is not None
+        assert salvaged.candidate_id == "a}b"
+
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            "",
+            "Here is the investigation:",
+            '{"candidate_id": "c1"',
+        ],
+    )
+    def test_nothing_is_invented_when_no_object_is_present(self, raw):
+        from vdentify.config.compatible_llm import _salvage_structured_output
+
+        assert _salvage_structured_output(self._error(raw), self.Payload) is None
+
+    def test_a_salvaged_object_that_breaks_the_schema_is_not_accepted(self):
+        """Extracting JSON must not smuggle past the schema it has to satisfy."""
+        from vdentify.config.compatible_llm import _salvage_structured_output
+
+        raw = 'Result:\n{"candidate_id": 42}'
+        assert _salvage_structured_output(self._error(raw), self.Payload) is None
+
+
 class TestAppConfig:
     def test_defaults(self):
         cfg = make_app_config()

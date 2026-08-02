@@ -23,7 +23,10 @@ from vdentify.benchmark.models import (
 )
 from vdentify.benchmark.workspace import BenchmarkWorkspace
 from vdentify.preprocessing.artifacts import PreprocessingArtifacts
-from vdentify.preprocessing.docker import stop_mcp_servers
+from vdentify.preprocessing.docker import (
+    stop_mcp_servers,
+    stop_preprocess_containers,
+)
 
 logger = logging.getLogger(__name__)
 # Below this a lane cannot complete IDA export or a CodeQL database build.
@@ -109,6 +112,27 @@ def _directory_size(path: Path) -> int:
         for entry in path.rglob("*")
         if entry.is_file() and not entry.is_symlink()
     )
+
+
+def _discard_directory(path: Path) -> tuple[str, ...]:
+    """Remove a directory tree and name whatever survived.
+
+    Suppressing the errors instead hides the one failure that matters here: an
+    artifact this process is not permitted to delete, because a container wrote
+    it as another account. Removal then stops being all-or-nothing — files
+    directly under the run directory go while a foreign-owned subtree stays —
+    and preprocessing restarts against a directory that is part old and part
+    gone. Naming the survivors turns that into a diagnosable error rather than
+    a rebuild on top of stale artifacts.
+    """
+    if not path.exists():
+        return ()
+    survivors: list[str] = []
+    shutil.rmtree(
+        path,
+        onexc=lambda _function, target, _error: survivors.append(str(target)),
+    )
+    return tuple(survivors)
 
 
 def _performance(path: Path, disk_bytes: int) -> PerformanceRecord:
@@ -212,7 +236,23 @@ def run_case(
             "Force rebuilding preprocessing artifacts for case %s",
             case.case_id,
         )
-        shutil.rmtree(run_dir, ignore_errors=True)
+        undeletable = _discard_directory(run_dir)
+        if undeletable:
+            record = RunRecord(
+                case_id=case.case_id,
+                status="pipeline_error",
+                exit_code=1,
+                detail=(
+                    "cannot rebuild: "
+                    f"{len(undeletable)} artifact(s) survived the force clean, "
+                    f"starting with {undeletable[0]}"
+                ),
+            )
+            run_dir.mkdir(parents=True, exist_ok=True)
+            record_path.write_text(
+                record.model_dump_json(indent=2) + "\n", encoding="utf-8"
+            )
+            return record
         preprocessing_ready = False
     else:
         try:
@@ -423,5 +463,20 @@ def run_cases(
         finally:
             slots.put(slot)
 
-    with ThreadPoolExecutor(max_workers=active_jobs) as executor:
-        return tuple(executor.map(execute_case, cases))
+    executor = ThreadPoolExecutor(max_workers=active_jobs)
+    futures = [executor.submit(execute_case, case) for case in cases]
+    try:
+        return tuple(future.result() for future in futures)
+    except KeyboardInterrupt:
+        # Shutting down first would join workers that are blocked on a
+        # container, so nothing moves until that container finishes on its own
+        # — which is how an abandoned run kept writing for over an hour. Drop
+        # the queued cases, then take the containers away so the blocked
+        # workers return.
+        for future in futures:
+            future.cancel()
+        for case in cases:
+            stop_preprocess_containers(workspace.case_run_dir(case.case_id))
+        raise
+    finally:
+        executor.shutdown(wait=True)

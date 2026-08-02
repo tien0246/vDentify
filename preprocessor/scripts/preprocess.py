@@ -45,6 +45,28 @@ def _comparison_key(before_binary: Path, after_binary: Path) -> str:
     return f"sha256:{digest.hexdigest()}"
 
 
+def _hand_back_ownership(output_dir: Path) -> None:
+    """Give every produced artifact to the account owning the output mount.
+
+    The container runs as root so IDA and CodeQL can write freely, but the
+    output directory is a bind mount belonging to the invoking user. An
+    artifact left owned by root is one that user cannot remove: deleting a
+    file needs write permission on its *parent*, so a root-owned subtree
+    survives the caller's rebuild while the files directly under the mount do
+    not. That leaves the output neither old nor new. Matching the mount's own
+    owner keeps every artifact under the caller's control without assuming any
+    particular account.
+    """
+    mount = output_dir.stat()
+    for directory, subdirectories, files in os.walk(output_dir, followlinks=False):
+        for name in (*subdirectories, *files):
+            path = os.path.join(directory, name)
+            entry = os.lstat(path)
+            if entry.st_uid == mount.st_uid and entry.st_gid == mount.st_gid:
+                continue
+            os.chown(path, mount.st_uid, mount.st_gid, follow_symlinks=False)
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="Binary preprocessing pipeline for vDentify",
@@ -91,6 +113,16 @@ def main():
         sys.exit(1)
 
     output_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        _preprocess(before_binary, after_binary, output_dir)
+    finally:
+        # A failed run is precisely when leftovers block the next attempt, so
+        # the caller has to own them whether or not the pipeline succeeded.
+        _hand_back_ownership(output_dir)
+
+
+def _preprocess(before_binary: Path, after_binary: Path, output_dir: Path) -> None:
+    """Produce every artifact the analysis stage consumes."""
     inputs_dir = output_dir / "inputs"
     work_dir = output_dir / ".work"
     codeql_db = output_dir / "codeql-db"
