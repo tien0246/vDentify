@@ -163,7 +163,7 @@ def _has_corroborated_verification(
 def _enforce_tool_provenance(
     report: VulnerabilityReport,
     verified_direct_edges: frozenset[tuple[str, str, str, str, str]],
-    value_flow_functions: frozenset[tuple[str, str, str]] = frozenset(),
+    value_flow_paths: frozenset[tuple[str, str, str, str, str]] = frozenset(),
     static_evidence_ids: frozenset[str] | None = None,
 ) -> tuple[int, int]:
     """Downgrade static claims beyond evidence collected by this pipeline run."""
@@ -180,18 +180,21 @@ def _enforce_tool_provenance(
             path_downgraded += 1
 
         if finding.source_function or finding.sink_function:
-            flow_names = {
-                name for role, name, _ in value_flow_functions if role == "before"
-            }
-            required_flow_names = {finding.function_name}
-            if finding.source_function:
-                required_flow_names.add(finding.source_function)
-            if finding.sink_function:
-                required_flow_names.add(finding.sink_function)
-            if not required_flow_names.issubset(flow_names):
+            source = finding.source_instruction_address or ""
+            sink = finding.sink_instruction_address or ""
+            required_path = (
+                "before",
+                finding.function_name,
+                finding.function_address,
+                source,
+                sink,
+            )
+            if not source or not sink or required_path not in value_flow_paths:
                 data_flow_downgraded += 1
                 finding.source_function = None
                 finding.sink_function = None
+                finding.source_instruction_address = None
+                finding.sink_instruction_address = None
 
     diagnostics = list(report.analysis_diagnostics)
     diagnostic_codes = {diagnostic.code for diagnostic in diagnostics}
@@ -216,7 +219,7 @@ def _enforce_tool_provenance(
             code="unsupported_data_flow_claim",
             message=(
                 "The agent labeled call-graph nodes as source or sink without "
-                "static value-flow evidence."
+                "a matching direct local static value-flow result."
             ),
         ))
     report.analysis_diagnostics = diagnostics
@@ -258,7 +261,7 @@ def finalize_tool_provenance(
     report: VulnerabilityReport,
     *,
     verified_direct_edges: frozenset[tuple[str, str, str, str, str]] = frozenset(),
-    value_flow_functions: frozenset[tuple[str, str, str]] = frozenset(),
+    value_flow_paths: frozenset[tuple[str, str, str, str, str]] = frozenset(),
     static_evidence_ids: frozenset[str] = frozenset(),
     tool_diagnostics: tuple[tuple[str, str, str], ...] = (),
 ) -> tuple[int, int]:
@@ -266,7 +269,7 @@ def finalize_tool_provenance(
     downgraded = _enforce_tool_provenance(
         report,
         verified_direct_edges,
-        value_flow_functions,
+        value_flow_paths,
         static_evidence_ids,
     )
     diagnostic_codes = {diagnostic.code for diagnostic in report.analysis_diagnostics}

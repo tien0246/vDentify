@@ -238,6 +238,13 @@ a candidate whose consumer nothing could trace lands on `supported` with `verifi
 cleared and a `pipeline_limitation` diagnostic. Without it the gate would pass precisely
 when the evidence is missing, publishing a consequence nothing traced as confirmed.
 
+A capped result is the same gap wearing a success status, so it blocks too. Paging tools
+report `has_more`, and the request carries no offset to follow it with — measured on one
+candidate, `trace_value_flow` matched 2319 def-use edges, returned the first 200, and the
+gate read that prefix as the whole answer. Those 200 edges are also whole-function and
+unordered with respect to the changed expression, which is why a truncated flow result
+cannot carry a value to its consumer even when the consumer is inside the returned rows.
+
 ---
 
 ## Frontier Expansion

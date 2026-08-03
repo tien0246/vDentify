@@ -178,6 +178,8 @@ def _verified_with_flow_claim(
                 confidence=0.9,
                 source_function="main",
                 sink_function="memcpy",
+                source_instruction_address="0x1010",
+                sink_instruction_address="0x1018",
                 call_chain=["main", "copy_field", "memcpy"],
                 edge_evidence=[
                     CallEdgeEvidence(
@@ -450,82 +452,6 @@ def test_candidate_without_semantic_changes_is_never_blocked():
 
     assert CandidatePipeline._negative_review_requirements(candidate) == []
     assert not CandidatePipeline._negative_review_is_blocked(candidate)
-
-
-class TestConsequenceRequirements:
-    """A finding is classified at the operation that consumes the changed value.
-
-    Reaching that operation is an evidence obligation, so the gate demands the
-    value's def-use edges and the extent of the object the operation touches.
-    """
-
-    @staticmethod
-    def _keys(candidate: FunctionEvidencePair) -> set[tuple[str, str, str]]:
-        return {
-            (kind, role, selector)
-            for kind, role, selector, _reason in (
-                CandidatePipeline._consequence_requirements(candidate)
-            )
-        }
-
-    def test_a_changed_body_owes_flow_and_extent_on_both_sides(self):
-        candidate = _semantic_candidate()
-
-        assert self._keys(candidate) == {
-            ("value_flow", "before", "0x00001000"),
-            ("type_context", "before", "0x00001000"),
-            ("value_flow", "after", "0x00001020"),
-            ("type_context", "after", "0x00001020"),
-        }
-
-    def test_a_call_graph_only_change_owes_nothing(self):
-        candidate = _scoped_candidate()
-
-        assert CandidatePipeline._consequence_requirements(candidate) == []
-        assert not CandidatePipeline._consequence_is_blocked(candidate)
-
-    def test_a_settled_query_stops_being_re_asked(self):
-        candidate = _semantic_candidate()
-        state = CandidateWorkState(candidate_id="candidate-1")
-        state.completed_work_orders = ["value_flow:before:0x00001000"]
-
-        requests = CandidatePipeline._derive_consequence_work_orders(
-            candidate, state
-        )
-
-        assert ("value_flow", "before") not in {
-            (request.kind, request.role) for request in requests
-        }
-
-    def test_an_unanswerable_query_blocks_instead_of_repeating(self):
-        """Dropping the request must not also drop the obligation.
-
-        ``_outstanding_requests`` stops proposing a query the run cannot answer,
-        which on its own makes the gate pass exactly when the evidence is
-        missing.
-        """
-        candidate = _semantic_candidate()
-        candidate.targeted_evidence = [
-            TargetedEvidence(
-                request=EvidenceRequest(
-                    kind="value_flow",
-                    role="before",
-                    function_name_or_address="0x00001000",
-                    reason="Carry the changed value to its consumer.",
-                ),
-                payload={"status": "unavailable"},
-            )
-        ]
-        state = CandidateWorkState(candidate_id="candidate-1")
-
-        requests = CandidatePipeline._derive_consequence_work_orders(
-            candidate, state
-        )
-
-        assert ("value_flow", "before") not in {
-            (request.kind, request.role) for request in requests
-        }
-        assert CandidatePipeline._consequence_is_blocked(candidate)
 
 
 class TestPriorsForRound:
@@ -881,6 +807,8 @@ def test_work_order_deduplication_reuses_completed_immutable_evidence():
         kind="value_flow",
         role="before",
         function_name_or_address="0x1000",
+        source_instruction_address="0x1010",
+        sink_instruction_address="0x1018",
         reason="Verify whether the changed value reaches the sensitive operation.",
     )
     candidate = _candidate()
@@ -897,6 +825,8 @@ def test_work_order_deduplication_canonicalizes_candidate_name_and_address():
         kind="value_flow",
         role="before",
         function_name_or_address="copy_field",
+        source_instruction_address="0x1010",
+        sink_instruction_address="0x1018",
         reason="Inspect the candidate flow using its recovered function name.",
     )
     by_address = by_name.model_copy(
@@ -906,6 +836,32 @@ def test_work_order_deduplication_canonicalizes_candidate_name_and_address():
     assert CandidatePipeline._dedupe_requests([by_name, by_address], candidate) == [
         by_address
     ]
+
+
+def test_vague_value_flow_request_becomes_microcode_selection_work():
+    request = EvidenceRequest(
+        kind="value_flow",
+        role="before",
+        function_name_or_address="copy_field",
+        reason="Identify whether the changed value reaches the later operation.",
+    )
+
+    normalized = CandidatePipeline._normalize_requests([request])
+
+    assert len(normalized) == 1
+    assert normalized[0].kind == "microcode_slice"
+
+
+def test_source_sink_claim_requests_its_exact_local_instruction_pair():
+    assessment = _verified_with_flow_claim()
+    state = CandidateWorkState(candidate_id="candidate-1")
+
+    requests = CandidatePipeline._derive_provenance_work_orders(assessment, state)
+
+    value_flow = next(request for request in requests if request.kind == "value_flow")
+    assert value_flow.function_name_or_address == "0x1000"
+    assert value_flow.source_instruction_address == "0x1010"
+    assert value_flow.sink_instruction_address == "0x1018"
 
 
 def test_truncated_hunk_requests_complete_pseudocode():
@@ -1009,52 +965,26 @@ def test_verified_claim_schedules_only_missing_provenance(tmp_path):
         _candidate, requests = call.candidate, call.work_orders
         nonlocal calls
         calls += 1
-        if calls == 1:
-            assert requests == ()
-        else:
-            assert requests == ()
-            assert {
-                item.request.function_name_or_address for item in _candidate.targeted_evidence
-            } == {"main", "memcpy"}
+        assert requests == ()
         return _verified_with_flow_claim(), CandidateRunMetrics(total_tokens=10)
-
-    def execute(requests):
-        assert len(requests) == 2
-        assert {request.function_name_or_address for request in requests} == {"main", "memcpy"}
-        return [
-            TargetedEvidence(
-                request=request,
-                payload={
-                    "status": "success",
-                    "role": "before",
-                    "function_name": request.function_name_or_address,
-                    "function_address": "0x2000",
-                    "edges": [{"source": {}, "sink": {}}],
-                },
-            )
-            for request in requests
-        ]
 
     pipeline = CandidatePipeline(
         [candidate],
         tmp_path / "state.json",
-        work_order_executor=execute,
     )
     state = pipeline.states[candidate.candidate_id]
     state.verified_direct_edges = [
         ("before", "main", "0x2000", "copy_field", "0x1000"),
         ("before", "copy_field", "0x1000", "memcpy", "0x3000"),
     ]
-    state.value_flow_functions = [("before", "copy_field", "0x1000")]
+    state.value_flow_paths = [
+        ("before", "copy_field", "0x1000", "0x1010", "0x1018")
+    ]
 
     pipeline.run(analyze)
 
-    assert calls == 2
+    assert calls == 1
     assert state.state is CandidateState.VERIFIED
-    assert state.completed_work_orders == [
-        "value_flow:before:main",
-        "value_flow:before:memcpy",
-    ]
 
 
 def test_finding_that_reverses_a_negative_review_is_supported_not_verified(tmp_path):
@@ -1092,7 +1022,9 @@ def test_finding_that_reverses_a_negative_review_is_supported_not_verified(tmp_p
         ("before", "main", "0x2000", "copy_field", "0x1000"),
         ("before", "copy_field", "0x1000", "memcpy", "0x3000"),
     ]
-    state.value_flow_functions = [("before", "copy_field", "0x1000")]
+    state.value_flow_paths = [
+        ("before", "copy_field", "0x1000", "0x1010", "0x1018")
+    ]
     # An earlier round already concluded the change was not security relevant and
     # spent a round proving it.
     state.negative_review_rounds = 1
@@ -1134,6 +1066,8 @@ class TestUnobtainableEvidence:
             kind="value_flow",
             role="before",
             function_name_or_address="copy_field",
+            source_instruction_address="0x1010",
+            sink_instruction_address="0x1018",
             reason="Establish whether the retained pointer is later dereferenced.",
         )
 
@@ -1162,6 +1096,17 @@ class TestUnobtainableEvidence:
         assert payload["failure"]["retryable"] is True
         assert not _evidence_unobtainable(payload)
         assert not _evidence_attempt_settled(payload)
+
+    def test_not_found_settles_only_the_exact_request(self):
+        from vdentify.agents.candidate_pipeline import (
+            _evidence_attempt_settled,
+            _evidence_unobtainable,
+        )
+
+        payload = self._normalized_failure("not_found")
+
+        assert not _evidence_unobtainable(payload)
+        assert _evidence_attempt_settled(payload)
 
     def test_success_settles_the_attempt(self):
         from vdentify.agents.candidate_pipeline import (
@@ -1250,7 +1195,9 @@ def test_supported_hypothesis_without_a_finding_retries_while_rounds_remain(tmp_
         ("before", "main", "0x2000", "copy_field", "0x1000"),
         ("before", "copy_field", "0x1000", "memcpy", "0x3000"),
     ]
-    state.value_flow_functions = [("before", "copy_field", "0x1000")]
+    state.value_flow_paths = [
+        ("before", "copy_field", "0x1000", "0x1010", "0x1018")
+    ]
 
     pipeline.run(analyze)
 
@@ -1288,6 +1235,8 @@ def test_rounds_exhausted_keeps_an_assessment_that_passed_every_gate(tmp_path):
                             kind="value_flow",
                             role="before",
                             function_name_or_address="copy_field",
+                            source_instruction_address="0x1010",
+                            sink_instruction_address="0x1018",
                             reason="Trace the retained pointer to a later dereference.",
                         )
                     ]
@@ -1321,7 +1270,9 @@ def test_rounds_exhausted_keeps_an_assessment_that_passed_every_gate(tmp_path):
         ("before", "main", "0x2000", "copy_field", "0x1000"),
         ("before", "copy_field", "0x1000", "memcpy", "0x3000"),
     ]
-    state.value_flow_functions = [("before", "copy_field", "0x1000")]
+    state.value_flow_paths = [
+        ("before", "copy_field", "0x1000", "0x1010", "0x1018")
+    ]
 
     pipeline.run(analyze)
 
@@ -2015,12 +1966,14 @@ def test_scope_error_is_retried_while_evidence_rounds_remain(tmp_path):
         ("before", "main", "0x2000", "copy_field", "0x1000"),
         ("before", "copy_field", "0x1000", "memcpy", "0x3000"),
     ]
-    state.value_flow_functions = [("before", "copy_field", "0x1000")]
+    state.value_flow_paths = [
+        ("before", "copy_field", "0x1000", "0x1010", "0x1018")
+    ]
 
     pipeline.run(analyze)
 
     # Round 1's mislabelled finding costs a round, not the candidate.
-    assert calls == 3
+    assert calls == 2
     assert state.state is CandidateState.VERIFIED
     assert state.failure_category == ""
     assert candidate.candidate_id in pipeline.assessments
@@ -2116,6 +2069,39 @@ def test_shared_semantic_change_keeps_the_stronger_finding_not_the_first():
     kept, dropped = CandidatePipeline._gate_findings(assessment, state)
 
     # The weak finding is emitted first but is unverified with no evidence records.
+    assert [finding.cwe_id for finding in kept] == ["CWE-120"]
+    assert any("better-supported finding" in reason for reason in dropped)
+
+
+def test_shared_semantic_change_prefers_local_instruction_over_downstream_effect():
+    """A direct changed operation is stronger than a verified downstream call effect."""
+    assessment = _two_finding_assessment()
+    remote, local = assessment.findings
+    remote.verified = True
+    remote.source_function = None
+    remote.sink_function = "validator"
+    remote.source_instruction_address = None
+    remote.sink_instruction_address = None
+    remote.call_chain = ["copy_field", "validator"]
+    remote.edge_evidence = [
+        CallEdgeEvidence(
+            caller="copy_field",
+            callee="validator",
+            kind="direct",
+            evidence="The direct caller edge reaches the downstream validator.",
+        )
+    ]
+    local.verified = False
+    local.source_function = None
+    local.sink_function = "copy_field"
+    local.source_instruction_address = None
+    local.sink_instruction_address = "0x1018"
+    local.call_chain = ["copy_field"]
+    local.edge_evidence = []
+    state = _ledger_state(shared_change=True)
+
+    kept, dropped = CandidatePipeline._gate_findings(assessment, state)
+
     assert [finding.cwe_id for finding in kept] == ["CWE-120"]
     assert any("better-supported finding" in reason for reason in dropped)
 
@@ -2660,6 +2646,57 @@ def test_repeated_targeted_evidence_stops_without_another_llm_round(tmp_path):
     assert analysis_calls == 0
     assert state.state is CandidateState.INSUFFICIENT
     assert state.failure_reason == "Targeted work orders returned no new evidence"
+
+
+def test_missing_direct_value_flow_does_not_drop_an_unverified_finding(tmp_path):
+    """An exact local miss cannot erase a finding that does not claim the edge."""
+    candidate = _candidate()
+    assessment = _verified_with_flow_claim()
+    assessment.findings[0].verified = False
+    assessment.findings[0].source_function = None
+    assessment.findings[0].call_chain = []
+    assessment.findings[0].edge_evidence = []
+    calls = 0
+    value_flow_requests: list[EvidenceRequest] = []
+
+    def analyze(_call):
+        nonlocal calls
+        calls += 1
+        return assessment, CandidateRunMetrics()
+
+    def execute(requests):
+        results: list[TargetedEvidence] = []
+        for request in requests:
+            if request.kind == "value_flow":
+                value_flow_requests.append(request)
+                payload = {
+                    "status": "failure",
+                    "tool_status": "not_found",
+                    "edges": [],
+                    "failure": {
+                        "code": "value_flow_not_found",
+                        "reason": "No direct same-block def-use edge connects the pair.",
+                        "remediation": ["Inspect a different local relation if needed."],
+                        "retryable": True,
+                    },
+                }
+            else:
+                payload = {"status": "success", "rows": []}
+            results.append(TargetedEvidence(request=request, payload=payload))
+        return results
+
+    pipeline = CandidatePipeline(
+        [candidate],
+        tmp_path / "state.json",
+        max_evidence_rounds=3,
+        work_order_executor=execute,
+    )
+    pipeline.run(analyze)
+
+    assert calls == 3
+    assert len(value_flow_requests) == 1
+    assert pipeline.states[candidate.candidate_id].state is CandidateState.SUPPORTED
+    assert pipeline.reportable_assessments() == [assessment]
 
 
 def test_later_empty_round_does_not_overwrite_prior_finding():

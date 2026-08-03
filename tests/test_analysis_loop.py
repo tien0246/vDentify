@@ -78,6 +78,8 @@ def _make_entry(
         attack_vectors=["network"],
         source_function=source,
         sink_function=sink,
+        source_instruction_address="0x1234",
+        sink_instruction_address="0x1240",
         call_chain=resolved_chain,
         edge_evidence=edge_evidence,
         confidence=confidence,
@@ -102,9 +104,13 @@ def _observed_edges(entry: VulnerabilityReportEntry):
 
 def _observed_flow(entry: VulnerabilityReportEntry):
     return frozenset({
-        ("before", entry.function_name, entry.function_address),
-        ("before", entry.source_function, "0x1000"),
-        ("before", entry.sink_function, "0x2000"),
+        (
+            "before",
+            entry.function_name,
+            entry.function_address,
+            entry.source_instruction_address,
+            entry.sink_instruction_address,
+        ),
     })
 
 

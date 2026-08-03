@@ -165,6 +165,13 @@ class FunctionEvidencePair(BaseModel):
     before: FunctionSideEvidence | None = None
     after: FunctionSideEvidence | None = None
     diff_hunks: list[CodeDiffHunk] = Field(default_factory=list)
+    structured_diff_hunks: list[CodeDiffHunk] = Field(
+        default_factory=list,
+        description=(
+            "Paired CTree root-operation diff. Lines include the side and instruction "
+            "address, and are a compact structural view of the pseudocode delta."
+        ),
+    )
     changed_evidence: list[
         Literal[
             "function",
@@ -182,6 +189,7 @@ class FunctionEvidencePair(BaseModel):
     added_strings: list[str] = Field(default_factory=list)
     removed_strings: list[str] = Field(default_factory=list)
     has_more_diff_hunks: bool = False
+    has_more_structured_diff_hunks: bool = False
     targeted_evidence: list[TargetedEvidence] = Field(default_factory=list)
     change_units: list[SemanticChangeUnit] = Field(default_factory=list)
 
@@ -243,6 +251,8 @@ class EvidenceRequest(BaseModel):
     role: Literal["before", "after"]
     function_name_or_address: str
     paired_function_name_or_address: str = ""
+    source_instruction_address: str = ""
+    sink_instruction_address: str = ""
     length: int | None = Field(default=None, ge=1, le=4096)
     reason: str = Field(min_length=10)
     related_functions: list[str] = Field(default_factory=list)
@@ -363,7 +373,9 @@ class CandidateWorkState(BaseModel):
     verified_direct_edges: list[tuple[str, str, str, str, str]] = Field(
         default_factory=list
     )
-    value_flow_functions: list[tuple[str, str, str]] = Field(default_factory=list)
+    value_flow_paths: list[tuple[str, str, str, str, str]] = Field(
+        default_factory=list
+    )
     failure_category: Literal["", "agent_error", "pipeline_limitation"] = ""
     hypothesis_ledger: list[HypothesisRevision] = Field(default_factory=list)
     evidence_ids: list[str] = Field(default_factory=list)
@@ -694,6 +706,20 @@ class VulnerabilityFinding(BaseModel):
         default=None,
         description="Evidence-backed operation where the relevant effect occurs",
     )
+    source_instruction_address: Optional[str] = Field(
+        default=None,
+        description=(
+            "Instruction address for the local value-flow source inside this finding's "
+            "function"
+        ),
+    )
+    sink_instruction_address: Optional[str] = Field(
+        default=None,
+        description=(
+            "Instruction address for the local value-flow sink inside this finding's "
+            "function"
+        ),
+    )
     call_chain: list[str] = Field(
         default_factory=list,
         description=(
@@ -911,6 +937,14 @@ class VulnerabilityReportEntry(BaseModel):
     )
     sink_function: Optional[str] = Field(
         default=None, description="Dangerous sink operation triggered by tainted data"
+    )
+    source_instruction_address: Optional[str] = Field(
+        default=None,
+        description="Instruction address for the local value-flow source",
+    )
+    sink_instruction_address: Optional[str] = Field(
+        default=None,
+        description="Instruction address for the local value-flow sink",
     )
     call_chain: list[str] = Field(
         default_factory=list,

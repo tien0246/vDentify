@@ -52,12 +52,12 @@ def _resolve_pagination(
     offset: int | None,
     limit: int | None,
 ) -> tuple[int, int] | None:
-    """Normalize a page request, or return ``None`` when it is out of bounds."""
+    """Normalize a page request within the bounded result contract."""
     resolved_offset = DEFAULT_PAGE_OFFSET if offset is None else offset
     resolved_limit = DEFAULT_PAGE_SIZE if limit is None else limit
-    if resolved_offset < 0 or resolved_limit < 1 or resolved_limit > MAX_PAGE_SIZE:
+    if resolved_offset < 0 or resolved_limit < 1:
         return None
-    return resolved_offset, resolved_limit
+    return resolved_offset, min(resolved_limit, MAX_PAGE_SIZE)
 MAX_MEMORY_READ_BYTES = 4096
 MAX_MEMORY_READ_CACHE_ENTRIES = 1024
 
@@ -352,6 +352,300 @@ def _query_instruction_fingerprints(
     }
 
 
+@dataclass(frozen=True)
+class _StructuredExpressionNode:
+    """One persisted CTree expression, independent of rendered pseudocode text."""
+
+    index: int
+    parent_index: int
+    child_index: int
+    child_role: str
+    op: str
+    local_variable_index: str
+    value_kind: str
+    value: str
+
+
+@dataclass
+class _StructuredOperation:
+    """A direct expression child of a CTree instruction."""
+
+    instruction_index: int
+    instruction_address: str
+    instruction_op: str
+    root_index: int
+    root_address: str
+    root_op: str
+    text: str
+
+
+def _canonical_structured_operation(
+    operation: _StructuredOperation,
+    nodes: dict[int, _StructuredExpressionNode],
+) -> str:
+    """Encode CTree shape and leaf semantics without parsing rendered source text.
+
+    Local variables retain IDA's CTree-local index rather than their decompiler
+    display name. The remaining leaf values are emitted by the typed CodeQL
+    pseudocode model: numeric and string literals, named objects, and helpers.
+    """
+    children: dict[int, list[_StructuredExpressionNode]] = {}
+    for node in nodes.values():
+        if node.index != operation.root_index and node.parent_index in nodes:
+            children.setdefault(node.parent_index, []).append(node)
+    for items in children.values():
+        items.sort(key=lambda item: item.child_index)
+
+    visiting: set[int] = set()
+
+    def encode(index: int) -> dict[str, object]:
+        node = nodes[index]
+        if index in visiting:
+            return {"op": node.op, "cycle": True}
+
+        visiting.add(index)
+        result: dict[str, object] = {"op": node.op}
+        if node.local_variable_index:
+            result["local"] = node.local_variable_index
+        elif node.value_kind:
+            result[node.value_kind] = node.value
+        child_items = children.get(index, [])
+        if child_items:
+            result["children"] = [
+                {"role": child.child_role, "value": encode(child.index)}
+                for child in child_items
+            ]
+        visiting.remove(index)
+        return result
+
+    if operation.root_index not in nodes:
+        return ""
+    return json.dumps(encode(operation.root_index), sort_keys=True, separators=(",", ":"))
+
+
+def _query_structured_operations(
+    selectors: dict[InputRole, list[str]],
+) -> dict[tuple[str, str, str], list[dict[str, str]]]:
+    """Return CTree statement roots for each requested function.
+
+    A root expression is the direct child of a CTree instruction. It keeps a
+    statement or condition intact without returning every nested expression in
+    the tree, which avoids duplicating the same operation many times.
+    """
+    filters = [
+        "(input.getRole() = "
+        + json.dumps(role)
+        + " and "
+        + _function_filter(selector)
+        + ")"
+        for role, role_selectors in selectors.items()
+        for selector in sorted(set(role_selectors))
+        if selector
+    ]
+    if not filters:
+        return {}
+    root_query = f"""
+        import Binary
+        from Binary::BinaryInput input, Binary::Function f,
+          Binary::PseudocodeInstruction instruction,
+          Binary::PseudocodeExpression root, string inputRole,
+          string functionAddress, int instructionIndex, int rootIndex
+        where input.getFile() = f.getFile() and inputRole = input.getRole() and
+          functionAddress = f.getAddressStart() and
+          instructionIndex = instruction.getIndex() and rootIndex = root.getIndex() and
+          ({" or ".join(filters)}) and instruction.getFunction() = f and
+          root.getFunction() = f and root.getNode().getParent() = instruction
+        select inputRole, f.getName(), functionAddress,
+          instructionIndex, instruction.getAddress(), instruction.getOp(),
+          rootIndex, root.getAddress(), root.getOp(), root.getText()
+        order by inputRole, functionAddress, instructionIndex, rootIndex
+    """
+    node_query = f"""
+        import Binary
+        from Binary::BinaryInput input, Binary::Function f,
+          Binary::PseudocodeExpression expression,
+          Binary::PseudocodeNode parent, string inputRole,
+          string functionAddress, int expressionIndex, int parentIndex,
+          int childIndex, string childRole, string localVariableIndex,
+          string valueKind, string value
+        where input.getFile() = f.getFile() and inputRole = input.getRole() and
+          functionAddress = f.getAddressStart() and
+          expressionIndex = expression.getIndex() and parentIndex = parent.getIndex() and
+          ({" or ".join(filters)}) and expression.getFunction() = f and
+          parent = expression.getNode().getParent() and
+          parent.getChild(childIndex) = expression and
+          childRole = expression.getNode().getChildRole() and (
+            exists(Binary::VariableExpression variable |
+              variable = expression and
+              localVariableIndex = variable.getVariable().getIndex().toString())
+            or
+            not exists(Binary::VariableExpression variable | variable = expression) and
+              localVariableIndex = ""
+          ) and (
+            exists(Binary::NumberExpression number |
+              number = expression and valueKind = "number" and
+              value = number.getSignedValue() + ":" + number.getUnsignedValue())
+            or
+            exists(Binary::StringExpression literal |
+              literal = expression and valueKind = "string" and value = literal.getValue())
+            or
+            exists(Binary::ObjectExpression object |
+              object = expression and valueKind = "object" and value = object.getName())
+            or
+            exists(Binary::HelperExpression helper |
+              helper = expression and valueKind = "helper" and value = helper.getName())
+            or
+            not exists(Binary::NumberExpression number | number = expression) and
+              not exists(Binary::StringExpression literal | literal = expression) and
+              not exists(Binary::ObjectExpression object | object = expression) and
+              not exists(Binary::HelperExpression helper | helper = expression) and
+              valueKind = "" and value = ""
+          )
+        select inputRole, f.getName(), functionAddress, expressionIndex,
+          parentIndex, childIndex, childRole, expression.getOp(),
+          localVariableIndex, valueKind, value
+        order by inputRole, functionAddress, expressionIndex
+    """
+    operations: dict[
+        tuple[str, str, str], dict[int, _StructuredOperation]
+    ] = {}
+    for row in _run_json_query(root_query):
+        (
+            role,
+            name,
+            function_address,
+            instruction_index,
+            instruction_address,
+            instruction_op,
+            root_index,
+            root_address,
+            root_op,
+            text,
+        ) = row
+        key = (str(role), str(name), str(function_address))
+        operations.setdefault(key, {})[int(root_index)] = _StructuredOperation(
+            instruction_index=int(instruction_index),
+            instruction_address=str(instruction_address),
+            instruction_op=str(instruction_op),
+            root_index=int(root_index),
+            root_address=str(root_address),
+            root_op=str(root_op),
+            text=str(text),
+        )
+
+    nodes: dict[tuple[str, str, str], dict[int, _StructuredExpressionNode]] = {}
+    for row in _run_json_query(node_query):
+        (
+            role,
+            name,
+            function_address,
+            expression_index,
+            parent_index,
+            child_index,
+            child_role,
+            expression_op,
+            local_variable_index,
+            value_kind,
+            value,
+        ) = row
+        key = (str(role), str(name), str(function_address))
+        nodes.setdefault(key, {})[int(expression_index)] = _StructuredExpressionNode(
+            index=int(expression_index),
+            parent_index=int(parent_index),
+            child_index=int(child_index),
+            child_role=str(child_role),
+            op=str(expression_op),
+            local_variable_index=str(local_variable_index),
+            value_kind=str(value_kind),
+            value=str(value),
+        )
+
+    return {
+        key: [
+            {
+                "instruction_index": str(operation.instruction_index),
+                "instruction_address": operation.instruction_address,
+                "instruction_op": operation.instruction_op,
+                "expression_index": str(operation.root_index),
+                "expression_address": operation.root_address,
+                "expression_op": operation.root_op,
+                "text": operation.text,
+                "canonical": _canonical_structured_operation(
+                    operation, nodes.get(key, {})
+                ),
+            }
+            for operation in sorted(
+                by_root.values(),
+                key=lambda item: (item.instruction_index, item.root_index),
+            )
+        ]
+        for key, by_root in operations.items()
+    }
+
+
+def _format_structured_operation(operation: dict[str, str]) -> str:
+    return (
+        f"@{operation['instruction_address']} "
+        f"[{operation['instruction_op']}/{operation['expression_op']}] "
+        f"{operation['text']}"
+    )
+
+
+def _diff_structured_operations(
+    before_operations: list[dict[str, str]],
+    after_operations: list[dict[str, str]],
+    *,
+    context_lines: int,
+    hunk_offset: int,
+    hunk_limit: int,
+    hunk_line_limit: int,
+) -> tuple[list[dict], bool]:
+    """Diff CTree operation roots while retaining source-side instruction addresses."""
+    before_keys = [
+        f"{operation['instruction_op']}\0{operation['expression_op']}\0"
+        f"{operation['canonical']}"
+        for operation in before_operations
+    ]
+    after_keys = [
+        f"{operation['instruction_op']}\0{operation['expression_op']}\0"
+        f"{operation['canonical']}"
+        for operation in after_operations
+    ]
+    matcher = difflib.SequenceMatcher(None, before_keys, after_keys, autojunk=False)
+    groups = list(matcher.get_grouped_opcodes(context_lines))
+    selected_groups = groups[hunk_offset : hunk_offset + hunk_limit]
+    hunks: list[dict] = []
+    for group in selected_groups:
+        lines: list[str] = []
+        for tag, before_start, before_end, after_start, after_end in group:
+            if tag == "equal":
+                lines.extend(
+                    f"both: {_format_structured_operation(before_operations[index])}"
+                    for index in range(before_start, before_end)
+                )
+                continue
+            lines.extend(
+                f"before: {_format_structured_operation(before_operations[index])}"
+                for index in range(before_start, before_end)
+            )
+            lines.extend(
+                f"after: {_format_structured_operation(after_operations[index])}"
+                for index in range(after_start, after_end)
+            )
+        truncated = len(lines) > hunk_line_limit
+        hunks.append(
+            {
+                "before_start": group[0][1] + 1,
+                "before_end": group[-1][2] + 1,
+                "after_start": group[0][3] + 1,
+                "after_end": group[-1][4] + 1,
+                "lines": lines[:hunk_line_limit],
+                "truncated": truncated,
+            }
+        )
+    return hunks, hunk_offset + len(selected_groups) < len(groups)
+
+
 @mcp.tool()
 def compare_function_evidence_batch(
     candidates: list[dict[str, str | float]],
@@ -363,8 +657,9 @@ def compare_function_evidence_batch(
     """Build compact paired evidence for a candidate batch.
 
     This deterministic collection tool retains full pseudocode in CodeQL and
-    returns only changed hunks, graph/string deltas, analysis status, and stable
-    references. It is intended for the orchestrator, not for LLM exploration.
+    returns paired raw and CTree-root hunks, graph/string deltas, analysis status,
+    and stable references. It is intended for the orchestrator, not for LLM
+    exploration.
     """
     if not candidates:
         return json.dumps({"status": "failure", "error": "candidates is empty"})
@@ -391,6 +686,7 @@ def compare_function_evidence_batch(
             selectors["after"].append(after_selector)
     contexts = _query_function_context_batch(database_path, selectors)
     instruction_fingerprints = _query_instruction_fingerprints(selectors)
+    structured_operations = _query_structured_operations(selectors)
 
     evidence: list[dict] = []
     for candidate in candidates:
@@ -462,6 +758,28 @@ def compare_function_evidence_batch(
             hunk_limit=hunk_limit,
             hunk_line_limit=hunk_line_limit,
         )
+        before_structured_operations = (
+            structured_operations.get(
+                ("before", before_context["name"], before_context["address"]), []
+            )
+            if before_context
+            else []
+        )
+        after_structured_operations = (
+            structured_operations.get(
+                ("after", after_context["name"], after_context["address"]), []
+            )
+            if after_context
+            else []
+        )
+        structured_hunks, has_more_structured_hunks = _diff_structured_operations(
+            before_structured_operations,
+            after_structured_operations,
+            context_lines=context_lines,
+            hunk_offset=hunk_offset,
+            hunk_limit=hunk_limit,
+            hunk_line_limit=hunk_line_limit,
+        )
         before_callers = (
             {entry["name"] for entry in before_context["callers"]} if before_context else set()
         )
@@ -504,6 +822,7 @@ def compare_function_evidence_batch(
                 "before": before_side,
                 "after": after_side,
                 "diff_hunks": hunks,
+                "structured_diff_hunks": structured_hunks,
                 "changed_evidence": changed,
                 "added_callers": sorted(after_callers - before_callers)[:MAX_CONTEXT_ITEMS],
                 "removed_callers": sorted(before_callers - after_callers)[:MAX_CONTEXT_ITEMS],
@@ -512,6 +831,7 @@ def compare_function_evidence_batch(
                 "added_strings": sorted(after_strings - before_strings)[:MAX_CONTEXT_ITEMS],
                 "removed_strings": sorted(before_strings - after_strings)[:MAX_CONTEXT_ITEMS],
                 "has_more_diff_hunks": has_more,
+                "has_more_structured_diff_hunks": has_more_structured_hunks,
             }
         )
     return json.dumps({"status": "success", "candidates": evidence})
@@ -530,6 +850,15 @@ def _function_selector(variable: str, function_name_or_address: str) -> str:
 
 def _function_filter(function_name_or_address: str) -> str:
     return _function_selector("f", function_name_or_address)
+
+
+def _address_match(expression: str, address: str) -> str:
+    """Return a QL predicate that compares a padded hexadecimal address value."""
+    if re.fullmatch(r"0x[0-9a-fA-F]+", address) is None:
+        raise ValueError(f"address must be hexadecimal, got {address!r}")
+    significant_digits = address[2:].lstrip("0") or "0"
+    pattern = f"^0x0*{significant_digits.lower()}$"
+    return f"{expression}.regexpMatch({json.dumps(pattern)})"
 
 
 def _function_or_instruction_selector(
@@ -1500,24 +1829,55 @@ def get_function_types(
 def trace_value_flow(
     role: InputRole,
     function_name_or_address: str,
-    offset: int | None = None,
-    limit: int | None = None,
+    source_instruction_address: str = "",
+    sink_instruction_address: str = "",
 ) -> str:
-    """Return normalized typed microcode def-use edges for one function.
+    """Check one direct same-block microcode def-use relation.
 
-    Full operand trees are required. The response never substitutes pseudocode
-    or call adjacency when detailed microcode is unavailable. Instructions and
-    operands are interned into column-described tables so repeated edge endpoints
-    do not duplicate their full metadata.
+    The source and sink are instruction addresses from the selected function.
+    This is intentionally not an interprocedural taint analysis: a successful
+    result proves only the returned local def-use edge, while an empty result
+    does not establish that no longer or cross-block flow exists.
     """
-    page = _resolve_pagination(offset, limit)
-    if page is None:
-        return _INVALID_PAGINATION
-    offset, limit = page
+    if not source_instruction_address or not sink_instruction_address:
+        return json.dumps(
+            {
+                "status": "needs_endpoints",
+                "role": role,
+                "function_name": "",
+                "function_address": "",
+                "reason": (
+                    "trace_value_flow requires source_instruction_address and "
+                    "sink_instruction_address from the selected function"
+                ),
+                "remediation": [
+                    "Inspect microcode or assembly to select the two instruction addresses.",
+                    "Do not infer value flow from call adjacency alone.",
+                ],
+                "edges": [],
+            }
+        )
+    try:
+        _parse_address(source_instruction_address)
+        _parse_address(sink_instruction_address)
+    except ValueError as error:
+        return json.dumps(
+            {
+                "status": "invalid_request",
+                "role": role,
+                "function_name": "",
+                "function_address": "",
+                "reason": str(error),
+                "remediation": [
+                    "Use hexadecimal instruction addresses such as 0x401000.",
+                ],
+                "edges": [],
+            }
+        )
     status_query = f"""
         import Binary
         from Binary::BinaryInput input, Binary::Function f,
-          Binary::FunctionAnalysisStatus status, string detail, int edgeCount
+          Binary::FunctionAnalysisStatus status, string detail
         where input.getFile() = f.getFile() and
           input.getRole() = {json.dumps(role)} and
           {_function_filter(function_name_or_address)} and
@@ -1527,13 +1887,12 @@ def trace_value_flow(
                 summary.hasDetails() and detail = "full"
                 or
                 not summary.hasDetails() and detail = "top_level"
-              ) and edgeCount = summary.getDefUseEdgeCount()
+              )
             )
-            or
-            status.failed() and detail = "unavailable" and edgeCount = 0
+            or status.failed() and detail = "unavailable"
           )
         select f.getName(), f.getAddressStart(), status.getStatus(),
-          status.getErrorKind(), status.getMessage(), detail, edgeCount
+          status.getErrorKind(), status.getMessage(), detail
     """
     flow_query = f"""
         import Binary
@@ -1541,26 +1900,26 @@ def trace_value_flow(
           Binary::MicrocodeDefUseEdge edge,
           Binary::MicrocodeOperand source, Binary::MicrocodeOperand sink,
           int edgeIndex,
-          int sourceOperandIndex, string sourceRole, string sourceType,
-          int sourceSize, string sourceText, int sourceBlock, int sourceInstructionIndex,
-          string sourceAddress, string sourceOpcode, string sourceInstructionText,
-          int sinkOperandIndex, string sinkRole, string sinkType,
-          int sinkSize, string sinkText, int sinkBlock, int sinkInstructionIndex,
-          string sinkAddress, string sinkOpcode, string sinkInstructionText,
+          int sourceOperandIndex, string sourceRole, string sourceType, int sourceSize,
+          string sourceText, int sourceBlock, int sourceInstructionIndex,
+          string sourceOpcode, string sourceInstructionText,
+          int sinkOperandIndex, string sinkRole, string sinkType, int sinkSize,
+          string sinkText, int sinkBlock, int sinkInstructionIndex,
+          string sinkOpcode, string sinkInstructionText,
           string storageKind, string storageKey, string provenance
         where input.getFile() = f.getFile() and
           input.getRole() = {json.dumps(role)} and
           {_function_filter(function_name_or_address)} and
           edge.getFunction() = f and
           edgeIndex = edge.getIndex() and
-          edgeIndex >= {offset} and edgeIndex < {offset + limit} and
           source = edge.getDefinition() and sink = edge.getUse() and
+          {_address_match("source.getInstruction().getAddress()", source_instruction_address)} and
+          {_address_match("sink.getInstruction().getAddress()", sink_instruction_address)} and
           sourceOperandIndex = source.getIndex() and sourceRole = source.getRole() and
           sourceType = source.getType() and sourceSize = source.getSize() and
           sourceText = source.getOperand() and
           sourceBlock = source.getInstruction().getBlock().getSerial() and
           sourceInstructionIndex = source.getInstruction().getIndex() and
-          sourceAddress = source.getInstruction().getAddress() and
           sourceOpcode = source.getInstruction().getOpcode() and
           sourceInstructionText = source.getInstruction().getText() and
           sinkOperandIndex = sink.getIndex() and sinkRole = sink.getRole() and
@@ -1568,7 +1927,6 @@ def trace_value_flow(
           sinkText = sink.getOperand() and
           sinkBlock = sink.getInstruction().getBlock().getSerial() and
           sinkInstructionIndex = sink.getInstruction().getIndex() and
-          sinkAddress = sink.getInstruction().getAddress() and
           sinkOpcode = sink.getInstruction().getOpcode() and
           sinkInstructionText = sink.getInstruction().getText() and
           storageKind = edge.getStorageKind() and
@@ -1576,9 +1934,9 @@ def trace_value_flow(
           provenance = edge.getProvenance()
         select f.getName(), f.getAddressStart(),
           sourceOperandIndex, sourceRole, sourceType, sourceSize, sourceText,
-          sourceBlock, sourceInstructionIndex, sourceAddress, sourceOpcode,
-          sourceInstructionText, sinkOperandIndex, sinkRole, sinkType, sinkSize,
-          sinkText, sinkBlock, sinkInstructionIndex, sinkAddress, sinkOpcode,
+          sourceBlock, sourceInstructionIndex, sourceOpcode, sourceInstructionText,
+          sinkOperandIndex, sinkRole, sinkType, sinkSize, sinkText, sinkBlock,
+          sinkInstructionIndex, sinkOpcode,
           sinkInstructionText, storageKind, storageKey, provenance, edgeIndex
         order by edgeIndex
     """
@@ -1623,86 +1981,66 @@ def trace_value_flow(
                 }
             )
         rows = _run_json_query(flow_query)
-        total = int(status[6])
-        instruction_rows: list[list] = []
-        instruction_ids: dict[tuple, int] = {}
-        operand_rows: list[list] = []
-        operand_ids: dict[tuple, int] = {}
-
-        def operand_id(row: list, start: int) -> int:
-            instruction_key = (
-                row[start + 5],
-                row[start + 6],
-                row[start + 7],
-                row[start + 8],
-                row[start + 9],
-            )
-            instruction_id = instruction_ids.get(instruction_key)
-            if instruction_id is None:
-                instruction_id = len(instruction_rows)
-                instruction_ids[instruction_key] = instruction_id
-                instruction_rows.append([instruction_id, *instruction_key])
-
-            operand_key = (
-                instruction_id,
-                row[start],
-                row[start + 1],
-                row[start + 2],
-                row[start + 3],
-                row[start + 4],
-            )
-            resolved_operand_id = operand_ids.get(operand_key)
-            if resolved_operand_id is None:
-                resolved_operand_id = len(operand_rows)
-                operand_ids[operand_key] = resolved_operand_id
-                operand_rows.append([resolved_operand_id, *operand_key])
-            return resolved_operand_id
-
         edges = [
-            [
-                operand_id(row, 2),
-                operand_id(row, 12),
-                row[22],
-                row[23],
-                row[24],
-            ]
+            {
+                "edge_index": row[23],
+                "storage_kind": row[20],
+                "storage_key": row[21],
+                "provenance": row[22],
+                "source": {
+                    "instruction_address": source_instruction_address,
+                    "block": row[7],
+                    "instruction_index": row[8],
+                    "opcode": row[9],
+                    "instruction": row[10],
+                    "operand_index": row[2],
+                    "operand_role": row[3],
+                    "operand_type": row[4],
+                    "operand_size": row[5],
+                    "operand": row[6],
+                },
+                "sink": {
+                    "instruction_address": sink_instruction_address,
+                    "block": row[16],
+                    "instruction_index": row[17],
+                    "opcode": row[18],
+                    "instruction": row[19],
+                    "operand_index": row[11],
+                    "operand_role": row[12],
+                    "operand_type": row[13],
+                    "operand_size": row[14],
+                    "operand": row[15],
+                },
+            }
             for row in rows
         ]
+        if not edges:
+            return json.dumps(
+                {
+                    "status": "not_found",
+                    "role": role,
+                    "function_name": function_name,
+                    "function_address": function_address,
+                    "source_instruction_address": source_instruction_address,
+                    "sink_instruction_address": sink_instruction_address,
+                    "reason": (
+                        "No direct same-block microcode def-use edge connects the "
+                        "selected instruction addresses; this does not rule out longer "
+                        "or cross-block flow."
+                    ),
+                    "edges": [],
+                }
+            )
         return json.dumps(
             {
                 "status": "success",
                 "role": role,
                 "function_name": function_name,
                 "function_address": function_address,
-                "offset": offset,
-                "total": total,
-                "has_more": offset + len(rows) < total,
-                "instruction_columns": [
-                    "id",
-                    "block",
-                    "index",
-                    "address",
-                    "opcode",
-                    "text",
-                ],
-                "instructions": instruction_rows,
-                "operand_columns": [
-                    "id",
-                    "instruction_id",
-                    "index",
-                    "role",
-                    "type",
-                    "size",
-                    "text",
-                ],
-                "operands": operand_rows,
-                "edge_columns": [
-                    "source_operand_id",
-                    "sink_operand_id",
-                    "storage_kind",
-                    "storage_key",
-                    "provenance",
-                ],
+                "source_instruction_address": source_instruction_address,
+                "sink_instruction_address": sink_instruction_address,
+                "scope": "same_block_direct_def_use",
+                "edge_count": len(edges),
                 "edges": edges,
             }
         )

@@ -74,28 +74,32 @@ def test_investigation_task_states_the_patch_direction():
     assert "remediation" in template
     # Object lifetime is a first-class invariant family, not a footnote to bounds.
     assert "object lifetime and reclamation" in template
-    # A collector is not co-located with the allocator, so finding no release in the
-    # allocation or resize path is not grounds to withdraw a reclamation hypothesis.
+    # A missing tool result does not establish that an invariant family is impossible.
     assert "unresolved is not refuted" in template
-    assert "allocation-time check" in template
+    assert "paired publish/unpublish" not in template
+    assert "allocation-time check" not in template
+    assert "root set" not in template
 
 
-def test_investigation_task_discriminates_capacity_from_lifetime():
-    """Two families fit one instruction shape, so the task supplies a tie-breaker.
-
-    A bounds test, a store, and a cursor move are what both a capacity reservation and
-    a publication into a scanned structure compile to. Without a rule for choosing, the
-    same diff is read as bounds on one run and as lifetime on the next, and the CWE
-    scope handed to the classifier follows that coin flip.
-    """
+def test_investigation_task_keeps_ambiguous_families_evidence_driven():
+    """The task must not privilege one implementation pattern over another."""
     from vdentify.agents.crew import INVESTIGATION_TASK_TEMPLATE
 
     template = " ".join(INVESTIGATION_TASK_TEMPLATE.lower().split())
-    assert "when two families fit" in template
-    # Each discriminator is a property of the diff, not of what the code resembles.
-    assert "present on both sides, capacity is not what changed" in template
-    assert "never read is not a buffer" in template
-    assert "does not need to know what occupies" in template
+    assert "several invariant families can fit" in template
+    assert "demonstrated before-side effect" in template
+    assert "unresolved is not refuted" in template
+    assert "publish/unpublish" not in template
+
+
+def test_investigation_task_starts_with_structured_changed_operations():
+    from vdentify.agents.crew import INVESTIGATION_TASK_TEMPLATE
+
+    template = " ".join(INVESTIGATION_TASK_TEMPLATE.lower().split())
+
+    assert "structured_diff_hunks" in template
+    assert "ctree statement and condition roots" in template
+    assert "do not inspect a callee's complete body merely because" in template
 
 
 def test_candidate_scope_block_lists_both_side_identities():
@@ -119,8 +123,12 @@ def test_candidate_scope_block_lists_both_side_identities():
     )
 
     assert candidate_scope_block(candidate) == (
-        "  before: parse_chunk@0x1000\n  after: parse_chunk_fixed@0x1020"
+        "  before.function_name: parse_chunk\n"
+        "  before.function_address: 0x1000\n"
+        "  after.function_name: parse_chunk_fixed\n"
+        "  after.function_address: 0x1020"
     )
+    assert "@0x" not in candidate_scope_block(candidate)
 
 
 def test_candidate_scope_block_omits_an_absent_side():
@@ -138,10 +146,13 @@ def test_candidate_scope_block_omits_an_absent_side():
         ),
     )
 
-    assert candidate_scope_block(candidate) == "  after: added_check@0x2000"
+    assert candidate_scope_block(candidate) == (
+        "  after.function_name: added_check\n"
+        "  after.function_address: 0x2000"
+    )
 
 
-def test_classification_evidence_references_raw_value_flow():
+def test_classification_evidence_uses_content_addressed_manifests():
     from vdentify.agents.crew import _classification_evidence
     from vdentify.schemas.models import (
         EvidenceRequest,
@@ -153,7 +164,15 @@ def test_classification_evidence_references_raw_value_flow():
         kind="value_flow",
         role="before",
         function_name_or_address="copy_field",
+        source_instruction_address="0x1010",
+        sink_instruction_address="0x1020",
         reason="Classify the demonstrated microcode def-use relationship.",
+    )
+    code_request = EvidenceRequest(
+        kind="code_slice",
+        role="after",
+        function_name_or_address="copy_field",
+        reason="Inspect the patched body.",
     )
     evidence = FunctionEvidencePair(
         candidate_id="candidate",
@@ -167,33 +186,82 @@ def test_classification_evidence_references_raw_value_flow():
                     "role": "before",
                     "function_name": "copy_field",
                     "function_address": "0x1000",
-                    "offset": 0,
-                    "total": 1,
-                    "has_more": False,
-                    "instructions": [[0, 1, 2, "0x1010", "MOV", "mov r0, r1"]],
-                    "operands": [[0, 0, 0, "dest", "REGISTER", 8, "r0"]],
-                    "edge_columns": [
-                        "source_operand_id",
-                        "sink_operand_id",
-                        "storage_kind",
-                        "storage_key",
-                        "provenance",
+                    "scope": "same_block_direct_def_use",
+                    "source_instruction_address": "0x1010",
+                    "sink_instruction_address": "0x1020",
+                    "edge_count": 1,
+                    "edges": [
+                        {
+                            "edge_index": 0,
+                            "storage_kind": "register",
+                            "storage_key": "r0",
+                            "provenance": "microcode_same_block_def_use",
+                            "source": {
+                                "instruction_address": "0x1010",
+                                "instruction": "mov r0, r1",
+                                "operand": "r0",
+                                "operand_role": "dest",
+                                "operand_type": "register",
+                                "operand_size": 8,
+                            },
+                            "sink": {
+                                "instruction_address": "0x1020",
+                                "instruction": "call sink",
+                                "operand": "r0",
+                                "operand_role": "arg0",
+                                "operand_type": "register",
+                                "operand_size": 8,
+                            },
+                        }
                     ],
-                    "edges": [[0, 0, "register", "0", "microcode_def_use"]],
                 },
-            )
+            ),
+            TargetedEvidence(
+                request=code_request,
+                payload={
+                    "status": "success",
+                    "role": "after",
+                    "function_name": "copy_field",
+                    "function_address": "0x1020",
+                    "total_lines": 2,
+                    "lines": [
+                        {"line": 1, "text": "raw patched pseudocode"},
+                        {"line": 2, "text": "more raw pseudocode"},
+                    ],
+                },
+            ),
         ],
     )
 
     compact = _classification_evidence(evidence)
-    payload = compact.targeted_evidence[0].payload
+    value_flow = compact.targeted_evidence[0].payload
+    code_slice = compact.targeted_evidence[1].payload
 
-    assert payload["edge_count"] == 1
-    assert payload["instruction_count"] == 1
-    assert payload["operand_count"] == 1
-    assert payload["provenance_counts"] == {"microcode_def_use": 1}
-    assert len(payload["content_digest"]) == 64
-    assert "edges" not in payload
+    assert value_flow["edge_count"] == 1
+    assert value_flow["edges"] == [{
+        "edge_index": 0,
+        "storage_kind": "register",
+        "storage_key": "r0",
+        "provenance": "microcode_same_block_def_use",
+        "source": {
+            "instruction_address": "0x1010",
+            "operand_role": "dest",
+            "operand_type": "register",
+            "operand_size": 8,
+        },
+        "sink": {
+            "instruction_address": "0x1020",
+            "operand_role": "arg0",
+            "operand_type": "register",
+            "operand_size": 8,
+        },
+    }]
+    assert len(value_flow["content_digest"]) == 64
+    assert "instruction" not in value_flow["edges"][0]["source"]
+    assert "operand" not in value_flow["edges"][0]["sink"]
+    assert code_slice["record_counts"] == {"lines": 2}
+    assert "lines" not in code_slice
+    assert len(code_slice["content_digest"]) == 64
 
 
 class TestTaskCompletionCallback:

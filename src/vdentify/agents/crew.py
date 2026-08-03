@@ -20,7 +20,6 @@ import json
 import logging
 import os
 import sys
-from collections import Counter
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -71,6 +70,14 @@ Changed hunks are evidence; omitted code is unknown. Focus on the concrete opera
 object, lifetime or bounds invariant, before behavior, after behavior, and demonstrated
 effect. Do not classify the CWE in this stage.
 
+When ``structured_diff_hunks`` are present, start with them. They are deterministic
+CTree statement and condition roots, with the generating instruction address on each
+line. They identify the local operations that actually changed; use their paired raw
+pseudocode hunk only to resolve syntax the projection does not retain. Do not inspect a
+callee's complete body merely because it appears in a changed statement. Request a
+callee only for a specific missing semantic fact, such as the extent it accesses or the
+meaning of a returned value.
+
 Patch direction: the before side is the vulnerable build, the after side is the fixed
 build. Every hypothesis must state a weakness that exists in the before side. Code that
 appears only in the after side is the remediation — evidence of the invariant the fix
@@ -83,10 +90,9 @@ Name the restored invariant's family before proposing a hypothesis, and say whic
 operand the before side leaves unconstrained:
   - bounds or capacity: a length, index, or remaining-space value is constrained before
     a read or write;
-  - object lifetime and reclamation: an object stays valid across an operation that can
-    release, reuse, or reclaim memory — publishing it into the structure an allocator,
-    collector, or runtime consults to decide liveness, taking or dropping a reference or
-    ownership count, or moving a release relative to its last use;
+  - object lifetime and reclamation: an object remains valid across an operation that
+    can release, reuse, or reclaim it, including ownership, reachability, or release
+    ordering relative to its last use;
   - initialization, clearing, or reset of a reused buffer or field;
   - type or tag agreement between the producer of a value and its consumers;
   - arithmetic domain: overflow, truncation, sign, or a zero divisor;
@@ -108,48 +114,21 @@ step, not proof of attacker control or runtime impact, and a consumer no evidenc
 is not a consumer. Where the chain runs out, record what is missing in uncertainty and
 report the step you did reach — an unresolved end is not a refuted one.
 
-One instruction sequence can fit more than one family. Reserving a slot with a capacity
-check and publishing a value into a structure another component scans compile to the
-same shape: a bounds test, a store, a cursor move. When two families fit, decide from
-what the diff changed, not from what the instructions resemble. Ask three questions.
-Does the after side add a path that rejects an input or grows storage where the before
-side has none — if the capacity test and its failure or growth path are present on both
-sides, capacity is not what changed. Does this function or any callee read the stored
-value back — storage whose contents are never read is not a buffer, and an entry written
-and then removed unread exists only to be observed by something else. Does the entry
-record the value's type or tag — capacity arithmetic does not need to know what occupies
-a slot, and a component that scans does. Two answers pointing away from capacity mean
-the restored invariant is lifetime, and the slot count or cursor move is the mechanism
-publication happens to use rather than the invariant itself.
-
-Read a paired publish/unpublish bracket as lifetime protection. When the after side
-registers a freshly produced object into a structure reached from a parameter or global,
-runs a region of calls, then unregisters it, the invariant is that the object must stay
-valid across that region; the before side omits the bracket, so state that outlives the
-object keeps referencing it while the bracketed callees may release it. Establish what
-inside the bracket can release the object by inspecting the bracketed callees' bodies,
-then report the later use of the released object as the effect. Check the reverse
-direction too: an after-only release, clear, or counter decrement means the before side
-leaked or double-owned the object instead.
-
-Refuting a reclamation hypothesis takes evidence about the mechanism that reclaims the
-object, not evidence about the allocator. A managed runtime reclaims from a separate
-collector that an allocation-time check invokes, so no release appears in the
-allocation function, in an interning or lookup routine, or in a container's resize
-path even when a collector exists — finding none there refutes nothing. Locate the
-allocation-time check and the routine it calls before concluding that nothing reclaims
-the object, and when neither can be located leave the hypothesis standing with the gap
-recorded in uncertainty: unresolved is not refuted. A structure that several callers
-publish typed entries into and pop after use is a root set such a collector scans;
-that it also serves as a value, operand, or argument stack does not make it something
-else.
+Several invariant families can fit the same instruction shape. Choose between them from
+the changed behavior and the demonstrated before-side effect, not from a familiar code
+pattern or function name. Test each candidate family against the relevant operands,
+control-flow branch, object extent, and any later operation that consumes the value.
+Keep a hypothesis when the available evidence is insufficient to distinguish it; mark
+the missing evidence in uncertainty rather than treating absence of a result as a
+refutation. Unresolved is not refuted.
 
 Use tools only to answer a named evidence gap. get_code_slice returns the complete
 pseudocode body. Use type and microcode evidence for ambiguous memory, lifetime,
 ownership, or value semantics.
 Use assembly only when pseudocode is absent or ambiguous. Call adjacency proves
-reachability, not value flow; verify ordered chains and use trace_value_flow for
-source/sink claims. An unavailable tool result is not negative evidence.
+reachability, not value flow; use trace_value_flow only after selecting exact local
+source and sink instruction addresses from microcode or assembly. An unavailable tool
+result is not negative evidence.
 
 {function_body_evidence_rule}
 
@@ -200,7 +179,8 @@ def _select_tools(tools: list, allowed_names: set[str]) -> list:
 
 def candidate_scope_block(evidence: Any) -> str:
     lines = [
-        f"  {side.role or role}: {side.function_name}@{side.function_address}"
+        f"  {side.role or role}.function_name: {side.function_name}\n"
+        f"  {side.role or role}.function_address: {side.function_address}"
         for role, side in (("before", evidence.before), ("after", evidence.after))
         if side is not None and side.function_name and side.function_address
     ]
@@ -438,48 +418,124 @@ of inventing a source-to-sink chain.
 
 
 def _classification_evidence(evidence: Any) -> Any:
-    """Replace raw value-flow tables with a content-addressed classification manifest."""
-    compact_items = []
-    for item in evidence.targeted_evidence:
-        if item.request.kind != "value_flow":
-            compact_items.append(item)
-            continue
-        payload = item.payload
-        edge_columns = payload.get("edge_columns", [])
-        provenance_counts: Counter[str] = Counter()
-        if "provenance" in edge_columns:
-            provenance_index = edge_columns.index("provenance")
-            provenance_counts.update(
-                str(edge[provenance_index])
-                for edge in payload.get("edges", [])
-                if len(edge) > provenance_index
-            )
-        encoded = json.dumps(
-            payload,
-            sort_keys=True,
-            separators=(",", ":"),
-        ).encode("utf-8")
-        compact_items.append(
-            item.model_copy(
-                update={
-                    "payload": {
-                        "status": payload.get("status", ""),
-                        "role": payload.get("role", item.request.role),
-                        "function_name": payload.get("function_name", ""),
-                        "function_address": payload.get("function_address", ""),
-                        "offset": payload.get("offset", 0),
-                        "total": payload.get("total", 0),
-                        "has_more": payload.get("has_more", False),
-                        "edge_count": len(payload.get("edges", [])),
-                        "instruction_count": len(payload.get("instructions", [])),
-                        "operand_count": len(payload.get("operands", [])),
-                        "provenance_counts": dict(sorted(provenance_counts.items())),
-                        "content_digest": hashlib.sha256(encoded).hexdigest(),
+    """Give the CWE classifier a compact, content-addressed tool-evidence manifest.
+
+    Investigation receives raw tool output because it resolves semantic questions.
+    Classification receives that investigation plus this manifest, so replaying full
+    pseudocode, microcode, or assembly cannot crowd out the causal conclusion it is
+    meant to classify. The digest keeps every omitted result auditable.
+    """
+    return evidence.model_copy(
+        update={
+            "targeted_evidence": [
+                item.model_copy(
+                    update={
+                        "payload": _classification_evidence_manifest(
+                            item.request.model_dump(mode="json"), item.payload
+                        )
                     }
-                }
+                )
+                for item in evidence.targeted_evidence
+            ]
+        }
+    )
+
+
+def _classification_evidence_manifest(request: dict[str, Any], payload: dict) -> dict:
+    """Summarize one targeted result without replaying its rendered representation."""
+    encoded = json.dumps(
+        payload,
+        default=str,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    manifest: dict[str, Any] = {
+        "kind": request.get("kind", ""),
+        "request": request,
+        "status": payload.get("status", ""),
+        "role": payload.get("role", request.get("role", "")),
+        "function_name": payload.get("function_name", ""),
+        "function_address": payload.get("function_address", ""),
+        "content_digest": hashlib.sha256(encoded).hexdigest(),
+    }
+    for field in (
+        "reason",
+        "remediation",
+        "scope",
+        "source_instruction_address",
+        "sink_instruction_address",
+        "start_address",
+        "offset",
+        "total",
+        "total_lines",
+        "start_line",
+        "end_line",
+        "has_more",
+        "edge_count",
+    ):
+        if field in payload:
+            manifest[field] = payload[field]
+
+    record_counts = {
+        field: len(value)
+        for field, value in payload.items()
+        if field in {"edges", "instructions", "lines", "types", "references"}
+        and isinstance(value, list)
+    }
+    if record_counts:
+        manifest["record_counts"] = record_counts
+
+    microcode = payload.get("microcode")
+    if isinstance(microcode, dict):
+        manifest["microcode"] = {
+            field: microcode[field]
+            for field in (
+                "status",
+                "error_kind",
+                "message",
+                "digest",
+                "maturity",
+                "block_count",
+                "instruction_count",
+                "detail",
             )
-        )
-    return evidence.model_copy(update={"targeted_evidence": compact_items})
+            if field in microcode
+        }
+
+    if request.get("kind") == "value_flow":
+        manifest["edges"] = [
+            _classification_value_flow_edge(edge)
+            for edge in payload.get("edges", [])
+            if isinstance(edge, dict)
+        ]
+    return manifest
+
+
+def _classification_value_flow_edge(edge: dict) -> dict:
+    """Retain the typed relation, not rendered operand or instruction text."""
+    def endpoint(value: object) -> dict:
+        if not isinstance(value, dict):
+            return {}
+        return {
+            field: value[field]
+            for field in (
+                "instruction_address",
+                "block",
+                "instruction_index",
+                "opcode",
+                "operand_index",
+                "operand_role",
+                "operand_type",
+                "operand_size",
+            )
+            if field in value
+        }
+
+    return {
+        field: edge[field]
+        for field in ("edge_index", "storage_kind", "storage_key", "provenance")
+        if field in edge
+    } | {"source": endpoint(edge.get("source")), "sink": endpoint(edge.get("sink"))}
 
 
 def create_evidence_report_crew(

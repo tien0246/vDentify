@@ -561,6 +561,8 @@ _PRESERVED_STANDALONE_FIELDS = (
     "attack_vectors",
     "source_function",
     "sink_function",
+    "source_instruction_address",
+    "sink_instruction_address",
     "call_chain",
     "edge_evidence",
     "ordered_evidence",
@@ -599,7 +601,7 @@ def _reconcile_standalone_findings(report: Any, assessments: list[Any]) -> None:
             continue
         source = sources.popleft()
         for field in _PRESERVED_STANDALONE_FIELDS:
-            setattr(finding, field, getattr(source, field))
+            setattr(finding, field, getattr(source, field, None))
 
 
 # Preprocessing and MCP server management are in the preprocessing module.
@@ -966,8 +968,8 @@ def run_analysis(
                         binql_tools_by_name["trace_value_flow"],
                         role=work_order.role,
                         function_name_or_address=selector,
-                        offset=0,
-                        limit=200,
+                        source_instruction_address=work_order.source_instruction_address,
+                        sink_instruction_address=work_order.sink_instruction_address,
                     )
                 elif work_order.kind == "callers":
                     raw = call_tool(
@@ -1672,7 +1674,7 @@ def run_analysis(
 
         from vdentify.agents.llm_hooks import (
             get_tool_call_count,
-            get_value_flow_functions,
+            get_value_flow_paths,
             get_verified_direct_edges,
         )
 
@@ -1681,15 +1683,15 @@ def run_analysis(
         run_verified_direct_edges = (
             pipeline.verified_direct_edges() | get_verified_direct_edges()
         )
-        run_value_flow_functions = (
-            pipeline.value_flow_functions() | get_value_flow_functions()
+        run_value_flow_paths = (
+            pipeline.value_flow_paths() | get_value_flow_paths()
         )
         for round_pipeline in expansion_pipelines:
             run_verified_direct_edges = (
                 run_verified_direct_edges | round_pipeline.verified_direct_edges()
             )
-            run_value_flow_functions = (
-                run_value_flow_functions | round_pipeline.value_flow_functions()
+            run_value_flow_paths = (
+                run_value_flow_paths | round_pipeline.value_flow_paths()
             )
 
         finalization_started = time.monotonic()
@@ -1809,7 +1811,7 @@ def run_analysis(
             finalize_tool_provenance(
                 result.pydantic,
                 verified_direct_edges=run_verified_direct_edges,
-                value_flow_functions=run_value_flow_functions,
+                value_flow_paths=run_value_flow_paths,
                 static_evidence_ids=static_evidence_ids,
                 tool_diagnostics=tool_diagnostics,
             )

@@ -113,7 +113,6 @@ _PAGINATED_TOOLS = {
     "get_address_references": "address",
     "get_microcode_slice": "function_name_or_address",
     "get_function_types": "function_name_or_address",
-    "trace_value_flow": "function_name_or_address",
 }
 
 
@@ -164,8 +163,8 @@ def test_paginated_tools_resolve_omitted_and_null_pages(binql_server):
     assert payload["error"] != "invalid pagination"
 
 
-def test_paginated_tools_still_reject_out_of_range_pages(binql_server):
-    """Accepting an omission does not relax the bounds an explicit request must meet."""
+def test_paginated_tools_clamp_oversized_pages(binql_server):
+    """A model-selected page size cannot turn a bounded read into a tool error."""
 
     async def run(tool_name: str, arguments: dict) -> str:
         tool = await binql_server.mcp.get_tool(tool_name)
@@ -174,17 +173,27 @@ def test_paginated_tools_still_reject_out_of_range_pages(binql_server):
 
     for tool_name, selector in _PAGINATED_TOOLS.items():
         base = {"role": "before", selector: "0x1000"}
-        for offset, limit in (
-            (-1, 10),
-            (0, 0),
-            (0, binql_server.MAX_PAGE_SIZE + 1),
-        ):
+        for offset, limit in ((-1, 10), (0, 0)):
             payload = json.loads(
                 asyncio.run(run(tool_name, {**base, "offset": offset, "limit": limit}))
             )
             assert payload == {"status": "failure", "error": "invalid pagination"}, (
                 f"{tool_name} accepted offset={offset} limit={limit}"
             )
+
+        payload = json.loads(
+            asyncio.run(
+                run(
+                    tool_name,
+                    {
+                        **base,
+                        "offset": 0,
+                        "limit": binql_server.MAX_PAGE_SIZE + 1,
+                    },
+                )
+            )
+        )
+        assert payload["error"] != "invalid pagination"
 
 
 def test_resolve_pagination_defaults_to_a_full_page(binql_server):
@@ -199,7 +208,10 @@ def test_resolve_pagination_defaults_to_a_full_page(binql_server):
     assert resolve(5, 25) == (5, 25)
     assert resolve(-1, 25) is None
     assert resolve(0, 0) is None
-    assert resolve(0, binql_server.MAX_PAGE_SIZE + 1) is None
+    assert resolve(0, binql_server.MAX_PAGE_SIZE + 1) == (
+        0,
+        binql_server.MAX_PAGE_SIZE,
+    )
 
 
 def test_function_context_exposes_custom_flirt_provenance(binql_server, monkeypatch):
@@ -252,6 +264,16 @@ def test_function_context_exposes_custom_flirt_provenance(binql_server, monkeypa
 
 
 class TestCompactEvidenceBatch:
+    @pytest.fixture(autouse=True)
+    def _stub_structured_operations(self, binql_server, monkeypatch):
+        original = binql_server._query_structured_operations
+        monkeypatch.setattr(
+            binql_server,
+            "_query_structured_operations",
+            lambda selectors: {},
+        )
+        return original
+
     def test_uses_one_query_and_returns_only_bounded_hunks(self, binql_server, monkeypatch):
         calls = 0
 
@@ -357,6 +379,158 @@ class TestCompactEvidenceBatch:
 
         assert result["candidates"][0]["changed_evidence"] == ["assembly"]
 
+    def test_returns_ctree_root_operation_diff(self, binql_server, monkeypatch):
+        contexts = {
+            "before": [self._context("parse", "0x1000", "v1 = read(buf);")],
+            "after": [self._context("parse", "0x1100", "if (size) v1 = read(buf);")],
+        }
+        monkeypatch.setattr(binql_server, "_configured_database_path", lambda: "/data/db")
+        monkeypatch.setattr(
+            binql_server,
+            "_query_function_context_batch",
+            lambda database_path, selectors: contexts,
+        )
+        monkeypatch.setattr(binql_server, "_query_instruction_fingerprints", lambda selectors: {})
+        monkeypatch.setattr(
+            binql_server,
+            "_query_structured_operations",
+            lambda selectors: {
+                ("before", "parse", "0x1000"): [
+                    {
+                        "instruction_index": "0",
+                        "instruction_address": "0x1010",
+                        "instruction_op": "expr",
+                        "expression_index": "1",
+                        "expression_address": "0x1010",
+                        "expression_op": "assign",
+                        "text": "v1 = read(buf)",
+                        "canonical": (
+                            '{"children":[{"role":"target","value":{"local":"0","op":"VAR"}},'
+                            '{"role":"value","value":{"children":[{"role":"callee",'
+                            '"value":{"object":"read","op":"OBJ"}},{"role":"argument",'
+                            '"value":{"local":"1","op":"VAR"}}],"op":"CALL"}}],"op":"ASG"}'
+                        ),
+                    }
+                ],
+                ("after", "parse", "0x1100"): [
+                    {
+                        "instruction_index": "0",
+                        "instruction_address": "0x1110",
+                        "instruction_op": "if",
+                        "expression_index": "1",
+                        "expression_address": "0x1110",
+                        "expression_op": "ne",
+                        "text": "size != 0",
+                        "canonical": (
+                            '{"children":[{"role":"left","value":{"local":"0","op":"VAR"}},'
+                            '{"role":"right","value":{"number":"0:0","op":"NUM"}}],"op":"NE"}'
+                        ),
+                    },
+                    {
+                        "instruction_index": "2",
+                        "instruction_address": "0x1120",
+                        "instruction_op": "expr",
+                        "expression_index": "3",
+                        "expression_address": "0x1120",
+                        "expression_op": "assign",
+                        "text": "v1 = read(buf)",
+                        "canonical": (
+                            '{"children":[{"role":"target","value":{"local":"0","op":"VAR"}},'
+                            '{"role":"value","value":{"children":[{"role":"callee",'
+                            '"value":{"object":"read","op":"OBJ"}},{"role":"argument",'
+                            '"value":{"local":"1","op":"VAR"}}],"op":"CALL"}}],"op":"ASG"}'
+                        ),
+                    },
+                ],
+            },
+        )
+
+        result = json.loads(
+            binql_server.compare_function_evidence_batch(
+                [{
+                    "candidate_id": "structural",
+                    "before_function": "0x1000",
+                    "after_function": "0x1100",
+                }],
+                hunk_offset=0,
+                hunk_limit=20,
+                context_lines=0,
+                hunk_line_limit=120,
+            )
+        )
+
+        candidate = result["candidates"][0]
+        assert candidate["has_more_structured_diff_hunks"] is False
+        assert candidate["structured_diff_hunks"][0]["lines"] == [
+            "after: @0x1110 [if/ne] size != 0",
+        ]
+
+    def test_structured_operations_use_ctree_metadata_not_rendered_text(
+        self, binql_server, monkeypatch, _stub_structured_operations
+    ):
+        results = iter(
+            [
+                [
+                    [
+                        "before",
+                        "parse",
+                        "0x1000",
+                        3,
+                        "0x1010",
+                        "EXPR",
+                        10,
+                        "0x1010",
+                        "ASG",
+                        "result = parse(4)",
+                    ]
+                ],
+                [
+                    ["before", "parse", "0x1000", 10, 3, 0, "expression", "ASG", "", "", ""],
+                    ["before", "parse", "0x1000", 11, 10, 0, "target", "VAR", "0", "", ""],
+                    ["before", "parse", "0x1000", 12, 10, 1, "value", "CALL", "", "", ""],
+                    ["before", "parse", "0x1000", 13, 12, 0, "callee", "OBJ", "", "object", "parse"],
+                    ["before", "parse", "0x1000", 14, 12, 1, "argument", "NUM", "", "number", "4:4"],
+                ],
+            ]
+        )
+        queries: list[str] = []
+
+        def run_query(query: str):
+            queries.append(query)
+            return next(results)
+
+        monkeypatch.setattr(binql_server, "_run_json_query", run_query)
+
+        operations = _stub_structured_operations({"before": ["parse"], "after": []})
+
+        operation = operations[("before", "parse", "0x1000")][0]
+        assert json.loads(operation["canonical"]) == {
+            "op": "ASG",
+            "children": [
+                {"role": "target", "value": {"op": "VAR", "local": "0"}},
+                {
+                    "role": "value",
+                    "value": {
+                        "op": "CALL",
+                        "children": [
+                            {
+                                "role": "callee",
+                                "value": {"op": "OBJ", "object": "parse"},
+                            },
+                            {
+                                "role": "argument",
+                                "value": {"op": "NUM", "number": "4:4"},
+                            },
+                        ],
+                    },
+                },
+            ],
+        }
+        assert "root.getText()" in queries[0]
+        assert "expression.getText()" not in queries[1]
+        assert "getParent+()" not in queries[0]
+        assert "getVariable().getIndex()" in queries[1]
+
     def test_missing_internal_function_returns_typed_selector_error(
         self, binql_server, monkeypatch
     ):
@@ -415,17 +589,23 @@ class TestCompactEvidenceBatch:
         monkeypatch.setattr(binql_server, "_run_json_query", lambda query: next(results))
 
         types = json.loads(binql_server.get_function_types("before", "copy_field", 0, 100))
-        flow = json.loads(binql_server.trace_value_flow("before", "copy_field", 0, 100))
 
         assert types["status"] == "success"
         assert types["offset"] == 0
-        assert flow["status"] == "unavailable"
 
-    def test_trace_value_flow_returns_structured_microcode_edges(self, binql_server, monkeypatch):
+    def test_trace_value_flow_requires_exact_instruction_endpoints(self, binql_server):
+        flow = json.loads(binql_server.trace_value_flow("before", "copy_field"))
+
+        assert flow["status"] == "needs_endpoints"
+        assert flow["edges"] == []
+
+    def test_trace_value_flow_returns_exact_local_def_use_edges(
+        self, binql_server, monkeypatch
+    ):
         queries = []
         results = iter(
             [
-                [["copy_field", "0x1000", "success", "", "", "full", 3]],
+                [["copy_field", "0x1000", "success", "", "", "full"]],
                 [
                     [
                         "copy_field",
@@ -437,7 +617,6 @@ class TestCompactEvidenceBatch:
                         "r0.8",
                         1,
                         4,
-                        "0x1010",
                         "MOV",
                         "mov x1.8, r0.8",
                         0,
@@ -447,12 +626,12 @@ class TestCompactEvidenceBatch:
                         "r0.8",
                         1,
                         7,
-                        "0x1018",
                         "STX",
                         "stx r0.8, cs.2, x2.8",
                         "register",
                         "0",
                         "microcode_same_block_def_use",
+                        3,
                     ]
                 ],
             ]
@@ -464,51 +643,76 @@ class TestCompactEvidenceBatch:
 
         monkeypatch.setattr(binql_server, "_run_json_query", run_query)
 
-        flow = json.loads(binql_server.trace_value_flow("before", "copy_field", 0, 100))
+        flow = json.loads(
+            binql_server.trace_value_flow(
+                "before", "copy_field", "0x1010", "0x1018"
+            )
+        )
 
         assert flow["status"] == "success"
         assert flow["function_name"] == "copy_field"
-        assert flow["total"] == 3
-        assert flow["has_more"] is True
+        assert flow["scope"] == "same_block_direct_def_use"
+        assert flow["edge_count"] == 1
         assert "Binary::MicrocodeDefUseEdge edge" in queries[1]
         assert "edgeIndex = edge.getIndex()" in queries[1]
-        assert "edgeIndex >= 0 and edgeIndex < 100" in queries[1]
+        assert 'source.getInstruction().getAddress().regexpMatch("^0x0*1010$")' in queries[1]
+        assert 'sink.getInstruction().getAddress().regexpMatch("^0x0*1018$")' in queries[1]
         assert "order by edgeIndex" in queries[1]
         assert "order by edge.getIndex()" not in queries[1]
         assert "Binary::LocalFlow" not in queries[1]
-        assert flow["instruction_columns"] == [
-            "id",
-            "block",
-            "index",
-            "address",
-            "opcode",
-            "text",
+        assert flow["edges"] == [
+            {
+                "edge_index": 3,
+                "storage_kind": "register",
+                "storage_key": "0",
+                "provenance": "microcode_same_block_def_use",
+                "source": {
+                    "instruction_address": "0x1010",
+                    "block": 1,
+                    "instruction_index": 4,
+                    "opcode": "MOV",
+                    "instruction": "mov x1.8, r0.8",
+                    "operand_index": 2,
+                    "operand_role": "dest",
+                    "operand_type": "REGISTER",
+                    "operand_size": 8,
+                    "operand": "r0.8",
+                },
+                "sink": {
+                    "instruction_address": "0x1018",
+                    "block": 1,
+                    "instruction_index": 7,
+                    "opcode": "STX",
+                    "instruction": "stx r0.8, cs.2, x2.8",
+                    "operand_index": 0,
+                    "operand_role": "left",
+                    "operand_type": "REGISTER",
+                    "operand_size": 8,
+                    "operand": "r0.8",
+                },
+            }
         ]
-        assert flow["instructions"] == [
-            [0, 1, 4, "0x1010", "MOV", "mov x1.8, r0.8"],
-            [1, 1, 7, "0x1018", "STX", "stx r0.8, cs.2, x2.8"],
-        ]
-        assert flow["operand_columns"] == [
-            "id",
-            "instruction_id",
-            "index",
-            "role",
-            "type",
-            "size",
-            "text",
-        ]
-        assert flow["operands"] == [
-            [0, 0, 2, "dest", "REGISTER", 8, "r0.8"],
-            [1, 1, 0, "left", "REGISTER", 8, "r0.8"],
-        ]
-        assert flow["edge_columns"] == [
-            "source_operand_id",
-            "sink_operand_id",
-            "storage_kind",
-            "storage_key",
-            "provenance",
-        ]
-        assert flow["edges"] == [[0, 1, "register", "0", "microcode_same_block_def_use"]]
+
+    def test_trace_value_flow_does_not_treat_an_empty_local_result_as_no_flow(
+        self, binql_server, monkeypatch
+    ):
+        monkeypatch.setattr(
+            binql_server,
+            "_run_json_query",
+            lambda query: [["copy_field", "0x1000", "success", "", "", "full"]]
+            if "FunctionAnalysisStatus" in query
+            else [],
+        )
+
+        flow = json.loads(
+            binql_server.trace_value_flow(
+                "before", "copy_field", "0x1010", "0x1020"
+            )
+        )
+
+        assert flow["status"] == "not_found"
+        assert "does not rule out longer or cross-block flow" in flow["reason"]
+        assert flow["edges"] == []
 
     def test_trace_value_flow_reports_top_level_microcode_as_unsupported(
         self, binql_server, monkeypatch
@@ -516,10 +720,12 @@ class TestCompactEvidenceBatch:
         monkeypatch.setattr(
             binql_server,
             "_run_json_query",
-            lambda query: [["helper", "0x2000", "success", "", "", "top_level", 0]],
+            lambda query: [["helper", "0x2000", "success", "", "", "top_level"]],
         )
 
-        flow = json.loads(binql_server.trace_value_flow("after", "helper", 0, 100))
+        flow = json.loads(
+            binql_server.trace_value_flow("after", "helper", "0x2010", "0x2018")
+        )
 
         assert flow["status"] == "unsupported"
         assert flow["edges"] == []
@@ -538,12 +744,13 @@ class TestCompactEvidenceBatch:
                     "decompiler_error",
                     "microcode generation failed",
                     "unavailable",
-                    0,
                 ]
             ],
         )
 
-        flow = json.loads(binql_server.trace_value_flow("before", "broken", 0, 100))
+        flow = json.loads(
+            binql_server.trace_value_flow("before", "broken", "0x3010", "0x3018")
+        )
 
         assert flow["status"] == "unavailable"
         assert flow["reason"] == "microcode generation failed"

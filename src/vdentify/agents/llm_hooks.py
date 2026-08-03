@@ -150,7 +150,7 @@ _stream_lock = threading.Lock()
 # Reset before each crew.kickoff() via reset_tool_call_counter().
 _agent_tool_call_count: int = 0
 _verified_direct_edges: set[tuple[str, str, str, str, str]] = set()
-_value_flow_functions: set[tuple[str, str, str]] = set()
+_value_flow_paths: set[tuple[str, str, str, str, str]] = set()
 _tool_diagnostics: list[tuple[str, str, str]] = []
 _tool_state_lock = threading.Lock()
 
@@ -180,7 +180,7 @@ class ToolTrace:
     verified_direct_edges: set[tuple[str, str, str, str, str]] = field(
         default_factory=set
     )
-    value_flow_functions: set[tuple[str, str, str]] = field(default_factory=set)
+    value_flow_paths: set[tuple[str, str, str, str, str]] = field(default_factory=set)
     diagnostics: list[tuple[str, str, str]] = field(default_factory=list)
     lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
@@ -300,7 +300,7 @@ def reset_tool_call_counter() -> None:
     with _tool_state_lock:
         _agent_tool_call_count = 0
         _verified_direct_edges.clear()
-        _value_flow_functions.clear()
+        _value_flow_paths.clear()
         _tool_diagnostics.clear()
 
 
@@ -359,10 +359,10 @@ def get_verified_direct_edges() -> frozenset[tuple[str, str, str, str, str]]:
         return frozenset(_verified_direct_edges)
 
 
-def get_value_flow_functions() -> frozenset[tuple[str, str, str]]:
-    """Return role/function pairs with successful value-flow evidence."""
+def get_value_flow_paths() -> frozenset[tuple[str, str, str, str, str]]:
+    """Return exact local source/sink paths with successful value-flow evidence."""
     with _tool_state_lock:
-        return frozenset(_value_flow_functions)
+        return frozenset(_value_flow_paths)
 
 
 def get_tool_diagnostics() -> tuple[tuple[str, str, str], ...]:
@@ -389,12 +389,12 @@ def _record_direct_edge(edge: tuple[str, str, str, str, str]) -> None:
             trace.verified_direct_edges.add(edge)
 
 
-def _record_value_flow(value_flow: tuple[str, str, str]) -> None:
+def _record_value_flow(value_flow: tuple[str, str, str, str, str]) -> None:
     with _tool_state_lock:
-        _value_flow_functions.add(value_flow)
+        _value_flow_paths.add(value_flow)
     if trace := _tool_trace_context.get():
         with trace.lock:
-            trace.value_flow_functions.add(value_flow)
+            trace.value_flow_paths.add(value_flow)
 
 
 def _record_invalid_input_role(tool_name: str, tool_args: dict | str) -> None:
@@ -490,9 +490,19 @@ def _record_value_flow_evidence(tool_name: str, output: Any) -> None:
             "role": str() as role,
             "function_name": str() as function_name,
             "function_address": str() as function_address,
+            "source_instruction_address": str() as source_instruction_address,
+            "sink_instruction_address": str() as sink_instruction_address,
             "edges": [_, *_],
         }:
-            _record_value_flow((role, function_name, function_address))
+            _record_value_flow(
+                (
+                    role,
+                    function_name,
+                    function_address,
+                    source_instruction_address,
+                    sink_instruction_address,
+                )
+            )
 
 
 def _events_enabled() -> bool:

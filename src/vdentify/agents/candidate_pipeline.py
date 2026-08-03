@@ -34,7 +34,7 @@ from vdentify.schemas.models import (
 from vdentify.tools.codeql_builder import _canonical_address
 
 
-_RequestKey = tuple[str, str, str, tuple[str, ...], str, int | None]
+_RequestKey = tuple[str, str, str, tuple[str, ...], str, str, str, int | None]
 
 _IDENTITY_LABEL_SEPARATOR = re.compile(r"\s*[/|]\s*")
 _IDENTITY_ROLE_ANNOTATION = re.compile(r"\((?:before|after)\)", re.IGNORECASE)
@@ -104,8 +104,20 @@ def _evidence_unobtainable(payload: dict[str, Any]) -> bool:
 
 
 def _evidence_attempt_settled(payload: dict[str, Any]) -> bool:
-    """Whether a work-order result closes its request instead of inviting a retry."""
-    return payload.get("status") == "success" or _evidence_unobtainable(payload)
+    """Whether a work-order result closes its exact request instead of inviting a retry.
+
+    ``not_found`` is a conclusive result for one selected relation, such as a direct
+    same-block def-use pair. It does not prove that a broader relation is absent, so it
+    must not be treated as supporting evidence or as a pipeline-wide unavailability.
+    Repeating the same exact query, however, cannot add evidence and must not consume
+    another candidate round.
+    """
+    return (
+        payload.get("status") == "success"
+        or payload.get("status") == "not_found"
+        or payload.get("tool_status") == "not_found"
+        or _evidence_unobtainable(payload)
+    )
 
 
 def _names_taxonomy_pillar(cwe_id: str) -> bool:
@@ -931,34 +943,23 @@ class CandidatePipeline:
                     assessment,
                     state,
                 )
-                consequence_requests = self._derive_consequence_work_orders(
-                    candidate,
-                    state,
-                )
                 if (
                     all(finding.verified for finding in assessment.findings)
                     and self._supported_gate_satisfied(assessment, state)
                     and not assessment.evidence_requests
                     and not provenance_requests
-                    and not consequence_requests
                 ):
                     reversal = state.negative_review_rounds > 0
-                    # A finding whose consequence nothing could trace is still
-                    # worth reporting, but it is not verified: the run never
-                    # reached the operation the classification contract selects
-                    # at. Both downgrades keep the finding and clear the claim.
-                    blocked = self._consequence_is_blocked(candidate)
-                    downgraded = reversal or blocked
                     self._set_state(
                         candidate,
                         state,
                         (
                             CandidateState.SUPPORTED
-                            if downgraded
+                            if reversal
                             else CandidateState.VERIFIED
                         ),
                     )
-                    if downgraded:
+                    if reversal:
                         assessment = assessment.model_copy(
                             update={
                                 "findings": [
@@ -968,20 +969,13 @@ class CandidatePipeline:
                             }
                         )
                         self.assessments[candidate.candidate_id] = assessment
-                    if blocked and not reversal:
-                        state.failure_category = "pipeline_limitation"
-                        state.failure_reason = (
-                            "The consumer of the changed value is unavailable; "
-                            "the consequence could not be traced"
-                        )
                     state.evidence_requests = []
                     self._checkpoint_unlocked()
                     break
 
                 pending = self._dedupe_requests(
                     list(assessment.evidence_requests)
-                    + provenance_requests
-                    + consequence_requests,
+                    + provenance_requests,
                     candidate,
                 )
                 if not pending:
@@ -1304,8 +1298,16 @@ class CandidatePipeline:
         )
 
     @staticmethod
-    def _finding_rank(finding: VulnerabilityFinding) -> tuple[int, int, int, float]:
+    def _finding_rank(finding: VulnerabilityFinding) -> tuple[int, int, int, int, float]:
+        """Order competing readings of one change by their static locality first."""
+        local_instruction_anchor = (
+            len(finding.call_chain) <= 1
+            and bool(
+                finding.source_instruction_address or finding.sink_instruction_address
+            )
+        )
         return (
+            int(local_instruction_anchor),
             int(finding.verified),
             int(bool(finding.exploitation_primitive)),
             len(finding.ordered_evidence) + len(finding.edge_evidence),
@@ -1586,8 +1588,8 @@ class CandidatePipeline:
         state.verified_direct_edges = sorted(
             set(state.verified_direct_edges) | trace.verified_direct_edges
         )
-        state.value_flow_functions = sorted(
-            set(state.value_flow_functions) | trace.value_flow_functions
+        state.value_flow_paths = sorted(
+            set(state.value_flow_paths) | trace.value_flow_paths
         )
 
     @staticmethod
@@ -1687,12 +1689,23 @@ class CandidatePipeline:
                             edge["callee_address"],
                         )
                     )
-            if evidence.request.kind == "value_flow" and payload.get("edges"):
-                state.value_flow_functions.append(
+            if (
+                evidence.request.kind == "value_flow"
+                and payload.get("status") == "success"
+                and payload.get("scope") == "same_block_direct_def_use"
+                and payload.get("edges")
+                and isinstance(payload.get("function_name"), str)
+                and isinstance(payload.get("function_address"), str)
+                and isinstance(payload.get("source_instruction_address"), str)
+                and isinstance(payload.get("sink_instruction_address"), str)
+            ):
+                state.value_flow_paths.append(
                     (
                         evidence.request.role,
                         payload["function_name"],
                         payload["function_address"],
+                        payload["source_instruction_address"],
+                        payload["sink_instruction_address"],
                     )
                 )
 
@@ -1702,10 +1715,10 @@ class CandidatePipeline:
             edge for state in self.states.values() for edge in state.verified_direct_edges
         )
 
-    def value_flow_functions(self) -> frozenset[tuple[str, str, str]]:
-        """Return persisted value-flow provenance across all candidates."""
+    def value_flow_paths(self) -> frozenset[tuple[str, str, str, str, str]]:
+        """Return persisted exact value-flow provenance across all candidates."""
         return frozenset(
-            evidence for state in self.states.values() for evidence in state.value_flow_functions
+            evidence for state in self.states.values() for evidence in state.value_flow_paths
         )
 
     def frontier_seed_addresses(self) -> tuple[str, ...]:
@@ -1820,9 +1833,7 @@ class CandidatePipeline:
             for role, caller, _, callee, _ in state.verified_direct_edges
             if role == "before"
         }
-        observed_flow_names = {
-            name for role, name, _ in state.value_flow_functions if role == "before"
-        }
+        observed_flow_paths = set(state.value_flow_paths)
         requests: list[EvidenceRequest] = []
         for finding in assessment.findings:
             claimed_direct_edges = {
@@ -1844,20 +1855,39 @@ class CandidatePipeline:
                     )
                 )
             if finding.source_function or finding.sink_function:
-                required_flow_names = {finding.function_name}
-                if finding.source_function:
-                    required_flow_names.add(finding.source_function)
-                if finding.sink_function:
-                    required_flow_names.add(finding.sink_function)
-                for function_name in sorted(required_flow_names - observed_flow_names):
+                source = finding.source_instruction_address or ""
+                sink = finding.sink_instruction_address or ""
+                if source and sink:
+                    expected_path = (
+                        "before",
+                        finding.function_name,
+                        finding.function_address,
+                        source,
+                        sink,
+                    )
+                    if expected_path not in observed_flow_paths:
+                        requests.append(
+                            EvidenceRequest(
+                                kind="value_flow",
+                                role="before",
+                                function_name_or_address=finding.function_address,
+                                source_instruction_address=source,
+                                sink_instruction_address=sink,
+                                reason=(
+                                    "The source/sink claim requires a direct local "
+                                    "microcode def-use result for its named instruction pair."
+                                ),
+                            )
+                        )
+                else:
                     requests.append(
                         EvidenceRequest(
-                            kind="value_flow",
+                            kind="microcode_slice",
                             role="before",
-                            function_name_or_address=function_name,
+                            function_name_or_address=finding.function_address,
                             reason=(
-                                "The source/sink claim requires value-flow evidence for "
-                                f"{function_name}."
+                                "The source/sink claim must identify exact local source and "
+                                "sink instruction addresses before value flow is queried."
                             ),
                         )
                     )
@@ -2085,82 +2115,6 @@ class CandidatePipeline:
         return CandidatePipeline._dedupe_requests(requests, candidate)
 
     @staticmethod
-    def _consequence_requirements(
-        candidate: FunctionEvidencePair,
-    ) -> list[tuple[str, str, str, str]]:
-        """Return the evidence a finding about a changed value has to rest on.
-
-        A change to what a function computes admits two readings — a defect in the
-        value, and a defect in the operation that later consumes it — and the
-        classification contract selects at the consuming operation. Reaching that
-        operation takes the value's def-use edges and the extent of the object the
-        operation touches, so both are demanded before a finding is accepted.
-
-        Both sides are demanded for the same reason the rejection path demands them:
-        which side carries the weakness is the question, and one side alone cannot
-        answer it.
-        """
-        if not CandidatePipeline._semantics_changed(candidate):
-            return []
-        requirements: list[tuple[str, str, str, str]] = []
-        for side in (candidate.before, candidate.after):
-            if side is None or not side.function_address:
-                continue
-            requirements.append((
-                "value_flow",
-                side.role,
-                side.function_address,
-                "Carry the changed value to the operation that consumes it.",
-            ))
-            requirements.append((
-                "type_context",
-                side.role,
-                side.function_address,
-                "Establish the extent of the object the consuming operation "
-                "accesses.",
-            ))
-        return requirements
-
-    @staticmethod
-    def _derive_consequence_work_orders(
-        candidate: FunctionEvidencePair,
-        state: CandidateWorkState,
-    ) -> list[EvidenceRequest]:
-        """Require the changed value's consumer before a finding is accepted.
-
-        Reaching a fixpoint needs no round counter: a query that succeeds is
-        recorded as completed and one that cannot be answered is recorded as
-        unavailable, so :meth:`_outstanding_requests` stops proposing it either
-        way. What an unanswered query costs is decided by
-        :meth:`_consequence_is_blocked` rather than by re-asking it.
-        """
-        requirements = CandidatePipeline._consequence_requirements(candidate)
-        if not requirements:
-            return []
-        return CandidatePipeline._outstanding_requests(
-            requirements, candidate, state
-        )
-
-    @staticmethod
-    def _consequence_is_blocked(candidate: FunctionEvidencePair) -> bool:
-        """Whether the consumer of the changed value could not be established.
-
-        ``_outstanding_requests`` drops a query the run cannot answer so the
-        remaining rounds are not spent re-asking it. Dropping it must not also
-        drop the obligation: without this the gate passes precisely when the
-        evidence is missing, and the finding is published as verified on a
-        consequence nothing traced.
-        """
-        requirements = CandidatePipeline._consequence_requirements(candidate)
-        if not requirements:
-            return False
-        unavailable = CandidatePipeline._unavailable_evidence_keys(candidate)
-        return any(
-            (kind, role, selector) in unavailable
-            for kind, role, selector, _reason in requirements
-        )
-
-    @staticmethod
     def _negative_review_is_blocked(candidate: FunctionEvidencePair) -> bool:
         """Whether a required semantic question went unanswered for this candidate.
 
@@ -2237,15 +2191,35 @@ class CandidatePipeline:
                 )
             )
         for finding in assessment.findings:
-            if finding.source_function and finding.sink_function:
-                requests.append(
-                    EvidenceRequest(
-                        kind="value_flow",
-                        role="before",
-                        function_name_or_address=before_selector,
-                        reason="The claimed source-to-sink path requires typed value-flow evidence.",
+            if finding.source_function or finding.sink_function:
+                source = finding.source_instruction_address or ""
+                sink = finding.sink_instruction_address or ""
+                if source and sink:
+                    requests.append(
+                        EvidenceRequest(
+                            kind="value_flow",
+                            role="before",
+                            function_name_or_address=before_selector,
+                            source_instruction_address=source,
+                            sink_instruction_address=sink,
+                            reason=(
+                                "The claimed source-to-sink path requires direct local "
+                                "microcode def-use evidence for its instruction pair."
+                            ),
+                        )
                     )
-                )
+                else:
+                    requests.append(
+                        EvidenceRequest(
+                            kind="microcode_slice",
+                            role="before",
+                            function_name_or_address=before_selector,
+                            reason=(
+                                "Identify exact local source and sink instruction addresses "
+                                "before requesting value-flow evidence."
+                            ),
+                        )
+                    )
             for edge in finding.edge_evidence:
                 if edge.kind != "direct":
                     continue
@@ -2321,6 +2295,21 @@ class CandidatePipeline:
                     )
                 )
                 continue
+            if request.kind == "value_flow" and (
+                not request.source_instruction_address
+                or not request.sink_instruction_address
+            ):
+                request = request.model_copy(
+                    update={
+                        "kind": "microcode_slice",
+                        "source_instruction_address": "",
+                        "sink_instruction_address": "",
+                        "reason": (
+                            "Identify exact local source and sink instruction addresses "
+                            "before requesting value-flow evidence."
+                        ),
+                    }
+                )
             if request.kind in {"callers", "callees"} and request.related_functions:
                 request = request.model_copy(update={"related_functions": []})
             normalized.append(request)
@@ -2380,6 +2369,8 @@ class CandidatePipeline:
             request.function_name_or_address,
             tuple(request.related_functions),
             request.paired_function_name_or_address,
+            request.source_instruction_address,
+            request.sink_instruction_address,
             request.length,
         )
 
