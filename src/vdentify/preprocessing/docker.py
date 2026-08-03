@@ -240,6 +240,7 @@ def start_mcp_servers(
         "up",
         "-d",
         "--wait",
+        "--build",
         "diff-server",
         "binql-server",
     ])

@@ -190,6 +190,14 @@ class CandidateAnalysisCall:
     pipeline_group: str
     frontier_round: int | None
     prior_hypotheses: tuple[HypothesisRevision, ...] = ()
+    established_hypotheses: tuple[HypothesisRevision, ...] = ()
+    """Every reading the run has established, whatever this round is shown.
+
+    ``prior_hypotheses`` is where the investigation starts from and is withheld
+    when starting there could only produce agreement. This is the full ledger,
+    so a reading an earlier round established still reaches classification when
+    the current round drew a different one.
+    """
 
 
 CandidateAnalyzer = Callable[
@@ -724,7 +732,10 @@ class CandidatePipeline:
                             round_number=round_number,
                             pipeline_group=self.pipeline_group,
                             frontier_round=self.frontier_round,
-                            prior_hypotheses=tuple(state.hypothesis_ledger),
+                            prior_hypotheses=self._priors_for_round(
+                                state, round_index, self.max_evidence_rounds
+                            ),
+                            established_hypotheses=tuple(state.hypothesis_ledger),
                         )
                     )
                 except Exception as error:
@@ -920,23 +931,34 @@ class CandidatePipeline:
                     assessment,
                     state,
                 )
+                consequence_requests = self._derive_consequence_work_orders(
+                    candidate,
+                    state,
+                )
                 if (
                     all(finding.verified for finding in assessment.findings)
                     and self._supported_gate_satisfied(assessment, state)
                     and not assessment.evidence_requests
                     and not provenance_requests
+                    and not consequence_requests
                 ):
                     reversal = state.negative_review_rounds > 0
+                    # A finding whose consequence nothing could trace is still
+                    # worth reporting, but it is not verified: the run never
+                    # reached the operation the classification contract selects
+                    # at. Both downgrades keep the finding and clear the claim.
+                    blocked = self._consequence_is_blocked(candidate)
+                    downgraded = reversal or blocked
                     self._set_state(
                         candidate,
                         state,
                         (
                             CandidateState.SUPPORTED
-                            if reversal
+                            if downgraded
                             else CandidateState.VERIFIED
                         ),
                     )
-                    if reversal:
+                    if downgraded:
                         assessment = assessment.model_copy(
                             update={
                                 "findings": [
@@ -946,12 +968,20 @@ class CandidatePipeline:
                             }
                         )
                         self.assessments[candidate.candidate_id] = assessment
+                    if blocked and not reversal:
+                        state.failure_category = "pipeline_limitation"
+                        state.failure_reason = (
+                            "The consumer of the changed value is unavailable; "
+                            "the consequence could not be traced"
+                        )
                     state.evidence_requests = []
                     self._checkpoint_unlocked()
                     break
 
                 pending = self._dedupe_requests(
-                    list(assessment.evidence_requests) + provenance_requests,
+                    list(assessment.evidence_requests)
+                    + provenance_requests
+                    + consequence_requests,
                     candidate,
                 )
                 if not pending:
@@ -1110,11 +1140,23 @@ class CandidatePipeline:
                 state.hypothesis_ledger.append(revision)
                 serialized_revisions.add(encoded)
 
+        refuted_hypotheses = {
+            hypothesis_id
+            for hypothesis_id, revision in CandidatePipeline._latest_hypothesis_actions(
+                state
+            ).items()
+            if revision.action == "refute"
+        }
         round_hypothesis_ids: set[str] = set()
         for hypothesis in assessment.weakness_hypotheses:
             revision = HypothesisRevision.model_validate(
                 hypothesis.model_dump(mode="json")
             )
+            if revision.hypothesis_id in refuted_hypotheses:
+                return (
+                    f"Hypothesis {revision.hypothesis_id} was refuted and cannot "
+                    "be reintroduced with the same identity"
+                )
             if revision.hypothesis_id in round_hypothesis_ids:
                 return (
                     f"Round contains multiple revisions for hypothesis "
@@ -1822,6 +1864,64 @@ class CandidatePipeline:
         return CandidatePipeline._dedupe_requests(requests)
 
     @staticmethod
+    def _priors_for_round(
+        state: CandidateWorkState,
+        round_index: int,
+        max_rounds: int,
+    ) -> tuple[HypothesisRevision, ...]:
+        """Return the hypotheses the next investigation should start from.
+
+        Carrying them forward is what lets a round refine an earlier reading,
+        and it is the right default. It stops being right when the round can no
+        longer do anything but agree: the analyst is then re-reading its own
+        answer, and the rounds bought to explore the candidate are spent
+        confirming the first draw of it.
+
+        This applies only while the run holds a single reading. Once it holds
+        two, it is already weighing alternatives and the priors are what let a
+        round reconcile them; withholding them there would discard an established
+        alternative. With one reading, the priors are withheld after a restatement
+        or on the last round so the next investigation can provide an independent
+        reading without changing the candidate selection contract.
+
+        Withholding them costs nothing — the round was already going to run —
+        and loses nothing, because ``established_hypotheses`` still carries the
+        established reading into classification. Withholding without that
+        reconciliation would allow a later independent draw to replace an
+        evidence-backed earlier reading without comparison.
+        """
+        ledger = tuple(state.hypothesis_ledger)
+        if not ledger:
+            return ledger
+        if any(revision.action == "refute" for revision in ledger):
+            return ledger
+        if len({revision.hypothesis_id for revision in ledger}) > 1:
+            return ledger
+        restated = len(ledger) > 1
+        if restated or round_index + 1 >= max_rounds:
+            return ()
+        return ledger
+
+    @staticmethod
+    def _semantics_changed(candidate: FunctionEvidencePair) -> bool:
+        """Whether the patch altered what the function computes, not just its edges.
+
+        A ``representation_delta`` unit carries no line-level hunk, so pseudocode
+        alone cannot localize the change and the exact machine semantics still
+        have to be read. A change confined to the call graph alters neither.
+        """
+        representations = {
+            representation
+            for unit in candidate.change_units
+            for instance in unit.instances
+            for representation in instance.representations
+        }
+        provenance = {unit.provenance for unit in candidate.change_units}
+        return bool(representations & {"function", "pseudocode", "assembly"}) or (
+            "representation_delta" in provenance
+        )
+
+    @staticmethod
     def _negative_review_requirements(
         candidate: FunctionEvidencePair,
     ) -> list[tuple[str, str, str, str]]:
@@ -1844,13 +1944,10 @@ class CandidatePipeline:
             for instance in unit.instances
             for representation in instance.representations
         }
-        provenance = {unit.provenance for unit in candidate.change_units}
         body_changed = bool(
             representations & {"function", "pseudocode", "assembly"}
         )
-        # A representation_delta unit carries no line-level hunk, so pseudocode
-        # alone cannot localize the change and exact machine semantics are needed.
-        needs_microcode = body_changed or "representation_delta" in provenance
+        needs_microcode = CandidatePipeline._semantics_changed(candidate)
         call_structure_changed = "call_graph" in representations
         requirements: list[tuple[str, str, str, str]] = []
         for side in (candidate.before, candidate.after):
@@ -1910,23 +2007,23 @@ class CandidatePipeline:
         }
 
     @staticmethod
-    def _derive_negative_review_work_orders(
+    def _outstanding_requests(
+        requirements: list[tuple[str, str, str, str]],
         candidate: FunctionEvidencePair,
         state: CandidateWorkState,
     ) -> list[EvidenceRequest]:
-        """Require semantic evidence before accepting a negative assessment."""
-        requirements = CandidatePipeline._negative_review_requirements(candidate)
-        if not requirements:
-            return []
+        """Turn requirements into the work orders this run has not settled.
+
+        Only successful evidence is recorded as completed, so re-issuing a query
+        the run already failed would spend every remaining round on it. Whether a
+        remaining gap blocks the decision is judged separately by each caller.
+        """
         completed = set(state.completed_work_orders)
         unavailable = CandidatePipeline._unavailable_evidence_keys(candidate)
         requests: list[EvidenceRequest] = []
         for kind, role, selector, reason in requirements:
             if f"{kind}:{role}:{selector}" in completed:
                 continue
-            # Only successful evidence is recorded as completed, so re-issuing a
-            # query the run already failed would spend every remaining round on it.
-            # Whether the gap blocks the rejection is decided separately.
             if (kind, role, selector) in unavailable:
                 continue
             requests.append(
@@ -1937,6 +2034,22 @@ class CandidatePipeline:
                     reason=reason,
                 )
             )
+        return requests
+
+    @staticmethod
+    def _derive_negative_review_work_orders(
+        candidate: FunctionEvidencePair,
+        state: CandidateWorkState,
+    ) -> list[EvidenceRequest]:
+        """Require semantic evidence before accepting a negative assessment."""
+        requirements = CandidatePipeline._negative_review_requirements(candidate)
+        if not requirements:
+            return []
+        completed = set(state.completed_work_orders)
+        unavailable = CandidatePipeline._unavailable_evidence_keys(candidate)
+        requests = CandidatePipeline._outstanding_requests(
+            requirements, candidate, state
+        )
         required_microcode = {
             (kind, role, selector)
             for kind, role, selector, _reason in requirements
@@ -1970,6 +2083,82 @@ class CandidatePipeline:
                 )
             )
         return CandidatePipeline._dedupe_requests(requests, candidate)
+
+    @staticmethod
+    def _consequence_requirements(
+        candidate: FunctionEvidencePair,
+    ) -> list[tuple[str, str, str, str]]:
+        """Return the evidence a finding about a changed value has to rest on.
+
+        A change to what a function computes admits two readings — a defect in the
+        value, and a defect in the operation that later consumes it — and the
+        classification contract selects at the consuming operation. Reaching that
+        operation takes the value's def-use edges and the extent of the object the
+        operation touches, so both are demanded before a finding is accepted.
+
+        Both sides are demanded for the same reason the rejection path demands them:
+        which side carries the weakness is the question, and one side alone cannot
+        answer it.
+        """
+        if not CandidatePipeline._semantics_changed(candidate):
+            return []
+        requirements: list[tuple[str, str, str, str]] = []
+        for side in (candidate.before, candidate.after):
+            if side is None or not side.function_address:
+                continue
+            requirements.append((
+                "value_flow",
+                side.role,
+                side.function_address,
+                "Carry the changed value to the operation that consumes it.",
+            ))
+            requirements.append((
+                "type_context",
+                side.role,
+                side.function_address,
+                "Establish the extent of the object the consuming operation "
+                "accesses.",
+            ))
+        return requirements
+
+    @staticmethod
+    def _derive_consequence_work_orders(
+        candidate: FunctionEvidencePair,
+        state: CandidateWorkState,
+    ) -> list[EvidenceRequest]:
+        """Require the changed value's consumer before a finding is accepted.
+
+        Reaching a fixpoint needs no round counter: a query that succeeds is
+        recorded as completed and one that cannot be answered is recorded as
+        unavailable, so :meth:`_outstanding_requests` stops proposing it either
+        way. What an unanswered query costs is decided by
+        :meth:`_consequence_is_blocked` rather than by re-asking it.
+        """
+        requirements = CandidatePipeline._consequence_requirements(candidate)
+        if not requirements:
+            return []
+        return CandidatePipeline._outstanding_requests(
+            requirements, candidate, state
+        )
+
+    @staticmethod
+    def _consequence_is_blocked(candidate: FunctionEvidencePair) -> bool:
+        """Whether the consumer of the changed value could not be established.
+
+        ``_outstanding_requests`` drops a query the run cannot answer so the
+        remaining rounds are not spent re-asking it. Dropping it must not also
+        drop the obligation: without this the gate passes precisely when the
+        evidence is missing, and the finding is published as verified on a
+        consequence nothing traced.
+        """
+        requirements = CandidatePipeline._consequence_requirements(candidate)
+        if not requirements:
+            return False
+        unavailable = CandidatePipeline._unavailable_evidence_keys(candidate)
+        return any(
+            (kind, role, selector) in unavailable
+            for kind, role, selector, _reason in requirements
+        )
 
     @staticmethod
     def _negative_review_is_blocked(candidate: FunctionEvidencePair) -> bool:

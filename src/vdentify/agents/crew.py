@@ -92,6 +92,22 @@ operand the before side leaves unconstrained:
   - arithmetic domain: overflow, truncation, sign, or a zero divisor;
   - authorization or a state precondition guarding the operation.
 
+A family names what the before side fails to constrain; naming it is where the analysis
+starts, not where it ends. When the unconstrained operand is a computed value — a length,
+index, cursor, count, size, or tag — the reading is incomplete until the value reaches the
+operation that consumes it, because a wrong number is only a defect through what is done
+with it. Follow it to that operation and say what it does there.
+
+State the extent of the object the operation accesses: what allocation, buffer, or field
+it belongs to, and how large that object is where the evidence shows it. An operation
+that writes past the object it was given is a different weakness from one that computes
+the wrong value, and only the extent separates them.
+
+Evidence carries this, not inference. A call edge or a def-use edge is provenance for the
+step, not proof of attacker control or runtime impact, and a consumer no evidence names
+is not a consumer. Where the chain runs out, record what is missing in uncertainty and
+report the step you did reach — an unresolved end is not a refuted one.
+
 One instruction sequence can fit more than one family. Reserving a slot with a capacity
 check and publishing a value into a structure another component scans compile to the
 same shape: a bounds test, a store, a cursor move. When two families fit, decide from
@@ -380,16 +396,24 @@ Copy one of those identities verbatim into each finding's function_name and
 function_address, preferring the before identity, and never combine the two sides into
 one label.
 
-Return CandidateClassification with the exact candidate_id. Adjudicate the strongest
-causal primitive before selecting its CWE. Emit a VulnerabilityFinding for any
-evidence-backed hypothesis, including one discovered in the current investigation. Set
-finding.hypothesis_id to it. For every finding, emit one CweAdjudication whose
-selected_cwe_id is compared against every alternative proposed by that hypothesis; list
-every non-selected alternative in rejected_cwe_ids. Anchor the choice on the strongest
-evidence-backed primitive and causal chain, not the nearest local symptom or prose
-description. Provenance is attached by the deterministic pipeline; do not create or
-copy opaque evidence identifiers. If the evidence cannot distinguish the taxonomy
-candidates, return no finding and record what evidence would separate them.
+Return CandidateClassification with the exact candidate_id. Classify each hypothesis at
+the end of the causal chain its evidence reaches. A chain that runs from a defective
+value to the operation that consumes it names two weaknesses, and they are not competing
+alternatives: the earlier one explains how the later one becomes reachable. Select the
+record for the operation, which is where the invariant is actually broken, and list the
+earlier one in rejected_cwe_ids so the adjudication shows the chain was considered.
+A static call or value-flow edge is provenance for a step, not proof of taint,
+exploitability, or runtime impact, so the chain ends at the last operation the evidence
+reaches — not at the worst outcome that operation could have.
+
+Emit a VulnerabilityFinding for any evidence-backed hypothesis, including one discovered
+in the current investigation. Set finding.hypothesis_id to it. For every finding, emit
+one CweAdjudication whose selected_cwe_id is compared against every alternative proposed
+by that hypothesis; list every non-selected alternative in rejected_cwe_ids. Provenance
+is attached by the deterministic pipeline; do not create or copy opaque evidence
+identifiers. Return no finding only when two candidates describe the same point in the
+chain and the evidence cannot separate them; record the missing evidence that would.
+Candidates at different points are ordered by the chain, not undecidable.
 
 Every finding must include CVSS31Metrics; application code computes the score. Set
 verified only when the static root cause and every claimed direct edge or value-flow

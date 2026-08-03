@@ -25,7 +25,7 @@ export function RunHeader(props: RunHeaderProps) {
   const runSummary = () => {
     const agents = props.activeOperations ?? 0
     const issues = props.issueCount ?? 0
-    return `${agents} active LLM/tool call${agents === 1 ? "" : "s"}  ·  ` +
+    return `${agents} active  ·  ` +
       `${props.completed}/${props.total} candidates  ·  ` +
       `${issues} issues  ·  ${duration(props.elapsedSeconds)}`
   }

@@ -6,6 +6,7 @@ agents can use different model identifiers on the same configured endpoint.
 
 import json
 import logging
+from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Optional
 
@@ -35,13 +36,27 @@ def _uses_anthropic_adapter(model: str, api_flavor: str = "auto") -> bool:
     return "claude" in model.casefold()
 
 
-def model_supports_tool_calling(model_name: str | None = None) -> bool:
+class ToolCallProbeStatus(str, Enum):
+    """Whether the configured endpoint accepted a tool definition."""
+
+    SUPPORTED = "supported"
+    UNAVAILABLE = "unavailable"
+
+
+def probe_model_tool_calling(
+    model_name: str | None = None,
+) -> ToolCallProbeStatus:
     """Probe the selected native or compatible API for tool support.
 
     Sends a trivial completion with a dummy tool via the selected client.
     A successful response proves that the endpoint accepts tool definitions.
     The model may choose not to call a tool for an individual probe, so tool
     selection itself is not used as the capability signal.
+
+    An exception does not establish whether the endpoint supports tools: API
+    gateways commonly use the same error shape for transient failures and
+    unsupported request features. Preserve that uncertainty for the caller
+    instead of guessing from provider-specific message text.
     """
     cfg = get_config().llm
     model = model_name or cfg.resolve_model()
@@ -72,14 +87,14 @@ def model_supports_tool_calling(model_name: str | None = None) -> bool:
                 max_tokens=32,
             )
             logger.info("Tool-call probe: Claude model '%s' accepted tools", model)
-            return True
+            return ToolCallProbeStatus.SUPPORTED
         except Exception as exc:
             logger.warning(
-                "Tool-call probe failed for Claude model '%s': %s",
+                "Tool-call probe unavailable for Claude model '%s': %s",
                 model,
                 exc,
             )
-            return False
+            return ToolCallProbeStatus.UNAVAILABLE
 
     from openai import OpenAI
     from openai.types.chat import ChatCompletionMessageParam, ChatCompletionToolParam
@@ -116,10 +131,14 @@ def model_supports_tool_calling(model_name: str | None = None) -> bool:
             model,
             called_tool,
         )
-        return True
+        return ToolCallProbeStatus.SUPPORTED
     except Exception as exc:
-        logger.warning("Tool-call probe failed for '%s': %s — assuming no tool support", model, exc)
-        return False
+        logger.warning(
+            "Tool-call probe unavailable for '%s': %s",
+            model,
+            exc,
+        )
+        return ToolCallProbeStatus.UNAVAILABLE
 
 
 class LLMConfig(BaseModel):

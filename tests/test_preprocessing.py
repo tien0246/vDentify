@@ -662,6 +662,28 @@ class TestStartMCPServers:
         assert environment["VDENTIFY_MCP_MEMORY_MB"] == "8192"
 
     @patch("vdentify.preprocessing.docker.subprocess.run")
+    def test_server_source_changes_reach_the_started_containers(
+        self, mock_run, tmp_path
+    ):
+        """Compose reuses a per-project image until told to rebuild.
+
+        Without this the servers keep running whatever source they were first
+        built from: a benchmark ran a full pass on two slots pinned to
+        different stale builds, and a newly added diff tool was reported
+        absent by a server whose source defined it.
+        """
+        from vdentify.preprocessing import start_mcp_servers
+
+        compose = tmp_path / "docker-compose.yml"
+        compose.write_text("services: {}", encoding="utf-8")
+
+        assert start_mcp_servers(compose, output_dir=tmp_path / "case")
+
+        command = mock_run.call_args.args[0]
+        assert "--build" in command
+        assert command.index("--build") > command.index("up")
+
+    @patch("vdentify.preprocessing.docker.subprocess.run")
     def test_mcp_memory_is_half_the_preprocessing_limit(
         self, mock_run, monkeypatch, tmp_path
     ):

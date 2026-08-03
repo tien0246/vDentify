@@ -1247,6 +1247,17 @@ class TestHunkSideLabels:
         )
         assert _label_hunk_line("   unchanged();") == "both:   unchanged();"
 
+    def test_relocated_callee_names_remain_changed_evidence(self):
+        from vdentify.tools.codeql_builder import _label_hunk_line
+
+        assert [
+            _label_hunk_line("-  value = sub_1000();"),
+            _label_hunk_line("+  value = sub_1100();"),
+        ] == [
+            "before:   value = sub_1000();",
+            "after:   value = sub_1100();",
+        ]
+
     def test_file_headers_are_left_alone(self):
         from vdentify.tools.codeql_builder import _label_hunk_line
 

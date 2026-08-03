@@ -235,6 +235,54 @@ def _finding_identity(finding: Any) -> tuple[str, str, str, str, bool]:
     )
 
 
+def _reconciled_hypotheses(
+    current: list[Any],
+    retained: "tuple[Any, ...]",
+) -> list[Any]:
+    """Return this round's readings plus the established ones it left out.
+
+    A round given no priors draws independently, which is how the run reaches a
+    second reading of one change at all. Its output then replaces the previous
+    round's, so anything the earlier round established has to be put back or
+    breaking the anchoring simply trades one single sample for another.
+
+    Only non-refuted readings that cite evidence are carried forward — an uncited
+    one could not be classified from either round — and order puts the current draw
+    first so the stage reads this round's reasoning before the retained alternative.
+    """
+    from vdentify.schemas.models import WeaknessHypothesis
+
+    latest = {revision.hypothesis_id: revision for revision in retained}
+    refuted_ids = {
+        hypothesis_id
+        for hypothesis_id, revision in latest.items()
+        if revision.action == "refute"
+    }
+    seen = {
+        hypothesis.hypothesis_id
+        for hypothesis in current
+        if hypothesis.action != "refute"
+        and hypothesis.hypothesis_id not in refuted_ids
+    }
+    recovered: list[Any] = []
+    filtered_current = [
+        hypothesis
+        for hypothesis in current
+        if hypothesis.action != "refute"
+        and hypothesis.hypothesis_id not in refuted_ids
+    ]
+    for revision in latest.values():
+        if (
+            revision.action == "refute"
+            or revision.hypothesis_id in seen
+            or not revision.evidence_ids
+        ):
+            continue
+        seen.add(revision.hypothesis_id)
+        recovered.append(WeaknessHypothesis.model_validate(revision.model_dump()))
+    return [*filtered_current, *recovered]
+
+
 def _unfulfilled_evidence_requests(
     requests: list[Any],
     fulfilled_evidence: list[Any],
@@ -591,11 +639,12 @@ def run_analysis(
         Analysis result (CrewOutput or dict).
     """
     from vdentify.config.llm_config import (
+        ToolCallProbeStatus,
         get_config,
         get_config_value,
         load_llm_config,
-        model_supports_tool_calling,
         override_model,
+        probe_model_tool_calling,
     )
     from vdentify.agents.llm_hooks import (
         audit_scope,
@@ -710,12 +759,14 @@ def run_analysis(
             encoding="utf-8",
         )
 
-        # The evidence-first pipeline requires focused tool calls. There is one
-        # execution contract; unsupported models fail before analysis starts.
+        # The evidence-first pipeline requires focused tool calls. Do not begin
+        # an expensive run until this endpoint has accepted a tool definition.
         model_name = get_config().llm.resolve_model()
-        if not model_supports_tool_calling(model_name):
+        tool_probe = probe_model_tool_calling(model_name)
+        if tool_probe is not ToolCallProbeStatus.SUPPORTED:
             raise RuntimeError(
-                f"Model {model_name!r} does not support the required evidence tools"
+                f"Unable to confirm tool support for model {model_name!r}; "
+                "retry when the configured LLM endpoint is available"
             )
 
         from vdentify.agents.candidate_pipeline import (
@@ -1155,6 +1206,17 @@ def run_analysis(
             investigation.evidence_requests = _unfulfilled_evidence_requests(
                 investigation.evidence_requests,
                 candidate.targeted_evidence,
+            )
+            # A round that drew independently must not silently discard what an
+            # earlier round established: without this, breaking the analyst's
+            # anchoring simply let a later, worse draw overwrite a better one —
+            # observed replacing an evidence-backed proposal with an unrelated
+            # reading. Both non-refuted readings may reach the taxonomy stage,
+            # where the classifier must still select only the effect supported by
+            # concrete evidence.
+            investigation.weakness_hypotheses = _reconciled_hypotheses(
+                investigation.weakness_hypotheses,
+                call.established_hypotheses,
             )
             classifiable_hypotheses = [
                 hypothesis

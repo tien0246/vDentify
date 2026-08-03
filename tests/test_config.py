@@ -9,9 +9,10 @@ from vdentify.config.compatible_llm import StructuredOutputMode
 from vdentify.config.llm_config import (
     AppConfig,
     LLMConfig,
+    ToolCallProbeStatus,
     get_config_value,
     load_llm_config,
-    model_supports_tool_calling,
+    probe_model_tool_calling,
 )
 
 
@@ -58,7 +59,9 @@ def configured_singleton():
 class TestToolCallingProbe:
     @patch("anthropic.Anthropic")
     def test_claude_uses_native_anthropic_probe(self, mock_anthropic):
-        assert model_supports_tool_calling("anthropic/claude-sonnet-4-5") is True
+        assert probe_model_tool_calling("anthropic/claude-sonnet-4-5") is (
+            ToolCallProbeStatus.SUPPORTED
+        )
 
         client = mock_anthropic.return_value
         kwargs = client.messages.create.call_args.kwargs
@@ -74,7 +77,9 @@ class TestToolCallingProbe:
         response.choices[0].message.tool_calls = [tool_call]
         mock_openai.return_value.chat.completions.create.return_value = response
 
-        assert model_supports_tool_calling("opencode/deepseek-v4-pro") is True
+        assert probe_model_tool_calling("opencode/deepseek-v4-pro") is (
+            ToolCallProbeStatus.SUPPORTED
+        )
 
         kwargs = mock_openai.return_value.chat.completions.create.call_args.kwargs
         assert kwargs["model"] == "opencode/deepseek-v4-pro"
@@ -87,7 +92,9 @@ class TestToolCallingProbe:
         response.choices[0].message.tool_calls = None
         mock_openai.return_value.chat.completions.create.return_value = response
 
-        assert model_supports_tool_calling("opencode/deepseek-v4-pro") is True
+        assert probe_model_tool_calling("opencode/deepseek-v4-pro") is (
+            ToolCallProbeStatus.SUPPORTED
+        )
 
 
 class TestLLMConfig:
@@ -927,3 +934,17 @@ class TestStatedContextWindow:
 
         assert stated.context_window_tokens == 0
         assert stated.get_context_window_size() > 0
+
+
+class TestUnavailableToolCallProbe:
+    """A failed probe must remain unavailable rather than becoming a verdict."""
+
+    @patch("openai.OpenAI")
+    def test_a_probe_fault_preserves_the_unknown_capability(self, mock_openai):
+        mock_openai.return_value.chat.completions.create.side_effect = RuntimeError(
+            "Error code: 400 - {'error': {'message': 'system busy, retry later'}}"
+        )
+
+        assert probe_model_tool_calling("some-openai-model") is (
+            ToolCallProbeStatus.UNAVAILABLE
+        )

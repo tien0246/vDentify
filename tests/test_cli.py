@@ -9,6 +9,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from vdentify.cli import _evidence_failure_payload
+from vdentify.config.llm_config import ToolCallProbeStatus
 
 # Sensible defaults for the get_config_value mock used by run_analysis tests.
 _CONFIG_DEFAULTS = {
@@ -440,7 +441,10 @@ class TestRunAnalysisFailFast:
             run_analysis(tmp_path)
 
     @patch("vdentify.tools.codeql_builder.build_deterministic_evidence_bundle")
-    @patch("vdentify.config.llm_config.model_supports_tool_calling", return_value=True)
+    @patch(
+        "vdentify.config.llm_config.probe_model_tool_calling",
+        return_value=ToolCallProbeStatus.SUPPORTED,
+    )
     @patch("vdentify.config.llm_config.get_config")
     @patch("vdentify.cli.build_deterministic_diff_result_from_mcp")
     @patch("vdentify.tools.mcp.create_mcp_connection")
@@ -453,7 +457,7 @@ class TestRunAnalysisFailFast:
         mock_mcp,
         mock_diff_build,
         mock_get_config,
-        mock_supports_tools,
+        mock_probe_tools,
         mock_evidence_build,
         tmp_path,
     ):

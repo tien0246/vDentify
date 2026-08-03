@@ -91,6 +91,21 @@ passed through every gate is retained and keeps the terminal state its own gates
 failed round still surfaces as a diagnostic. Only a candidate with nothing accepted
 becomes `agent_error`.
 
+Each round is normally given the hypothesis ledger, which is what lets it refine an
+earlier reading. When the ledger contains only one repeatedly supported reading, the
+next round may be given an independent starting point so the result is not determined
+by one earlier model response.
+
+`_priors_for_round` therefore withholds the ledger while the run holds a single
+never-refuted reading that a round has already restated, or on the last round, where
+restating is the one outcome that cannot improve on what is recorded. The investigation
+then draws independently, at no extra cost — the round was already going to run.
+
+An independent draw is reconciled with evidence-citing, non-refuted readings from the
+ledger. This preserves alternatives without turning a later response into an implicit
+replacement of earlier evidence. More rounds do not guarantee a better classification;
+each retained reading must still pass the deterministic evidence gates.
+
 A supported hypothesis that the taxonomy stage classifies nothing from is an
 agent-output shortfall, not a limit of the pipeline, so it costs a round like any other
 and the stage is asked again while rounds remain. Failing at once abandoned candidates
@@ -154,6 +169,20 @@ are rejected as agent errors. The classification task repeats the candidate's sc
 block and the patch direction, so a finding names the weakness the `before` side
 carries under the `before` identity rather than the operation the `after` side adds.
 
+Each hypothesis is classified at the end of the causal chain its evidence reaches. A
+chain running from a defective value to the operation that consumes it names two
+weaknesses, and they do not compete: the earlier one explains how the later one becomes
+reachable. The record for the operation is selected and the earlier one is listed in
+`rejected_cwe_ids`, so the adjudication shows the chain was weighed rather than that one
+end of it was never considered. Treating such a pair as undecidable is what produced no
+finding at all: on one candidate a cause and its consequence were offered together for
+five consecutive rounds and the stage returned nothing each time.
+
+The chain ends at the last operation the evidence reaches, never at the worst outcome
+that operation could have. A static call or value-flow edge is provenance for a step,
+not proof of taint, exploitability, or runtime impact, and no finding is returned only
+when two candidates describe the same point and the evidence cannot separate them.
+
 **Output:** `CandidateAssessment` (findings with CWE and `CVSS31Metrics`; the numeric
 CVSS score is computed deterministically in code).
 
@@ -193,6 +222,21 @@ itself. `state.negative_review_rounds` records that a negative review completed,
 later round that reports findings lands on `supported` with `verified` cleared rather
 than on `verified`: the same evidence just carried the opposite reading, so the reversal
 is reported for review instead of published as confirmed.
+
+Selecting at the end of the chain makes reaching that end an evidence obligation, so a
+positive finding carries one of its own. `_consequence_requirements` demands the changed
+value's def-use edges and the extent of the object its consumer touches, on both sides —
+which side carries the weakness is the question, and one side cannot answer it. The
+requirement is scoped like the rejection path's: a change confined to the call graph
+raises no question about a computed value and owes nothing.
+
+The gate reaches a fixpoint without a round counter, because a query that succeeds is
+recorded as completed and one that cannot be answered is recorded as unavailable, and
+`_outstanding_requests` stops proposing it either way. Dropping the request must not
+also drop the obligation: `_consequence_is_blocked` reads the same requirement list, and
+a candidate whose consumer nothing could trace lands on `supported` with `verified`
+cleared and a `pipeline_limitation` diagnostic. Without it the gate would pass precisely
+when the evidence is missing, publishing a consequence nothing traced as confirmed.
 
 ---
 

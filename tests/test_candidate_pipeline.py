@@ -452,6 +452,237 @@ def test_candidate_without_semantic_changes_is_never_blocked():
     assert not CandidatePipeline._negative_review_is_blocked(candidate)
 
 
+class TestConsequenceRequirements:
+    """A finding is classified at the operation that consumes the changed value.
+
+    Reaching that operation is an evidence obligation, so the gate demands the
+    value's def-use edges and the extent of the object the operation touches.
+    """
+
+    @staticmethod
+    def _keys(candidate: FunctionEvidencePair) -> set[tuple[str, str, str]]:
+        return {
+            (kind, role, selector)
+            for kind, role, selector, _reason in (
+                CandidatePipeline._consequence_requirements(candidate)
+            )
+        }
+
+    def test_a_changed_body_owes_flow_and_extent_on_both_sides(self):
+        candidate = _semantic_candidate()
+
+        assert self._keys(candidate) == {
+            ("value_flow", "before", "0x00001000"),
+            ("type_context", "before", "0x00001000"),
+            ("value_flow", "after", "0x00001020"),
+            ("type_context", "after", "0x00001020"),
+        }
+
+    def test_a_call_graph_only_change_owes_nothing(self):
+        candidate = _scoped_candidate()
+
+        assert CandidatePipeline._consequence_requirements(candidate) == []
+        assert not CandidatePipeline._consequence_is_blocked(candidate)
+
+    def test_a_settled_query_stops_being_re_asked(self):
+        candidate = _semantic_candidate()
+        state = CandidateWorkState(candidate_id="candidate-1")
+        state.completed_work_orders = ["value_flow:before:0x00001000"]
+
+        requests = CandidatePipeline._derive_consequence_work_orders(
+            candidate, state
+        )
+
+        assert ("value_flow", "before") not in {
+            (request.kind, request.role) for request in requests
+        }
+
+    def test_an_unanswerable_query_blocks_instead_of_repeating(self):
+        """Dropping the request must not also drop the obligation.
+
+        ``_outstanding_requests`` stops proposing a query the run cannot answer,
+        which on its own makes the gate pass exactly when the evidence is
+        missing.
+        """
+        candidate = _semantic_candidate()
+        candidate.targeted_evidence = [
+            TargetedEvidence(
+                request=EvidenceRequest(
+                    kind="value_flow",
+                    role="before",
+                    function_name_or_address="0x00001000",
+                    reason="Carry the changed value to its consumer.",
+                ),
+                payload={"status": "unavailable"},
+            )
+        ]
+        state = CandidateWorkState(candidate_id="candidate-1")
+
+        requests = CandidatePipeline._derive_consequence_work_orders(
+            candidate, state
+        )
+
+        assert ("value_flow", "before") not in {
+            (request.kind, request.role) for request in requests
+        }
+        assert CandidatePipeline._consequence_is_blocked(candidate)
+
+
+class TestPriorsForRound:
+    """Rounds bought to explore a candidate must not all confirm one draw.
+
+    Across three measured runs of one candidate, every ledger revision was
+    ``support`` on a single hypothesis id carrying a byte-identical
+    demonstrated effect: six investigations, one reading, never an alternative.
+    """
+
+    @staticmethod
+    def _revision(hypothesis_id: str, action: str = "support") -> HypothesisRevision:
+        return HypothesisRevision(
+            hypothesis_id=hypothesis_id,
+            action=action,
+            invariant="The cursor must constrain every destination offset.",
+            causal_operation="The cursor is narrowed before it is reused.",
+            exploitation_primitive="Direct a later write to a wrapped offset.",
+            demonstrated_effect="A later write lands at the wrapped offset.",
+            candidate_cwe_ids=["CWE-197"],
+            evidence_ids=["before-code-evidence"],
+        )
+
+    def test_a_round_that_only_agreed_with_itself_buys_a_fresh_draw(self):
+        state = CandidateWorkState(
+            candidate_id="candidate-1",
+            hypothesis_ledger=[self._revision("H-1"), self._revision("H-1")],
+        )
+
+        assert CandidatePipeline._priors_for_round(state, 0, 5) == ()
+
+    def test_two_maintained_readings_are_not_a_barren_round(self):
+        """A repeated id is not evidence of stagnation on its own.
+
+        Counting repeats across the whole ledger read a candidate that kept two
+        readings alive as barren every round and withheld its priors, which
+        turned a case that classified the exact expected record on every run
+        into one that classified a neighbour instead. The boundary of the last
+        round is what the question is actually about.
+        """
+        state = CandidateWorkState(
+            candidate_id="candidate-1",
+            hypothesis_ledger=[
+                self._revision("H-1"),
+                self._revision("H-2"),
+                self._revision("H-1"),
+                self._revision("H-2"),
+            ],
+        )
+
+        assert CandidatePipeline._priors_for_round(state, 0, 5) == tuple(
+            state.hypothesis_ledger
+        )
+
+    def test_a_round_that_added_a_reading_keeps_the_ledger(self):
+        state = CandidateWorkState(
+            candidate_id="candidate-1",
+            hypothesis_ledger=[
+                self._revision("H-1"),
+                self._revision("H-1"),
+                self._revision("H-2"),
+            ],
+        )
+
+        assert CandidatePipeline._priors_for_round(state, 0, 5) == tuple(
+            state.hypothesis_ledger
+        )
+
+    def test_the_last_round_draws_again_rather_than_restate_one_reading(self):
+        """At the default budget of two rounds this is the only chance to fire.
+
+        Drawing on every round instead cost two to three times the tokens and
+        dislodged a candidate that had classified the exact expected record on
+        every run, so the trigger stays narrow.
+        """
+        state = CandidateWorkState(
+            candidate_id="candidate-1",
+            hypothesis_ledger=[self._revision("H-1")],
+        )
+
+        assert CandidatePipeline._priors_for_round(state, 1, 2) == ()
+
+    def test_two_readings_are_reconciled_rather_than_redrawn(self):
+        state = CandidateWorkState(
+            candidate_id="candidate-1",
+            hypothesis_ledger=[self._revision("H-1"), self._revision("H-2")],
+        )
+
+        assert CandidatePipeline._priors_for_round(state, 0, 5) == tuple(
+            state.hypothesis_ledger
+        )
+
+    def test_a_refutation_is_progress_and_keeps_the_ledger(self):
+        """Overturning a reading is the ledger doing its job, not a barren round."""
+        state = CandidateWorkState(
+            candidate_id="candidate-1",
+            hypothesis_ledger=[
+                self._revision("H-1"),
+                self._revision("H-1", action="refute"),
+            ],
+        )
+
+        assert CandidatePipeline._priors_for_round(state, 0, 5) == tuple(
+            state.hypothesis_ledger
+        )
+
+    def test_a_refuted_reading_is_not_reconciled_into_classification(self):
+        from vdentify.cli import _reconciled_hypotheses
+
+        drawn = self._revision("H-2")
+        refuted = self._revision("H-1", action="refute")
+
+        merged = _reconciled_hypotheses([drawn], (refuted,))
+
+        assert [hypothesis.hypothesis_id for hypothesis in merged] == ["H-2"]
+
+    def test_an_empty_ledger_has_nothing_to_withhold(self):
+        state = CandidateWorkState(candidate_id="candidate-1")
+
+        assert CandidatePipeline._priors_for_round(state, 0, 5) == ()
+
+    def test_an_independent_draw_does_not_lose_the_established_reading(self):
+        """The two halves only work together.
+
+        Withholding priors is what produces a second reading; reconciling is
+        what stops the second from overwriting the first. Shipping the first
+        alone replaced a proposal naming the correct record's direct ancestor
+        with one sharing no ancestor at all.
+        """
+        from vdentify.cli import _reconciled_hypotheses
+
+        established = self._revision("H-1")
+        drawn = self._revision("H-2")
+
+        merged = _reconciled_hypotheses([drawn], (established,))
+
+        assert [h.hypothesis_id for h in merged] == ["H-2", "H-1"]
+
+    def test_a_reading_the_round_kept_is_not_duplicated(self):
+        from vdentify.cli import _reconciled_hypotheses
+
+        kept = self._revision("H-1")
+
+        assert [
+            h.hypothesis_id for h in _reconciled_hypotheses([kept], (kept,))
+        ] == ["H-1"]
+
+    def test_an_uncited_retained_reading_is_not_revived(self):
+        """Neither round could classify it, so carrying it forward adds noise."""
+        from vdentify.cli import _reconciled_hypotheses
+
+        uncited = self._revision("H-1")
+        uncited.evidence_ids = []
+
+        assert _reconciled_hypotheses([], (uncited,)) == []
+
+
 class TestContractDigest:
     """The investigation cache key tracks the contract, not the whole repository.
 
@@ -1620,6 +1851,51 @@ def test_refutation_of_an_unknown_hypothesis_is_rejected(tmp_path):
         pipeline.states[candidate.candidate_id],
         assessment,
     ) == "Refutation targets unknown hypothesis never-proposed"
+
+
+def test_refuted_hypothesis_cannot_be_reintroduced_with_the_same_identity(tmp_path):
+    candidate = _semantic_candidate()
+    pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
+    state = pipeline.states[candidate.candidate_id]
+    hypothesis = _hypothesis(
+        "hypothesis-1",
+        "The changed length bypasses the destination bound.",
+    )
+    hypothesis.evidence_ids = ["before-code-evidence"]
+
+    first_round = CandidateAssessment(
+        candidate_id=candidate.candidate_id,
+        analyses=[],
+        findings=[],
+        weakness_hypotheses=[hypothesis],
+    )
+    assert CandidatePipeline._merge_round_artifacts(candidate, state, first_round) == ""
+
+    withdrawal = CandidateAssessment(
+        candidate_id=candidate.candidate_id,
+        analyses=[],
+        findings=[],
+        hypothesis_refutations=[
+            HypothesisRefutation(
+                hypothesis_id="hypothesis-1",
+                reason=(
+                    "The new evidence shows the destination is resized before the "
+                    "operation and contradicts the original claim."
+                ),
+            )
+        ],
+    )
+    assert CandidatePipeline._merge_round_artifacts(candidate, state, withdrawal) == ""
+
+    reintroduced = CandidateAssessment(
+        candidate_id=candidate.candidate_id,
+        analyses=[],
+        findings=[],
+        weakness_hypotheses=[hypothesis],
+    )
+    assert CandidatePipeline._merge_round_artifacts(candidate, state, reintroduced) == (
+        "Hypothesis hypothesis-1 was refuted and cannot be reintroduced with the same identity"
+    )
 
 
 def test_investigation_cannot_refute_and_retain_the_same_hypothesis():
