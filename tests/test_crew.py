@@ -74,11 +74,16 @@ def test_investigation_task_states_the_patch_direction():
     assert "remediation" in template
     # Object lifetime is a first-class invariant family, not a footnote to bounds.
     assert "object lifetime and reclamation" in template
+    assert "object-lifetime or reclamation hypothesis" in template
+    assert "make reclamation possible" in template
+    assert "reclamation can be conditional" in template
     # A missing tool result does not establish that an invariant family is impossible.
     assert "unresolved is not refuted" in template
     assert "paired publish/unpublish" not in template
     assert "allocation-time check" not in template
     assert "root set" not in template
+    assert "use-after-free" not in template
+    assert "cwe-416" not in template
 
 
 def test_investigation_task_keeps_ambiguous_families_evidence_driven():

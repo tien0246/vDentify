@@ -104,6 +104,19 @@ index, cursor, count, size, or tag — the reading is incomplete until the value
 operation that consumes it, because a wrong number is only a defect through what is done
 with it. Follow it to that operation and say what it does there.
 
+For a possible object-lifetime or reclamation hypothesis, establish an ordered static
+sequence before proposing it: (1) the object is created or acquired, (2)
+an execution context retains an alias to it, (3) that context reaches an allocation,
+reallocation, callback, or other operation whose body can make reclamation possible, and
+(4) execution continues with a use of the retained alias or a context that owns it. An
+after-only ownership or reachability registration that brackets that sequence is evidence
+that the before side omitted the lifetime protection. A direct deallocation is required
+only to mark the condition verified: reclamation can be conditional, so its absence does
+not erase a statically supported, unverified lifetime risk. Conversely, do
+not call an ordinary allocator reclamation-capable without body evidence that connects it
+to the managed object or runtime state. If any part of this sequence is unknown, request
+the smallest callee body that can resolve it and state the gap explicitly.
+
 State the extent of the object the operation accesses: what allocation, buffer, or field
 it belongs to, and how large that object is where the evidence shows it. An operation
 that writes past the object it was given is a different weakness from one that computes
@@ -367,6 +380,13 @@ advisory label. A record from the reference that is not one of the hypothesis' o
 candidate_cwe_ids is a legitimate choice when it matches the evidence more closely.
 If the supplied taxonomy records cannot support a classification, request the missing
 evidence or return no finding.
+
+Do not select a record whose abstraction is Pillar: a Pillar groups weaknesses and is not
+a reportable classification. Classification maps the recorded hypothesis to taxonomy; it
+does not reopen a semantic question the investigation already resolved. Select a record
+only when every semantic condition in its supplied taxonomy definition is supported by
+the recorded hypothesis. Do not substitute a different semantic theory merely because a
+stronger terminal event is absent: retain the recorded uncertainty and verification state.
 
 Every finding describes the vulnerable before build, so name the weakness the before
 side carries rather than the operation the after side adds. This candidate covers one

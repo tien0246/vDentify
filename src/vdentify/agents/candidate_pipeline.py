@@ -25,6 +25,7 @@ from vdentify.schemas.models import (
     CandidateRunMetrics,
     CandidateState,
     CandidateWorkState,
+    CweAdjudication,
     EvidenceRequest,
     FunctionEvidencePair,
     HypothesisRevision,
@@ -132,8 +133,7 @@ def _names_taxonomy_pillar(cwe_id: str) -> bool:
     """
     from vdentify.knowledge_loader import get_cwe_taxonomy
 
-    record = get_cwe_taxonomy().record(cwe_id)
-    return record is not None and record.abstraction == "Pillar"
+    return get_cwe_taxonomy().is_pillar(cwe_id)
 
 
 def _prose_addresses(text: str) -> frozenset[int]:
@@ -1320,7 +1320,16 @@ class CandidatePipeline:
         current: CandidateAssessment,
         state: CandidateWorkState,
     ) -> CandidateAssessment:
-        """Select the strongest admissible finding instead of the latest prose."""
+        """Merge compatible round results without silently reclassifying a hypothesis.
+
+        A hypothesis is an evidence claim with a stable identity. Once a finding for
+        that claim has passed the deterministic gate, later evidence may enrich the
+        same classification, but a taxonomy-only redraw must not replace it with a
+        different CWE. Changing a classification requires the investigator to refute
+        the original hypothesis and emit a distinct replacement. Otherwise an
+        independent refinement round can turn one established weakness into a nearby
+        taxonomy record without any evidence contradicting the first reading.
+        """
         if previous is None:
             return current
 
@@ -1330,29 +1339,57 @@ class CandidatePipeline:
             for hypothesis_id, revision in latest_actions.items()
             if revision.action == "refute"
         }
-        findings: dict[tuple[str, ...], VulnerabilityFinding] = {}
-        for finding in previous.findings + current.findings:
-            if finding.hypothesis_id in refuted:
-                continue
-            key = CandidatePipeline._finding_key(finding)
-            selected = findings.get(key)
-            if selected is None or CandidatePipeline._finding_rank(
-                finding
-            ) > CandidatePipeline._finding_rank(selected):
-                findings[key] = finding
+        findings: dict[
+            tuple[str, ...], tuple[VulnerabilityFinding, CweAdjudication | None]
+        ] = {}
+        for assessment in (previous, current):
+            adjudications = {
+                adjudication.hypothesis_id: adjudication
+                for adjudication in assessment.cwe_adjudications
+            }
+            for finding in assessment.findings:
+                if finding.hypothesis_id in refuted:
+                    continue
+                key = CandidatePipeline._finding_key(finding)
+                selected = findings.get(key)
+                if selected is None:
+                    findings[key] = (
+                        finding,
+                        adjudications.get(finding.hypothesis_id),
+                    )
+                    continue
+                selected_finding, _selected_adjudication = selected
+                # A different CWE for one unrefuted hypothesis is a competing
+                # taxonomy interpretation, not stronger code evidence. Preserve the
+                # accepted interpretation until an explicit refutation changes the
+                # underlying causal claim.
+                if finding.cwe_id != selected_finding.cwe_id:
+                    continue
+                if CandidatePipeline._finding_rank(finding) > CandidatePipeline._finding_rank(
+                    selected_finding
+                ):
+                    findings[key] = (
+                        finding,
+                        adjudications.get(finding.hypothesis_id),
+                    )
+
+        merged_findings = [finding for finding, _adjudication in findings.values()]
+        merged_adjudications = [
+            adjudication
+            for _finding, adjudication in findings.values()
+            if adjudication is not None
+        ]
 
         return CandidateAssessment(
             candidate_id=current.candidate_id,
             analyses=current.analyses or previous.analyses,
-            findings=list(findings.values()),
+            findings=merged_findings,
             evidence_requests=current.evidence_requests,
             weakness_hypotheses=current.weakness_hypotheses,
             conclusion=current.conclusion,
             conclusion_reason=current.conclusion_reason,
             conclusion_evidence_ids=current.conclusion_evidence_ids,
-            cwe_adjudications=(
-                current.cwe_adjudications or previous.cwe_adjudications
-            ),
+            cwe_adjudications=merged_adjudications,
         )
 
     @staticmethod
@@ -2179,15 +2216,6 @@ class CandidatePipeline:
                         "An assembly-only delta requires instruction-level evidence "
                         "before it can support a semantic root cause."
                     ),
-                )
-            )
-        if before_selector:
-            requests.append(
-                EvidenceRequest(
-                    kind="type_context",
-                    role="before",
-                    function_name_or_address=before_selector,
-                    reason="Parameter and local-variable types are required to assess controllability.",
                 )
             )
         for finding in assessment.findings:

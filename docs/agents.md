@@ -73,12 +73,10 @@ domain, and authorization — so object lifetime is a first-class hypothesis rat
 a footnote to bounds checking, and it reads a paired publish/unpublish bracket around
 a region of calls as lifetime protection in both directions.
 
-The task opens with the candidate's **scope block**: the `name@address` identity of
-each side, rendered by `crew.candidate_scope_block` in exactly the form
-`CandidatePipeline._assessment_scope_error` accepts. A renamed or relocated pair has
-two legitimate identities, and the gate compares which functions an item names rather
-than how it spells them, so a composite `"before / after"` label naming only this pair
-passes while a caller, callee, or neighbouring candidate is still rejected.
+The task opens with the candidate's **scope block**, which provides each side's function
+name and hexadecimal address as separate fields. A finding must copy one scheduled
+identity; the scope gate rejects callers, callees, neighbouring candidates, and composite
+display labels rather than attempting to parse a model-generated identity string.
 
 `CandidatePipeline` fulfils outstanding evidence requests deterministically (via the
 BinQL work-order executor) and re-runs the stage for a bounded number of rounds

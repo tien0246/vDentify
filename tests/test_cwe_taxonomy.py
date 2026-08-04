@@ -78,6 +78,15 @@ def test_classification_scope_excludes_invalid_and_unrelated_ids() -> None:
     assert "CWE-20" not in scope
 
 
+def test_classification_scope_excludes_taxonomy_pillars() -> None:
+    taxonomy = get_cwe_taxonomy()
+
+    scope = taxonomy.classification_scope({"CWE-416"})
+
+    assert "CWE-416" in scope
+    assert "CWE-664" not in scope
+
+
 def test_classification_scope_admits_relatives_the_seeds_do_not_name() -> None:
     """The scope gate is deliberately wider than the hypothesis seed list.
 

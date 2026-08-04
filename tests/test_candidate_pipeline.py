@@ -2693,7 +2693,9 @@ def test_missing_direct_value_flow_does_not_drop_an_unverified_finding(tmp_path)
     )
     pipeline.run(analyze)
 
-    assert calls == 3
+    # The direct flow miss settles its exact request. The candidate has no type-based
+    # claim, so the fallback must not spend another round on unrelated type context.
+    assert calls == 2
     assert len(value_flow_requests) == 1
     assert pipeline.states[candidate.candidate_id].state is CandidateState.SUPPORTED
     assert pipeline.reportable_assessments() == [assessment]
@@ -2708,6 +2710,47 @@ def test_later_empty_round_does_not_overwrite_prior_finding():
     merged = CandidatePipeline._merge_assessments(previous, current, state)
 
     assert merged.findings == previous.findings
+
+
+def test_later_taxonomy_redraw_cannot_reclassify_an_unrefuted_hypothesis():
+    previous = _verified_with_flow_claim()
+    previous.findings[0].verified = False
+    current = _verified_with_flow_claim()
+    current.findings[0].verified = False
+    current.findings[0].cwe_id = "CWE-787"
+    current.findings[0].vulnerability_type = "Out-of-Bounds Write"
+    current.cwe_adjudications[0] = CweAdjudication(
+        hypothesis_id=current.findings[0].hypothesis_id,
+        selected_cwe_id="CWE-787",
+        rejected_cwe_ids=["CWE-120"],
+        evidence_ids=["before-code-evidence"],
+        rationale="A later taxonomy-only redraw preferred a different CWE.",
+    )
+
+    merged = CandidatePipeline._merge_assessments(
+        previous,
+        current,
+        CandidateWorkState(candidate_id="candidate-1"),
+    )
+
+    assert [finding.cwe_id for finding in merged.findings] == ["CWE-120"]
+    assert [adjudication.selected_cwe_id for adjudication in merged.cwe_adjudications] == [
+        "CWE-120"
+    ]
+
+
+def test_supported_local_finding_does_not_force_type_context():
+    assessment = _verified_with_flow_claim()
+    finding = assessment.findings[0]
+    finding.verified = False
+    finding.source_function = None
+    finding.sink_function = None
+    finding.source_instruction_address = None
+    finding.sink_instruction_address = None
+    finding.call_chain = []
+    finding.edge_evidence = []
+
+    assert CandidatePipeline._derive_work_orders(_candidate(), assessment) == []
 
 
 def test_explicit_evidence_backed_refutation_removes_prior_finding():

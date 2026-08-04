@@ -86,6 +86,11 @@ class CweTaxonomy:
         """Return one catalog record after canonicalizing its identifier."""
         return self._entries.get(canonical_cwe_id(cwe_id))
 
+    def is_pillar(self, cwe_id: str) -> bool:
+        """Return whether an identifier is a taxonomy grouping, not a weakness."""
+        record = self.record(cwe_id)
+        return record is not None and record.abstraction == "Pillar"
+
     def parents(self, cwe_id: str) -> frozenset[str]:
         """Return direct parents from MITRE's Comprehensive View."""
         record = self.record(cwe_id)
@@ -142,7 +147,12 @@ class CweTaxonomy:
         scoped.update(alternatives)
         for alternative in alternatives:
             scoped.update(self.children(alternative))
-        return frozenset(scoped)
+        # Pillars organize the catalog but cannot name a reportable weakness. If one
+        # is selectable, the classifier can choose it and the finding gate will only
+        # reject it later, spending a round without acquiring evidence.
+        return frozenset(
+            cwe_id for cwe_id in scoped if not self.is_pillar(cwe_id)
+        )
 
     def most_specific(self, cwe_ids: Iterable[str]) -> list[str]:
         """Drop each proposed CWE that is an ancestor of another proposed CWE.

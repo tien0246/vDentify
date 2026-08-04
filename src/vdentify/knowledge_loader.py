@@ -76,8 +76,22 @@ def get_cwe_classification_reference(cwe_ids: Iterable[str]) -> str:
     ]
     for candidate in candidates:
         record = taxonomy.record(candidate)
-        ancestors = sorted(taxonomy.ancestors(candidate), key=_sort_key)
-        related = sorted(taxonomy.related(candidate), key=_sort_key)
+        ancestors = sorted(
+            (
+                cwe_id
+                for cwe_id in taxonomy.ancestors(candidate)
+                if not taxonomy.is_pillar(cwe_id)
+            ),
+            key=_sort_key,
+        )
+        related = sorted(
+            (
+                cwe_id
+                for cwe_id in taxonomy.related(candidate)
+                if not taxonomy.is_pillar(cwe_id)
+            ),
+            key=_sort_key,
+        )
         lines.extend(("", f"Candidate: {_label(candidate, record)}"))
         if record is not None and record.description:
             lines.append(f"Definition: {record.description}")
