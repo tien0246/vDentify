@@ -1319,8 +1319,27 @@ class TestAnalysisSkillObligations:
         bodies = _skill_bodies()
 
         for name in ("arithmetic-domain-consumer", "bounds-capacity-guard"):
-            assert "distinct causal primitives" in bodies[name], name
-            assert "Do not restate one causal claim under both procedures" in bodies[name], name
+            assert "two genuinely separate primitives" in bodies[name], name
+            assert "one semantic change backs one finding" in bodies[name].lower(), name
+
+    def test_the_violated_invariant_decides_which_of_the_two_applies(self):
+        """A wrong value that leaves the extent violates the extent, not the domain.
+
+        One semantic change backs one finding, so framing the claim numerically reports
+        the mechanism and leaves the violated invariant unreported. A measured candidate
+        established a wrapped offset writing outside a reallocated buffer and reported
+        the wraparound.
+        """
+        bodies = _skill_bodies()
+
+        arithmetic = bodies["arithmetic-domain-consumer"]
+        assert "the violated invariant is the extent" in arithmetic
+        assert "a step in its causal chain rather than a second hypothesis" in arithmetic
+        assert "leave the violated invariant unreported" in arithmetic
+
+        bounds = bodies["bounds-capacity-guard"]
+        assert "this procedure still owns the hypothesis" in bounds
+        assert "only while the access stays inside the object" in bounds
 
 
 class TestAddedFamilyObligations:

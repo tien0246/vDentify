@@ -27,10 +27,13 @@ out-of-bounds access from an added comparison alone, from an allocator-like name
 familiar size constant, and do not treat an unavailable tool result as proof of safety. Do
 not assign a classification.
 
-Where the indexing value is produced by a changed computation, arithmetic-domain-consumer
-covers that computation and this procedure covers the access. Use both only when evidence
-establishes them as two distinct causal primitives. Do not restate one causal claim under both
-procedures merely because a numeric value reaches a memory operation.
+Where the indexing value is produced by a changed computation, this procedure still owns the
+hypothesis once the evidence establishes that the access leaves the extent: the extent is the
+violated invariant and the computation is a step in the causal chain. arithmetic-domain-consumer
+owns it only while the access stays inside the object and the defect is the value itself. Use
+both procedures only for two genuinely separate primitives, and never to split one
+cause-and-access claim into a pair — one semantic change backs one finding, so the pair competes
+and only one survives.
 
 Two further boundaries: repeated consumption of a finite pool, rather than one access beyond one
 object's extent, is resource-consumption-limit; and an inconsistency between input fields, rather

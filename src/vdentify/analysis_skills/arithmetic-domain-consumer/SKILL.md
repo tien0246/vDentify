@@ -28,8 +28,15 @@ infer overflow or truncation from rendered operand widths without type or microc
 do not assume attacker control from the computation alone, and do not treat a cast as a defect
 without showing the consumer misuses its result. Do not assign a classification.
 
-Where the consumer is a memory access, this procedure covers the defective computation and
-bounds-capacity-guard covers the access. Use both only when evidence establishes them as two
-distinct causal primitives — for instance a computation wrong for every consumer, and an access
-unconstrained for inputs the computation handles correctly. Do not restate one causal claim
-under both procedures merely because a numeric value reaches a memory operation.
+Where the consumer is a memory access, which procedure applies follows from the invariant the
+evidence shows violated. A computation whose value is wrong for its consumer, with the access
+itself staying inside the object, violates a numeric invariant and is this procedure. Once the
+evidence establishes that the value drives an access outside the object's extent, the violated
+invariant is the extent: the hypothesis is bounds-capacity-guard, and the defective computation
+is a step in its causal chain rather than a second hypothesis. Reporting the computation there
+would name the mechanism and leave the violated invariant unreported.
+
+Use both procedures only for two genuinely separate primitives — a computation wrong for every
+consumer, and an access unconstrained for inputs the computation handles correctly. One semantic
+change backs one finding, so two hypotheses over one edit are competing readings and only one
+survives; do not split a single cause-and-access claim into a pair.
