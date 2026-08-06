@@ -1,6 +1,6 @@
 ---
 name: object-lifetime-reclamation
-description: Investigate an evidence-backed retained-reference and cleanup sequence around a call boundary. Use only when deterministic structural evidence selected this procedure.
+description: Proof obligations for an object-lifetime-and-reclamation hypothesis - a retained reference across an operation that can release, reuse, or reclaim the object. Load before asserting such a hypothesis is established.
 ---
 
 For a hypothesis using this procedure, establish every proof obligation separately.

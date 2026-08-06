@@ -161,6 +161,54 @@ def test_candidate_scope_block_omits_an_absent_side():
     )
 
 
+def test_analysis_skills_parse_and_stay_undisclosed_until_loaded():
+    # The template names the invariant families but not each one's proof
+    # obligations; those are skills so only the procedure the analyst reaches for
+    # enters the prompt. Pin that CrewAI can parse them and that discovery alone
+    # does not inline the bodies.
+    from crewai.skills import discover_skills
+    from crewai.skills.models import INSTRUCTIONS
+
+    from vdentify.agents.candidate_analyst import ANALYSIS_SKILLS_ROOT
+
+    skills = discover_skills(ANALYSIS_SKILLS_ROOT)
+
+    assert sorted(skill.frontmatter.name for skill in skills) == [
+        "arithmetic-domain-consumer",
+        "bounds-capacity-guard",
+        "object-lifetime-reclamation",
+    ]
+    for skill in skills:
+        assert skill.disclosure_level < INSTRUCTIONS
+        # A description that defers to a selection step the pipeline does not
+        # perform would stop the analyst ever loading the procedure.
+        assert "deterministic structural evidence selected" not in (
+            skill.frontmatter.description
+        )
+
+
+def test_analysis_skills_reach_the_analyst_but_not_the_classifier(monkeypatch):
+    # The classifier must not reopen a semantic question the investigation
+    # resolved, so investigation procedures belong to the analyst alone.
+    from vdentify.agents import candidate_analyst
+
+    monkeypatch.setattr(candidate_analyst, "get_llm", lambda _name: None)
+
+    analyst = candidate_analyst.create_candidate_analyst(
+        [], max_iter=5, verbose=False
+    )
+    classifier = candidate_analyst.create_candidate_classifier(
+        max_iter=5, verbose=False
+    )
+
+    assert sorted(skill.frontmatter.name for skill in analyst.skills) == [
+        "arithmetic-domain-consumer",
+        "bounds-capacity-guard",
+        "object-lifetime-reclamation",
+    ]
+    assert not classifier.skills
+
+
 def test_candidate_guardrail_accepts_a_typed_answer_for_the_named_candidate():
     from vdentify.agents.crew import _candidate_scoped_guardrail
 

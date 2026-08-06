@@ -646,6 +646,24 @@ class TestContractDigest:
 
         assert candidate_analysis_contract_digest() != baseline
 
+    def test_edited_analysis_skill_invalidates_the_cache(self, monkeypatch):
+        # A skill's proof obligations are part of what the analyst was asked, so
+        # rewording one has to discard cached investigations exactly as rewording
+        # the task template does — even though CrewAI discloses skills lazily.
+        from vdentify.agents import candidate_analyst
+        from vdentify.agents.candidate_pipeline import (
+            candidate_analysis_contract_digest,
+        )
+
+        baseline = candidate_analysis_contract_digest()
+        monkeypatch.setattr(
+            candidate_analyst,
+            "analysis_skill_contract",
+            lambda: {"bounds-capacity-guard": "A reworded proof obligation."},
+        )
+
+        assert candidate_analysis_contract_digest() != baseline
+
     def test_changed_tool_set_invalidates_the_cache(self, monkeypatch):
         from vdentify.agents import crew
         from vdentify.agents.candidate_pipeline import (

@@ -1,6 +1,6 @@
 ---
 name: bounds-capacity-guard
-description: Investigate an evidence-backed memory access whose indexing or offsetting value the after side newly range-checks. Use only when deterministic structural evidence selected this procedure.
+description: Proof obligations for a bounds-or-capacity hypothesis - a memory access whose indexing or offsetting value the after side newly range-checks. Load before asserting such a hypothesis is established.
 ---
 
 For a hypothesis using this procedure, establish every proof obligation separately.

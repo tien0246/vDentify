@@ -2,12 +2,41 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from crewai import Agent
 
 from vdentify.config.llm_config import get_llm
+
+
+ANALYSIS_SKILLS_ROOT = Path(__file__).resolve().parent.parent / "analysis_skills"
+"""Per-family proof procedures, disclosed only when the analyst reaches for one.
+
+The task template names the invariant families worth testing but not the proof
+obligations each one carries. Stating all of them inline would put every family's
+procedure in every candidate's prompt, so they are CrewAI skills instead: at agent
+setup CrewAI lists each ``SKILL.md``'s name and description and offers a loader
+tool, and only the procedure the analyst actually loads enters the prompt.
+
+Lives inside the package so the path resolves from an installed wheel as well as
+from a source checkout.
+"""
+
+
+def analysis_skill_contract() -> dict[str, str]:
+    """Map each analysis skill's directory name to its verbatim ``SKILL.md``.
+
+    Read by :func:`vdentify.agents.candidate_pipeline.candidate_analysis_contract_digest`.
+    A skill's instructions are part of what the analyst was asked, so editing one
+    has to invalidate cached investigations exactly as editing the task template
+    does.
+    """
+    return {
+        path.parent.name: path.read_text(encoding="utf-8")
+        for path in sorted(ANALYSIS_SKILLS_ROOT.glob("*/SKILL.md"))
+    }
 
 
 FUNCTION_BODY_EVIDENCE_RULE = (
@@ -80,6 +109,7 @@ def create_candidate_analyst(tools: list, max_iter: int, verbose: bool) -> "Agen
         backstory=CANDIDATE_ANALYST_BACKSTORY,
         llm=get_llm("candidate_analyst"),
         tools=list(tools),
+        skills=[ANALYSIS_SKILLS_ROOT],
         max_iter=max_iter,
         verbose=verbose,
         allow_delegation=False,

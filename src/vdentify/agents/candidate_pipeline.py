@@ -376,6 +376,7 @@ def candidate_analysis_contract_digest() -> str:
     """
     from vdentify.agents.candidate_analyst import (
         FUNCTION_BODY_EVIDENCE_RULE,
+        analysis_skill_contract,
         candidate_analyst_prompt_contract,
     )
     from vdentify.agents.crew import (
@@ -391,6 +392,8 @@ def candidate_analysis_contract_digest() -> str:
         "task_template": INVESTIGATION_TASK_TEMPLATE,
         "function_body_evidence_rule": FUNCTION_BODY_EVIDENCE_RULE,
         "agent_prompt": candidate_analyst_prompt_contract(),
+        # The per-family proof procedures it can disclose to itself on demand.
+        "analysis_skills": analysis_skill_contract(),
         # The evidence it can acquire for itself.
         "tools": sorted(DEEP_ANALYSIS_TOOLS),
     }

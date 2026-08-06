@@ -1,6 +1,6 @@
 ---
 name: arithmetic-domain-consumer
-description: Investigate an evidence-backed arithmetic or cast the patch changed whose value reaches a domain-sensitive consumer. Use only when deterministic structural evidence selected this procedure.
+description: Proof obligations for an arithmetic-domain hypothesis - a changed arithmetic operation or cast whose value reaches a size, index, length, or offset consumer. Load before asserting such a hypothesis is established.
 ---
 
 For a hypothesis using this procedure, establish every proof obligation separately.
