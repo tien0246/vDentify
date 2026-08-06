@@ -8,13 +8,26 @@ from crewai.task import NOT_SPECIFIED
 
 ANALYSIS_SKILL_NAMES = [
     "arithmetic-domain-consumer",
+    "authenticity-integrity-binding",
     "authorization-state-precondition",
     "bounds-capacity-guard",
+    "check-use-resource-stability",
     "initialization-reuse-reset",
     "object-lifetime-reclamation",
+    "parser-structural-consistency",
+    "resource-consumption-limit",
+    "resource-identity-control-sphere",
+    "resource-release-accounting",
+    "return-status-nullability-contract",
+    "synchronization-shared-state",
     "type-tag-agreement",
 ]
-"""One proof-obligation skill per invariant family in INVESTIGATION_TASK_TEMPLATE."""
+"""The invariant families the analyst may test, one proof-obligation skill each.
+
+This list is the only enumeration of them. The task template used to carry its own
+inline list, which meant a family with a skill but no template bullet — or the
+reverse — biased the analyst toward whichever set it read first.
+"""
 
 
 def test_select_tools_uses_stage_allowlist():
@@ -85,8 +98,7 @@ def test_investigation_task_does_not_presuppose_patch_security_direction():
     assert "do not assume that an after-only operation is remediation" in template
     assert "before side is the vulnerable build" not in template
     assert "after side is the fixed build" not in template
-    # Object lifetime remains one broad family, without a family-specific playbook.
-    assert "object lifetime and reclamation" in template
+    # No family-specific playbook: object lifetime is one procedure like any other.
     assert "object-lifetime or reclamation hypothesis" not in template
     assert "make reclamation possible" not in template
     assert "reclamation can be conditional" not in template
@@ -179,11 +191,31 @@ def test_candidate_scope_block_omits_an_absent_side():
     )
 
 
+def test_the_skill_catalog_is_the_only_enumeration_of_invariant_families():
+    """A family named in one place and not the other biases the analyst.
+
+    The template used to list six families inline while the catalog offered the same
+    six procedures. Adding a family then meant editing both, and any drift between
+    them privileged whichever set the analyst read.
+    """
+    from vdentify.agents.crew import INVESTIGATION_TASK_TEMPLATE
+
+    template = " ".join(INVESTIGATION_TASK_TEMPLATE.lower().split())
+
+    assert "the analysis procedures offered to you are that list" in template
+    assert "a change may fit none of them" in template
+    # Naming any single family in the task would make it the one the analyst reads
+    # first, whether or not its procedure fits the evidence.
+    for name in ANALYSIS_SKILL_NAMES:
+        assert name not in template
+    for family in ("bounds or capacity:", "arithmetic domain:", "type or tag agreement"):
+        assert family not in template
+
+
 def test_analysis_skills_parse_and_stay_undisclosed_until_loaded():
-    # The template names the invariant families but not each one's proof
-    # obligations; those are skills so only the procedure the analyst reaches for
-    # enters the prompt. Pin that CrewAI can parse them and that discovery alone
-    # does not inline the bodies.
+    # Only the procedure the analyst reaches for enters the prompt; discovery alone
+    # announces name and description. Pin that CrewAI can parse each skill and that
+    # discovery does not inline the bodies.
     from crewai.skills import discover_skills
     from crewai.skills.models import INSTRUCTIONS
 
@@ -1221,3 +1253,117 @@ class TestAnalysisSkillObligations:
         for name in ("arithmetic-domain-consumer", "bounds-capacity-guard"):
             assert "distinct causal primitives" in bodies[name], name
             assert "Do not restate one causal claim under both procedures" in bodies[name], name
+
+
+class TestAddedFamilyObligations:
+    """The eight families added after the first six, and the boundaries between them.
+
+    Each exists because it has a causal topology the earlier six cannot express — not
+    because it maps to a CWE. Where two families can hold one chain, both name the
+    boundary, since the analyst may load only one of them.
+    """
+
+    def test_return_contract_is_established_not_assumed_from_a_type(self):
+        body = _skill_bodies()["return-status-nullability-contract"]
+
+        assert "Establish the producer's return contract from its body" in body
+        assert "not infer a contract from a pointer return type alone" in body
+        # A caller that checks is the checked shape, not proof another must check.
+        assert "that caller is the checked shape" in body
+        assert "leaves the contract unresolved rather than presumed nullable" in body
+
+    def test_release_accounting_enumerates_paths_including_error_paths(self):
+        body = _skill_bodies()["resource-release-accounting"]
+
+        assert "including error paths and early returns" in body
+        # The three ways accounting goes wrong, kept distinct.
+        assert "no release after the last use responsible for it" in body
+        assert "more than one release of the same instance" in body
+        assert "already transferred responsibility away" in body
+        # An error path with no visible release is not a leak on its own.
+        assert "responsibility may sit with a caller the evidence does not show" in body
+
+    def test_synchronization_requires_two_contexts_and_a_real_conflict(self):
+        body = _skill_bodies()["synchronization-shared-state"]
+
+        assert "One context the evidence can show is not a concurrency claim" in body
+        assert "Two reads do not conflict" in body
+        # An effect, not "a race" in the abstract.
+        assert "rather than asserting a race in the abstract" in body
+        assert "not merely somewhere nearby" in body
+
+    def test_check_use_requires_one_identity_and_a_named_changing_agent(self):
+        body = _skill_bodies()["check-use-resource-stability"]
+
+        assert "an equivalent identity derived a second time, is not the same identity" in body
+        assert "A check of one property does not stabilise another" in body
+        assert "name what changes" in body
+        assert "not infer this shape from a check and a use merely appearing in sequence" in body
+
+    def test_authenticity_binds_the_verified_object_to_the_consumed_one(self):
+        body = _skill_bodies()["authenticity-integrity-binding"]
+
+        assert "excludes verifying one and consuming another" in body
+        assert "a buffer written after verification are all distinct objects" in body
+        # A hash nobody compares is not a verification.
+        assert "whose result no evidence compares against anything" in body
+        assert "corruption detection rather than origin" in body
+
+    def test_consumption_limit_requires_an_established_range_and_no_release(self):
+        body = _skill_bodies()["resource-consumption-limit"]
+
+        assert "A value merely originating outside the function is not an established" in body
+        assert "not merely outside the changed region" in body
+        assert "release inside the repetition cannot be ruled out" in body
+        assert "not infer this family from a loop's presence" in body
+
+    def test_resource_sphere_requires_the_intended_sphere_to_be_evidenced(self):
+        body = _skill_bodies()["resource-identity-control-sphere"]
+
+        assert "an intended sphere the evidence does not pin is not a boundary" in body
+        # Validating one form and resolving another is the same defect as no validation.
+        assert "same defect as validating nothing" in body
+        assert "not infer this family from a composition of two strings" in body
+
+    def test_parser_consistency_is_about_a_relation_between_fields(self):
+        body = _skill_bodies()["parser-structural-consistency"]
+
+        assert "relation the claim says must hold between fields" in body
+        assert "A format the evidence does not pin has no relation to violate" in body
+        assert "Cross-field inconsistency is a distinct causal primitive" in body
+
+    def test_every_overlapping_pair_names_the_boundary_from_both_sides(self):
+        """A skill is loaded alone, so a one-sided boundary is invisible half the time."""
+        bodies = _skill_bodies()
+        pairs = [
+            ("arithmetic-domain-consumer", "bounds-capacity-guard"),
+            ("object-lifetime-reclamation", "resource-release-accounting"),
+            ("initialization-reuse-reset", "return-status-nullability-contract"),
+            ("authorization-state-precondition", "synchronization-shared-state"),
+            ("authorization-state-precondition", "check-use-resource-stability"),
+            ("synchronization-shared-state", "check-use-resource-stability"),
+            ("bounds-capacity-guard", "resource-consumption-limit"),
+            ("bounds-capacity-guard", "parser-structural-consistency"),
+            ("authenticity-integrity-binding", "resource-identity-control-sphere"),
+        ]
+        for left, right in pairs:
+            assert right in bodies[left], f"{left} does not name {right}"
+            assert left in bodies[right], f"{right} does not name {left}"
+
+    def test_added_skills_keep_the_shared_contract(self):
+        added = [
+            "authenticity-integrity-binding",
+            "check-use-resource-stability",
+            "parser-structural-consistency",
+            "resource-consumption-limit",
+            "resource-identity-control-sphere",
+            "resource-release-accounting",
+            "return-status-nullability-contract",
+            "synchronization-shared-state",
+        ]
+        bodies = _skill_bodies()
+        for name in added:
+            assert "Do not assign a classification." in bodies[name], name
+            assert "unresolved" in bodies[name], name
+            assert "CWE" not in bodies[name], name
+            assert "establish every proof obligation separately" in bodies[name], name

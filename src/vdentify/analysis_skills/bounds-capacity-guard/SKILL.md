@@ -28,3 +28,7 @@ Where the indexing value is produced by a changed computation, arithmetic-domain
 covers that computation and this procedure covers the access. Use both only when evidence
 establishes them as two distinct causal primitives. Do not restate one causal claim under both
 procedures merely because a numeric value reaches a memory operation.
+
+Two further boundaries: repeated consumption of a finite pool, rather than one access beyond one
+object's extent, is resource-consumption-limit; and an inconsistency between input fields, rather
+than one value exceeding an extent, is parser-structural-consistency.

@@ -32,5 +32,6 @@ This procedure covers a precondition that must be *established* before an operat
 not cover one that must be *held across* an interval: proving lock or other synchronization
 protection additionally requires the lock's identity, a successful acquire, that it is still
 held at the operation, that nothing releases it in between, and the synchronization semantics
-that make the interval atomic. Those obligations are not established here, so record such a
-claim as unresolved and state which of them the evidence is missing.
+that make the interval atomic. Use synchronization-shared-state for that, and
+check-use-resource-stability when a checked property can change before the operation relying on
+it runs.

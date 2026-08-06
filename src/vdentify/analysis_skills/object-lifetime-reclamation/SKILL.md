@@ -12,3 +12,5 @@ For a hypothesis using this procedure, establish every proof obligation separate
 5. Determine whether the after-side operation enforces a validity, ownership, reachability, or ordering invariant. If it does, explain how the before side lacks that protection. Do not assume that the changed operation is remediation.
 
 Mark an obligation unresolved when its required representation is absent or does not connect the relevant object to the claimed event. Do not infer semantics from names, call adjacency, familiar allocation shapes, or unavailable tool output. Do not assign a classification.
+
+This procedure covers *use* across a boundary that invalidates the object. The count and ownership of releases — a release repeated, omitted, or performed by a context that transferred responsibility away — is resource-release-accounting. Both can hold for one resource, and they are different causal primitives, so establish each separately rather than restating one under the other.

@@ -26,3 +26,8 @@ initializer. An unavailable tool result is evidence neither that the storage was
 that it was not: this family is the one where absence reads both ways, so an unproven write
 leaves the obligation unresolved rather than supporting an uninitialized-read claim. Do not
 assign a classification.
+
+An absent write is this procedure. A producer that returned a contract-conforming failure or
+absence value, which the consumer then used without establishing the precondition, is
+return-status-nullability-contract. The storage holding a value it should not is not the same
+causal primitive as the storage holding nothing.

@@ -93,17 +93,12 @@ Treat added, removed, and reordered operations as observations whose semantics m
 established. Do not assume that an after-only operation is remediation, that the before
 side violates an invariant, or that the root cause is an unconstrained operand.
 
-Use broad invariant families only to generate alternatives to test:
-  - bounds or capacity: a length, index, or remaining-space value is constrained before
-    a read or write;
-  - object lifetime and reclamation: an object remains valid across an operation that
-    can release, reuse, or reclaim it, including ownership, reachability, or release
-    ordering relative to its last use;
-  - initialization, clearing, or reset of a reused buffer or field;
-  - type or tag agreement between the producer of a value and its consumers;
-  - arithmetic domain: overflow, truncation, unintended sign conversion, or a zero
-    divisor;
-  - authorization or a state precondition guarding the operation.
+Use broad invariant families only to generate alternatives to test. The analysis procedures
+offered to you are that list: each one names the family it covers and the shape of change
+that puts it in play. Read their names and descriptions to enumerate the alternatives worth
+testing, and load a procedure before asserting that its family's hypothesis is established.
+No family is more likely than another because its procedure is easier to reach for, and a
+change may fit none of them.
 
 For each plausible family, identify the relevant object, value, state, ordering, or
 operation and test the semantic relationships required by that hypothesis. When a

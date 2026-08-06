@@ -72,16 +72,50 @@ assumed to violate an invariant. `test_investigation_task_does_not_presuppose_pa
 pins this: the phrases asserting either direction must stay out of both the task and
 the analyst's backstory.
 
-The task enumerates the invariant families worth testing — bounds/capacity, object
-lifetime and reclamation, initialization/clearing/reset, type or tag agreement,
-arithmetic domain, and authorization or state precondition — as alternatives to
-generate, so object lifetime is a first-class hypothesis rather than a footnote to
-bounds checking. It names the families but not their proof obligations: those are one
-CrewAI skill per family under `src/vdentify/analysis_skills/`, disclosed only when the
-analyst loads one, so a single candidate's prompt carries the procedure it reached for
-instead of all six. The count matters — three families used to have no skill, which
-quietly privileged the three that did, against a task that works to prevent exactly
-that kind of familiar-pattern bias.
+The invariant families worth testing are **the skill catalog** under
+`src/vdentify/analysis_skills/` — one CrewAI skill per family, each naming the family it
+covers and the shape of change that puts it in play. The task points at that catalog
+rather than listing families itself, so there is one enumeration instead of two that can
+drift; a family present in one and absent from the other privileged whichever set the
+analyst read first.
+
+CrewAI discloses each skill progressively: at agent setup the analyst sees only
+`<skill name="…">description</skill>` for each (about 255 characters apiece), and a
+loader tool fetches the obligations of the one it reaches for. A candidate's prompt
+therefore carries the catalog plus at most the procedures actually loaded, not every
+body.
+
+Fourteen families are covered:
+
+| Family | Causal topology |
+|--------|-----------------|
+| `bounds-capacity-guard` | an access beyond one object's extent |
+| `arithmetic-domain-consumer` | a computation wrong for the consumer that uses it |
+| `object-lifetime-reclamation` | use across a boundary that invalidates the object |
+| `resource-release-accounting` | release count or ownership wrong on some path |
+| `initialization-reuse-reset` | a read of storage no path writes first |
+| `return-status-nullability-contract` | a contract-conforming failure value used as success |
+| `type-tag-agreement` | producer and consumer disagree on interpretation or layout |
+| `parser-structural-consistency` | a required relation between input fields is unenforced |
+| `authorization-state-precondition` | a precondition not established before the operation |
+| `authenticity-integrity-binding` | data consumed is not the data that was verified |
+| `resource-identity-control-sphere` | an identifier resolves outside its intended sphere |
+| `synchronization-shared-state` | conflicting accesses with no ordering or exclusion |
+| `check-use-resource-stability` | a checked property changes before the use relying on it |
+| `resource-consumption-limit` | unbounded consumption of a finite resource |
+
+Families are not CWEs, and a skill is added only for a distinct causal topology with its
+own proof obligations — one skill can support many taxonomy records, and classification
+stays in stage ②. Where two families can hold one chain (a wrong computation reaching a
+memory access; a release repeated versus a use after release; an absent write versus a
+returned failure value), **both** procedures state the boundary, because the analyst may
+load only one of them.
+
+Concurrency arrived late for a reason worth recording: `authorization-state-precondition`
+originally claimed to cover locks, but establishing a precondition and holding one across
+an interval have different proof models — lock protection additionally needs the lock's
+identity, a successful acquire, continued hold, no intervening release, and atomicity
+semantics. Domination establishes none of that.
 
 The task opens with the candidate's **scope block**, which provides each side's function
 name and hexadecimal address as separate fields. A finding must copy one scheduled
