@@ -32,6 +32,14 @@ stops the report gate and the quality gate from disagreeing about the same findi
 """
 
 REJECTION_RATIONALE_MIN_CHARS = 20
+
+CAUSAL_CHAIN_MIN_STEPS = 2
+"""Ordered steps a hypothesis needs before a finding may be classified from it.
+
+One step is the claim restated. The gate in
+:meth:`~vdentify.agents.candidate_pipeline.CandidatePipeline._gate_findings` reads the
+same constant, so the conclusion a run reaches and the findings it keeps cannot drift.
+"""
 """Shortest ``conclusion_reason`` that can justify dismissing a candidate.
 
 Dismissal is terminal for a candidate, so it has to state why the change is
@@ -659,6 +667,18 @@ class CandidateInvestigation(BaseModel):
         elif not self.evidence_requests:
             self.conclusion = "supported"
         elif self.conclusion == "rejected":
+            self.conclusion = "unresolved"
+        if self.conclusion == "supported" and not any(
+            hypothesis.exploitation_primitive
+            and len(hypothesis.causal_chain) >= CAUSAL_CHAIN_MIN_STEPS
+            for hypothesis in self.weakness_hypotheses
+        ):
+            # A finding is kept only when its hypothesis names the capability and the
+            # ordered steps, so a supported conclusion without one of those describes a
+            # claim the report cannot carry. Both fields stay optional on the record
+            # itself: a hypothesis under test has neither, and rejecting the object
+            # would fail the call and retry the identical request rather than ask for
+            # the missing steps. Downgrading buys the round that can supply them.
             self.conclusion = "unresolved"
         if (
             self.conclusion == "rejected"

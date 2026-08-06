@@ -156,6 +156,13 @@ VulnerabilityFinding. Emit zero or more WeaknessHypothesis records. Emit none wh
 causal security weakness satisfies the evidence threshold. When hypotheses are emitted,
 use one record per distinct causal primitive.
 
+A hypothesis is read as established only while it carries exploitation_primitive — the
+concrete capability the evidence shows the operation grants — and causal_chain as two or
+more ordered steps from the invariant violation to the demonstrated effect. Both stay
+empty on a hypothesis you are still testing, and a round holding only such hypotheses is
+recorded as unresolved. Write the steps you established; do not extend the chain to an
+effect the evidence does not reach.
+
 Cite the evidence each hypothesis actually rests on in its evidence_refs, naming the
 side and function of every tool or code record you relied on. The changed function
 bodies are attributed automatically, so list only the additional records. A hypothesis

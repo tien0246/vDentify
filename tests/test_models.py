@@ -83,15 +83,59 @@ def test_an_investigation_that_found_and_wants_nothing_is_a_rejection():
     assert investigation.conclusion == "rejected"
 
 
-def test_a_hypothesis_with_nothing_left_to_ask_is_supported():
+def _established_hypothesis() -> WeaknessHypothesis:
+    """A hypothesis carrying what a finding classified from it has to cite."""
+    return _hypothesis().model_copy(update={
+        "exploitation_primitive": "Drive the operation with an unaccepted state.",
+        "causal_chain": [
+            "The caller supplies a state the operation does not accept.",
+            "The operation consumes it without establishing the domain.",
+        ],
+    })
+
+
+def test_a_complete_hypothesis_with_nothing_left_to_ask_is_supported():
     investigation = CandidateInvestigation(
         candidate_id="candidate-1",
         analyses=[],
-        weakness_hypotheses=[_hypothesis()],
+        weakness_hypotheses=[_established_hypothesis()],
         conclusion="unresolved",
     )
 
     assert investigation.conclusion == "supported"
+
+
+def test_an_incomplete_hypothesis_cannot_carry_a_supported_conclusion():
+    """The finding gate needs the primitive and the ordered steps.
+
+    Without them a supported conclusion describes a claim the report cannot carry: the
+    gate drops the finding once the rounds are spent, leaving the run with neither a
+    finding nor anything left to ask. Downgrading buys the round that can supply them.
+    """
+    investigation = CandidateInvestigation(
+        candidate_id="candidate-1",
+        analyses=[],
+        weakness_hypotheses=[_hypothesis()],
+        conclusion="supported",
+    )
+
+    assert investigation.conclusion == "unresolved"
+
+
+def test_one_causal_step_is_the_claim_restated():
+    investigation = CandidateInvestigation(
+        candidate_id="candidate-1",
+        analyses=[],
+        weakness_hypotheses=[
+            _hypothesis().model_copy(update={
+                "exploitation_primitive": "Drive the operation with an unaccepted state.",
+                "causal_chain": ["The operation consumes an unchecked state."],
+            })
+        ],
+        conclusion="supported",
+    )
+
+    assert investigation.conclusion == "unresolved"
 
 
 def test_a_dismissal_without_a_rationale_buys_another_round():

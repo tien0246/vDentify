@@ -20,6 +20,7 @@ from vdentify.agents.evidence_binding import (
     bind_assessment_evidence,
 )
 from vdentify.schemas.models import (
+    CAUSAL_CHAIN_MIN_STEPS,
     CandidateAssessment,
     CandidateInvestigation,
     CandidateRunMetrics,
@@ -1596,7 +1597,10 @@ class CandidatePipeline:
                     f"{_label(finding)}: adjudication selected "
                     f"{adjudication.selected_cwe_id}"
                 )
-            elif not revision.exploitation_primitive or len(revision.causal_chain) < 2:
+            elif (
+                not revision.exploitation_primitive
+                or len(revision.causal_chain) < CAUSAL_CHAIN_MIN_STEPS
+            ):
                 dropped.append(
                     f"{_label(finding)}: hypothesis names no exploitation primitive and chain"
                 )
