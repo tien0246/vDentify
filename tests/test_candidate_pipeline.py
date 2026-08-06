@@ -1507,6 +1507,95 @@ def test_declining_without_asking_is_an_agent_error(tmp_path):
     assert reported.get("hypothesis_unclassified_without_reason") == "agent_error"
 
 
+def test_a_reachability_finding_with_a_partial_chain_survives_the_gate():
+    """The measured shape: a claim whose terminal step is unproven, reported with its gap.
+
+    Two steps are establishable for a missing-root claim — the value is not recorded
+    while an allocating call runs, and that call reaches the same runtime — while the
+    reclamation itself is not. The finding carries verified=False and the gap, and
+    nothing in the gate may drop it for that.
+    """
+    from vdentify.schemas.models import CVSS31Metrics, SeverityLevel
+
+    hypothesis = WeaknessHypothesis(
+        hypothesis_id="reachability-hypothesis",
+        invariant="A value reachable only from a scanned root must stay recorded.",
+        causal_operation=(
+            "The before side omits the temporary record across token construction."
+        ),
+        exploitation_primitive=(
+            "Hold a value across an allocating call with no record keeping it reachable."
+        ),
+        demonstrated_effect=(
+            "A later consumer may read a value the runtime was free to reclaim."
+        ),
+        causal_chain=[
+            "The before side does not record the returned value before the call span.",
+            "A call inside that span allocates from the runtime owning the registry.",
+        ],
+        candidate_cwe_ids=["CWE-416"],
+        evidence_ids=["before-code-evidence"],
+        uncertainty="No evidence shows a collection actually running in that span.",
+    )
+    finding = VulnerabilityFinding(
+        function_name="copy_field",
+        function_address="0x1000",
+        hypothesis_id=hypothesis.hypothesis_id,
+        vulnerability_type="Potential use-after-free from missing retention",
+        cwe_id="CWE-416",
+        root_cause="The before side keeps no record of the value across the call span.",
+        severity=SeverityLevel.MEDIUM,
+        cvss_estimate=5.0,
+        cvss_metrics=CVSS31Metrics(
+            attack_vector="network",
+            attack_complexity="high",
+            privileges_required="none",
+            user_interaction="none",
+            scope="unchanged",
+            confidentiality="none",
+            integrity="low",
+            availability="low",
+        ),
+        exploitability=(
+            "Reaching the span needs an input that drives token construction."
+        ),
+        attack_vectors=["A request whose parsing allocates during token construction"],
+        confidence=0.4,
+        verified=False,
+    )
+    assessment = CandidateAssessment(
+        candidate_id="candidate-1",
+        analyses=[],
+        findings=[finding],
+        weakness_hypotheses=[hypothesis],
+        conclusion="supported",
+        conclusion_reason="The record and the allocating call inside the span are shown.",
+        conclusion_evidence_ids=["before-code-evidence"],
+        cwe_adjudications=[
+            CweAdjudication(
+                hypothesis_label="H1",
+                hypothesis_id=hypothesis.hypothesis_id,
+                selected_cwe_id="CWE-416",
+                evidence_ids=["before-code-evidence"],
+                rationale=(
+                    "The recorded invariant is reachability of a value across a span "
+                    "that can reclaim it."
+                ),
+            )
+        ],
+    )
+    state = CandidateWorkState(
+        candidate_id="candidate-1",
+        hypothesis_ledger=[HypothesisRevision(**hypothesis.model_dump())],
+    )
+
+    kept, dropped = CandidatePipeline._gate_findings(assessment, state)
+
+    assert dropped == ()
+    assert [f.cwe_id for f in kept] == ["CWE-416"]
+    assert CandidatePipeline._supported_gate_satisfied(assessment, state)
+
+
 def test_the_supported_gate_is_not_satisfied_by_having_no_findings(tmp_path):
     """Survivors equalling submissions is true of nothing submitted.
 
