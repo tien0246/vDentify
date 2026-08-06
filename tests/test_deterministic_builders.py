@@ -889,6 +889,121 @@ class TestCompactEvidenceBatch:
         assert listing["reason"] == "microcode generation failed"
 
 
+class TestQueryCache:
+    """The database is immutable during analysis, so one query text has one answer."""
+
+    def _reset(self, binql_server):
+        binql_server._QUERY_CACHE.clear()
+        binql_server._QUERY_CACHE_IDENTITY = None
+
+    def test_a_repeated_query_is_answered_without_a_second_evaluation(
+        self, binql_server, monkeypatch
+    ):
+        self._reset(binql_server)
+        executed = []
+        monkeypatch.setattr(
+            binql_server, "_database_identity", lambda: ("root", 1, 2)
+        )
+        monkeypatch.setattr(
+            binql_server, "_configured_database_path", lambda: "/db"
+        )
+        monkeypatch.setattr(
+            binql_server,
+            "_execute_query_json",
+            lambda database, path: executed.append(path)
+            or {"status": "success", "tuples": [["a", 1]]},
+        )
+
+        first = binql_server._run_json_query("select 1")
+        second = binql_server._run_json_query("select 1")
+
+        assert first == second == [["a", 1]]
+        assert len(executed) == 1
+
+    def test_a_rebuilt_database_discards_the_retained_answers(
+        self, binql_server, monkeypatch
+    ):
+        """Reusing an answer from a replaced database would report the old binary."""
+        self._reset(binql_server)
+        identity = ["root", 1, 2]
+        executed = []
+        monkeypatch.setattr(binql_server, "_database_identity", lambda: tuple(identity))
+        monkeypatch.setattr(binql_server, "_configured_database_path", lambda: "/db")
+        monkeypatch.setattr(
+            binql_server,
+            "_execute_query_json",
+            lambda database, path: executed.append(path)
+            or {"status": "success", "tuples": [[len(executed)]]},
+        )
+
+        assert binql_server._run_json_query("select 1") == [[1]]
+        identity[1] = 99
+        assert binql_server._run_json_query("select 1") == [[2]]
+        assert len(executed) == 2
+
+    def test_a_caller_mutating_its_rows_cannot_corrupt_the_retained_answer(
+        self, binql_server, monkeypatch
+    ):
+        self._reset(binql_server)
+        monkeypatch.setattr(
+            binql_server, "_database_identity", lambda: ("root", 1, 2)
+        )
+        monkeypatch.setattr(
+            binql_server, "_configured_database_path", lambda: "/db"
+        )
+        monkeypatch.setattr(
+            binql_server,
+            "_execute_query_json",
+            lambda database, path: {"status": "success", "tuples": [["keep"]]},
+        )
+
+        first = binql_server._run_json_query("select 1")
+        first[0][0] = "clobbered"
+
+        assert binql_server._run_json_query("select 1") == [["keep"]]
+
+    def test_a_failed_query_is_not_retained(self, binql_server, monkeypatch):
+        """Replaying a failure would make a transient error permanent."""
+        self._reset(binql_server)
+        monkeypatch.setattr(
+            binql_server, "_database_identity", lambda: ("root", 1, 2)
+        )
+        monkeypatch.setattr(
+            binql_server, "_configured_database_path", lambda: "/db"
+        )
+        outcomes = iter([
+            {"status": "failure", "error": "evaluator busy"},
+            {"status": "success", "tuples": [["ok"]]},
+        ])
+        monkeypatch.setattr(
+            binql_server, "_execute_query_json", lambda database, path: next(outcomes)
+        )
+
+        with pytest.raises(RuntimeError):
+            binql_server._run_json_query("select 1")
+
+        assert binql_server._run_json_query("select 1") == [["ok"]]
+
+    def test_the_retained_set_is_bounded(self, binql_server, monkeypatch):
+        self._reset(binql_server)
+        monkeypatch.setattr(
+            binql_server, "_database_identity", lambda: ("root", 1, 2)
+        )
+        monkeypatch.setattr(
+            binql_server, "_configured_database_path", lambda: "/db"
+        )
+        monkeypatch.setattr(
+            binql_server,
+            "_execute_query_json",
+            lambda database, path: {"status": "success", "tuples": [["x"]]},
+        )
+
+        for index in range(binql_server.QUERY_CACHE_LIMIT + 10):
+            binql_server._run_json_query(f"select {index}")
+
+        assert len(binql_server._QUERY_CACHE) == binql_server.QUERY_CACHE_LIMIT
+
+
 class TestBoundedBinaryEvidenceTools:
     def test_callers_return_every_one_hop_edge_with_provenance(self, binql_server, monkeypatch):
         monkeypatch.setattr(

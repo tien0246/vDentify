@@ -1092,7 +1092,57 @@ def _resolve_contexts(contexts: list[dict], selector: str) -> list[dict]:
     return [context for context in contexts if context["name"] == selector]
 
 
+QUERY_CACHE_LIMIT = 512
+"""Distinct queries whose answers are retained per database."""
+
+_QUERY_CACHE: OrderedDict[str, list[list]] = OrderedDict()
+_QUERY_CACHE_IDENTITY: tuple[str, int, int] | None = None
+_QUERY_CACHE_LOCK = threading.Lock()
+
+
+def _cached_query_tuples(query: str) -> list[list] | None:
+    """Return a retained answer for this query against the current database.
+
+    The database is built before analysis and never written during it, so one query
+    text has one answer for as long as that database is mounted. A candidate is
+    investigated over several rounds and each round asks its own questions, which means
+    the same function's pseudocode is fetched repeatedly — 35 of 70 distinct argument
+    sets repeated in one measured candidate, some six times — and every repeat is a
+    fresh CodeQL evaluation.
+
+    Caching here rather than in the agent framework is deliberate: an agent's cache is
+    scoped to an agent, and the framework hands each copy of an agent a fresh one by
+    design, so it cannot span the rounds where the repeats happen. Deterministic
+    pipeline calls reach this path too.
+    """
+    global _QUERY_CACHE_IDENTITY
+    identity = _database_identity()
+    with _QUERY_CACHE_LOCK:
+        if identity != _QUERY_CACHE_IDENTITY:
+            _QUERY_CACHE.clear()
+            _QUERY_CACHE_IDENTITY = identity
+            return None
+        tuples = _QUERY_CACHE.get(query)
+        if tuples is None:
+            return None
+        _QUERY_CACHE.move_to_end(query)
+        return [list(row) for row in tuples]
+
+
+def _retain_query_tuples(query: str, tuples: list[list]) -> None:
+    with _QUERY_CACHE_LOCK:
+        if _database_identity() != _QUERY_CACHE_IDENTITY:
+            return
+        _QUERY_CACHE[query] = [list(row) for row in tuples]
+        _QUERY_CACHE.move_to_end(query)
+        while len(_QUERY_CACHE) > QUERY_CACHE_LIMIT:
+            _QUERY_CACHE.popitem(last=False)
+
+
 def _run_json_query(query: str) -> list[list]:
+    retained = _cached_query_tuples(query)
+    if retained is not None:
+        return retained
     query_path = None
     try:
         with tempfile.NamedTemporaryFile(
@@ -1103,7 +1153,9 @@ def _run_json_query(query: str) -> list[list]:
         result = _execute_query_json(_configured_database_path(), query_path)
         if result.get("status") != "success":
             raise RuntimeError(result.get("error", "CodeQL query failed"))
-        return cast(list[list], result["tuples"])
+        tuples = cast(list[list], result["tuples"])
+        _retain_query_tuples(query, tuples)
+        return tuples
     finally:
         if query_path and os.path.exists(query_path):
             os.unlink(query_path)

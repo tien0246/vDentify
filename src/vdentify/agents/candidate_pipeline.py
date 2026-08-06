@@ -1059,7 +1059,53 @@ class CandidatePipeline:
             for state in self.states.values()
             if state.failure_category == "pipeline_limitation"
         )
-        return agent_errors + limitations
+        return agent_errors + limitations + self._unclassified_diagnostics()
+
+    def _unclassified_diagnostics(self) -> tuple[tuple[str, str, str], ...]:
+        """Report a hypothesis the investigation supported that classification dropped.
+
+        The terminal state alone cannot say this. A candidate here fails the supported
+        gate and so reports generic insufficiency, which does not distinguish an
+        investigation that established nothing from one that established a weakness
+        classification then declined to name.
+
+        Outstanding evidence requests separate the two causes. Requests left behind are
+        a capability gap: the round ended with the classifier still waiting on evidence,
+        and whether any tool could have served it is a property of the pipeline. No
+        requests means the classifier declined without asking, which its task forbids.
+        """
+        diagnostics = []
+        for candidate in self.candidates:
+            assessment = self.assessments.get(candidate.candidate_id)
+            if assessment is None:
+                continue
+            if assessment.findings or not assessment.weakness_hypotheses:
+                continue
+            if assessment.conclusion != "supported":
+                continue
+            pending = len(assessment.evidence_requests)
+            if pending:
+                diagnostics.append((
+                    "pipeline_limitation",
+                    "hypothesis_unclassified_pending_evidence",
+                    (
+                        f"Candidate {candidate.candidate_id}: classification returned "
+                        f"no finding for {len(assessment.weakness_hypotheses)} retained "
+                        f"hypothesis record(s) while {pending} evidence request(s) "
+                        "were still outstanding."
+                    ),
+                ))
+            else:
+                diagnostics.append((
+                    "agent_error",
+                    "hypothesis_unclassified_without_reason",
+                    (
+                        f"Candidate {candidate.candidate_id}: classification returned "
+                        f"no finding for {len(assessment.weakness_hypotheses)} retained "
+                        "hypothesis record(s) and requested no further evidence."
+                    ),
+                ))
+        return tuple(diagnostics)
 
     def reportable_assessments(self) -> list[CandidateAssessment]:
         """Return terminal assessments that may contribute to the final report.
@@ -1413,6 +1459,14 @@ class CandidatePipeline:
         state: CandidateWorkState,
     ) -> bool:
         if not assessment.weakness_hypotheses:
+            return False
+        if not assessment.findings:
+            # Comparing survivors against submissions passes vacuously when nothing was
+            # submitted, so a candidate whose classification returned no finding used to
+            # reach a terminal supported state with its failure reason cleared. It then
+            # contributed no finding and no diagnostic, and the report said only that
+            # nothing was established — for a run that had established a hypothesis and
+            # failed to name it.
             return False
         kept, _ = CandidatePipeline._gate_findings(assessment, state)
         return len(kept) == len(assessment.findings)

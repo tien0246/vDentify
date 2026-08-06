@@ -1427,6 +1427,116 @@ def test_agent_output_error_is_isolated_and_checkpointed(tmp_path):
     )
 
 
+def _supported_without_findings(
+    candidate_id: str = "candidate-1",
+    evidence_requests: tuple = (),
+) -> CandidateAssessment:
+    """A retained hypothesis that classification produced no finding for."""
+    return CandidateAssessment(
+        candidate_id=candidate_id,
+        analyses=[],
+        findings=[],
+        weakness_hypotheses=[
+            WeaknessHypothesis(
+                hypothesis_id="lifetime-hypothesis",
+                invariant="A referenced object must stay valid across the parse.",
+                causal_operation="The value is held across a call that can reclaim it.",
+                demonstrated_effect="A later read can reach reclaimed storage.",
+                candidate_cwe_ids=["CWE-416"],
+                evidence_ids=["before-code-evidence"],
+            )
+        ],
+        conclusion="supported",
+        conclusion_reason=(
+            "The changed body establishes the retention and the intervening call."
+        ),
+        conclusion_evidence_ids=["before-code-evidence"],
+        evidence_requests=list(evidence_requests),
+    )
+
+
+def test_outstanding_requests_make_an_unclassified_hypothesis_a_limitation(tmp_path):
+    """A round that ended with the classifier still waiting is a capability gap.
+
+    Whether any tool could have answered the request is a property of the pipeline,
+    so this must not be filed against the agent.
+    """
+    from vdentify.schemas.models import EvidenceRequest
+
+    candidate = _candidate("candidate-1")
+    request = EvidenceRequest(
+        kind="pseudocode",
+        role="after",
+        function_name_or_address="sub_1",
+        reason="Determine whether the intervening call can reclaim the object.",
+    )
+
+    pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
+    pipeline.run(
+        lambda call: (
+            _supported_without_findings(call.candidate.candidate_id, (request,)),
+            CandidateRunMetrics(total_tokens=10),
+        )
+    )
+
+    assert pipeline.states["candidate-1"].state is CandidateState.INSUFFICIENT
+    codes = {code for _category, code, _message in pipeline.diagnostics()}
+    assert "hypothesis_unclassified_pending_evidence" in codes
+    categories = {
+        category
+        for category, code, _message in pipeline.diagnostics()
+        if code == "hypothesis_unclassified_pending_evidence"
+    }
+    assert categories == {"pipeline_limitation"}
+
+
+def test_declining_without_asking_is_an_agent_error(tmp_path):
+    candidate = _candidate("candidate-1")
+
+    pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
+    pipeline.run(
+        lambda call: (
+            _supported_without_findings(call.candidate.candidate_id),
+            CandidateRunMetrics(total_tokens=10),
+        )
+    )
+
+    reported = {
+        code: category for category, code, _message in pipeline.diagnostics()
+    }
+    assert reported.get("hypothesis_unclassified_without_reason") == "agent_error"
+
+
+def test_the_supported_gate_is_not_satisfied_by_having_no_findings(tmp_path):
+    """Survivors equalling submissions is true of nothing submitted.
+
+    That vacuous pass is what let a candidate reach a terminal supported state with its
+    failure reason cleared, contributing neither a finding nor a diagnostic.
+    """
+    state = CandidateWorkState(candidate_id="candidate-1")
+
+    assert not CandidatePipeline._supported_gate_satisfied(
+        _supported_without_findings("candidate-1"), state
+    )
+
+
+def test_a_classified_hypothesis_reports_no_unclassified_diagnostic(tmp_path):
+    """The diagnostic must fire on the gap, not on every supported candidate."""
+    candidate = _candidate("candidate-1")
+
+    pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
+    pipeline.run(
+        lambda call: (
+            _verified_with_flow_claim(call.candidate.candidate_id),
+            CandidateRunMetrics(total_tokens=10),
+        )
+    )
+
+    codes = {code for _category, code, _message in pipeline.diagnostics()}
+    assert "hypothesis_unclassified_pending_evidence" not in codes
+    assert "hypothesis_unclassified_without_reason" not in codes
+
+
 def test_model_supplied_evidence_ids_are_replaced_by_internal_provenance(
     tmp_path,
 ):
