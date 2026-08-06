@@ -308,6 +308,40 @@ def _task_completion_callback(output: Any) -> None:
     )
 
 
+def _candidate_scoped_guardrail(candidate_id: str, artifact: str):
+    """Reject an answer that is untyped or scoped to a different candidate.
+
+    Both conditions used to raise from ``vdentify.cli`` after ``kickoff``, which
+    ended the entire run: one mis-copied ``candidate_id`` discarded every other
+    candidate's completed work. As a guardrail, CrewAI re-prompts with the reason
+    instead — up to ``Task.guardrail_max_retries`` — and only raises when the
+    model cannot comply, so a recoverable formatting slip stays recoverable.
+
+    The returned function carries no return annotation on purpose. This module
+    uses PEP 563 string annotations, and ``Task``'s validator compares the raw
+    annotation object against ``tuple[bool, Any]``; a string never matches, so
+    annotating the guardrail makes ``Task`` construction fail.
+    """
+
+    def guardrail(output: Any):
+        typed = output.pydantic
+        if typed is None:
+            return False, (
+                f"Return exactly one JSON object matching the {artifact} schema for "
+                f"candidate {candidate_id}. The previous answer could not be parsed "
+                "into it."
+            )
+        if typed.candidate_id != candidate_id:
+            return False, (
+                f"Set candidate_id to exactly {candidate_id!r}. The previous answer "
+                f"reported {typed.candidate_id!r}, which is a different candidate; "
+                "analyse only the one this task names."
+            )
+        return True, output
+
+    return guardrail
+
+
 def create_candidate_investigation_crew(
     evidence: Any,
     work_orders: tuple[Any, ...],
@@ -368,6 +402,9 @@ def create_candidate_investigation_crew(
         ),
         agent=analyst,
         output_pydantic=CandidateInvestigation,
+        guardrail=_candidate_scoped_guardrail(
+            evidence.candidate_id, "CandidateInvestigation"
+        ),
     )
     crew = Crew(
         agents=[analyst],
@@ -412,6 +449,9 @@ def create_candidate_classification_crew(
         ),
         agent=classifier,
         output_pydantic=CandidateClassification,
+        guardrail=_candidate_scoped_guardrail(
+            evidence.candidate_id, "CandidateClassification"
+        ),
     )
     crew = Crew(
         agents=[classifier],

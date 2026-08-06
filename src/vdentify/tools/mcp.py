@@ -55,7 +55,7 @@ class MCPConnection:
             crew, _task = create_candidate_investigation_crew(
                 evidence, work_orders, mcp.binql_tools,
             )
-            result = crew.kickoff(inputs={})
+            result = crew.kickoff()
 
     Usage with manual lifecycle:
         mcp = MCPConnection(diff_url, binql_url)

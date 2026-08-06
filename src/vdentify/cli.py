@@ -1131,20 +1131,13 @@ def run_analysis(
                             message="Investigation cache miss",
                             data={"round": call.round_number},
                         )
-                    investigation_result = cast(Any, crew.kickoff(inputs={}))
-                if investigation_result.pydantic is None:
-                    raise RuntimeError(
-                        f"Candidate {candidate.candidate_id} produced no typed "
-                        "investigation"
-                    )
+                    investigation_result = cast(Any, crew.kickoff())
+                # A typed output scoped to this candidate is enforced by the task's
+                # guardrail, which re-prompts before giving up — see
+                # vdentify.agents.crew._candidate_scoped_guardrail.
                 investigation = CandidateInvestigation.model_validate(
                     investigation_result.pydantic.model_dump()
                 )
-                if investigation.candidate_id != candidate.candidate_id:
-                    raise RuntimeError(
-                        "Candidate investigation ID does not match the scheduled "
-                        "candidate"
-                    )
                 bind_investigation_evidence(candidate, investigation)
                 investigation_cache.put(
                     candidate,
@@ -1300,7 +1293,7 @@ def run_analysis(
                     ):
                         classification_result = cast(
                             Any,
-                            classification_crew.kickoff(inputs={}),
+                            classification_crew.kickoff(),
                         )
                     emit_event(
                         category=EventCategory.LIFECYCLE,
@@ -1315,22 +1308,14 @@ def run_analysis(
                 ):
                     classification_result = cast(
                         Any,
-                        classification_crew.kickoff(inputs={}),
+                        classification_crew.kickoff(),
                     )
-            if classification_result.pydantic is None:
-                raise RuntimeError(
-                    f"Candidate {candidate.candidate_id} produced no typed "
-                    "classification"
-                )
+            # As with the investigation, the task's guardrail already enforces a
+            # typed output carrying this candidate's id, retrying before it gives up.
             classification_usage = classification_result.token_usage
             classification = CandidateClassification.model_validate(
                 classification_result.pydantic.model_dump()
             )
-            if classification.candidate_id != candidate.candidate_id:
-                raise RuntimeError(
-                    f"Candidate {candidate.candidate_id} received a classification "
-                    f"for {classification.candidate_id!r}"
-                )
             # The task explicitly invites selecting a record the hypothesis did not
             # propose when it matches the evidence more closely, so the check is that
             # the choice stays inside the same root family rather than inside the

@@ -161,6 +161,53 @@ def test_candidate_scope_block_omits_an_absent_side():
     )
 
 
+def test_candidate_guardrail_accepts_a_typed_answer_for_the_named_candidate():
+    from vdentify.agents.crew import _candidate_scoped_guardrail
+
+    guardrail = _candidate_scoped_guardrail("candidate-1", "CandidateInvestigation")
+    output = SimpleNamespace(pydantic=SimpleNamespace(candidate_id="candidate-1"))
+
+    assert guardrail(output) == (True, output)
+
+
+def test_candidate_guardrail_asks_again_instead_of_ending_the_run():
+    # Both conditions used to raise past kickoff, which discarded every other
+    # candidate's completed work over one recoverable formatting slip.
+    from vdentify.agents.crew import _candidate_scoped_guardrail
+
+    guardrail = _candidate_scoped_guardrail("candidate-1", "CandidateInvestigation")
+
+    accepted, feedback = guardrail(SimpleNamespace(pydantic=None))
+    assert accepted is False
+    assert "CandidateInvestigation" in feedback
+    assert "candidate-1" in feedback
+
+    accepted, feedback = guardrail(
+        SimpleNamespace(pydantic=SimpleNamespace(candidate_id="candidate-2"))
+    )
+    assert accepted is False
+    # The feedback has to name both ids, or the retry cannot tell what to change.
+    assert "'candidate-1'" in feedback
+    assert "'candidate-2'" in feedback
+
+
+def test_candidate_guardrail_is_accepted_by_task_construction():
+    # crew.py uses PEP 563 string annotations while Task's validator compares the
+    # raw annotation object to tuple[bool, Any], so annotating the guardrail's
+    # return type makes Task construction fail. Pin that it stays constructible.
+    from crewai import Task
+
+    from vdentify.agents.crew import _candidate_scoped_guardrail
+
+    task = Task(
+        description="d",
+        expected_output="e",
+        guardrail=_candidate_scoped_guardrail("candidate-1", "CandidateInvestigation"),
+    )
+
+    assert task.guardrail is not None
+
+
 def test_classification_evidence_uses_content_addressed_manifests():
     from vdentify.agents.crew import _classification_evidence
     from vdentify.schemas.models import (
