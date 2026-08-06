@@ -1321,16 +1321,35 @@ class CandidatePipeline:
     def _latest_hypothesis_actions(
         state: CandidateWorkState,
     ) -> dict[str, HypothesisRevision]:
-        """Return the standing action for every hypothesis in the ledger.
+        """Return the standing revision for every hypothesis in the ledger.
 
-        The ledger is append-only and ordered, so the last revision for an ID is
-        the one in force. ``_merge_round_artifacts`` appends a ``refute`` revision
-        for each withdrawal, which is how a wrong early conclusion stops
-        propagating into later rounds.
+        The ledger is append-only and ordered, so the last revision for an ID decides
+        the action in force. ``_merge_round_artifacts`` appends a ``refute`` revision
+        for each withdrawal, which is how a wrong early conclusion stops propagating
+        into later rounds.
+
+        A field the newest revision leaves empty is an omission, not a retraction, so
+        the standing revision keeps what an earlier one established. A round restating
+        a claim more briefly would otherwise erase the primitive and causal chain the
+        finding gate requires, and the gate would then discard a finding built from a
+        claim the run did establish. A non-empty field always wins, however short: that
+        is the round deliberately restating the claim.
         """
         latest: dict[str, HypothesisRevision] = {}
         for revision in state.hypothesis_ledger:
-            latest[revision.hypothesis_id] = revision
+            standing = latest.get(revision.hypothesis_id)
+            if standing is None:
+                latest[revision.hypothesis_id] = revision
+                continue
+            retained = {
+                field: getattr(standing, field)
+                for field in ("exploitation_primitive", "causal_chain", "evidence_ids",
+                              "uncertainty")
+                if not getattr(revision, field) and getattr(standing, field)
+            }
+            latest[revision.hypothesis_id] = (
+                revision.model_copy(update=retained) if retained else revision
+            )
         return latest
 
     @staticmethod

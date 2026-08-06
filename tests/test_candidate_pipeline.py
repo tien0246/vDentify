@@ -1507,6 +1507,73 @@ def test_declining_without_asking_is_an_agent_error(tmp_path):
     assert reported.get("hypothesis_unclassified_without_reason") == "agent_error"
 
 
+def _claim_revision(primitive: str, steps: int) -> HypothesisRevision:
+    return HypothesisRevision(
+        hypothesis_id="same-claim",
+        action="support",
+        invariant="A value reachable only from a scanned root must stay recorded.",
+        causal_operation="The before side omits the temporary record.",
+        demonstrated_effect="A later consumer may read reclaimed storage.",
+        exploitation_primitive=primitive,
+        causal_chain=[f"step {index + 1}" for index in range(steps)],
+        candidate_cwe_ids=["CWE-416"],
+        evidence_ids=["before-code-evidence"],
+    )
+
+
+def test_a_terser_later_revision_does_not_erase_what_an_earlier_one_established():
+    """An omitted field is an omission, not a retraction.
+
+    The gate reads the standing revision. A round restating a claim more briefly would
+    otherwise drop the primitive and chain, and the gate would discard a finding built
+    from a claim the run did establish.
+    """
+    state = CandidateWorkState(
+        candidate_id="candidate-1",
+        hypothesis_ledger=[
+            _claim_revision("Hold a value across an allocating call.", 2),
+            _claim_revision("", 0),
+        ],
+    )
+
+    standing = CandidatePipeline._latest_hypothesis_actions(state)["same-claim"]
+
+    assert standing.exploitation_primitive == "Hold a value across an allocating call."
+    assert len(standing.causal_chain) == 2
+
+
+def test_a_later_revision_that_restates_a_field_wins_however_short():
+    """A non-empty field is the round deliberately revising the claim."""
+    state = CandidateWorkState(
+        candidate_id="candidate-1",
+        hypothesis_ledger=[
+            _claim_revision("Hold a value across an allocating call.", 3),
+            _claim_revision("Reach the span with a parsed request.", 2),
+        ],
+    )
+
+    standing = CandidatePipeline._latest_hypothesis_actions(state)["same-claim"]
+
+    assert standing.exploitation_primitive == "Reach the span with a parsed request."
+    assert len(standing.causal_chain) == 2
+
+
+def test_carrying_detail_forward_never_revives_a_refuted_claim():
+    """The action is still last-wins, so a withdrawal stays a withdrawal."""
+    refutation = _claim_revision("", 0).model_copy(update={"action": "refute"})
+    state = CandidateWorkState(
+        candidate_id="candidate-1",
+        hypothesis_ledger=[
+            _claim_revision("Hold a value across an allocating call.", 2),
+            refutation,
+        ],
+    )
+
+    standing = CandidatePipeline._latest_hypothesis_actions(state)["same-claim"]
+
+    assert standing.action == "refute"
+
+
 def test_a_reachability_finding_with_a_partial_chain_survives_the_gate():
     """The measured shape: a claim whose terminal step is unproven, reported with its gap.
 
