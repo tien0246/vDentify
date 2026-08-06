@@ -16,6 +16,12 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
+from vdentify.schemas.labels import (
+    CHANGE_LABEL_PATTERN,
+    HYPOTHESIS_LABEL_PATTERN,
+    OPTIONAL_HYPOTHESIS_LABEL_PATTERN,
+)
+
 MIN_VERIFICATION_EVIDENCE_CHARS = 40
 """Shortest ``verification_evidence`` that can carry a concrete static claim.
 
@@ -236,7 +242,7 @@ class EvidenceRequest(BaseModel):
     """One targeted request emitted by an analyst for missing evidence."""
 
     kind: Literal[
-        "code_slice",
+        "pseudocode",
         "type_context",
         "value_flow",
         "callers",
@@ -303,12 +309,21 @@ class HypothesisEvidenceRef(BaseModel):
 
 
 class HypothesisRefutation(BaseModel):
-    """Withdrawal of an earlier hypothesis that new evidence contradicts."""
+    """Withdrawal of an earlier hypothesis that new evidence contradicts.
 
-    hypothesis_id: str = Field(
-        min_length=1,
-        description="hypothesis_id from an earlier round that no longer holds",
+    The target is named by the label the prompt enumerated;
+    :func:`vdentify.cli._resolve_investigation_labels` resolves it to
+    ``hypothesis_id``.
+    """
+
+    hypothesis_label: str = Field(
+        pattern=HYPOTHESIS_LABEL_PATTERN,
+        description=(
+            "Label of the earlier hypothesis that no longer holds, copied from the "
+            "hypothesis history in the task"
+        ),
     )
+    hypothesis_id: SkipJsonSchema[str] = ""
     reason: str = Field(
         min_length=20,
         description=(
@@ -493,7 +508,16 @@ class CVSS31Metrics(BaseModel):
 class WeaknessHypothesis(HypothesisRevision):
     """Current evidence-derived weakness hypothesis awaiting taxonomy comparison."""
 
-    hypothesis_id: str = ""
+    hypothesis_id: SkipJsonSchema[str] = ""
+    refines: str = Field(
+        default="",
+        pattern=OPTIONAL_HYPOTHESIS_LABEL_PATTERN,
+        description=(
+            "Label of the earlier hypothesis this claim continues, when it refines "
+            "one from the hypothesis history. Empty for a claim proposed here for "
+            "the first time"
+        ),
+    )
     # A hypothesis emitted here is always a claim the round stands behind, so the
     # ledger action is pipeline-assigned. Withdrawing an earlier hypothesis is a
     # separate, cheaper channel: CandidateInvestigation.hypothesis_refutations.
@@ -528,11 +552,30 @@ class WeaknessHypothesis(HypothesisRevision):
             "hypotheses, not final classifications"
         ),
     )
+    change_labels: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Labels of the semantic change units this hypothesis explains, copied "
+            "from the candidate's semantic change table. Name only the changes whose "
+            "operation this claim accounts for"
+        ),
+    )
     change_ids: SkipJsonSchema[list[str]] = Field(default_factory=list)
     uncertainty: str = Field(
         default="",
         description="Evidence gap that distinguishes the proposed classifications",
     )
+
+    @field_validator("change_labels")
+    @classmethod
+    def validate_change_labels(cls, values: list[str]) -> list[str]:
+        deduplicated: list[str] = []
+        for value in values:
+            if re.fullmatch(CHANGE_LABEL_PATTERN, value) is None:
+                raise ValueError(f"Invalid semantic change label: {value!r}")
+            if value not in deduplicated:
+                deduplicated.append(value)
+        return deduplicated
     evidence_refs: list[HypothesisEvidenceRef] = Field(
         default_factory=list,
         description=(
@@ -575,9 +618,16 @@ class WeaknessHypothesis(HypothesisRevision):
 
 
 class CandidateInvestigation(BaseModel):
-    """Evidence-first candidate result produced before formal classification."""
+    """Evidence-first candidate result produced before formal classification.
 
-    candidate_id: str
+    ``candidate_id`` is stamped in code from the scheduled candidate, never echoed by
+    the analyst. Scope is enforced instead by
+    :meth:`~vdentify.agents.candidate_pipeline.CandidatePipeline._assessment_scope_error`,
+    which compares the function identities each record names against the scheduled
+    pair — the only check that can detect an analysis of the wrong function.
+    """
+
+    candidate_id: SkipJsonSchema[str] = ""
     analyses: list[DeepAnalysisEntry]
     weakness_hypotheses: list[WeaknessHypothesis] = Field(default_factory=list)
     hypothesis_refutations: list[HypothesisRefutation] = Field(
@@ -618,20 +668,26 @@ class CandidateInvestigation(BaseModel):
             # dismissal buys another round rather than standing. Raising would
             # only repeat the same request; downgrading asks again.
             self.conclusion = "unresolved"
+        # Label space is the only space both sides share at parse time: a refutation
+        # names its target by label, a retained hypothesis names the claim it
+        # continues in ``refines``, and ``hypothesis_id`` is derived from claim text
+        # that a refinement changes.
         refuted = {
-            refutation.hypothesis_id for refutation in self.hypothesis_refutations
+            refutation.hypothesis_label for refutation in self.hypothesis_refutations
         }
-        retained = {
-            hypothesis.hypothesis_id for hypothesis in self.weakness_hypotheses
+        continued = {
+            hypothesis.refines
+            for hypothesis in self.weakness_hypotheses
+            if hypothesis.refines
         }
-        contradictory = sorted(refuted & retained)
+        contradictory = sorted(refuted & continued)
         if contradictory:
             raise ValueError(
                 "a hypothesis cannot be refuted and retained in one round: "
                 + ", ".join(contradictory)
             )
         if len(refuted) != len(self.hypothesis_refutations):
-            raise ValueError("hypothesis_refutations contains duplicate IDs")
+            raise ValueError("hypothesis_refutations contains duplicate labels")
         return self
 
 
@@ -667,10 +723,17 @@ class VulnerabilityFinding(BaseModel):
 
     function_name: str
     function_address: str
-    hypothesis_id: str = Field(
+    hypothesis_label: str = Field(
         default="",
-        description="Evidence-ledger hypothesis selected for this finding",
+        pattern=OPTIONAL_HYPOTHESIS_LABEL_PATTERN,
+        description=(
+            "Label of the investigation hypothesis this finding classifies, copied "
+            "from the investigation's hypothesis list"
+        ),
     )
+    # Resolved from hypothesis_label in code. _gate_findings and _merge_assessments
+    # key on this digest, and drop a finding whose digest resolves to nothing.
+    hypothesis_id: SkipJsonSchema[str] = ""
     vulnerability_type: str = Field(
         min_length=3,
         description="Evidence-derived weakness classification",
@@ -822,7 +885,14 @@ class VulnAnalysisResult(BaseModel):
 class CweAdjudication(BaseModel):
     """Taxonomy decision anchored to an evidence-supported causal hypothesis."""
 
-    hypothesis_id: str
+    hypothesis_label: str = Field(
+        pattern=HYPOTHESIS_LABEL_PATTERN,
+        description=(
+            "Label of the hypothesis this decision classifies, copied from the "
+            "investigation's hypothesis list"
+        ),
+    )
+    hypothesis_id: SkipJsonSchema[str] = ""
     selected_cwe_id: str
     rejected_cwe_ids: list[str] = Field(default_factory=list)
     evidence_ids: SkipJsonSchema[list[str]] = Field(default_factory=list)
@@ -877,11 +947,12 @@ class CandidateClassification(BaseModel):
     immediately afterwards. Re-deriving them cost tokens, widened the schema the
     model had to satisfy, and invited the classifier to quietly reword an
     evidence decision that was not its to make.
+
+    ``candidate_id`` is stamped in code for the reason given on
+    :class:`CandidateInvestigation`.
     """
 
-    candidate_id: str = Field(
-        description="Candidate this classification belongs to; must match the input"
-    )
+    candidate_id: SkipJsonSchema[str] = ""
     findings: list[VulnerabilityFinding] = Field(
         default_factory=list,
         description=(
@@ -931,11 +1002,15 @@ class VulnerabilityReportEntry(BaseModel):
     cvss_metrics: CVSS31Metrics
     exploitability: str = Field(min_length=5)
     attack_vectors: list[str] = Field(min_length=1)
+    # Worded as on VulnerabilityFinding, which these are copied from: a static edge is
+    # provenance for a step, not proof of attacker control.
     source_function: str | None = Field(
-        default=None, description="Input source / entry point where attacker data enters"
+        default=None,
+        description="Evidence-backed external influence entry point",
     )
     sink_function: str | None = Field(
-        default=None, description="Dangerous sink operation triggered by tainted data"
+        default=None,
+        description="Evidence-backed operation where the relevant effect occurs",
     )
     source_instruction_address: str | None = Field(
         default=None,

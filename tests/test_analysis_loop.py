@@ -376,7 +376,7 @@ class TestToolEvidenceRegistry:
 
         reset_tool_call_counter()
         _record_invalid_input_role(
-            "get_code_slice",
+            "get_pseudocode",
             {"role": "unknown", "function_name_or_address": "parse"},
         )
 
@@ -384,7 +384,7 @@ class TestToolEvidenceRegistry:
             "agent_error",
             "invalid_input_role",
             (
-                "The agent called get_code_slice with role='unknown'; "
+                "The agent called get_pseudocode with role='unknown'; "
                 "the allowed values are 'before' and 'after'."
             ),
         ),)

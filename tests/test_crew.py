@@ -6,13 +6,23 @@ from types import SimpleNamespace
 
 from crewai.task import NOT_SPECIFIED
 
+ANALYSIS_SKILL_NAMES = [
+    "arithmetic-domain-consumer",
+    "authorization-state-precondition",
+    "bounds-capacity-guard",
+    "initialization-reuse-reset",
+    "object-lifetime-reclamation",
+    "type-tag-agreement",
+]
+"""One proof-obligation skill per invariant family in INVESTIGATION_TASK_TEMPLATE."""
+
 
 def test_select_tools_uses_stage_allowlist():
     from vdentify.agents.crew import _select_tools
 
     tools = [
         SimpleNamespace(name="get_callers"),
-        SimpleNamespace(name="get_code_slice"),
+        SimpleNamespace(name="get_pseudocode"),
         SimpleNamespace(name="unrelated_tool"),
     ]
 
@@ -22,9 +32,9 @@ def test_select_tools_uses_stage_allowlist():
 
 
 def test_llm_context_strips_internal_evidence_identifiers():
-    from vdentify.agents.evidence_binding import strip_internal_evidence_ids
+    from vdentify.agents.evidence_binding import strip_internal_identifiers
 
-    context = strip_internal_evidence_ids({
+    context = strip_internal_identifiers({
         "evidence_id": "internal-root",
         "nested": {
             "evidence_ids": ["internal-child"],
@@ -44,7 +54,7 @@ def test_deep_analysis_tool_set_matches_surviving_binql_tools():
         "get_assembly_diff",
         "get_callers",
         "get_callees",
-        "get_code_slice",
+        "get_pseudocode",
         "get_function_types",
         "get_microcode_slice",
         "read_memory",
@@ -65,6 +75,7 @@ def test_zero_agent_iterations_means_unbounded(monkeypatch):
 
 
 def test_investigation_task_does_not_presuppose_patch_security_direction():
+    from vdentify.agents.candidate_analyst import candidate_analyst_prompt_contract
     from vdentify.agents.crew import INVESTIGATION_TASK_TEMPLATE
 
     # Normalized because the template is hard-wrapped, so a phrase may span lines.
@@ -86,6 +97,13 @@ def test_investigation_task_does_not_presuppose_patch_security_direction():
     assert "root set" not in template
     assert "use-after-free" not in template
     assert "cwe-416" not in template
+
+    backstory = " ".join(
+        candidate_analyst_prompt_contract()["backstory"].lower().split()
+    )
+    assert "before side is the vulnerable build" not in backstory
+    assert "after side is the fixed build" not in backstory
+    assert "without assuming that either side is vulnerable" in backstory
 
 
 def test_investigation_task_keeps_ambiguous_families_evidence_driven():
@@ -173,11 +191,10 @@ def test_analysis_skills_parse_and_stay_undisclosed_until_loaded():
 
     skills = discover_skills(ANALYSIS_SKILLS_ROOT)
 
-    assert sorted(skill.frontmatter.name for skill in skills) == [
-        "arithmetic-domain-consumer",
-        "bounds-capacity-guard",
-        "object-lifetime-reclamation",
-    ]
+    # One procedure per invariant family the task lists. A family without one is
+    # tested against generic prose while its siblings carry a documented obligation,
+    # which biases the analyst toward the siblings.
+    assert sorted(skill.frontmatter.name for skill in skills) == ANALYSIS_SKILL_NAMES
     for skill in skills:
         assert skill.disclosure_level < INSTRUCTIONS
         # A description that defers to a selection step the pipeline does not
@@ -201,56 +218,413 @@ def test_analysis_skills_reach_the_analyst_but_not_the_classifier(monkeypatch):
         max_iter=5, verbose=False
     )
 
-    assert sorted(skill.frontmatter.name for skill in analyst.skills) == [
-        "arithmetic-domain-consumer",
-        "bounds-capacity-guard",
-        "object-lifetime-reclamation",
-    ]
+    assert sorted(skill.frontmatter.name for skill in analyst.skills) == (
+        ANALYSIS_SKILL_NAMES
+    )
     assert not classifier.skills
 
 
-def test_candidate_guardrail_accepts_a_typed_answer_for_the_named_candidate():
-    from vdentify.agents.crew import _candidate_scoped_guardrail
+def _stub_agent_construction(monkeypatch):
+    """Let the crew builders run without an endpoint or a loaded config."""
+    from vdentify.agents import candidate_analyst, crew
 
-    guardrail = _candidate_scoped_guardrail("candidate-1", "CandidateInvestigation")
-    output = SimpleNamespace(pydantic=SimpleNamespace(candidate_id="candidate-1"))
+    monkeypatch.setattr(candidate_analyst, "get_llm", lambda _name: None)
+    monkeypatch.setattr(
+        crew, "get_config_value", lambda _name, default=None: default
+    )
+
+
+def _labelled_candidate():
+    from vdentify.schemas.models import (
+        EvidenceReference,
+        FunctionEvidencePair,
+        FunctionSideEvidence,
+        SemanticChangeInstance,
+        SemanticChangeUnit,
+    )
+
+    def one_side(role: str):
+        return FunctionSideEvidence(
+            role=role,
+            function_name="copy_field",
+            function_address="0x1000",
+            code_reference=EvidenceReference(
+                evidence_id=f"{role}-code-DIGEST",
+                role=role,
+                function_name="copy_field",
+                function_address="0x1000",
+                kind="decompiled_code",
+            ),
+        )
+
+    return FunctionEvidencePair(
+        candidate_id="CANDIDATE-DIGEST",
+        similarity=0.9,
+        confidence=0.9,
+        before=one_side("before"),
+        after=one_side("after"),
+        change_units=[
+            SemanticChangeUnit(
+                change_id=f"CHANGE-DIGEST-{index}",
+                fingerprint=f"FINGERPRINT-DIGEST-{index}",
+                instances=[SemanticChangeInstance(candidate_id="CANDIDATE-DIGEST")],
+                occurrence_count=1,
+                provenance="normalized_pseudocode",
+            )
+            for index in (1, 2)
+        ],
+    )
+
+
+def test_investigation_prompt_carries_labels_and_leaks_no_digest(monkeypatch):
+    """The end-to-end check that no built prompt contains a pipeline identifier.
+
+    Every other test here reads a template or a helper in isolation. This is the only
+    one that renders what the analyst actually receives, so it is also what catches a
+    template placeholder that no builder substitutes.
+    """
+    from vdentify.agents.crew import create_candidate_investigation_crew
+    from vdentify.schemas.models import HypothesisRevision
+
+    _stub_agent_construction(monkeypatch)
+    candidate = _labelled_candidate()
+    prior = HypothesisRevision(
+        hypothesis_id="PRIOR-HYPOTHESIS-DIGEST",
+        action="support",
+        invariant="The destination must stay inside its allocated object.",
+        causal_operation="copies a caller-supplied length",
+        demonstrated_effect="writes past the destination object",
+        candidate_cwe_ids=["CWE-787"],
+    )
+
+    _crew, task = create_candidate_investigation_crew(
+        candidate, (), [], (prior,)
+    )
+
+    for digest in (
+        "CANDIDATE-DIGEST",
+        "CHANGE-DIGEST-1",
+        "FINGERPRINT-DIGEST-1",
+        "PRIOR-HYPOTHESIS-DIGEST",
+        "before-code-DIGEST",
+    ):
+        assert digest not in task.description
+    assert '"label": "H1"' in task.description
+    assert '"label": "C1"' in task.description
+    assert '"label": "C2"' in task.description
+    # The closed set is stated in prose too, so the analyst never has to infer it.
+    assert "C1, C2" in task.description
+
+
+def test_classification_prompt_carries_labels_and_leaks_no_digest(monkeypatch):
+    from vdentify.agents.crew import create_candidate_classification_crew
+    from vdentify.schemas.models import CandidateInvestigation, WeaknessHypothesis
+
+    _stub_agent_construction(monkeypatch)
+    candidate = _labelled_candidate()
+    hypothesis = WeaknessHypothesis(
+        invariant="The destination must stay inside its allocated object.",
+        causal_operation="copies a caller-supplied length",
+        demonstrated_effect="writes past the destination object",
+        candidate_cwe_ids=["CWE-787"],
+    )
+    investigation = CandidateInvestigation(
+        candidate_id=candidate.candidate_id,
+        analyses=[],
+        weakness_hypotheses=[hypothesis],
+    )
+
+    _crew, task = create_candidate_classification_crew(
+        candidate, investigation, "CWE-787: Out-of-bounds Write"
+    )
+
+    for digest in (
+        "CANDIDATE-DIGEST",
+        "CHANGE-DIGEST-1",
+        hypothesis.hypothesis_id,
+    ):
+        assert digest not in task.description
+    assert '"label": "H1"' in task.description
+    assert "The valid labels are exactly: H1" in task.description
+
+
+def test_labelled_evidence_context_names_change_units_by_label_not_digest():
+    from vdentify.agents.crew import _labelled_evidence_context
+    from vdentify.schemas.labels import change_labels
+    from vdentify.schemas.models import (
+        FunctionEvidencePair,
+        SemanticChangeInstance,
+        SemanticChangeUnit,
+    )
+
+    candidate = FunctionEvidencePair(
+        candidate_id="candidate-digest",
+        similarity=0.9,
+        confidence=0.9,
+        change_units=[
+            SemanticChangeUnit(
+                change_id="change-digest",
+                fingerprint="fingerprint-digest",
+                instances=[SemanticChangeInstance(candidate_id="candidate-digest")],
+                occurrence_count=1,
+                provenance="normalized_pseudocode",
+            )
+        ],
+    )
+
+    context = _labelled_evidence_context(
+        candidate, change_labels(candidate.change_units)
+    )
+    rendered = json.dumps(context)
+
+    assert context["change_units"][0]["label"] == "C1"
+    # A change_id is a full sha256 and a fingerprint another; neither says anything
+    # the analyst can act on, and both are exactly what comes back mis-transcribed.
+    for digest in ("change-digest", "fingerprint-digest", "candidate-digest"):
+        assert digest not in rendered
+
+
+def test_labelled_investigation_context_names_each_hypothesis_by_label():
+    from vdentify.agents.crew import _labelled_investigation_context
+    from vdentify.schemas.labels import hypothesis_labels
+    from vdentify.schemas.models import CandidateInvestigation, WeaknessHypothesis
+
+    def hypothesis(effect: str) -> WeaknessHypothesis:
+        return WeaknessHypothesis(
+            invariant="The destination must stay inside its allocated object.",
+            causal_operation="copies a caller-supplied length",
+            demonstrated_effect=effect,
+            candidate_cwe_ids=["CWE-787"],
+        )
+
+    investigation = CandidateInvestigation(
+        candidate_id="candidate-digest",
+        analyses=[],
+        weakness_hypotheses=[
+            hypothesis("writes past the destination object"),
+            hypothesis("leaks adjacent object state"),
+        ],
+    )
+    labels = hypothesis_labels(investigation.weakness_hypotheses)
+
+    context = _labelled_investigation_context(investigation, labels)
+    rendered = json.dumps(context)
+
+    assert [entry["label"] for entry in context["weakness_hypotheses"]] == ["H1", "H2"]
+    for hypothesis_id in labels.values():
+        assert hypothesis_id not in rendered
+
+
+def test_task_templates_declare_exactly_the_values_their_builders_substitute():
+    """A stale placeholder is a ``KeyError`` at kickoff, invisible to every other test.
+
+    Nothing else builds these two tasks: doing so needs a configured LLM. So the
+    contract between each template and its builder is pinned here instead.
+    """
+    from string import Formatter
+
+    from vdentify.agents.crew import (
+        CLASSIFICATION_TASK_TEMPLATE,
+        INVESTIGATION_TASK_TEMPLATE,
+    )
+
+    def placeholders(template: str) -> set[str]:
+        return {
+            field
+            for _literal, field, _spec, _conv in Formatter().parse(template)
+            if field
+        }
+
+    assert placeholders(INVESTIGATION_TASK_TEMPLATE) == {
+        "scope_block",
+        "evidence_json",
+        "work_order_json",
+        "prior_hypothesis_json",
+        "change_label_line",
+    }
+    assert placeholders(CLASSIFICATION_TASK_TEMPLATE) == {
+        "scope_block",
+        "evidence_json",
+        "investigation_json",
+        "cwe_reference",
+        "hypothesis_label_line",
+    }
+
+
+def test_task_templates_never_ask_for_a_pipeline_identifier():
+    from vdentify.agents.crew import (
+        CLASSIFICATION_TASK_TEMPLATE,
+        INVESTIGATION_TASK_TEMPLATE,
+    )
+
+    for template in (INVESTIGATION_TASK_TEMPLATE, CLASSIFICATION_TASK_TEMPLATE):
+        for identifier in ("candidate_id", "hypothesis_id", "change_id", "evidence_id"):
+            assert identifier not in template
+
+
+def _investigation_output(hypotheses=(), refutations=()):
+    return SimpleNamespace(
+        pydantic=SimpleNamespace(
+            weakness_hypotheses=list(hypotheses),
+            hypothesis_refutations=list(refutations),
+        )
+    )
+
+
+def test_typed_output_guardrail_accepts_an_answer_whose_labels_all_resolve():
+    from vdentify.agents.crew import (
+        _investigation_label_check,
+        _typed_output_guardrail,
+    )
+
+    guardrail = _typed_output_guardrail(
+        "CandidateInvestigation",
+        _investigation_label_check({"H1": "digest-a"}, {"C1": "change-a"}),
+    )
+    output = _investigation_output(
+        hypotheses=[SimpleNamespace(refines="H1", change_labels=["C1"], invariant="i")],
+        refutations=[SimpleNamespace(hypothesis_label="H1")],
+    )
 
     assert guardrail(output) == (True, output)
 
 
-def test_candidate_guardrail_asks_again_instead_of_ending_the_run():
+def test_typed_output_guardrail_asks_again_instead_of_ending_the_run():
     # Both conditions used to raise past kickoff, which discarded every other
-    # candidate's completed work over one recoverable formatting slip.
-    from vdentify.agents.crew import _candidate_scoped_guardrail
+    # candidate's completed work over one recoverable transcription slip.
+    from vdentify.agents.crew import (
+        _investigation_label_check,
+        _typed_output_guardrail,
+    )
 
-    guardrail = _candidate_scoped_guardrail("candidate-1", "CandidateInvestigation")
+    guardrail = _typed_output_guardrail(
+        "CandidateInvestigation",
+        _investigation_label_check({"H1": "digest-a"}, {"C1": "change-a"}),
+    )
 
     accepted, feedback = guardrail(SimpleNamespace(pydantic=None))
     assert accepted is False
     assert "CandidateInvestigation" in feedback
-    assert "candidate-1" in feedback
 
     accepted, feedback = guardrail(
-        SimpleNamespace(pydantic=SimpleNamespace(candidate_id="candidate-2"))
+        _investigation_output(refutations=[SimpleNamespace(hypothesis_label="H7")])
     )
     assert accepted is False
-    # The feedback has to name both ids, or the retry cannot tell what to change.
-    assert "'candidate-1'" in feedback
-    assert "'candidate-2'" in feedback
+    # The feedback has to name the offending label and the closed set it came from,
+    # or the retry cannot tell what to change.
+    assert "H7" in feedback
+    assert "H1" in feedback
 
 
-def test_candidate_guardrail_is_accepted_by_task_construction():
+def test_typed_output_guardrail_parses_raw_before_checking_labels():
+    from vdentify.agents.crew import _typed_output_guardrail
+    from vdentify.schemas.models import CandidateInvestigation
+
+    output = SimpleNamespace(
+        pydantic=None,
+        raw=CandidateInvestigation(
+            analyses=[],
+            conclusion="rejected",
+            conclusion_reason=(
+                "The changed operations do not establish a security-relevant effect."
+            ),
+        ).model_dump_json(),
+    )
+    guardrail = _typed_output_guardrail(
+        "CandidateInvestigation",
+        model=CandidateInvestigation,
+    )
+
+    assert guardrail(output) == (True, output)
+    assert isinstance(output.pydantic, CandidateInvestigation)
+
+
+def test_typed_output_guardrail_rejects_an_unknown_semantic_change_label():
+    from vdentify.agents.crew import (
+        _investigation_label_check,
+        _typed_output_guardrail,
+    )
+
+    guardrail = _typed_output_guardrail(
+        "CandidateInvestigation",
+        _investigation_label_check({}, {"C1": "change-a"}),
+    )
+
+    accepted, feedback = guardrail(
+        _investigation_output(
+            hypotheses=[
+                SimpleNamespace(refines="", change_labels=["C4"], invariant="i")
+            ]
+        )
+    )
+    assert accepted is False
+    assert "C4" in feedback
+    assert "C1" in feedback
+
+
+def test_typed_output_guardrail_requires_a_hypothesis_to_name_its_change():
+    # change_labels is what CandidatePipeline._gate_findings reads as "the changes
+    # this finding claims". A hypothesis naming none cannot be attributed to any
+    # edit, so it is caught here rather than losing a round downstream.
+    from vdentify.agents.crew import (
+        _investigation_label_check,
+        _typed_output_guardrail,
+    )
+
+    guardrail = _typed_output_guardrail(
+        "CandidateInvestigation",
+        _investigation_label_check({}, {"C1": "change-a"}),
+    )
+
+    accepted, feedback = guardrail(
+        _investigation_output(
+            hypotheses=[
+                SimpleNamespace(refines="", change_labels=[], invariant="unbounded copy")
+            ]
+        )
+    )
+    assert accepted is False
+    assert "change_labels" in feedback
+    assert "unbounded copy" in feedback
+
+
+def test_classification_guardrail_rejects_a_finding_with_no_hypothesis_label():
+    # An unresolved label leaves hypothesis_id empty, and _gate_findings then drops
+    # the finding without it ever reaching the report.
+    from vdentify.agents.crew import (
+        _classification_label_check,
+        _typed_output_guardrail,
+    )
+
+    guardrail = _typed_output_guardrail(
+        "CandidateClassification",
+        _classification_label_check({"H1": "digest-a"}),
+    )
+    output = SimpleNamespace(
+        pydantic=SimpleNamespace(
+            findings=[SimpleNamespace(hypothesis_label="", cwe_id="CWE-787")],
+            cwe_adjudications=[],
+        )
+    )
+
+    accepted, feedback = guardrail(output)
+    assert accepted is False
+    assert "CWE-787" in feedback
+    assert "H1" in feedback
+
+
+def test_typed_output_guardrail_is_accepted_by_task_construction():
     # crew.py uses PEP 563 string annotations while Task's validator compares the
     # raw annotation object to tuple[bool, Any], so annotating the guardrail's
     # return type makes Task construction fail. Pin that it stays constructible.
     from crewai import Task
 
-    from vdentify.agents.crew import _candidate_scoped_guardrail
+    from vdentify.agents.crew import _typed_output_guardrail
 
     task = Task(
         description="d",
         expected_output="e",
-        guardrail=_candidate_scoped_guardrail("candidate-1", "CandidateInvestigation"),
+        guardrail=_typed_output_guardrail("CandidateInvestigation"),
     )
 
     assert task.guardrail is not None
@@ -273,7 +647,7 @@ def test_classification_evidence_uses_content_addressed_manifests():
         reason="Classify the demonstrated microcode def-use relationship.",
     )
     code_request = EvidenceRequest(
-        kind="code_slice",
+        kind="pseudocode",
         role="after",
         function_name_or_address="copy_field",
         reason="Inspect the patched body.",
@@ -339,7 +713,7 @@ def test_classification_evidence_uses_content_addressed_manifests():
 
     compact = _classification_evidence(evidence)
     value_flow = compact.targeted_evidence[0].payload
-    code_slice = compact.targeted_evidence[1].payload
+    pseudocode = compact.targeted_evidence[1].payload
 
     assert value_flow["edge_count"] == 1
     assert value_flow["edges"] == [{
@@ -363,9 +737,9 @@ def test_classification_evidence_uses_content_addressed_manifests():
     assert len(value_flow["content_digest"]) == 64
     assert "instruction" not in value_flow["edges"][0]["source"]
     assert "operand" not in value_flow["edges"][0]["sink"]
-    assert code_slice["record_counts"] == {"lines": 2}
-    assert "lines" not in code_slice
-    assert len(code_slice["content_digest"]) == 64
+    assert pseudocode["record_counts"] == {"lines": 2}
+    assert "lines" not in pseudocode
+    assert len(pseudocode["content_digest"]) == 64
 
 
 class TestTaskCompletionCallback:
@@ -480,7 +854,7 @@ def _report_finding(function_name: str, function_address: str):
     )
 
 
-def _report_crew(*, correlate: bool):
+def _report_crew(*, correlate: bool, mergeable_groups=None):
     from unittest.mock import patch
 
     from vdentify.agents import crew as crew_module
@@ -513,7 +887,10 @@ def _report_crew(*, correlate: bool):
         patch("vdentify.agents.report_writer.get_llm", return_value=None),
     ):
         return crew_module.create_evidence_report_crew(
-            diff_result, assessments, correlate=correlate
+            diff_result,
+            assessments,
+            correlate=correlate,
+            mergeable_groups=mergeable_groups,
         )
 
 
@@ -539,12 +916,13 @@ def test_report_crew_runs_correlation_when_a_merge_is_possible():
     # instructions rather than carried by a placeholder context task.
     assert crew.tasks[0].context is NOT_SPECIFIED
     bundle = json.loads(_embedded_json(crew.tasks[0].description, '{"assessments"'))
-    assert [item["candidate_id"] for item in bundle["assessments"]] == [
-        "candidate-1",
-        "candidate-2",
-    ]
+    assert len(bundle["assessments"]) == 2
+    # Correlation merges on function identity and verified call edges, so it is given
+    # neither the candidate digests nor the hypothesis identities behind them.
+    assert all("candidate_id" not in item for item in bundle["assessments"])
     # Provenance keys stay out of the prompt.
-    assert '"evidence_id"' not in crew.tasks[0].description
+    for key in ('"evidence_id"', '"hypothesis_id"', '"candidate_id"'):
+        assert key not in crew.tasks[0].description
 
 
 def test_report_crew_substitutes_a_deterministic_correlation_pass_through():
@@ -567,3 +945,139 @@ def test_report_crew_substitutes_a_deterministic_correlation_pass_through():
     assert correlation_task.output.pydantic.findings[0].correlated_from == []
     # Provenance keys stay out of the prompt, as with every other prebuilt context.
     assert '"evidence_id"' not in correlation_task.output.raw
+
+
+def test_correlation_task_states_the_groups_a_merge_may_be_drawn_from():
+    """The rule the gate enforces has to be checkable from the prompt.
+
+    The task asserted three times that a merge needs functions "connected by verified
+    direct call edges in the supplied evidence". Those edges live in
+    CandidateWorkState and never reach a prompt, so the correlator's only edge data
+    was each finding's own edge_evidence — a claim an earlier model made, not this
+    run's verified set. Every merge it proposed was therefore a guess.
+    """
+    crew = _report_crew(
+        correlate=True,
+        mergeable_groups=[[("parse_record", "0x1000"), ("copy_field", "0x2000")]],
+    )
+    description = crew.tasks[0].description
+
+    assert "group 1: parse_record at 0x1000, copy_field at 0x2000" in description
+    assert "every component function must come from ONE group below" in description
+    # The claim that the edges are part of the supplied assessments is gone.
+    assert "connected by verified direct call edges in the\n       supplied evidence" \
+        not in description
+    # Being in different groups is stated as decisive, so a well-argued merge across
+    # them is not attempted.
+    assert "Two functions in different groups" in description
+
+
+def test_correlation_task_says_no_group_exists_rather_than_leaving_it_blank():
+    crew = _report_crew(correlate=True, mergeable_groups=[])
+    description = crew.tasks[0].description
+
+    assert "(none — every finding must stay standalone)" in description
+
+
+def test_ungarded_tasks_state_the_json_output_requirement():
+    """Correlation and report writing have no guardrail to re-prompt them.
+
+    The investigation and classification tasks recover from an unparseable answer
+    through _typed_output_guardrail. These two cannot, so they carry the constraint
+    instead — it used to be on the report task alone, with a comment describing an
+    output_json mechanism no task uses.
+    """
+    from vdentify.agents.tasks import JSON_OUTPUT_CONSTRAINT
+
+    crew = _report_crew(correlate=True)
+
+    for task in crew.tasks:
+        assert JSON_OUTPUT_CONSTRAINT in task.description
+
+
+def test_report_task_does_not_ask_for_fields_the_pipeline_overwrites():
+    """Transcribing a field the code re-pins is cost with no effect.
+
+    _reconcile_standalone_findings copies 19 code-derived fields back from the source
+    candidate and finalize_cvss recomputes severity and cvss_estimate, so a report
+    writer instructed to restate them was doing work that is discarded — the same
+    defect as asking a model to copy an opaque identifier, except the slip is
+    silently repaired instead of caught.
+    """
+    from vdentify.agents.tasks.report_writing_task import DESCRIPTION
+    from vdentify.cli import _PRESERVED_STANDALONE_FIELDS
+
+    overwritten = set(_PRESERVED_STANDALONE_FIELDS) | {"severity", "cvss_estimate"}
+    instructed = sorted(field for field in overwritten if f"• {field}:" in DESCRIPTION)
+
+    assert instructed == []
+    # The four it does own are still spelled out.
+    for field in ("function_name", "function_address", "patch_description",
+                  "correlated_from"):
+        assert f"• {field}:" in DESCRIPTION
+
+
+def test_agent_prompts_reference_no_input_the_pipeline_never_supplies():
+    """An instruction about an absent input can only be followed by inventing one."""
+    from unittest.mock import patch
+
+    from vdentify.agents.report_writer import BACKSTORY as REPORT_BACKSTORY
+    from vdentify.agents.vuln_analysis import create_finding_correlation_agent
+
+    with patch("vdentify.agents.vuln_analysis.get_llm", return_value=None):
+        correlator = create_finding_correlation_agent(max_iter=5, verbose=False)
+
+    # No advisory context is supplied to any stage.
+    assert "advisory" not in correlator.backstory.lower()
+    # No deployment model, product identity, or runtime environment is supplied.
+    assert "deployment context" not in REPORT_BACKSTORY.lower()
+    # And the report writer is no longer told to add a per-finding narrative that
+    # VulnerabilityReportEntry has no field for.
+    assert "the report MUST include" not in REPORT_BACKSTORY
+
+
+def test_investigation_task_permits_an_empty_hypothesis_list():
+    """Reporting nothing must read as an allowed answer, not a failure to answer.
+
+    "Emit one WeaknessHypothesis per plausible causal primitive" states no minimum,
+    but paired with the type's name and an expected output naming hypotheses it reads
+    as pressure to produce at least one claim for every candidate.
+    """
+    from vdentify.agents.crew import INVESTIGATION_TASK_TEMPLATE
+
+    template = " ".join(INVESTIGATION_TASK_TEMPLATE.lower().split())
+
+    assert "emit zero or more weaknesshypothesis records" in template
+    assert "emit none when no causal security weakness satisfies" in template
+    assert "emit one weaknesshypothesis per plausible causal primitive" not in template
+
+
+def test_investigation_task_asks_for_object_extent_only_where_it_applies():
+    """An unconditional extent demand pulls every family toward memory analysis.
+
+    Bounds and lifetime hypotheses turn on an object's extent; authorization, state,
+    and type-agreement hypotheses do not. The per-family obligation lives in
+    bounds-capacity-guard, so the core task states the condition instead.
+    """
+    from vdentify.agents.crew import INVESTIGATION_TASK_TEMPLATE
+
+    template = " ".join(INVESTIGATION_TASK_TEMPLATE.lower().split())
+
+    assert "when a hypothesis depends on an object's extent" in template
+    assert "do not require an extent claim for hypotheses whose semantics do not" in (
+        template
+    )
+    assert "state the extent of the object the operation accesses" not in template
+
+
+def test_investigation_task_generalizes_its_do_not_infer_rule():
+    """Listing lifetime-shaped operations primes the family it means to guard against."""
+    from vdentify.agents.crew import INVESTIGATION_TASK_TEMPLATE
+
+    template = " ".join(INVESTIGATION_TASK_TEMPLATE.lower().split())
+
+    assert "do not infer semantics from operation names, categories, syntactic" in (
+        template
+    )
+    for primed in ("ownership operation", "bookkeeping operation", "allocator, callback"):
+        assert primed not in template

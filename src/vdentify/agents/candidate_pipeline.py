@@ -374,7 +374,6 @@ def candidate_analysis_contract_digest() -> str:
     taxonomy retrieval and never consults it.
     """
     from vdentify.agents.candidate_analyst import (
-        FUNCTION_BODY_EVIDENCE_RULE,
         analysis_skill_contract,
         candidate_analyst_prompt_contract,
     )
@@ -387,9 +386,9 @@ def candidate_analysis_contract_digest() -> str:
         "version": CANDIDATE_CONTRACT_VERSION,
         # The schema the model must satisfy, including every nested definition.
         "investigation_schema": CandidateInvestigation.model_json_schema(),
-        # The instructions it is written under.
+        # The instructions it is written under. ``agent_prompt`` carries
+        # FUNCTION_BODY_EVIDENCE_RULE, which is appended to the analyst's backstory.
         "task_template": INVESTIGATION_TASK_TEMPLATE,
-        "function_body_evidence_rule": FUNCTION_BODY_EVIDENCE_RULE,
         "agent_prompt": candidate_analyst_prompt_contract(),
         # The per-family proof procedures it can disclose to itself on demand.
         "analysis_skills": analysis_skill_contract(),
@@ -2193,7 +2192,7 @@ class CandidatePipeline:
         if before_selector and truncated_hunks:
             requests.append(
                 EvidenceRequest(
-                    kind="code_slice",
+                    kind="pseudocode",
                     role="before",
                     function_name_or_address=before_selector,
                     reason=(
@@ -2372,7 +2371,7 @@ class CandidatePipeline:
                 continue
             unique[key] = request
         priority = {
-            "code_slice": 0,
+            "pseudocode": 0,
             "microcode_slice": 1,
             "assembly_diff": 2,
             "type_context": 3,

@@ -62,7 +62,7 @@ class ExecutionError(RuntimeError):
 
 
 _EVIDENCE_FAILURE_REMEDIATION: dict[str, tuple[str, ...]] = {
-    "code_slice": (
+    "pseudocode": (
         "Use a function name, function entry address, or an address of an owned instruction.",
         "Use the before/after function identity from the candidate when the requested code is paired.",
     ),
@@ -234,6 +234,79 @@ def _finding_identity(finding: Any) -> tuple[str, str, str, str, bool]:
         finding.cwe_id,
         finding.verified,
     )
+
+
+def _resolve_investigation_labels(
+    candidate: Any,
+    investigation: Any,
+    prior_hypotheses: "tuple[Any, ...]",
+) -> None:
+    """Turn the analyst's labels into the ledger identifiers they name.
+
+    The analyst names a prior claim it continues, the claim a withdrawal targets, and
+    the semantic changes a hypothesis explains, all by the labels the task enumerated
+    — see :mod:`vdentify.schemas.labels`. Each is resolved against the same
+    enumeration the task was built from, and the label fields are cleared, so
+    everything downstream reads one identifier space.
+
+    ``refines`` preserves a claim's identity across a refinement:
+    ``assign_hypothesis_id`` derives an identity from the invariant, causal operation,
+    and demonstrated effect, so refining any of that text would otherwise register a
+    second competing claim while the original stayed in the ledger unrefuted.
+    """
+    from vdentify.schemas.labels import change_labels, hypothesis_labels, resolve_labels
+
+    investigation.candidate_id = candidate.candidate_id
+    prior_labels = hypothesis_labels(prior_hypotheses)
+    unit_labels = change_labels(candidate.change_units)
+
+    for refutation in investigation.hypothesis_refutations:
+        refutation.hypothesis_id = prior_labels.get(refutation.hypothesis_label, "")
+    investigation.hypothesis_refutations = [
+        refutation
+        for refutation in investigation.hypothesis_refutations
+        if refutation.hypothesis_id
+    ]
+
+    for hypothesis in investigation.weakness_hypotheses:
+        continued = prior_labels.get(hypothesis.refines, "")
+        if continued:
+            hypothesis.hypothesis_id = continued
+        hypothesis.change_ids = resolve_labels(unit_labels, hypothesis.change_labels)
+        hypothesis.refines = ""
+        hypothesis.change_labels = []
+
+
+def _resolve_classification_labels(
+    candidate: Any,
+    classification: Any,
+    recorded_hypotheses: list[Any],
+) -> None:
+    """Turn the classifier's hypothesis labels into ledger identifiers.
+
+    An unresolvable label leaves ``hypothesis_id`` empty, which
+    :meth:`~vdentify.agents.candidate_pipeline.CandidatePipeline._gate_findings`
+    treats as a finding with no supporting hypothesis and drops. The task guardrail
+    rejects unknown labels first, so reaching that state means the classifier could
+    not comply across every retry.
+    """
+    from vdentify.schemas.labels import hypothesis_labels
+
+    classification.candidate_id = candidate.candidate_id
+    recorded_labels = hypothesis_labels(recorded_hypotheses)
+    for finding in classification.findings:
+        finding.hypothesis_id = recorded_labels.get(finding.hypothesis_label, "")
+        finding.hypothesis_label = ""
+    for adjudication in classification.cwe_adjudications:
+        adjudication.hypothesis_id = recorded_labels.get(
+            adjudication.hypothesis_label, ""
+        )
+        adjudication.hypothesis_label = ""
+    classification.cwe_adjudications = [
+        adjudication
+        for adjudication in classification.cwe_adjudications
+        if adjudication.hypothesis_id
+    ]
 
 
 def _reconciled_hypotheses(
@@ -446,6 +519,70 @@ def _validate_report_provenance(
         )
 
 
+def _mergeable_finding_groups(
+    assessments: list[Any],
+    verified_direct_edges: frozenset[tuple[str, str, str, str, str]],
+) -> list[list[tuple[str, str]]]:
+    """Enumerate the function groups :func:`_validate_report_provenance` would accept.
+
+    The verified edges the gate turns on live in
+    ``CandidateWorkState.verified_direct_edges`` and never reach a prompt, so the
+    correlation task states these groups instead. That gives the correlator a closed
+    set it can stay inside, the same way :mod:`vdentify.schemas.labels` gives it
+    enumerated labels rather than digests.
+
+    The two ways the gate accepts a merge are mirrored exactly:
+
+    * several candidate findings share one ``(function_name, function_address)`` — the
+      gate's connectivity check is vacuous for a single node, so no call edge is
+      needed, and the node is a group on its own;
+    * otherwise a verified before-role direct call edge must join distinct finding
+      functions, so each connected component of two or more nodes is a group.
+
+    Identity is compared on raw address strings because that is what
+    ``_finding_identity`` and ``components_connected`` compare; canonicalizing here
+    could exclude a merge the gate would have allowed.
+    """
+    findings = [
+        finding for assessment in assessments for finding in assessment.findings
+    ]
+    if len(findings) < 2:
+        return []
+    counts: Counter = Counter(
+        (finding.function_name, finding.function_address) for finding in findings
+    )
+    nodes = set(counts)
+    adjacency: dict[tuple[str, str], set[tuple[str, str]]] = {
+        node: set() for node in nodes
+    }
+    for role, caller, caller_address, callee, callee_address in verified_direct_edges:
+        caller_node = (caller, caller_address)
+        callee_node = (callee, callee_address)
+        if role != "before" or caller_node not in nodes or callee_node not in nodes:
+            continue
+        adjacency[caller_node].add(callee_node)
+        adjacency[callee_node].add(caller_node)
+
+    groups: list[list[tuple[str, str]]] = []
+    unvisited = set(nodes)
+    while unvisited:
+        start = min(unvisited)
+        component = {start}
+        stack = [start]
+        while stack:
+            node = stack.pop()
+            for neighbour in adjacency[node]:
+                if neighbour not in component:
+                    component.add(neighbour)
+                    stack.append(neighbour)
+        unvisited -= component
+        # A lone node is a group only when it carries more than one finding, which is
+        # the identity-sharing case; otherwise there is nothing for it to merge with.
+        if len(component) > 1 or counts[start] > 1:
+            groups.append(sorted(component))
+    return groups
+
+
 def _correlation_can_change_findings(
     assessments: list[Any],
     verified_direct_edges: frozenset[tuple[str, str, str, str, str]],
@@ -457,33 +594,10 @@ def _correlation_can_change_findings(
     the correlation stage can only echo its input, so the LLM call is skipped and a
     deterministic pass-through is substituted instead.
 
-    The two ways the gate accepts a merge are mirrored exactly here:
-
-    * two candidate findings share one ``(function_name, function_address)`` — the
-      gate's connectivity check is vacuous for a single node, so no call edge is
-      needed;
-    * otherwise a verified before-role direct call edge must join two distinct
-      finding functions.
-
-    Identity is compared on raw address strings because that is what
-    ``_finding_identity`` and ``components_connected`` compare; canonicalizing here
-    could declare a merge impossible that the gate would have allowed.
+    Read off :func:`_mergeable_finding_groups` so the decision to run the stage and
+    the groups its prompt offers cannot disagree.
     """
-    findings = [
-        finding for assessment in assessments for finding in assessment.findings
-    ]
-    if len(findings) < 2:
-        return False
-    nodes = {
-        (finding.function_name, finding.function_address) for finding in findings
-    }
-    if len(nodes) < len(findings):
-        return True
-    return any(
-        (caller, caller_address) in nodes and (callee, callee_address) in nodes
-        for role, caller, caller_address, callee, callee_address in verified_direct_edges
-        if role == "before"
-    )
+    return bool(_mergeable_finding_groups(assessments, verified_direct_edges))
 
 
 class _DeterministicReportResult:
@@ -950,9 +1064,9 @@ def run_analysis(
                         ),
                     ))
                     continue
-                if work_order.kind == "code_slice":
+                if work_order.kind == "pseudocode":
                     raw = call_tool(
-                        binql_tools_by_name["get_code_slice"],
+                        binql_tools_by_name["get_pseudocode"],
                         role=work_order.role,
                         function_name_or_address=selector,
                     )
@@ -1133,13 +1247,16 @@ def run_analysis(
                             data={"round": call.round_number},
                         )
                     investigation_result = cast(Any, crew.kickoff())
-                # A typed output scoped to this candidate is enforced by the task's
+                # A typed output whose labels all resolve is enforced by the task's
                 # guardrail, which re-prompts before giving up — see
-                # vdentify.agents.crew._candidate_scoped_guardrail.
+                # vdentify.agents.crew._typed_output_guardrail.
                 # Already a CandidateInvestigation — output_pydantic validated it —
                 # so this is a deep copy, not a re-parse: evidence binding mutates
                 # the model in place and CrewAI still holds the task's own output.
                 investigation = investigation_result.pydantic.model_copy(deep=True)
+                _resolve_investigation_labels(
+                    candidate, investigation, call.prior_hypotheses
+                )
                 bind_investigation_evidence(candidate, investigation)
                 investigation_cache.put(
                     candidate,
@@ -1175,7 +1292,6 @@ def run_analysis(
                     )
             investigation = investigation.model_copy(deep=True)
             bind_investigation_evidence(candidate, investigation)
-            change_ids = [unit.change_id for unit in candidate.change_units]
             # A refuted hypothesis is dropped from the carried-forward set here so
             # later rounds neither re-present it to the classifier nor keep any
             # finding built on it. The refutation itself still reaches the ledger
@@ -1192,9 +1308,14 @@ def run_analysis(
                 if hypothesis.action in {"propose", "support"}
                 and hypothesis.hypothesis_id not in refuted_ids
             }
+            # change_ids stay as _resolve_investigation_labels set them, from each
+            # hypothesis' own change_labels. CandidatePipeline._gate_findings reads
+            # that list as "the changes this finding claims" and keeps one finding per
+            # change, so widening it here would make one finding claim every change
+            # and drop every sibling as a competing reading of it.
             retained_hypotheses.update({
                 hypothesis.hypothesis_id: hypothesis.model_copy(
-                    update={"action": "support", "change_ids": change_ids}
+                    update={"action": "support"}
                 )
                 for hypothesis in investigation.weakness_hypotheses
                 if hypothesis.hypothesis_id not in refuted_ids
@@ -1312,10 +1433,15 @@ def run_analysis(
                         Any,
                         classification_crew.kickoff(),
                     )
-            # As with the investigation, the task's guardrail already enforces a
-            # typed output carrying this candidate's id, retrying before it gives up.
+            # As with the investigation, the task's guardrail already enforces a typed
+            # output whose hypothesis labels all resolve, retrying before it gives up.
             classification_usage = classification_result.token_usage
             classification = classification_result.pydantic.model_copy(deep=True)
+            _resolve_classification_labels(
+                candidate,
+                classification,
+                investigation.weakness_hypotheses,
+            )
             # The task explicitly invites selecting a record the hypothesis did not
             # propose when it matches the evidence more closely, so the check is that
             # the choice stays inside the same root family rather than inside the
@@ -1684,10 +1810,11 @@ def run_analysis(
         candidate_finding_count = sum(
             len(assessment.findings) for assessment in all_assessments
         )
-        correlate = _correlation_can_change_findings(
+        mergeable_groups = _mergeable_finding_groups(
             all_assessments,
             run_verified_direct_edges,
         )
+        correlate = bool(mergeable_groups)
         if candidate_finding_count == 0:
             logger.info(
                 "No candidate produced a classified finding; building the report "
@@ -1716,6 +1843,7 @@ def run_analysis(
                     prebuilt_diff_result,
                     all_assessments,
                     correlate=correlate,
+                    mergeable_groups=mergeable_groups,
                 )
             with (
                 _runtime_scope("report:writer", "report", "Writing final report"),
@@ -1846,7 +1974,7 @@ def _preflight_check(mcp: "MCPConnection") -> None:
     binql_names = {tool.name for tool in binql_tools}
     required_binql = {
         "compare_function_evidence_batch",
-        "get_code_slice",
+        "get_pseudocode",
         "get_callers",
         "get_callees",
         "get_function_types",

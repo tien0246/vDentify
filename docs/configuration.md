@@ -95,7 +95,7 @@ structured-output guarantees: the OpenAI-compatible adapter negotiates real
 `json_schema` mode, so the schema is enforced, while CrewAI's Anthropic provider
 requests structured output as a *non-strict* tool call and nothing enforces required
 fields. A measured run on the native path had every candidate fail
-`CandidateInvestigation` validation on omitted fields (`candidate_id`, `analyses`,
+`CandidateInvestigation` validation on omitted required fields (`analyses`,
 `evidence_requests[].role`) and produced zero hypotheses; the same model on the
 OpenAI-compatible route is constrained by the schema. The native path also did not
 populate audit token usage, which breaks per-run cost attribution.

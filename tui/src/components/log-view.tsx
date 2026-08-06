@@ -35,7 +35,7 @@ function kindColor(kind: string): string {
 const _BOILERPLATE_MESSAGE = /^(llm|tool) call (completed|failed|started)$/i
 
 /** Most operation messages just restate the name already on the header
- * line ("tool get_code_slice completed" + message "get_code_slice") or a
+ * line ("tool get_pseudocode completed" + message "get_pseudocode") or a
  * generic boilerplate phrase ("LLM call completed") — real information,
  * not filler, is what belongs on a second line. */
 function isRedundantMessage(entry: LogEntry): boolean {

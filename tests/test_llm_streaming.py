@@ -261,7 +261,7 @@ def test_tool_failure_event_records_a_typed_diagnostic() -> None:
     crewai_event_bus.emit(
         None,
         ToolFailureDetectedEvent(
-            tool_name="get_code_slice",
+            tool_name="get_pseudocode",
             tool_args={"role": "before"},
             policy=ToolFailurePolicy.WARN,
             failure=ToolFailure(
@@ -280,7 +280,7 @@ def test_tool_failure_event_records_a_typed_diagnostic() -> None:
     kind, code, message = diagnostics[0]
     assert kind == "pipeline_limitation"
     assert code == "mcp_unavailable"
-    assert "get_code_slice" in message
+    assert "get_pseudocode" in message
     assert "retryable" in message
 
 

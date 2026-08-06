@@ -19,9 +19,9 @@ test("hides the detail line when the message just repeats the operation name", a
             id: "1",
             timestamp: "09:10:20",
             kind: "TOOL",
-            name: "get_code_slice",
+            name: "get_pseudocode",
             status: "completed",
-            message: "get_code_slice",
+            message: "get_pseudocode",
           },
         ]}
         focused
@@ -32,10 +32,10 @@ test("hides the detail line when the message just repeats the operation name", a
   destroy = () => setup.renderer.destroy()
   await setup.renderOnce()
   const frame = setup.captureCharFrame()
-  expect(frame).toContain("get_code_slice")
+  expect(frame).toContain("get_pseudocode")
   // Only one occurrence: the name on the header line, not a second repeated
-  // "get_code_slice" line below it.
-  expect(frame.split("get_code_slice").length - 1).toBe(1)
+  // "get_pseudocode" line below it.
+  expect(frame.split("get_pseudocode").length - 1).toBe(1)
 })
 
 test("hides the detail line for generic boilerplate completion messages", async () => {

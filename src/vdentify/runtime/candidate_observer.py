@@ -49,7 +49,7 @@ class EventCandidatePipelineObserver:
     @staticmethod
     def _work_order_tool_name(request: EvidenceRequest) -> str:
         return {
-            "code_slice": "get_code_slice",
+            "pseudocode": "get_pseudocode",
             "type_context": "get_function_types",
             "value_flow": "trace_value_flow",
             "callers": "get_callers",

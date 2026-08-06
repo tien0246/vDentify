@@ -76,7 +76,7 @@ describe("pairEventBackedToolOperation", () => {
       kind: "tool",
       status: "completed",
       elapsedSeconds: 1.25,
-      message: "get_code_slice",
+      message: "get_pseudocode",
       details: {
         arguments: { role: "before", function_name_or_address: "0x1000" },
         result_preview: '{"status":"success"}',

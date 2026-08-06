@@ -58,48 +58,31 @@ REPORT STRUCTURE:
    available, and the scope of the patch. Do not assume a format or architecture.
 
 3. FINDINGS (findings):
-   For EACH VulnerabilityFinding from the Vuln Analysis Agent, create a \
-   VulnerabilityReportEntry with:
-   • function_name: exact name from the finding
-   • function_address: exact hex address from the finding
-   • vulnerability_type: from the finding
-   • cwe_id: from the finding
-   • root_cause: from the finding - preserve the specific technical description
-   • patch_description: Create a PatchDescription with:
+   Create one VulnerabilityReportEntry per VulnerabilityFinding, in the same order.
+   Copy every field through verbatim. Do not reword, summarize, improve, extend, or
+   reconcile any of them.
+
+   Only these four are yours to get right. Every other field on a standalone finding \
+is re-pinned from its source candidate after you answer, and severity and \
+cvss_estimate are recomputed from cvss_metrics, so rewording them changes nothing \
+except whether this entry can still be matched to its source at all:
+   • function_name: exact name from the finding — this is the match key
+   • function_address: exact hex address from the finding — this is the match key
+   • patch_description: the one field you author. Create a PatchDescription with:
      - what_changed: describe the code modification (from DeepAnalysisResult).
        Match to the DeepAnalysisEntry with the same function_name. If multiple
        entries affect the same function, use the entry whose evidence corresponds
        to the classified finding.
      - how_it_fixes: explain the evidence-backed security mechanism
-   • severity: from the finding
-   • cvss_estimate: from the finding
-   • exploitability: from the finding
-   • attack_vectors: from the finding
-   • source_function: from the finding — the entry point where attacker data enters
-   • sink_function: from the finding — the dangerous operation triggered
-   • call_chain: from the finding — ordered reachability path; do not reinterpret it
-     as value flow
-   • edge_evidence: from the finding — preserve every edge and transition kind
-   • ordered_evidence: from the finding — preserve every static event
-   • confidence: from the finding — a float between 0.0 and 1.0 indicating
-     analysis confidence in this vulnerability. Preserve
-     the value exactly as given.
-   • feature_context: from the finding — short evidence-backed description of the
-     application feature or subsystem. Preserve the text exactly as given.
-   • verified: from the finding — whether the vulnerability was confirmed by
-     targeted CodeQL queries (true/false). Preserve exactly.
-   • verification_evidence: from the finding — quoted code evidence confirming
-     the vulnerability. Preserve the text exactly as given.
-   • exploitation_primitive: from the finding — concrete description of the
-     attack capability (what attacker controls, what gets corrupted, outcome).
-     Preserve the text exactly as given.
-    • trigger_analysis: from the finding — how to trigger this vulnerability
-      from external input (entry point, prerequisites, input sequence).
-      Preserve the text exactly as given.
-   • correlated_from: from the finding — if the finding subsumes several candidate
-     findings (a cross-function correlated finding), copy its correlated_from list
-     exactly. Leave it empty for a standalone single-function finding. Never add or
-     remove components.
+   • correlated_from: copy the finding's list exactly. It is empty for a standalone
+     single-function finding, which is the normal case. Never add or remove a
+     component, and never invent one.
+
+   Two cautions about fields you are copying rather than choosing, because the \
+narrative sections below must not overstate them. call_chain is an ordered \
+reachability path, not value flow. source_function and sink_function record where \
+external influence enters and where the relevant operation occurs; a static edge is \
+not proof of attacker control, so never describe either as demonstrated taint.
 
 4. RISK ASSESSMENT (overall_risk_assessment):
    Provide a holistic risk evaluation:

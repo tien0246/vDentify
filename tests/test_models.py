@@ -170,7 +170,6 @@ def test_classification_schema_excludes_what_the_investigation_already_decided()
     properties = set(CandidateClassification.model_json_schema()["properties"])
 
     assert properties == {
-        "candidate_id",
         "findings",
         "cwe_adjudications",
         "evidence_requests",

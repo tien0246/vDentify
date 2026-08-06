@@ -146,7 +146,7 @@ way an agent obtains additional evidence.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `kind` | `Literal[...]` | required | One of `code_slice`, `type_context`, `value_flow`, `callers`, `callees`, `call_chain`, `assembly_diff`, `microcode_slice`, `memory`, `address_references` |
+| `kind` | `Literal[...]` | required | One of `pseudocode`, `type_context`, `value_flow`, `callers`, `callees`, `call_chain`, `assembly_diff`, `microcode_slice`, `memory`, `address_references` |
 | `role` | `Literal["before", "after"]` | required | Which binary side to query |
 | `function_name_or_address` | `str` | required | Target selector |
 | `paired_function_name_or_address` | `str` | `""` | Counterpart selector for paired queries |
@@ -216,7 +216,36 @@ to every hypothesis automatically — only additional tool evidence needs citing
 
 ### `HypothesisRefutation`
 
-A withdrawal: `hypothesis_id` (from an earlier round) and `reason` (`min_length=20`).
+A withdrawal: `hypothesis_label` (a label from the task's hypothesis history) and
+`reason` (`min_length=20`). `hypothesis_id` is `SkipJsonSchema` and resolved from the
+label by `vdentify.cli._resolve_investigation_labels`.
+
+### Labels — `vdentify.schemas.labels`
+
+No agent authors or copies a pipeline identifier. A `hypothesis_id` is 24 hex
+characters of a content digest and a `change_id` is a full sha256; one wrong character
+is indistinguishable from a different record, and those digests key the append-only
+ledger. A garbled one either invents a second identity for one claim or resolves to
+nothing and drops a finding the evidence supported.
+
+Every identifier an agent has to *name* is therefore enumerated in the prompt as a
+short label and resolved back in code:
+
+| Label | Space | Named in | Pattern |
+|-------|-------|----------|---------|
+| `H<n>` | distinct hypotheses, first-appearance order | `WeaknessHypothesis.refines`, `HypothesisRefutation.hypothesis_label`, `VulnerabilityFinding.hypothesis_label`, `CweAdjudication.hypothesis_label` | `^H[1-9][0-9]*$` |
+| `C<n>` | the candidate's `change_units` | `WeaknessHypothesis.change_labels` | `^C[1-9][0-9]*$` |
+
+Revisions of one claim share a label: the label names the claim, and the revisions are
+its history. A label outside the enumerated set is rejected by the task guardrail
+(`crew._typed_output_guardrail`), which re-prompts with the valid set before the round
+is spent — the point of the design, since downstream an unresolved reference is either
+a discarded round or a silently dropped finding.
+
+`evidence_binding.strip_internal_identifiers` keeps `candidate_id`, `hypothesis_id`,
+`change_ids`, `evidence_id`, `evidence_ids`, and `conclusion_evidence_ids` out of every
+prompt: `SkipJsonSchema` hides a field from the schema an agent must satisfy, but
+`model_dump` still emits it, and reading a digest is the first step to quoting it back.
 
 ---
 
@@ -230,7 +259,7 @@ The stage's `output_pydantic`.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `candidate_id` | `str` | required | Candidate under investigation |
+| `candidate_id` | `str` | `""` (stamped) | `SkipJsonSchema`; set in code from the scheduled candidate |
 | `analyses` | `list[DeepAnalysisEntry]` | required | Per-function change analysis |
 | `weakness_hypotheses` | `list[WeaknessHypothesis]` | `[]` | Code-supported security concerns |
 | `hypothesis_refutations` | `list[HypothesisRefutation]` | `[]` | Earlier hypotheses this round's evidence contradicts |
@@ -240,7 +269,16 @@ The stage's `output_pydantic`.
 
 `validate_conclusion` requires a hypothesis for `supported`, forbids hypotheses and
 evidence requests for `rejected`, requires an evidence request for `unresolved`, and
-rejects a round that both refutes and retains the same `hypothesis_id`.
+rejects a round that both refutes a label and continues it through `refines`. The
+comparison runs in label space because that is the only space both sides share at parse
+time — comparing derived `hypothesis_id` values could not detect it at all, since
+refining a claim's text changes its content digest.
+
+`candidate_id` is not echoed by the analyst. The digest of two addresses carries
+nothing the analyst has, and cannot detect a mis-scoped answer: an analyst can copy it
+perfectly and still analyse the wrong function. `_assessment_scope_error` is what
+catches that, by comparing the function identities each record names against the
+scheduled pair.
 
 ### `WeaknessHypothesis`
 
@@ -248,7 +286,8 @@ A candidate weakness awaiting taxonomy comparison. Subclass of `HypothesisRevisi
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `hypothesis_id` | `str` | `""` (derived) | Filled by `assign_hypothesis_id` |
+| `hypothesis_id` | `str` | `""` (derived) | `SkipJsonSchema`; filled by `assign_hypothesis_id`, or taken from `refines` |
+| `refines` | `str` | `""` | Label of the earlier claim this continues; empty for a new claim |
 | `action` | `Literal["propose","support","refute"]` | `"support"` | Ledger action; pipeline-assigned, hidden from the model |
 | `invariant` | `str` | required, `min_length=10` | Security invariant the evidence may establish |
 | `causal_operation` | `str` | required, `min_length=5` | Operation that may violate the invariant |
@@ -256,7 +295,8 @@ A candidate weakness awaiting taxonomy comparison. Subclass of `HypothesisRevisi
 | `demonstrated_effect` | `str` | required, `min_length=5` | Effect the evidence supports |
 | `causal_chain` | `list[str]` | `[]` | Ordered steps from violation to effect |
 | `candidate_cwe_ids` | `list[str]` | required, 1–5 entries | Retrieval keys, not classifications |
-| `change_ids` | `list[str]` | `[]` | Semantic change units involved |
+| `change_labels` | `list[str]` | `[]` | Labels of the change units this claim explains |
+| `change_ids` | `list[str]` | `[]` | `SkipJsonSchema`; resolved from `change_labels` |
 | `evidence_refs` | `list[HypothesisEvidenceRef]` | `[]` | Records this hypothesis relies on, cited by side and function |
 | `evidence_ids` | `list[str]` | `[]` | Resolved from `evidence_refs`; pipeline-assigned |
 | `uncertainty` | `str` | `""` | Evidence gap distinguishing the alternatives |
@@ -266,10 +306,22 @@ Validators:
 - `validate_candidate_cwe_ids` (field validator) accepts `CWE-<digits>` case-insensitively,
   strips leading zeros so `CWE-0416` normalises to `CWE-416`, deduplicates while
   preserving order, and raises `ValueError` on anything else.
+- `validate_change_labels` (field validator) requires `C<n>` form and deduplicates.
 - `assign_hypothesis_id` (model validator) sets `hypothesis_id` to the first 24 hex
   characters of the sha256 of the canonical JSON of `{invariant, causal_operation,
-  demonstrated_effect}` when it is empty, so the same claim keeps one identity across
-  rounds.
+  demonstrated_effect}`, so an unchanged claim keeps one identity across rounds. That
+  digest changes the moment any of those three fields is reworded, which is what
+  `refines` covers: `_resolve_investigation_labels` overwrites the derived digest with
+  the identity of the claim the label names, so a refinement continues one hypothesis
+  instead of forking a competing one while the original stays unrefuted.
+
+`change_labels` is what makes `change_ids` a per-hypothesis claim. Every hypothesis
+used to be handed the candidate's entire `change_id` list, because nothing ever asked
+which change a claim explained. `_gate_findings` reads that list as "the changes this
+finding claims" and keeps one finding per change, so identical lists meant the first
+finding claimed every change and every sibling was dropped: a candidate with semantic
+change units could report at most one weakness, however many independent ones its
+evidence established.
 
 ### `DeepAnalysisEntry`
 
@@ -295,9 +347,9 @@ The stage's `output_pydantic` — only what the taxonomy comparison itself contr
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `candidate_id` | `str` | required | Candidate classified; cross-checked against the input |
+| `candidate_id` | `str` | `""` (stamped) | `SkipJsonSchema`; set in code from the scheduled candidate |
 | `findings` | `list[VulnerabilityFinding]` | `[]` | Classified findings, possibly empty |
-| `cwe_adjudications` | `list[CweAdjudication]` | `[]` | One decision per finding, keyed by `hypothesis_id` |
+| `cwe_adjudications` | `list[CweAdjudication]` | `[]` | One decision per finding, keyed by `hypothesis_label` |
 | `evidence_requests` | `list[EvidenceRequest]` | `[]` | Evidence still needed to separate taxonomy candidates |
 
 The selected CWE must lie inside `CweTaxonomy.classification_scope` of the hypotheses'
@@ -330,7 +382,8 @@ A classified finding.
 |-------|------|---------|-------------|
 | `function_name` | `str` | required | Affected function |
 | `function_address` | `str` | required | Hex address |
-| `hypothesis_id` | `str` | `""` | Ledger hypothesis this finding selects |
+| `hypothesis_label` | `str` | `""` | Label of the hypothesis this finding classifies |
+| `hypothesis_id` | `str` | `""` | `SkipJsonSchema`; resolved from `hypothesis_label` |
 | `vulnerability_type` | `str` | required, `min_length=3` | Evidence-derived weakness class |
 | `cwe_id` | `str` | required | CWE chosen after taxonomy comparison |
 | `root_cause` | `str` | required, `min_length=10` | Specific coding error |
@@ -384,7 +437,8 @@ String enum used for both findings and report entries.
 
 ### `CweAdjudication`
 
-The taxonomy decision for one hypothesis: `hypothesis_id`, `selected_cwe_id`,
+The taxonomy decision for one hypothesis: `hypothesis_label` (resolved to
+`hypothesis_id` in code), `selected_cwe_id`,
 `rejected_cwe_ids`, at least one supporting `evidence_id`, and a `rationale`
 (`min_length=20`). Both CWE fields must match `CWE-NNN` exactly, and
 `validate_distinct_alternatives` rejects a selected CWE that also appears in

@@ -219,7 +219,7 @@ The server exposes 11 tools. One is for the deterministic orchestrator; the othe
 | `get_address_references` | Investigation agent |
 | `get_microcode_slice` | Investigation agent |
 | `get_assembly_diff` | Investigation agent |
-| `get_code_slice` | Investigation agent |
+| `get_pseudocode` | Investigation agent |
 | `get_function_types` | Investigation agent |
 | `trace_value_flow` | Investigation agent |
 | `get_callers` | Investigation agent |
@@ -328,10 +328,10 @@ both instruction counts, `total_hunks`, `has_more`, and `hunks`, each with
 `operations` (difflib opcode ranges) and the `before` / `after` instructions
 (`index`, `address`, `mnemonic`, `operands`).
 
-#### `get_code_slice`
+#### `get_pseudocode`
 
 ```python
-get_code_slice(
+get_pseudocode(
     role: InputRole,
     function_name_or_address: str,
     start_line: int,

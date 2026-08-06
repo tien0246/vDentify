@@ -81,7 +81,7 @@ def test_targeted_work_orders_emit_paired_tool_operations(tmp_path):
     stream = StringIO()
     configure_event_sink(StdoutEventSink(stream))
     request = EvidenceRequest(
-        kind="code_slice",
+        kind="pseudocode",
         role="before",
         function_name_or_address="0x1000",
         reason="Inspect the complete changed function body",
@@ -119,7 +119,7 @@ def test_targeted_work_orders_emit_paired_tool_operations(tmp_path):
         "operation.completed",
     ]
     assert operations[0]["operation_id"] == operations[1]["operation_id"]
-    assert operations[0]["data"]["tool_name"] == "get_code_slice"
+    assert operations[0]["data"]["tool_name"] == "get_pseudocode"
     assert operations[0]["data"]["arguments"]["function_name_or_address"] == "0x1000"
     assert json.loads(operations[1]["data"]["result_preview"])["status"] == "success"
 

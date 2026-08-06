@@ -1701,7 +1701,7 @@ def get_assembly_diff(
 
 
 @mcp.tool()
-def get_code_slice(
+def get_pseudocode(
     role: InputRole,
     function_name_or_address: str,
 ) -> str:
@@ -1752,7 +1752,7 @@ def get_code_slice(
             }
         )
     except Exception as error:
-        logger.error("get_code_slice failed: %s", error)
+        logger.error("get_pseudocode failed: %s", error)
         return json.dumps({"status": "failure", "error": str(error)})
 
 

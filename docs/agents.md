@@ -62,16 +62,26 @@ then proposes a `WeaknessHypothesis` for each code-supported security concern, e
 naming up to five candidate CWE IDs as *retrieval keys*, not classifications. When
 evidence is missing it emits a precise `EvidenceRequest` instead of guessing.
 
-The task states the **patch direction** explicitly: `before` is the vulnerable build
-and `after` is the fixed build, so an operation present only in `after` is the
-remediation and the reportable weakness is `before`'s failure to maintain the
-invariant that operation enforces. Without that statement the analyst is free to read
-an added guard as a defect *in the patch* and classify the fix instead of the bug. The
-task also enumerates the invariant families a patch can restore — bounds/capacity,
-object lifetime and reclamation, initialization, type/tag agreement, arithmetic
-domain, and authorization — so object lifetime is a first-class hypothesis rather than
-a footnote to bounds checking, and it reads a paired publish/unpublish bracket around
-a region of calls as lifetime protection in both directions.
+The task states the **patch direction** — `before` to `after` — as an ordering and
+nothing more. It does not say that `before` is vulnerable or that `after` is a fix:
+whether the change remediates a weakness, alters behaviour without security impact, or
+stays semantically ambiguous is a question the evidence answers. Added, removed, and
+reordered operations are observations whose semantics must be established, so an
+after-only operation is not assumed to be remediation and the before side is not
+assumed to violate an invariant. `test_investigation_task_does_not_presuppose_patch_security_direction`
+pins this: the phrases asserting either direction must stay out of both the task and
+the analyst's backstory.
+
+The task enumerates the invariant families worth testing — bounds/capacity, object
+lifetime and reclamation, initialization/clearing/reset, type or tag agreement,
+arithmetic domain, and authorization or state precondition — as alternatives to
+generate, so object lifetime is a first-class hypothesis rather than a footnote to
+bounds checking. It names the families but not their proof obligations: those are one
+CrewAI skill per family under `src/vdentify/analysis_skills/`, disclosed only when the
+analyst loads one, so a single candidate's prompt carries the procedure it reached for
+instead of all six. The count matters — three families used to have no skill, which
+quietly privileged the three that did, against a task that works to prevent exactly
+that kind of familiar-pattern bias.
 
 The task opens with the candidate's **scope block**, which provides each side's function
 name and hexadecimal address as separate fields. A finding must copy one scheduled
@@ -93,6 +103,13 @@ Each round is normally given the hypothesis ledger, which is what lets it refine
 earlier reading. When the ledger contains only one repeatedly supported reading, the
 next round may be given an independent starting point so the result is not determined
 by one earlier model response.
+
+The ledger reaches the analyst as labels (`H1`, `H2`, …), never as the content digests
+it is keyed on, and a refinement continues a claim by naming its label in `refines`
+rather than by reproducing an identifier. See "Labels" in
+[`schemas.md`](schemas.md) — no stage asks an agent to author or copy a pipeline
+identifier, because a mis-transcribed digest is indistinguishable from a different
+record and costs either a whole round or a silently dropped finding.
 
 `_priors_for_round` therefore withholds the ledger while the run holds a single
 never-refuted reading that a round has already restated, or on the last round, where
@@ -205,6 +222,11 @@ One semantic change may back only one finding — two hypotheses over a single c
 hunk are competing readings, not two vulnerabilities — so the strongest claim by
 `_finding_rank` takes the change and the others are dropped. Resolving by rank rather
 than by list position keeps the outcome independent of the order the model emitted.
+Which changes a hypothesis claims comes from its own `change_labels`. Every hypothesis
+used to be handed the candidate's whole change list, because nothing asked the analyst
+which change a claim explained, and this gate then read that as the first finding
+claiming every change: a candidate with semantic change units could report at most one
+weakness however many independent ones its evidence established.
 The gate *selects* rather than vetoes: these are all per-finding properties, and a
 whole-assessment veto meant one finding that contradicted its own adjudication, or
 merely shared a change id with a sibling, dropped the candidate to `insufficient` and
@@ -301,7 +323,7 @@ Both stages are conditional. When no candidate produced a finding the whole repo
 built in code (`_build_report_without_findings`) and neither agent runs — there is
 nothing to correlate and nothing to narrate. When findings exist but no correlated
 finding could pass the provenance gate, the correlation agent is replaced by a
-deterministic pass-through of the candidate findings; `_correlation_can_change_findings`
+deterministic pass-through of the candidate findings. `_mergeable_finding_groups`
 decides this from the same verified call edges the gate itself uses, so no accepted
 merge is ever skipped.
 
@@ -319,8 +341,23 @@ once, in one of two forms:
   connected by verified direct call edges. Local value-flow evidence is per-function
   and does not establish a cross-function link, so it does not qualify.
 
+The groups those verified edges connect are **listed in the correlation task**, from
+`_mergeable_finding_groups`. Without them the stage was asked to satisfy a rule it
+could not evaluate: the edges are `CandidateWorkState` state that never reaches a
+prompt, so the only edge data the correlator could read was each finding's own
+`edge_evidence` — a claim an earlier model made rather than this run's verified set.
+Naming the groups makes the closed set of accepted merges visible to the agent that
+has to stay inside it, and reading the decision to run the stage off the same function
+keeps the prompt and the gate from disagreeing.
+
 The report writer then maps the correlated `VulnAnalysisResult` into a
-`VulnerabilityReport`, preserving each finding's fields and `correlated_from` list.
+`VulnerabilityReport`. It authors `patch_description`, the narrative sections, and
+nothing else per finding: `_reconcile_standalone_findings` re-pins 19 code-derived
+fields on every standalone finding and `finalize_cvss` recomputes `severity` and
+`cvss_estimate`, so `function_name` and `function_address` (the match key),
+`patch_description`, and `correlated_from` are the only per-finding values its answer
+decides. The task says so rather than enumerating the pinned fields as things to
+transcribe, which cost tokens on data the code already owned.
 
 **Output:** `VulnerabilityReport` (executive summary, binary info, findings, risk
 assessment, recommendations, diagnostics, quality score).

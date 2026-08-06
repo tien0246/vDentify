@@ -992,7 +992,7 @@ class TestBoundedBinaryEvidenceTools:
 
         monkeypatch.setattr(binql_server, "_run_json_query", run_query)
 
-        result = json.loads(binql_server.get_code_slice("before", "0x1010"))
+        result = json.loads(binql_server.get_pseudocode("before", "0x1010"))
 
         assert result["status"] == "success"
         assert result["resolved_by"] == "instruction_address"
@@ -1004,7 +1004,7 @@ class TestBoundedBinaryEvidenceTools:
         assert "selectedInstruction.getFunction() = f" in captured_query
 
     def test_code_slice_contract_has_only_function_identity(self, binql_server):
-        assert list(inspect.signature(binql_server.get_code_slice).parameters) == [
+        assert list(inspect.signature(binql_server.get_pseudocode).parameters) == [
             "role",
             "function_name_or_address",
         ]
@@ -1016,7 +1016,7 @@ class TestBoundedBinaryEvidenceTools:
             lambda query: [["function", "0x1000", "return 0;"]],
         )
 
-        result = json.loads(binql_server.get_code_slice("after", "0x1000"))
+        result = json.loads(binql_server.get_pseudocode("after", "0x1000"))
 
         assert result["status"] == "success"
         assert result["resolved_by"] == "function_entry"
@@ -1028,7 +1028,7 @@ class TestBoundedBinaryEvidenceTools:
             lambda query: [["function", "0x1000", "line one\nline two"]],
         )
 
-        result = json.loads(binql_server.get_code_slice("before", "function"))
+        result = json.loads(binql_server.get_pseudocode("before", "function"))
 
         assert result["status"] == "success"
         assert result["line_count"] == 2
@@ -1282,7 +1282,7 @@ class TestPreflightCheck:
         mcp = SimpleNamespace(
             binql_tools=[
                 SimpleNamespace(name="compare_function_evidence_batch"),
-                SimpleNamespace(name="get_code_slice"),
+                SimpleNamespace(name="get_pseudocode"),
                 SimpleNamespace(name="get_callers"),
                 SimpleNamespace(name="get_callees"),
                 SimpleNamespace(name="get_function_types"),

@@ -25,8 +25,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from crewai import Crew, Task
 
-from vdentify.agents.candidate_analyst import FUNCTION_BODY_EVIDENCE_RULE
-from vdentify.agents.evidence_binding import model_context_without_evidence_ids
+from vdentify.agents.evidence_binding import model_context_without_identifiers
 from vdentify.agents.report_writer import create_report_writer_agent
 from vdentify.agents.tasks import create_report_writing_task
 from vdentify.agents.vuln_analysis import create_finding_correlation_agent
@@ -37,13 +36,20 @@ from vdentify.runtime import (
     current_event_context,
     emit_event,
 )
+from vdentify.schemas.labels import change_labels as change_label_map
+from vdentify.schemas.labels import (
+    format_label_set,
+    hypothesis_labels,
+    label_of,
+    unknown_labels,
+)
 
 logger = logging.getLogger(__name__)
 
 DEEP_ANALYSIS_TOOLS = {
     "get_address_references",
     "get_assembly_diff",
-    "get_code_slice",
+    "get_pseudocode",
     "get_callers",
     "get_callees",
     "get_function_types",
@@ -55,7 +61,7 @@ DEEP_ANALYSIS_TOOLS = {
 
 
 INVESTIGATION_TASK_TEMPLATE = """\
-Investigate exactly candidate {candidate_id}.
+Investigate exactly the one candidate described here.
 
 This candidate is one function pair and nothing else:
 {scope_block}
@@ -103,13 +109,13 @@ operation and test the semantic relationships required by that hypothesis. When 
 computed value is claimed to affect another operation, follow that exact value to the
 operation and establish how it is consumed. When an ordering or state transition is
 claimed, establish the ordered events and the identity that connects them. Do not infer
-semantics from the shape of an added guard, ownership operation, bookkeeping operation,
-allocator, callback, or cleanup alone.
+semantics from operation names, categories, syntactic shapes, or familiar patch
+patterns. Establish every claimed semantic relationship from the available
+representation.
 
-State the extent of the object the operation accesses: what allocation, buffer, or field
-it belongs to, and how large that object is where the evidence shows it. An operation
-that writes past the object it was given is a different weakness from one that computes
-the wrong value, and only the extent separates them.
+When a hypothesis depends on an object's extent, identify the allocation, buffer, field,
+or region involved and establish its size where evidence permits. Do not require an
+extent claim for hypotheses whose semantics do not depend on memory boundaries.
 
 Evidence carries this, not inference. A call edge or a def-use edge is provenance for the
 step, not proof of attacker control or runtime impact, and a consumer no evidence names
@@ -127,27 +133,28 @@ operation and one candidate invariant relationship. Pattern similarity alone is
 insufficient. Mark the missing evidence in uncertainty rather than treating absence of
 a result as a refutation. Unresolved is not refuted.
 
-Use tools only to answer a named evidence gap. get_code_slice returns the complete
-pseudocode body. Use type and microcode evidence for ambiguous memory, lifetime,
-ownership, or value semantics.
+Use tools only to answer a named evidence gap. get_pseudocode returns the complete
+pseudocode body. Use type and microcode evidence when pseudocode does not establish the
+required object, memory, state, ownership, or value semantics.
 Use assembly only when pseudocode is absent or ambiguous. Call adjacency proves
 reachability, not value flow; use trace_value_flow only after selecting exact local
 source and sink instruction addresses from microcode or assembly. An unavailable tool
 result is not negative evidence.
 
-{function_body_evidence_rule}
-
 Targeted work orders from the deterministic gate:
 {work_order_json}
 
-Hypothesis history from earlier rounds, including terminal refutations:
+Hypothesis history from earlier rounds, including terminal refutations. Each entry
+carries the label you use to refer to that claim:
 {prior_hypothesis_json}
 
 An entry whose action is refute is terminal history. Do not retain or reintroduce that
-hypothesis_id. A materially different causal claim requires a new hypothesis identity.
+claim. A materially different causal claim is a new hypothesis, not a refinement.
 
 First complete the DeepAnalysisEntry without assigning a final CWE, CVSS score, or
-VulnerabilityFinding. Emit one WeaknessHypothesis per plausible causal primitive.
+VulnerabilityFinding. Emit zero or more WeaknessHypothesis records. Emit none when no
+causal security weakness satisfies the evidence threshold. When hypotheses are emitted,
+use one record per distinct causal primitive.
 
 Cite the evidence each hypothesis actually rests on in its evidence_refs, naming the
 side and function of every tool or code record you relied on. The changed function
@@ -155,14 +162,21 @@ bodies are attributed automatically, so list only the additional records. A hypo
 that cites another hypothesis' evidence claims support it does not have. Never create
 or copy an opaque evidence identifier; the pipeline resolves your citations.
 
-Carry an earlier hypothesis forward under its original hypothesis_id, and update that
-same hypothesis_id when refining the same causal claim. When this round's evidence
-contradicts an earlier hypothesis, withdraw it: add a hypothesis_refutations entry
-naming its hypothesis_id and the record that disproves it, and omit it from
-weakness_hypotheses. Withdrawing drops every finding classified from it, so refute only
-on contradicting evidence — an absent exploit, a missing tool result, or a merely
-weaker-looking claim is not a contradiction. A hypothesis cannot be both refuted and
-retained in the same round.
+Name the semantic changes each hypothesis explains in its change_labels, using the
+labels from the candidate's change_units. Name only the changes whose operation the
+claim actually accounts for. Two hypotheses that name the same change are competing
+readings of one edit and only the better-supported one is kept, so a claim about a
+different edit must name that edit instead.
+{change_label_line}
+
+To continue a claim from the history — including when you refine its wording — set
+refines to that claim's label. Leave refines empty for a claim you propose here for
+the first time. When this round's evidence contradicts an earlier claim, withdraw it:
+add a hypothesis_refutations entry naming its label and the record that disproves it,
+and omit it from weakness_hypotheses. Withdrawing drops every finding classified from
+it, so refute only on contradicting evidence — an absent exploit, a missing tool
+result, or a merely weaker-looking claim is not a contradiction. A claim cannot be both
+refuted and continued in the same round.
 
 Alternative CWE IDs belong to one hypothesis and are retrieval keys only.
 
@@ -182,12 +196,13 @@ investigation was produced under.
 
 
 CLASSIFICATION_TASK_TEMPLATE = """\
-Classify exactly candidate {candidate_id}.
+Classify exactly the one candidate described here.
 
 Deterministic compact evidence for this candidate, as a FunctionEvidencePair:
 {evidence_json}
 
-The completed investigation, as a CandidateInvestigation:
+The completed investigation, as a CandidateInvestigation. Each recorded hypothesis
+carries the label you use to refer to it:
 {investigation_json}
 
 The investigation was completed before taxonomy retrieval. Its analyses, hypotheses,
@@ -221,7 +236,7 @@ Copy the identity for the side described by the investigation verbatim into each
 finding's function_name and function_address, and never combine the two sides into one
 label.
 
-Return CandidateClassification with the exact candidate_id. When evidence spans value
+When evidence spans value
 production and consumption, compare the taxonomy semantics at each established point.
 Select the abstraction that matches the recorded root cause and operation without
 assuming that the producer or consumer takes precedence. Order points along one causal
@@ -231,13 +246,14 @@ for a step, not proof of taint, exploitability, or runtime impact, so do not ext
 chain to an outcome the evidence does not establish.
 
 Emit a VulnerabilityFinding only when the investigation establishes a causal weakness
-and a supplied taxonomy record matches it. Set finding.hypothesis_id to the supporting
-hypothesis. For every finding, emit one CweAdjudication whose selected_cwe_id is compared
-against every alternative proposed by that hypothesis; list every non-selected
-alternative in rejected_cwe_ids. Provenance is attached by the deterministic pipeline;
-do not create or copy opaque evidence identifiers. Return no finding whenever the causal
-proof or taxonomy match is insufficient, and request the specific evidence needed when
-that gap can be resolved.
+and a supplied taxonomy record matches it. Set the finding's hypothesis_label to the
+label of the hypothesis that supports it. For every finding, emit one CweAdjudication
+carrying that same label, whose selected_cwe_id is compared against every alternative
+proposed by that hypothesis; list every non-selected alternative in rejected_cwe_ids.
+The valid labels are exactly: {hypothesis_label_line}
+Provenance is attached by the deterministic pipeline; do not create or copy opaque
+evidence identifiers. Return no finding whenever the causal proof or taxonomy match is
+insufficient, and request the specific evidence needed when that gap can be resolved.
 
 Every finding must include CVSS31Metrics; application code computes the score. Set
 verified only when the static root cause and every claimed direct edge or value-flow
@@ -307,14 +323,24 @@ def _task_completion_callback(output: Any) -> None:
     )
 
 
-def _candidate_scoped_guardrail(candidate_id: str, artifact: str):
-    """Reject an answer that is untyped or scoped to a different candidate.
+def _typed_output_guardrail(
+    artifact: str,
+    *label_checks,
+    model: type[Any] | None = None,
+):
+    """Reject an answer that is untyped or names a label the prompt did not offer.
 
-    Both conditions used to raise from ``vdentify.cli`` after ``kickoff``, which
-    ended the entire run: one mis-copied ``candidate_id`` discarded every other
-    candidate's completed work. As a guardrail, CrewAI re-prompts with the reason
-    instead — up to ``Task.guardrail_max_retries`` — and only raises when the
-    model cannot comply, so a recoverable formatting slip stays recoverable.
+    CrewAI does not populate ``TaskOutput.pydantic`` before invoking a configured
+    guardrail, so this boundary validates raw output itself when a model is supplied.
+
+    CrewAI re-prompts with the rejection reason, up to
+    ``Task.guardrail_max_retries``, and only raises when the model cannot comply. A
+    label is checkable against a closed set the moment the answer parses; downstream
+    an unresolved reference costs either a whole round or a silently dropped finding,
+    neither recoverable once the round's tokens are spent.
+
+    Each ``label_checks`` entry is a callable taking the typed output and returning
+    a rejection message, or ``""`` when it is satisfied.
 
     The returned function carries no return annotation on purpose. This module
     uses PEP 563 string annotations, and ``Task``'s validator compares the raw
@@ -324,21 +350,117 @@ def _candidate_scoped_guardrail(candidate_id: str, artifact: str):
 
     def guardrail(output: Any):
         typed = output.pydantic
+        if typed is None and model is not None:
+            raw = getattr(output, "raw", None)
+            if isinstance(raw, str):
+                try:
+                    typed = model.model_validate_json(raw)
+                except (TypeError, ValueError):
+                    typed = None
+                else:
+                    output.pydantic = typed
         if typed is None:
             return False, (
-                f"Return exactly one JSON object matching the {artifact} schema for "
-                f"candidate {candidate_id}. The previous answer could not be parsed "
-                "into it."
+                f"Return exactly one JSON object matching the {artifact} schema. "
+                "The previous answer could not be parsed into it."
             )
-        if typed.candidate_id != candidate_id:
-            return False, (
-                f"Set candidate_id to exactly {candidate_id!r}. The previous answer "
-                f"reported {typed.candidate_id!r}, which is a different candidate; "
-                "analyse only the one this task names."
-            )
+        for check in label_checks:
+            message = check(typed)
+            if message:
+                return False, message
         return True, output
 
     return guardrail
+
+
+def _investigation_label_check(
+    hypothesis_labels: dict[str, str],
+    change_labels: dict[str, str],
+):
+    """Check every hypothesis label and semantic change label the analyst named."""
+
+    def check(typed: Any) -> str:
+        named_hypotheses = [
+            hypothesis.refines
+            for hypothesis in typed.weakness_hypotheses
+            if hypothesis.refines
+        ] + [
+            refutation.hypothesis_label
+            for refutation in typed.hypothesis_refutations
+        ]
+        unknown = unknown_labels(hypothesis_labels, named_hypotheses)
+        if unknown:
+            return (
+                f"These hypothesis labels do not exist: {', '.join(unknown)}. The "
+                f"hypothesis history offers exactly: "
+                f"{format_label_set(hypothesis_labels)}. Leave refines empty for a "
+                "claim you are proposing for the first time."
+            )
+        unknown = unknown_labels(
+            change_labels,
+            [
+                label
+                for hypothesis in typed.weakness_hypotheses
+                for label in hypothesis.change_labels
+            ],
+        )
+        if unknown:
+            return (
+                f"These semantic change labels do not exist: {', '.join(unknown)}. "
+                f"The candidate's change_units offer exactly: "
+                f"{format_label_set(change_labels)}."
+            )
+        if change_labels:
+            unnamed = [
+                hypothesis.invariant
+                for hypothesis in typed.weakness_hypotheses
+                if not hypothesis.change_labels
+            ]
+            if unnamed:
+                return (
+                    "Every hypothesis must name the semantic changes it explains in "
+                    f"change_labels, chosen from {format_label_set(change_labels)}. "
+                    f"{len(unnamed)} hypothesis(es) named none, starting with: "
+                    f"{unnamed[0][:120]}"
+                )
+        return ""
+
+    return check
+
+
+def _classification_label_check(hypothesis_labels: dict[str, str]):
+    """Check that every finding and adjudication names a recorded hypothesis."""
+
+    def check(typed: Any) -> str:
+        unknown = unknown_labels(
+            hypothesis_labels,
+            [finding.hypothesis_label for finding in typed.findings]
+            + [
+                adjudication.hypothesis_label
+                for adjudication in typed.cwe_adjudications
+            ],
+        )
+        if unknown:
+            return (
+                f"These hypothesis labels do not exist: {', '.join(unknown)}. The "
+                f"investigation recorded exactly: "
+                f"{format_label_set(hypothesis_labels)}."
+            )
+        unlabelled = [
+            finding.cwe_id
+            for finding in typed.findings
+            if not finding.hypothesis_label
+        ]
+        if unlabelled:
+            return (
+                "Every finding must name the hypothesis it classifies in "
+                f"hypothesis_label, chosen from "
+                f"{format_label_set(hypothesis_labels)}. Findings without one: "
+                f"{', '.join(unlabelled)}"
+            )
+        return ""
+
+    return check
 
 
 def create_candidate_investigation_crew(
@@ -363,10 +485,12 @@ def create_candidate_investigation_crew(
         [order.model_dump(mode="json") for order in work_orders],
         sort_keys=True,
     )
+    prior_labels = hypothesis_labels(prior_hypotheses)
+    change_labels = change_label_map(evidence.change_units)
     prior_hypothesis_json = json.dumps(
         [
             {
-                "hypothesis_id": hypothesis.hypothesis_id,
+                "label": label_of(prior_labels, hypothesis.hypothesis_id),
                 "action": hypothesis.action,
                 "invariant": hypothesis.invariant,
                 "causal_operation": hypothesis.causal_operation,
@@ -386,23 +510,29 @@ def create_candidate_investigation_crew(
     )
     investigation_task = Task(
         description=INVESTIGATION_TASK_TEMPLATE.format(
-            candidate_id=evidence.candidate_id,
             scope_block=candidate_scope_block(evidence),
             evidence_json=json.dumps(
-                model_context_without_evidence_ids(evidence), sort_keys=True
+                _labelled_evidence_context(evidence, change_labels), sort_keys=True
             ),
-            function_body_evidence_rule=FUNCTION_BODY_EVIDENCE_RULE,
             work_order_json=work_order_json,
             prior_hypothesis_json=prior_hypothesis_json,
+            change_label_line=(
+                f"The available semantic change labels are exactly: "
+                f"{format_label_set(change_labels)}."
+                if change_labels
+                else "This candidate carries no semantic change units."
+            ),
         ),
         expected_output=(
-            "CandidateInvestigation with analyses, retained causal hypotheses, "
+            "CandidateInvestigation with analyses, zero or more causal hypotheses, "
             "targeted evidence requests, and one evidence-backed conclusion."
         ),
         agent=analyst,
         output_pydantic=CandidateInvestigation,
-        guardrail=_candidate_scoped_guardrail(
-            evidence.candidate_id, "CandidateInvestigation"
+        guardrail=_typed_output_guardrail(
+            "CandidateInvestigation",
+            _investigation_label_check(prior_labels, change_labels),
+            model=CandidateInvestigation,
         ),
     )
     crew = Crew(
@@ -430,26 +560,33 @@ def create_candidate_classification_crew(
         max_iter=_agent_max_iterations(),
         verbose=_agent_verbose(),
     )
+    recorded_labels = hypothesis_labels(investigation.weakness_hypotheses)
+    change_labels = change_label_map(evidence.change_units)
     classification_task = Task(
         description=CLASSIFICATION_TASK_TEMPLATE.format(
-            candidate_id=evidence.candidate_id,
             cwe_reference=cwe_reference,
             scope_block=candidate_scope_block(evidence),
             evidence_json=json.dumps(
-                model_context_without_evidence_ids(_classification_evidence(evidence)),
+                _labelled_evidence_context(
+                    _classification_evidence(evidence), change_labels
+                ),
                 sort_keys=True,
             ),
             investigation_json=json.dumps(
-                model_context_without_evidence_ids(investigation), sort_keys=True
+                _labelled_investigation_context(investigation, recorded_labels),
+                sort_keys=True,
             ),
+            hypothesis_label_line=format_label_set(recorded_labels),
         ),
         expected_output=(
             "CandidateClassification grounded in the investigation and CWE reference."
         ),
         agent=classifier,
         output_pydantic=CandidateClassification,
-        guardrail=_candidate_scoped_guardrail(
-            evidence.candidate_id, "CandidateClassification"
+        guardrail=_typed_output_guardrail(
+            "CandidateClassification",
+            _classification_label_check(recorded_labels),
+            model=CandidateClassification,
         ),
     )
     crew = Crew(
@@ -460,6 +597,41 @@ def create_candidate_classification_crew(
         task_callback=_task_completion_callback,
     )
     return crew, classification_task
+
+
+def _labelled_evidence_context(
+    evidence: Any,
+    change_labels: dict[str, str],
+) -> dict[str, Any]:
+    """Serialize candidate evidence with change units named by label, not by digest.
+
+    The analyst names a change unit by its label, so the label is the only handle the
+    serialized evidence needs to carry. ``change_id`` and ``fingerprint`` are both
+    full sha256 digests and are dropped.
+    """
+    context = model_context_without_identifiers(evidence)
+    labels_by_change_id = {
+        change_id: label for label, change_id in change_labels.items()
+    }
+    for unit in context.get("change_units", []):
+        unit["label"] = labels_by_change_id.get(unit.pop("change_id", ""), "")
+        unit.pop("fingerprint", None)
+    return context
+
+
+def _labelled_investigation_context(
+    investigation: Any,
+    hypothesis_labels: dict[str, str],
+) -> dict[str, Any]:
+    """Serialize a completed investigation with its hypotheses named by label."""
+    context = model_context_without_identifiers(investigation)
+    for entry, hypothesis in zip(
+        context.get("weakness_hypotheses", []),
+        investigation.weakness_hypotheses,
+        strict=True,
+    ):
+        entry["label"] = label_of(hypothesis_labels, hypothesis.hypothesis_id)
+    return context
 
 
 def _classification_evidence(evidence: Any) -> Any:
@@ -583,11 +755,29 @@ def _classification_value_flow_edge(edge: dict) -> dict:
     } | {"source": endpoint(edge.get("source")), "sink": endpoint(edge.get("sink"))}
 
 
+def _mergeable_group_block(groups: list[list[tuple[str, str]]]) -> str:
+    """Render the function groups a correlated finding may be drawn from.
+
+    The gate accepts a merge only among functions this run's verified direct call
+    edges connect, and that edge set is pipeline state that never reaches a prompt.
+    Naming the groups is what makes the rule checkable by the correlator instead of
+    only by the gate — see :func:`vdentify.cli._mergeable_finding_groups`.
+    """
+    if not groups:
+        return "  (none — every finding must stay standalone)"
+    return "\n".join(
+        f"  group {index}: "
+        + ", ".join(f"{name} at {address}" for name, address in group)
+        for index, group in enumerate(groups, start=1)
+    )
+
+
 def create_evidence_report_crew(
     diff_result: Any,
     assessments: list[Any],
     *,
     correlate: bool = True,
+    mergeable_groups: list[list[tuple[str, str]]] | None = None,
 ) -> Crew:
     """Correlate compact candidate assessments, then write the final report.
 
@@ -597,10 +787,16 @@ def create_evidence_report_crew(
     then receives a deterministically built pass-through of the candidate
     findings instead of an LLM call, which is exactly what the correlator would
     have produced.
+
+    ``mergeable_groups`` are the function groups the gate would accept a merge
+    among, from :func:`vdentify.cli._mergeable_finding_groups`. They are stated in
+    the task because the verified call edges the rule turns on are pipeline state
+    the correlator is never shown.
     """
     from crewai import Crew, Process, Task
     from crewai.tasks.task_output import TaskOutput
 
+    from vdentify.agents.tasks import JSON_OUTPUT_CONSTRAINT
     from vdentify.schemas.models import (
         CandidateAssessmentBundle,
         DeepAnalysisResult,
@@ -615,11 +811,11 @@ def create_evidence_report_crew(
         max_iter=_agent_max_iterations(),
         verbose=_agent_verbose(),
     )
-    finding_assessments = [assessment for assessment in assessments if assessment.findings]
     bundle = CandidateAssessmentBundle(assessments=assessments)
     bundle_json = json.dumps(
-        model_context_without_evidence_ids(bundle), sort_keys=True
+        model_context_without_identifiers(bundle), sort_keys=True
     )
+    group_block = _mergeable_group_block(mergeable_groups or [])
     correlation_task = Task(
         description=f"""Correlate the supplied code-only candidate assessments.
 
@@ -648,20 +844,28 @@ remain without a finding; correlation cannot create a finding from it.
        (function name, address, vulnerability_type, cwe_id, and verified);
      - its own cwe_id AND vulnerability_type must each be one carried by a subsumed
        component (do not invent a new classification);
-     - the component functions must be connected by verified direct call edges in the
-       supplied evidence. Local value-flow evidence does not establish a cross-function
-       link and will not satisfy this requirement.
+     - every component function must come from ONE group below. Connectivity was
+       established by this run's verified direct call edges, which are not part of the
+       assessments you were given, so these groups are the whole of what can merge.
    Its own function identity should name the function where the effect occurs.
 
-Do not manufacture a cross-function story from adjacency, similar names, or a shared
-CWE alone — merge only on connected verified call-edge evidence. A merge whose
-component functions are not connected by verified direct call edges will be rejected.
+Function groups a correlated finding may be drawn from:
+{group_block}
+
+A group of one function means several candidate findings share that function; a group of
+several means verified direct call edges connect them. Two functions in different groups
+have no verified connection, so merging them will be rejected however well their
+descriptions fit together. Do not manufacture a cross-function story from adjacency,
+similar names, or a shared CWE. Local value-flow evidence is per-function and does not
+establish a cross-function link.
+
 Preserve CVSS31Metrics so code can calculate the score; correlation must not
 replace a local temporal sequence with a source-to-sink narrative. An empty finding
 list is valid. Preserve an existing finding with verified=false as an unverified finding,
 but do not infer from that flag alone that an unresolved assessment is a vulnerability,
 describe it as confirmed, or aggregate it into confirmed risk.
-""",
+"""
+        + JSON_OUTPUT_CONSTRAINT,
         expected_output="A correlated VulnAnalysisResult grounded in candidate evidence.",
         agent=correlation_agent,
         output_pydantic=VulnAnalysisResult,
@@ -670,11 +874,11 @@ describe it as confirmed, or aggregate it into confirmed risk.
         pass_through = VulnAnalysisResult(
             findings=[
                 finding
-                for assessment in finding_assessments
+                for assessment in assessments
                 for finding in assessment.findings
             ]
         )
-        pass_through_context = model_context_without_evidence_ids(pass_through)
+        pass_through_context = model_context_without_identifiers(pass_through)
         correlation_task.output = TaskOutput(
             description=correlation_task.description,
             raw=json.dumps(pass_through_context, sort_keys=True),
@@ -692,7 +896,7 @@ describe it as confirmed, or aggregate it into confirmed risk.
         report_agent,
         correlation_task,
         deep_analysis_json=json.dumps(
-            model_context_without_evidence_ids(deep_result), sort_keys=True
+            model_context_without_identifiers(deep_result), sort_keys=True
         ),
         diff_check_json=diff_result.model_dump_json(),
     )

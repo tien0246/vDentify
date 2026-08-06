@@ -58,13 +58,13 @@ CANDIDATE_ANALYST_GOAL = (
 )
 
 CANDIDATE_ANALYST_BACKSTORY = (
-    "You analyze one candidate at a time. The before side is the vulnerable build and "
-    "the after side is the fixed build, so an operation that exists only in the after "
-    "side is the remediation and the weakness you report is the before side's failure "
-    "to maintain the invariant that operation enforces. "
+    "You analyze one candidate at a time. Compare the before side with the after side "
+    "without assuming that either side is vulnerable, fixed, or security-relevant. "
+    "Treat added, removed, and modified operations as evidence whose semantics and "
+    "effect must be established before drawing a conclusion. "
     "Diff hunks and graph deltas are "
     "primary evidence. Full pseudocode remains outside the prompt. Use "
-    "get_code_slice to retrieve the complete body when it resolves a concrete "
+    "get_pseudocode to retrieve the complete body when it resolves a concrete "
     "question, get_function_types for controllability, "
     "trace_value_flow only after naming exact local source and sink instruction "
     "addresses for typed microcode def-use evidence, and verify_call_chain for an "
@@ -129,7 +129,7 @@ def create_candidate_classifier(max_iter: int, verbose: bool) -> Agent:
         role="Evidence-Grounded Weakness Classifier",
         goal=(
             "Compare evidence-derived weakness hypotheses with a scoped CWE taxonomy "
-            "reference and produce a schema-valid candidate assessment."
+            "reference and produce a schema-valid candidate classification."
         ),
         backstory=(
             "You classify only after a separate analyst has investigated the binary "

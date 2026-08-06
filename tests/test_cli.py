@@ -56,7 +56,7 @@ def _binql_tools():
         SimpleNamespace(name="compare_function_evidence_batch"),
         SimpleNamespace(name="get_address_references"),
         SimpleNamespace(name="get_assembly_diff"),
-        SimpleNamespace(name="get_code_slice"),
+        SimpleNamespace(name="get_pseudocode"),
         SimpleNamespace(name="get_function_types"),
         SimpleNamespace(name="get_microcode_slice"),
         SimpleNamespace(name="read_memory"),
@@ -978,7 +978,7 @@ class TestUnfulfilledEvidenceRequests:
         from vdentify.schemas.models import EvidenceRequest
 
         base = {
-            "kind": "code_slice",
+            "kind": "pseudocode",
             "role": "after",
             "function_name_or_address": "parse_header",
             "reason": "need the bounds check region",
@@ -1011,3 +1011,355 @@ class TestUnfulfilledEvidenceRequests:
         )
 
         assert remaining == []
+
+
+class TestLabelResolution:
+    """The CLI is where an agent's labels become the identifiers the ledger keys on.
+
+    Nothing downstream of these two functions works in label space: the hypothesis
+    ledger, the finding gate, and the cross-round merge all key on digests. Getting
+    the translation wrong is indistinguishable from an agent hallucinating a digest,
+    which is exactly what the labels were introduced to prevent.
+    """
+
+    @staticmethod
+    def _candidate(change_ids=("change-a", "change-b")):
+        from vdentify.schemas.models import (
+            FunctionEvidencePair,
+            SemanticChangeInstance,
+            SemanticChangeUnit,
+        )
+
+        return FunctionEvidencePair(
+            candidate_id="candidate-1",
+            similarity=0.9,
+            confidence=0.9,
+            change_units=[
+                SemanticChangeUnit(
+                    change_id=change_id,
+                    fingerprint=f"fingerprint-{change_id}",
+                    instances=[SemanticChangeInstance(candidate_id="candidate-1")],
+                    occurrence_count=1,
+                    provenance="normalized_pseudocode",
+                )
+                for change_id in change_ids
+            ],
+        )
+
+    @staticmethod
+    def _hypothesis(**overrides):
+        from vdentify.schemas.models import WeaknessHypothesis
+
+        fields = {
+            "invariant": "The destination must stay inside its allocated object.",
+            "causal_operation": "copies a caller-supplied length",
+            "demonstrated_effect": "writes past the destination object",
+            "candidate_cwe_ids": ["CWE-787"],
+        }
+        fields.update(overrides)
+        return WeaknessHypothesis(**fields)
+
+    @staticmethod
+    def _prior(hypothesis_id, action="support"):
+        from vdentify.schemas.models import HypothesisRevision
+
+        return HypothesisRevision(
+            hypothesis_id=hypothesis_id,
+            action=action,
+            invariant="An earlier reading of the same change.",
+            causal_operation="reads a caller-supplied length",
+            demonstrated_effect="reads past the source object",
+            candidate_cwe_ids=["CWE-125"],
+        )
+
+    def test_refines_preserves_a_claim_identity_across_a_refinement(self):
+        """A refined claim keeps its identity; without this it forked in the ledger.
+
+        ``hypothesis_id`` is derived from the invariant, causal operation, and
+        demonstrated effect, so refining any of that wording yields a different
+        digest. The refined claim would then register as a second, competing
+        hypothesis while the original stayed in the ledger unrefuted.
+        """
+        from vdentify.cli import _resolve_investigation_labels
+        from vdentify.schemas.models import CandidateInvestigation
+
+        candidate = self._candidate()
+        prior = self._prior("prior-digest")
+        refined = self._hypothesis(
+            refines="H1",
+            demonstrated_effect="writes past the destination object by four bytes",
+            change_labels=["C1"],
+        )
+        assert refined.hypothesis_id != "prior-digest"
+        investigation = CandidateInvestigation(
+            analyses=[], weakness_hypotheses=[refined]
+        )
+
+        _resolve_investigation_labels(candidate, investigation, (prior,))
+
+        assert investigation.weakness_hypotheses[0].hypothesis_id == "prior-digest"
+        assert investigation.candidate_id == "candidate-1"
+
+    def test_a_new_claim_keeps_its_derived_identity(self):
+        from vdentify.cli import _resolve_investigation_labels
+        from vdentify.schemas.models import CandidateInvestigation
+
+        candidate = self._candidate()
+        fresh = self._hypothesis(change_labels=["C1"])
+        derived = fresh.hypothesis_id
+        investigation = CandidateInvestigation(
+            analyses=[], weakness_hypotheses=[fresh]
+        )
+
+        _resolve_investigation_labels(
+            candidate, investigation, (self._prior("prior-digest"),)
+        )
+
+        assert investigation.weakness_hypotheses[0].hypothesis_id == derived
+
+    def test_a_hypothesis_claims_only_the_changes_it_named(self):
+        """The fix for a collapse that could report at most one weakness per candidate.
+
+        Every hypothesis used to be handed the candidate's entire ``change_ids``
+        list, because nothing ever asked which change a claim explained.
+        ``_gate_findings`` reads that list as "the changes this finding claims" and
+        keeps one finding per change, so the first finding claimed every change and
+        every sibling was dropped as a competing reading of it.
+        """
+        from vdentify.cli import _resolve_investigation_labels
+        from vdentify.schemas.models import CandidateInvestigation
+
+        candidate = self._candidate()
+        investigation = CandidateInvestigation(
+            analyses=[],
+            weakness_hypotheses=[
+                self._hypothesis(change_labels=["C1"]),
+                self._hypothesis(
+                    causal_operation="frees the object before its last use",
+                    demonstrated_effect="dereferences a reclaimed object",
+                    change_labels=["C2"],
+                ),
+            ],
+        )
+
+        _resolve_investigation_labels(candidate, investigation, ())
+
+        claimed = [h.change_ids for h in investigation.weakness_hypotheses]
+        assert claimed == [["change-a"], ["change-b"]]
+        # Nothing is left in label space for a later stage to reinterpret.
+        assert all(h.change_labels == [] for h in investigation.weakness_hypotheses)
+        assert all(h.refines == "" for h in investigation.weakness_hypotheses)
+
+    def test_a_refutation_naming_no_known_claim_is_dropped_not_propagated(self):
+        """An unresolvable withdrawal must withdraw nothing.
+
+        The task guardrail rejects unknown labels first, so reaching here means the
+        analyst could not comply across every retry. Keeping the hypothesis is the
+        conservative outcome; propagating an empty target would have made
+        ``_merge_round_artifacts`` discard the whole round.
+        """
+        from vdentify.cli import _resolve_investigation_labels
+        from vdentify.schemas.models import (
+            CandidateInvestigation,
+            HypothesisRefutation,
+        )
+
+        candidate = self._candidate()
+        investigation = CandidateInvestigation(
+            analyses=[],
+            hypothesis_refutations=[
+                HypothesisRefutation(
+                    hypothesis_label="H1",
+                    reason="The microcode contradicts the recorded operation.",
+                ),
+                HypothesisRefutation(
+                    hypothesis_label="H9",
+                    reason="This label was never offered by the task.",
+                ),
+            ],
+        )
+
+        _resolve_investigation_labels(
+            candidate, investigation, (self._prior("prior-digest"),)
+        )
+
+        assert [r.hypothesis_id for r in investigation.hypothesis_refutations] == [
+            "prior-digest"
+        ]
+
+    def test_classification_labels_resolve_to_the_recorded_hypotheses(self):
+        from vdentify.cli import _resolve_classification_labels
+        from vdentify.schemas.models import (
+            CandidateClassification,
+            CVSS31Metrics,
+            CweAdjudication,
+            SeverityLevel,
+            VulnerabilityFinding,
+        )
+
+        candidate = self._candidate()
+        recorded = [
+            self._hypothesis(),
+            self._hypothesis(
+                causal_operation="frees the object before its last use",
+                demonstrated_effect="dereferences a reclaimed object",
+            ),
+        ]
+        finding = VulnerabilityFinding(
+            function_name="copy_field",
+            function_address="0x1000",
+            hypothesis_label="H2",
+            vulnerability_type="use after free",
+            cwe_id="CWE-416",
+            root_cause="The object is reclaimed before its last use.",
+            severity=SeverityLevel.HIGH,
+            cvss_estimate=7.5,
+            cvss_metrics=CVSS31Metrics(
+                attack_vector="network",
+                attack_complexity="low",
+                privileges_required="none",
+                user_interaction="none",
+                scope="unchanged",
+                confidentiality="high",
+                integrity="high",
+                availability="high",
+            ),
+            exploitability="Reclaimed object state is reachable.",
+            attack_vectors=["network"],
+            confidence=0.8,
+        )
+        classification = CandidateClassification(
+            findings=[finding],
+            cwe_adjudications=[
+                CweAdjudication(
+                    hypothesis_label="H2",
+                    selected_cwe_id="CWE-416",
+                    rationale="The lifetime evidence matches this record exactly.",
+                ),
+                CweAdjudication(
+                    hypothesis_label="H5",
+                    selected_cwe_id="CWE-787",
+                    rationale="This label was never recorded by the investigation.",
+                ),
+            ],
+        )
+
+        _resolve_classification_labels(candidate, classification, recorded)
+
+        assert classification.candidate_id == "candidate-1"
+        assert (
+            classification.findings[0].hypothesis_id == recorded[1].hypothesis_id
+        )
+        assert classification.findings[0].hypothesis_label == ""
+        # The unresolvable adjudication is dropped rather than left keyed to nothing,
+        # where it would have looked like an adjudication for a real hypothesis.
+        assert [a.hypothesis_id for a in classification.cwe_adjudications] == [
+            recorded[1].hypothesis_id
+        ]
+
+
+class TestMergeableFindingGroups:
+    """The groups the correlation task is given must be exactly what the gate accepts.
+
+    The task used to assert three times that a merge needs functions "connected by
+    verified direct call edges in the supplied evidence", while those edges live in
+    CandidateWorkState and never reach a prompt. Enumerating the groups is what makes
+    the rule checkable by the correlator rather than only by the gate.
+    """
+
+    @staticmethod
+    def _finding(name: str, address: str = "0x1000"):
+        return SimpleNamespace(
+            function_name=name,
+            function_address=address,
+            vulnerability_type="Use-After-Free",
+            cwe_id="CWE-416",
+            verified=True,
+            correlated_from=[],
+        )
+
+    def _groups(self, findings, edges=frozenset()):
+        from vdentify.cli import _mergeable_finding_groups
+
+        return _mergeable_finding_groups(
+            [SimpleNamespace(findings=list(findings))], edges
+        )
+
+    def test_a_lone_finding_yields_no_group(self):
+        assert self._groups([self._finding("parse")]) == []
+
+    def test_unconnected_findings_yield_no_group(self):
+        findings = [self._finding("src"), self._finding("dst")]
+
+        assert self._groups(findings) == []
+
+    def test_two_findings_on_one_function_form_a_single_node_group(self):
+        # The gate's connectivity check is vacuous for one node, so no edge is needed.
+        findings = [self._finding("parse", "0x2000"), self._finding("parse", "0x2000")]
+
+        assert self._groups(findings) == [[("parse", "0x2000")]]
+
+    def test_a_verified_before_edge_groups_the_two_functions(self):
+        findings = [self._finding("src"), self._finding("dst")]
+        edges = frozenset({("before", "src", "0x1000", "dst", "0x1000")})
+
+        assert self._groups(findings, edges) == [
+            [("dst", "0x1000"), ("src", "0x1000")]
+        ]
+
+    def test_edges_group_transitively(self):
+        findings = [self._finding("a"), self._finding("b"), self._finding("c")]
+        edges = frozenset({
+            ("before", "a", "0x1000", "b", "0x1000"),
+            ("before", "b", "0x1000", "c", "0x1000"),
+        })
+
+        assert self._groups(findings, edges) == [
+            [("a", "0x1000"), ("b", "0x1000"), ("c", "0x1000")]
+        ]
+
+    def test_separate_components_stay_separate_groups(self):
+        findings = [
+            self._finding("a"),
+            self._finding("b"),
+            self._finding("c"),
+            self._finding("d"),
+        ]
+        edges = frozenset({
+            ("before", "a", "0x1000", "b", "0x1000"),
+            ("before", "c", "0x1000", "d", "0x1000"),
+        })
+
+        assert self._groups(findings, edges) == [
+            [("a", "0x1000"), ("b", "0x1000")],
+            [("c", "0x1000"), ("d", "0x1000")],
+        ]
+
+    def test_an_unconnected_function_is_omitted_rather_than_listed_alone(self):
+        # Listing it would invite a merge the gate rejects.
+        findings = [self._finding("a"), self._finding("b"), self._finding("lonely")]
+        edges = frozenset({("before", "a", "0x1000", "b", "0x1000")})
+
+        assert self._groups(findings, edges) == [
+            [("a", "0x1000"), ("b", "0x1000")]
+        ]
+
+    def test_the_gate_accepts_a_merge_drawn_from_one_group(self):
+        """Closes the loop: a group is not just advice, it is what passes the gate."""
+        from vdentify.cli import _validate_report_provenance
+
+        source = self._finding("src")
+        sink = self._finding("dst")
+        assessments = [SimpleNamespace(findings=[source, sink])]
+        edges = frozenset({("before", "src", "0x1000", "dst", "0x1000")})
+
+        groups = self._groups([source, sink], edges)
+        assert [name for name, _ in groups[0]] == ["dst", "src"]
+
+        correlated = self._finding("dst")
+        correlated.correlated_from = [source, sink]
+        _validate_report_provenance(
+            SimpleNamespace(findings=[correlated]),
+            assessments,
+            verified_direct_edges=edges,
+        )

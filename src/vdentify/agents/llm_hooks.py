@@ -401,7 +401,7 @@ def _record_value_flow(value_flow: tuple[str, str, str, str, str]) -> None:
 def _record_invalid_input_role(tool_name: str, tool_args: dict | str) -> None:
     """Record model-supplied roles outside the BinQL tool contract."""
     if tool_name not in {
-        "get_code_slice",
+        "get_pseudocode",
         "get_address_references",
         "read_memory",
         "get_function_types",

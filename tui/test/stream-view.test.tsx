@@ -89,14 +89,14 @@ test("shows tool call arguments and output distinctly from an error", async () =
 test("accepts a focusedId (jumped to from Activity) without crashing, for any or no match", async () => {
   const entries = [
     { id: "op-1", kind: "llm", name: "candidate_analyst", status: "completed" },
-    { id: "op-2", kind: "tool", name: "get_code_slice", status: "completed" },
+    { id: "op-2", kind: "tool", name: "get_pseudocode", status: "completed" },
   ]
   const matching = await testRender(
     () => <StreamView entries={entries} focusedId="op-2" />,
     { width: 120, height: 20 },
   )
   await matching.renderOnce()
-  expect(matching.captureCharFrame()).toContain("get_code_slice")
+  expect(matching.captureCharFrame()).toContain("get_pseudocode")
   matching.renderer.destroy()
 
   const noMatch = await testRender(

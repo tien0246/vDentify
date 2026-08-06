@@ -205,6 +205,7 @@ def _verified_with_flow_claim(
         conclusion="supported",
         cwe_adjudications=[
             CweAdjudication(
+                hypothesis_label="H1",
                 hypothesis_id=hypothesis.hypothesis_id,
                 selected_cwe_id="CWE-120",
                 evidence_ids=["before-code-evidence"],
@@ -778,7 +779,7 @@ def test_investigation_cache_is_scoped_to_targeted_evidence(tmp_path):
 
     candidate.targeted_evidence.append(TargetedEvidence(
         request=EvidenceRequest(
-            kind="code_slice",
+            kind="pseudocode",
             role="before",
             function_name_or_address="0x1000",
             reason="Resolve the omitted operation.",
@@ -810,7 +811,7 @@ def test_investigation_cache_is_scoped_to_targeted_evidence(tmp_path):
 
 def test_work_order_deduplication_reuses_complete_function_body():
     first = EvidenceRequest(
-        kind="code_slice",
+        kind="pseudocode",
         role="before",
         function_name_or_address="0x1000",
         reason="Inspect the unresolved operation in this function.",
@@ -896,7 +897,7 @@ def test_truncated_hunk_requests_complete_pseudocode():
     ]
 
     requests = CandidatePipeline._derive_work_orders(candidate, _rejected())
-    code_request = next(request for request in requests if request.kind == "code_slice")
+    code_request = next(request for request in requests if request.kind == "pseudocode")
 
     assert code_request.function_name_or_address == "0x00001000"
     assert "start_line" not in type(code_request).model_fields
@@ -905,7 +906,7 @@ def test_truncated_hunk_requests_complete_pseudocode():
 
 def test_unclassified_candidate_can_request_evidence_before_rejection(tmp_path):
     request = EvidenceRequest(
-        kind="code_slice",
+        kind="pseudocode",
         role="before",
         function_name_or_address="0x1000",
         reason="The omitted operation determines whether the invariant is violated.",
@@ -1606,7 +1607,7 @@ def test_binding_states_attributed_evidence_the_analyst_left_uncited():
     """
     from vdentify.agents.evidence_binding import (
         bind_investigation_evidence,
-        model_context_without_evidence_ids,
+        model_context_without_identifiers,
     )
 
     candidate = _candidate_with_tool_evidence()
@@ -1628,7 +1629,7 @@ def test_binding_states_attributed_evidence_the_analyst_left_uncited():
     assert [
         (reference.role, reference.function_name) for reference in silent.evidence_refs
     ] == [("before", "copy_field")]
-    context = model_context_without_evidence_ids(investigation)
+    context = model_context_without_identifiers(investigation)
     rendered = json.dumps(context)
     assert "before-code-evidence" not in rendered
     assert "copy_field" in rendered
@@ -1749,6 +1750,7 @@ def test_refutation_appends_a_ledger_revision_that_drops_its_findings(tmp_path):
         weakness_hypotheses=[hypothesis],
         cwe_adjudications=[
             CweAdjudication(
+                hypothesis_label="H1",
                 hypothesis_id=hypothesis.hypothesis_id,
                 selected_cwe_id="CWE-120",
                 evidence_ids=["before-code-evidence"],
@@ -1770,6 +1772,7 @@ def test_refutation_appends_a_ledger_revision_that_drops_its_findings(tmp_path):
         weakness_hypotheses=[],
         hypothesis_refutations=[
             HypothesisRefutation(
+                hypothesis_label="H1",
                 hypothesis_id="hypothesis-1",
                 reason=(
                     "The microcode shows the destination is reallocated to the "
@@ -1805,6 +1808,7 @@ def test_refutation_of_an_unknown_hypothesis_is_rejected(tmp_path):
         findings=[],
         hypothesis_refutations=[
             HypothesisRefutation(
+                hypothesis_label="H1",
                 hypothesis_id="never-proposed",
                 reason="The evidence contradicts a claim that was never recorded.",
             )
@@ -1846,6 +1850,7 @@ def test_refuted_hypothesis_cannot_be_reintroduced_with_the_same_identity(tmp_pa
         findings=[],
         hypothesis_refutations=[
             HypothesisRefutation(
+                hypothesis_label="H1",
                 hypothesis_id="hypothesis-1",
                 reason=(
                     "The new evidence shows the destination is resized before the "
@@ -1868,21 +1873,26 @@ def test_refuted_hypothesis_cannot_be_reintroduced_with_the_same_identity(tmp_pa
 
 
 def test_investigation_cannot_refute_and_retain_the_same_hypothesis():
+    """The contradiction is caught in label space, the only shared space at parse time.
+
+    ``hypothesis_id`` is derived from the claim's own text, so a round that refined
+    one hypothesis while withdrawing it produced two different digests and slipped
+    through. The label the analyst copied is the same on both sides.
+    """
     hypothesis = _hypothesis(
         "hypothesis-1",
         "The changed length bypasses the destination bound.",
-    )
+    ).model_copy(update={"refines": "H1"})
 
     with pytest.raises(
         ValueError, match="cannot be refuted and retained in one round"
     ):
         CandidateInvestigation(
-            candidate_id="candidate-1",
             analyses=[],
             weakness_hypotheses=[hypothesis],
             hypothesis_refutations=[
                 HypothesisRefutation(
-                    hypothesis_id="hypothesis-1",
+                    hypothesis_label="H1",
                     reason=(
                         "The microcode contradicts the recorded causal operation."
                     ),
@@ -2591,7 +2601,7 @@ def test_last_valid_assessment_survives_later_agent_output_error(tmp_path):
     assessment.findings[0].verified = False
     assessment.evidence_requests = [
         EvidenceRequest(
-            kind="code_slice",
+            kind="pseudocode",
             role="before",
             function_name_or_address="copy_field",
             reason="Inspect the complete changed function.",
@@ -2630,7 +2640,7 @@ def test_last_valid_assessment_survives_later_agent_output_error(tmp_path):
 def test_repeated_targeted_evidence_stops_without_another_llm_round(tmp_path):
     candidate = _candidate()
     request = EvidenceRequest(
-        kind="code_slice",
+        kind="pseudocode",
         role="before",
         function_name_or_address="copy_field",
         reason="Inspect the complete changed operation before adjudication.",
@@ -2738,6 +2748,7 @@ def test_later_taxonomy_redraw_cannot_reclassify_an_unrefuted_hypothesis():
     current.findings[0].cwe_id = "CWE-787"
     current.findings[0].vulnerability_type = "Out-of-Bounds Write"
     current.cwe_adjudications[0] = CweAdjudication(
+        hypothesis_label="H1",
         hypothesis_id=current.findings[0].hypothesis_id,
         selected_cwe_id="CWE-787",
         rejected_cwe_ids=["CWE-120"],
@@ -2826,6 +2837,7 @@ def test_supported_gate_requires_primitive_chain_and_cwe_adjudication(tmp_path):
         weakness_hypotheses=[hypothesis],
         cwe_adjudications=[
             CweAdjudication(
+                hypothesis_label="H1",
                 hypothesis_id=hypothesis.hypothesis_id,
                 selected_cwe_id="CWE-787",
                 rejected_cwe_ids=["CWE-120"],
@@ -2875,6 +2887,7 @@ def test_cwe_adjudication_must_compare_every_hypothesis_alternative(tmp_path):
         weakness_hypotheses=[hypothesis],
         cwe_adjudications=[
             CweAdjudication(
+                hypothesis_label="H1",
                 hypothesis_id=hypothesis.hypothesis_id,
                 selected_cwe_id="CWE-787",
                 evidence_ids=["before-code-evidence"],
@@ -2936,6 +2949,7 @@ def test_classified_cwe_may_be_a_taxonomy_relative_of_the_hypothesis_seeds(tmp_p
         weakness_hypotheses=[hypothesis],
         cwe_adjudications=[
             CweAdjudication(
+                hypothesis_label="H1",
                 hypothesis_id=hypothesis.hypothesis_id,
                 selected_cwe_id="CWE-121",
                 rejected_cwe_ids=["CWE-787", "CWE-120"],
@@ -2985,6 +2999,7 @@ def test_non_seed_cwe_still_must_compare_every_seed_alternative(tmp_path):
         weakness_hypotheses=[hypothesis],
         cwe_adjudications=[
             CweAdjudication(
+                hypothesis_label="H1",
                 hypothesis_id=hypothesis.hypothesis_id,
                 selected_cwe_id="CWE-121",
                 rejected_cwe_ids=["CWE-787"],
@@ -3053,6 +3068,7 @@ def test_overlapping_supported_hypotheses_cannot_emit_two_findings(tmp_path):
         findings.append(finding)
         adjudications.append(
             CweAdjudication(
+                hypothesis_label="H1",
                 hypothesis_id=hypothesis.hypothesis_id,
                 selected_cwe_id=hypothesis.candidate_cwe_ids[0],
                 evidence_ids=["before-code-evidence"],

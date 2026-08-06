@@ -79,6 +79,7 @@ def bind_assessment_evidence(
     hypotheses = {
         hypothesis.hypothesis_id: hypothesis
         for hypothesis in assessment.weakness_hypotheses
+        if hypothesis.hypothesis_id
     }
     for adjudication in assessment.cwe_adjudications:
         hypothesis = hypotheses.get(adjudication.hypothesis_id)
@@ -294,22 +295,41 @@ def _normalize_address(value: str) -> str:
     return _canonical_address(value)
 
 
-def strip_internal_evidence_ids(value: Any) -> Any:
-    """Remove opaque provenance keys before serializing context for an LLM."""
+INTERNAL_IDENTIFIER_KEYS = frozenset({
+    "evidence_id",
+    "evidence_ids",
+    "conclusion_evidence_ids",
+    "hypothesis_id",
+    "change_ids",
+    "candidate_id",
+})
+"""Pipeline-owned identifier keys that never appear in a prompt.
+
+``SkipJsonSchema`` keeps a field out of the schema an agent must satisfy, but
+``model_dump`` still emits it, so an agent asked for none of these would still read
+all of them. Every one is an opaque digest with no natural-key equivalent an agent
+could restate, and reading one is the first step to quoting it back. What an agent
+must name instead is a ``(role, function)`` citation or a short label — see
+:mod:`vdentify.schemas.labels`.
+"""
+
+
+def strip_internal_identifiers(value: Any) -> Any:
+    """Remove opaque pipeline identifiers before serializing context for an LLM."""
     if type(value) is dict:
         return {
-            key: strip_internal_evidence_ids(item)
+            key: strip_internal_identifiers(item)
             for key, item in value.items()
-            if key not in {"evidence_id", "evidence_ids", "conclusion_evidence_ids"}
+            if key not in INTERNAL_IDENTIFIER_KEYS
         }
     if type(value) is list:
-        return [strip_internal_evidence_ids(item) for item in value]
+        return [strip_internal_identifiers(item) for item in value]
     return value
 
 
-def model_context_without_evidence_ids(model: Any) -> dict[str, Any]:
-    """Serialize a Pydantic artifact without exposing its provenance keys."""
+def model_context_without_identifiers(model: Any) -> dict[str, Any]:
+    """Serialize a Pydantic artifact without exposing its internal identifiers."""
     return cast(
         dict[str, Any],
-        strip_internal_evidence_ids(model.model_dump(mode="json")),
+        strip_internal_identifiers(model.model_dump(mode="json")),
     )
