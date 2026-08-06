@@ -819,3 +819,7 @@ def test_the_chain_contract_does_not_require_reaching_the_effect():
     primitive = hypothesis["exploitation_primitive"]["description"]
     assert "stops short of belongs in uncertainty" in primitive
     assert "not omitted" in primitive
+
+    # The field the other two send the gap to must say it holds one.
+    gap = hypothesis["uncertainty"]["description"]
+    assert "a step the causal chain stops short of" in gap

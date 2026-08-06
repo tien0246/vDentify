@@ -580,7 +580,10 @@ class WeaknessHypothesis(HypothesisRevision):
     change_ids: SkipJsonSchema[list[str]] = Field(default_factory=list)
     uncertainty: str = Field(
         default="",
-        description="Evidence gap that distinguishes the proposed classifications",
+        description=(
+            "Evidence gap this claim carries: a step the causal chain stops short of, "
+            "or what would distinguish the proposed classifications"
+        ),
     )
 
     @field_validator("change_labels")
