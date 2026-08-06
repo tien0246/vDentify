@@ -6,7 +6,10 @@ description: Proof obligations for a bounds-or-capacity hypothesis - a memory ac
 For a hypothesis using this procedure, establish every proof obligation separately.
 
 1. Identify the object the access reads or writes — the allocation, buffer, or field it
-   belongs to — and state its extent where the evidence shows it.
+   belongs to — and state its extent where the evidence shows it. State where it lives when
+   the evidence shows that too: an allocator or reallocator call, a frame slot, a static
+   object. The same access beyond the same extent is a different weakness depending on the
+   storage, so leaving it unstated reports less than the evidence established.
 2. Identify the value that indexes or offsets the access, and where that value is produced.
    Enumerate every access that value reaches before choosing which one the hypothesis is
    about, including the writes the changed function performs itself — a stored length, a

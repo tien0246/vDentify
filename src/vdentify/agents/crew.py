@@ -228,7 +228,11 @@ against only the relevant taxonomy neighborhood below:
 The taxonomy reference is not vulnerability evidence. Select a final CWE only when its
 definition and abstraction match the recorded invariant, causal operation, and
 demonstrated effect. Do not automatically prefer a child, parent, first candidate, or
-advisory label. A record from the reference that is not one of the hypothesis' own
+advisory label. Where two supplied records differ only by a condition the hypothesis
+establishes — the storage an object lives in, the direction of an access, the kind of
+value — select the record that condition matches, and do not descend to one whose extra
+condition the hypothesis leaves unestablished. Stopping at the more general record
+because the hypothesis proposed it reports less than the investigation established. A record from the reference that is not one of the hypothesis' own
 candidate_cwe_ids is a legitimate choice when it matches the evidence more closely.
 If the supplied taxonomy records cannot support a classification, request the missing
 evidence or return no finding.

@@ -379,6 +379,34 @@ def test_investigation_prompt_carries_labels_and_leaks_no_digest(monkeypatch):
     assert "C1, C2" in task.description
 
 
+def test_classification_picks_the_record_a_established_condition_matches():
+    """Anchoring on the proposal stopped a run at the parent of what it established.
+
+    A hypothesis proposed only the out-of-bounds-write base, then its own adjudication
+    wrote that the wrap "shrinks the heap allocation" before the write. The heap-specific
+    record was in the supplied reference as a child of the proposed one, and the rationale
+    given for the broader choice was that no alternative had been proposed.
+    """
+    from vdentify.agents.crew import CLASSIFICATION_TASK_TEMPLATE
+
+    template = " ".join(CLASSIFICATION_TASK_TEMPLATE.split())
+
+    assert "differ only by a condition the hypothesis establishes" in template
+    assert "the storage an object lives in" in template
+    assert "do not descend to one whose extra condition the hypothesis leaves unestablished" in template
+    assert "because the hypothesis proposed it reports less than the investigation established" in template
+
+
+def test_bounds_asks_where_the_object_lives():
+    """The same access beyond the same extent is a different weakness per storage."""
+    bodies = _skill_bodies()
+    body = bodies["bounds-capacity-guard"]
+
+    assert "State where it lives when the evidence shows that too" in body
+    assert "an allocator or reallocator call, a frame slot, a static object" in body
+    assert "a different weakness depending on the storage" in body
+
+
 def test_classification_prompt_carries_labels_and_leaks_no_digest(monkeypatch):
     from vdentify.agents.crew import create_candidate_classification_crew
     from vdentify.schemas.models import CandidateInvestigation, WeaknessHypothesis
