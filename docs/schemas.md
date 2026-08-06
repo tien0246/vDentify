@@ -291,9 +291,9 @@ A candidate weakness awaiting taxonomy comparison. Subclass of `HypothesisRevisi
 | `action` | `Literal["propose","support","refute"]` | `"support"` | Ledger action; pipeline-assigned, hidden from the model |
 | `invariant` | `str` | required, `min_length=10` | Security invariant the evidence may establish |
 | `causal_operation` | `str` | required, `min_length=5` | Operation that may violate the invariant |
-| `exploitation_primitive` | `str` | `""` | Capability established by static evidence |
+| `exploitation_primitive` | `str` | `""` | Capability established by static evidence; required for a classifiable claim |
 | `demonstrated_effect` | `str` | required, `min_length=5` | Effect the evidence supports |
-| `causal_chain` | `list[str]` | `[]` | Ordered steps from violation to effect |
+| `causal_chain` | `list[str]` | `[]` | Ordered steps from violation to effect; `CAUSAL_CHAIN_MIN_STEPS` for a classifiable claim |
 | `candidate_cwe_ids` | `list[str]` | required, 1–5 entries | Retrieval keys, not classifications |
 | `change_labels` | `list[str]` | `[]` | Labels of the change units this claim explains |
 | `change_ids` | `list[str]` | `[]` | `SkipJsonSchema`; resolved from `change_labels` |
@@ -553,6 +553,13 @@ grade its own output.
 `^[a-z][a-z0-9_]*$`, and a `message` (`min_length=10`). `DiagnosticCategory` is a string
 enum of `agent_error` (the model produced bad output) and `pipeline_limitation` (a
 capability was missing), so the two failure modes stay machine-distinguishable.
+
+A supported investigation whose classification returned no finding reports which of the
+two applies. Evidence requests left outstanding mean the round ended with the classifier
+still waiting, and whether any tool could have served the request is a property of the
+pipeline, so that is `hypothesis_unclassified_pending_evidence`. No requests means it
+declined without asking, which its task forbids:
+`hypothesis_unclassified_without_reason`.
 
 ### `AnalysisQuality`
 

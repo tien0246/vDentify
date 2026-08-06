@@ -60,12 +60,14 @@ def test_llm_context_strips_internal_evidence_identifiers():
     assert context == {"nested": {"reasoning": "retained"}}
 
 
-def test_only_the_tool_holding_crew_caches_tool_results(monkeypatch):
-    """Tool caching is on where tools exist and absent where they do not.
+def test_the_crews_do_not_carry_a_second_tool_result_cache(monkeypatch):
+    """Tool answers are retained by the BinQL server, keyed on the query text.
 
-    Every BinQL tool reads one immutable CodeQL database, so an identical call has an
-    identical answer for the life of the run. The classification crew holds no tools,
-    so enabling it there would claim a behaviour it cannot have.
+    A CrewAI cache belongs to an agent, the framework gives every copy of an agent a
+    fresh handler by design, and one crew is built per candidate round — so it cannot
+    span the rounds where a candidate re-asks the same question. Enabling it as well
+    would put two mechanisms on one job and imply the round-spanning behaviour lives
+    here.
     """
     from vdentify.agents.crew import (
         create_candidate_classification_crew,
@@ -83,30 +85,8 @@ def test_only_the_tool_holding_crew_caches_tool_results(monkeypatch):
         candidate, CandidateInvestigation(analyses=[]), []
     )
 
-    assert investigation_crew.cache is True
+    assert investigation_crew.cache is False
     assert classification_crew.cache is False
-
-
-def test_the_tool_cache_outlives_the_crew_that_used_it(monkeypatch):
-    """A crew's own handler expires with the round, so repeats never hit it.
-
-    One crew is built per candidate round. The handler has to be the run's, or the
-    second round re-runs every read the first round already paid for.
-    """
-    from vdentify.agents.crew import create_candidate_investigation_crew, run_tool_cache
-
-    _stub_agent_construction(monkeypatch)
-    candidate = _labelled_candidate()
-
-    first, _first_task = create_candidate_investigation_crew(candidate, (), [], ())
-    second, _second_task = create_candidate_investigation_crew(candidate, (), [], ())
-
-    shared = run_tool_cache()
-    assert shared is not None
-    for built in (first, second):
-        assert built._cache_handler is shared
-        assert built.agents[0].cache_handler is shared
-        assert built.agents[0].tools_handler.cache is shared
 
 
 def test_deep_analysis_tool_set_matches_surviving_binql_tools():

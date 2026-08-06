@@ -201,6 +201,24 @@ the candidate died rather than being recorded as a rejection. A dismissal whose
 `unresolved` for the same reason: dismissal ends a candidate, so an unexplained one buys
 another round instead of standing, and raising would only repeat the same request.
 
+`supported` carries one further condition, and for the same reason. The finding gate keeps
+a finding only when its hypothesis cites evidence, names an `exploitation_primitive`, and
+carries at least `CAUSAL_CHAIN_MIN_STEPS` ordered `causal_chain` entries, while both of
+those fields default to empty. A supported conclusion without one such hypothesis
+therefore described a claim the report could not carry: the finding was classified and
+then discarded once the rounds ran out, leaving neither a finding nor anything left to
+ask. Such a conclusion is downgraded to `unresolved`, which buys the round that can supply
+the missing steps, and the fields stay optional so a hypothesis under test remains
+expressible.
+
+The classification stage is offered a label only for a hypothesis satisfying that whole
+gate condition — `vdentify.schemas.labels.classifiable`. Guaranteeing one complete
+hypothesis does not stop the classifier choosing an incomplete one, and the label set is
+closed, so withholding the label is what prevents a finding the gate would discard. The
+prompt's enumeration and the resolution back to digests read the same filtered list:
+labels are positional, so filtering one side and not the other would attach a finding to
+a different claim than the one named.
+
 **Output:** `CandidateInvestigation` (analyses, weakness hypotheses, evidence requests).
 
 ---

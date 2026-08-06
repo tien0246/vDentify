@@ -506,38 +506,6 @@ def _classification_label_check(hypothesis_labels: dict[str, str]):
     return check
 
 
-_RUN_TOOL_CACHE: Any = None
-
-
-def run_tool_cache() -> Any:
-    """Return the one tool-result cache shared by every candidate round in this run.
-
-    The BinQL database is built before analysis starts and never written afterwards, so
-    a tool answer is good for the whole run. Scoping the cache to the run rather than to
-    a crew is what lets round two, and the next candidate, reuse round one's reads.
-    """
-    global _RUN_TOOL_CACHE
-    if _RUN_TOOL_CACHE is None:
-        from crewai.agents.cache.cache_handler import CacheHandler
-
-        _RUN_TOOL_CACHE = CacheHandler()
-    return _RUN_TOOL_CACHE
-
-
-def _share_run_tool_cache(crew: Crew) -> None:
-    """Point one crew and its agents at the run's cache instead of the crew's own.
-
-    A crew builds a handler and hands it to its agents while validating itself, and it
-    copies each agent on the way, so neither the instance passed in nor the handler
-    given to it survives as the one in use. Replacing both afterwards is what makes the
-    cache outlive the round, since ``Crew`` takes no handler argument.
-    """
-    cache = run_tool_cache()
-    crew._cache_handler = cache
-    for agent in crew.agents:
-        agent.set_cache_handler(cache)
-
-
 def create_candidate_investigation_crew(
     evidence: Any,
     work_orders: tuple[Any, ...],
@@ -546,12 +514,6 @@ def create_candidate_investigation_crew(
 ) -> tuple[Crew, Task]:
     """Investigate one candidate and propose taxonomy hypotheses without findings.
 
-    This is the only crew holding MCP tools, so it is the only one caching affects.
-    Every BinQL tool is a read over one immutable CodeQL database built during
-    preprocessing, so identical arguments have an identical answer for the life of the
-    run and re-answering one costs a CodeQL evaluation. The handler comes from
-    :func:`run_tool_cache` rather than from the crew, because one crew is built per
-    candidate round and a crew's own handler cannot outlive it.
     """
     from crewai import Crew, Process, Task
 
@@ -563,7 +525,6 @@ def create_candidate_investigation_crew(
         tools,
         max_iter=_agent_max_iterations(),
         verbose=_agent_verbose(),
-        cache_handler=run_tool_cache(),
     )
     work_order_json = json.dumps(
         [order.model_dump(mode="json") for order in work_orders],
@@ -624,10 +585,8 @@ def create_candidate_investigation_crew(
         tasks=[investigation_task],
         process=Process.sequential,
         verbose=False,
-        cache=True,
         task_callback=_task_completion_callback,
     )
-    _share_run_tool_cache(crew)
     return crew, investigation_task
 
 

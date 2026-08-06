@@ -52,12 +52,6 @@ Each agent receives tools from the appropriate MCP server:
 
 Classification and the Evidence Report crew receive no MCP tools.
 
-The investigation crew sets `cache=True`, and it is the only crew that holds tools.
-Every BinQL tool reads the one immutable CodeQL database built during preprocessing, so
-identical arguments have an identical answer for the life of the run while re-answering
-one costs a CodeQL evaluation. `from_cache` on each `tool_response` audit record says
-whether a call was served from the cache.
-
 Connection uses FastMCP's HTTP transport (`mcp.run(transport="http", ...)`);
 `pyproject.toml` and both server images pin `fastmcp>=2.0.0`.
 Server URLs are configured with `VDENTIFY_MCP_DIFF_SERVER_URL` and
@@ -177,7 +171,18 @@ The server starts one long-lived `query-server2` evaluator and one long-lived
 Independent evaluations may run concurrently and always write distinct BQRS
 files; the CLI protocol serializes only the short decode operation. A failed
 query is returned to its caller without cancelling other in-flight queries.
-The service does not maintain a second database or SQLite result cache.
+The service does not maintain a second database or SQLite result cache. It does retain
+answers to queries it has already run, bounded to `QUERY_CACHE_LIMIT` distinct query texts
+and keyed on the query itself. The database is built during preprocessing and never
+written during analysis, so one query text has one answer while it is mounted; the
+retained set is discarded whenever the database identity changes, the same identity the
+memory-image cache uses. A failed query is never retained.
+
+Caching here rather than in the agent framework is deliberate. A CrewAI cache belongs to
+an agent, the framework hands every copy of an agent a fresh one by design, and one crew
+is built per candidate round — so it cannot span the rounds where a candidate re-asks the
+same question. One measured candidate repeated 35 of its 70 distinct argument sets, some
+six times. Deterministic pipeline calls reach this path too.
 
 ### Configuration
 
