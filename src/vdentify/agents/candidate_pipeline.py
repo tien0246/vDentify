@@ -67,6 +67,7 @@ def _identity_address_tokens(value: str) -> set[str]:
 # structure offsets and field indices out of the scan; those are not addresses and
 # comparing them against evidence would only produce noise.
 _PROSE_ADDRESS = re.compile(r"0[xX][0-9a-fA-F]{4,}")
+_PROSE_FUNCTION = re.compile(r"\bsub_[0-9A-Fa-f]{4,}\b")
 
 # Instruction rows in a retained tool payload. The payload is a raw MCP result, so
 # its shape is an external boundary rather than a typed model; the reader below
@@ -139,6 +140,24 @@ def _names_taxonomy_pillar(cwe_id: str) -> bool:
 def _prose_addresses(text: str) -> frozenset[int]:
     """Return every address the supplied prose states as a numeric fact."""
     return frozenset(int(match, 16) for match in _PROSE_ADDRESS.findall(text))
+
+
+UNREAD_FUNCTION_ORDER_LIMIT = 3
+"""Body requests derived per round for functions a claim names but never read."""
+
+
+def _prose_function_selectors(text: str) -> list[str]:
+    """Return the decompiler-generated function names the prose states as selectors.
+
+    Only the generated form is matched. A name the decompiler produced is a selector a
+    tool accepts verbatim, while an arbitrary noun phrase is not, so nothing here can
+    turn description into a request for something that cannot be looked up.
+    """
+    seen: list[str] = []
+    for match in _PROSE_FUNCTION.findall(text):
+        if match not in seen:
+            seen.append(match)
+    return seen
 
 
 def _instruction_rows(payload: object) -> list[dict[str, Any]]:
@@ -981,7 +1000,13 @@ class CandidatePipeline:
                     candidate,
                 )
                 if not pending:
-                    pending = self._derive_work_orders(candidate, assessment)
+                    pending = self._dedupe_requests(
+                        self._derive_work_orders(candidate, assessment)
+                        + self._unread_function_orders(
+                            candidate, assessment, state
+                        ),
+                        candidate,
+                    )
                 state.evidence_requests = pending
                 if not pending:
                     if self._supported_gate_satisfied(assessment, state):
@@ -2257,6 +2282,61 @@ class CandidatePipeline:
             and evidence.payload.get("status") == "success"
             for evidence in candidate.targeted_evidence
         )
+
+    @staticmethod
+    @staticmethod
+    def _unread_function_orders(
+        candidate: FunctionEvidencePair,
+        assessment: CandidateAssessment,
+        state: CandidateWorkState,
+    ) -> list[EvidenceRequest]:
+        """Request the body of a function a hypothesis names but the run never read.
+
+        A claim may not assign a function a purpose, an allocation behaviour, or a write
+        contract without body evidence for that function — the analyst is told so, and
+        nothing deterministic held it to it. One measured candidate reached a supported
+        conclusion whose own uncertainty named two read callees, said their memory
+        contract was not established, and requested neither, so the round that could
+        have settled whether the wrapped offset leaves the allocation never ran.
+
+        Only the decompiler-generated names in the claim text are used, and only for
+        functions no retained pseudocode already covers.
+        """
+        already: set[str] = set()
+        for evidence in state.targeted_evidence:
+            if evidence.request.kind == "pseudocode":
+                already.add(evidence.request.function_name_or_address.lower())
+        for side in (candidate.before, candidate.after):
+            if side is not None:
+                already.add(side.function_name.lower())
+                already.add(side.function_address.lower())
+
+        named: list[str] = []
+        for hypothesis in assessment.weakness_hypotheses:
+            text = " ".join([
+                hypothesis.invariant,
+                hypothesis.causal_operation,
+                hypothesis.exploitation_primitive,
+                hypothesis.demonstrated_effect,
+                hypothesis.uncertainty,
+                *hypothesis.causal_chain,
+            ])
+            for selector in _prose_function_selectors(text):
+                if selector.lower() not in already and selector not in named:
+                    named.append(selector)
+
+        return [
+            EvidenceRequest(
+                kind="pseudocode",
+                role="before",
+                function_name_or_address=selector,
+                reason=(
+                    f"The claim assigns behaviour to {selector} without body evidence "
+                    "for that function."
+                ),
+            )
+            for selector in named[:UNREAD_FUNCTION_ORDER_LIMIT]
+        ]
 
     @staticmethod
     def _derive_work_orders(

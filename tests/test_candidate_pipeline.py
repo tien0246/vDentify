@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from vdentify.agents.candidate_pipeline import (
+    UNREAD_FUNCTION_ORDER_LIMIT,
     CandidateInvestigationCache,
     CandidatePipeline,
 )
@@ -1505,6 +1506,104 @@ def test_declining_without_asking_is_an_agent_error(tmp_path):
         code: category for category, code, _message in pipeline.diagnostics()
     }
     assert reported.get("hypothesis_unclassified_without_reason") == "agent_error"
+
+
+def _claim_naming(text: str) -> CandidateAssessment:
+    return CandidateAssessment(
+        candidate_id="candidate-1",
+        analyses=[],
+        findings=[],
+        weakness_hypotheses=[
+            WeaknessHypothesis(
+                invariant="The accumulated count and the buffer offset must agree.",
+                causal_operation="The before side truncates the count to 16 bits.",
+                demonstrated_effect="The offset wraps while the allocation has grown.",
+                candidate_cwe_ids=["CWE-681"],
+                evidence_ids=["before-code-evidence"],
+                uncertainty=text,
+            )
+        ],
+        conclusion="supported",
+        conclusion_reason="The truncation and its numeric effect are established.",
+    )
+
+
+def test_a_claim_naming_an_unread_function_derives_a_body_request():
+    """The analyst is told a claim needs body evidence; nothing enforced it.
+
+    A measured candidate reached a supported conclusion whose uncertainty named two read
+    callees, said their memory contract was unestablished, and requested neither.
+    """
+    candidate = _candidate("candidate-1")
+    assessment = _claim_naming(
+        "It does not establish that sub_AAB40 or sub_AAB30 writes exactly the "
+        "requested number of bytes."
+    )
+    state = CandidateWorkState(candidate_id="candidate-1")
+
+    orders = CandidatePipeline._unread_function_orders(candidate, assessment, state)
+
+    assert [order.function_name_or_address for order in orders] == [
+        "sub_AAB40",
+        "sub_AAB30",
+    ]
+    assert all(order.kind == "pseudocode" for order in orders)
+
+
+def test_a_function_already_read_is_not_requested_again():
+    from vdentify.schemas.models import TargetedEvidence
+
+    candidate = _candidate("candidate-1")
+    assessment = _claim_naming("The write contract of sub_AAB40 is unestablished.")
+    state = CandidateWorkState(
+        candidate_id="candidate-1",
+        targeted_evidence=[
+            TargetedEvidence(
+                request=EvidenceRequest(
+                    kind="pseudocode",
+                    role="before",
+                    function_name_or_address="sub_AAB40",
+                    reason="Read the write helper body to establish its contract.",
+                ),
+                payload={"status": "success"},
+            )
+        ],
+    )
+
+    assert CandidatePipeline._unread_function_orders(candidate, assessment, state) == []
+
+
+def test_the_candidate_own_identities_are_never_re_requested():
+    """Both sides of the pair are already supplied, so naming them asks for nothing."""
+    candidate = _candidate("candidate-1")
+    named = candidate.before.function_name
+    assessment = _claim_naming(f"The truncation inside {named} is established.")
+    state = CandidateWorkState(candidate_id="candidate-1")
+
+    assert CandidatePipeline._unread_function_orders(candidate, assessment, state) == []
+
+
+def test_prose_that_names_no_generated_function_derives_nothing():
+    """Only a decompiler-generated name is a selector a tool accepts."""
+    candidate = _candidate("candidate-1")
+    assessment = _claim_naming(
+        "It does not establish that the read helper bounds its write."
+    )
+    state = CandidateWorkState(candidate_id="candidate-1")
+
+    assert CandidatePipeline._unread_function_orders(candidate, assessment, state) == []
+
+
+def test_body_requests_are_capped_per_round():
+    candidate = _candidate("candidate-1")
+    assessment = _claim_naming(
+        " ".join(f"sub_{index:05X}" for index in range(0x11111, 0x11121))
+    )
+    state = CandidateWorkState(candidate_id="candidate-1")
+
+    orders = CandidatePipeline._unread_function_orders(candidate, assessment, state)
+
+    assert len(orders) == UNREAD_FUNCTION_ORDER_LIMIT
 
 
 def _claim_revision(primitive: str, steps: int) -> HypothesisRevision:
