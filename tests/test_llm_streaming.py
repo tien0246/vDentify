@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import inspect
+
 import pytest
 
 from vdentify.agents import llm_hooks
@@ -193,3 +195,69 @@ def test_log_call_started_tolerates_an_llm_object_without_a_base_url() -> None:
     with event_scope(run_id="run-1", scope_id="candidate:a", group=EventGroup.INITIAL):
         llm_hooks._log_call_started(_MinimalLLM())
     assert sink.events[0].data["base_url"] == ""
+
+
+def test_wrapped_call_arguments_names_values_a_later_crewai_release_may_reorder() -> None:
+    # The emit wrappers read arguments by name out of whatever CrewAI passed,
+    # so a caller may supply them positionally, by keyword, or omit the ones
+    # with defaults entirely.
+    def reference(self, response, call_type, usage=None, finish_reason=None) -> None:
+        return None
+
+    signature = inspect.signature(reference)
+
+    positional = llm_hooks._wrapped_call_arguments(
+        signature, ("self", "answer", "llm_call"), {}
+    )
+    assert positional["response"] == "answer"
+    assert positional["call_type"] == "llm_call"
+    assert "usage" not in positional
+
+    keyword = llm_hooks._wrapped_call_arguments(
+        signature,
+        ("self",),
+        {"response": "answer", "call_type": "llm_call", "finish_reason": "stop"},
+    )
+    assert keyword["response"] == "answer"
+    assert keyword["finish_reason"] == "stop"
+
+
+def test_wrapped_call_arguments_falls_back_to_keywords_on_an_unbindable_call() -> None:
+    # A signature mismatch must degrade the audit record, never the LLM call:
+    # the wrapper still forwards to CrewAI unchanged.
+    def reference(self, response) -> None:
+        return None
+
+    bound = llm_hooks._wrapped_call_arguments(
+        inspect.signature(reference), ("self", "answer"), {"unexpected": 1}
+    )
+    assert bound == {"unexpected": 1}
+
+
+def test_emit_wrappers_accept_any_argument_list_crewai_declares() -> None:
+    # CrewAI owns the parameter list of the private _emit_call_* helpers and
+    # extends it between minor releases: 1.15 added finish_reason/response_id to
+    # the completed event and nine sampling parameters to the started event.
+    # Wrappers that restate that list raise TypeError against a live endpoint
+    # while every stubbed unit test still passes, so pin the property that makes
+    # additions harmless — the wrappers take *args/**kwargs and forward as-is.
+    from crewai.llms.base_llm import BaseLLM
+
+    originals = {
+        name: getattr(BaseLLM, name)
+        for name in (
+            "_emit_call_started_event",
+            "_emit_call_completed_event",
+            "_emit_call_failed_event",
+        )
+    }
+    try:
+        llm_hooks._patch_crewai_llm_emit()
+        for name in originals:
+            parameters = inspect.signature(getattr(BaseLLM, name)).parameters
+            kinds = [parameter.kind for parameter in parameters.values()]
+            assert inspect.Parameter.VAR_POSITIONAL in kinds, name
+            assert inspect.Parameter.VAR_KEYWORD in kinds, name
+    finally:
+        for name, original in originals.items():
+            setattr(BaseLLM, name, original)

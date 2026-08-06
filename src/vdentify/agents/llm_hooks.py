@@ -17,6 +17,7 @@ Call ``register_llm_logging_hooks()`` before ``crew.kickoff()``.
 
 from __future__ import annotations
 
+import inspect
 import json
 import logging
 import re
@@ -878,105 +879,87 @@ def _log_call_failed(call_key: str | None, error: Any = None) -> None:
         logger.debug("Could not record LLM failure", exc_info=True)
 
 
-def _patch_crewai_llm_emit() -> None:
-    """Monkey-patch both ``LLM`` (litellm) and ``BaseLLM`` (native providers)
-    to update the activity log synchronously on the calling thread.
+def _wrapped_call_arguments(
+    signature: inspect.Signature,
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+) -> dict[str, Any]:
+    """Name the arguments of a call to a wrapped CrewAI method.
 
-    CrewAI ≥1.14 has **two** LLM code paths:
+    A monkey-patched method is an unavoidable external boundary: CrewAI owns the
+    parameter list of the private ``_emit_call_*`` helpers and extends it between
+    minor releases — 1.15 added ``finish_reason`` and ``response_id`` to the
+    completed event and nine sampling parameters to the started event. Wrappers
+    that restate that list raise ``TypeError`` the moment it grows, and unit tests
+    that stub the LLM never execute the wrapper, so the break only surfaces
+    against a live endpoint. The wrappers therefore accept ``*args``/``**kwargs``
+    and read the few values they need through this function, which binds them
+    against the signature actually installed at patch time.
 
-    1. **LiteLLM path** — ``crewai.llm.LLM`` emits events directly in
-       ``call()`` and ``_handle_emit_call_events()``; never calls the
-       ``BaseLLM._emit_call_*`` helpers.
-
-    2. **Native provider path** — subclasses like ``OpenAICompletion``,
-       ``AnthropicCompletion`` etc. extend ``BaseLLM`` directly and DO
-       call ``self._emit_call_started_event()`` / ``_emit_call_completed_event()``.
-
-    We patch **both** paths so the activity log works regardless of which
-    provider is active.
+    Falls back to the keyword arguments alone when binding fails, so an
+    unexpected call shape degrades the audit record instead of the LLM call.
     """
-    from crewai.llm import LLM
+    try:
+        return dict(signature.bind_partial(*args, **kwargs).arguments)
+    except TypeError:
+        logger.debug("Could not bind wrapped call arguments", exc_info=True)
+        return dict(kwargs)
+
+
+def _patch_crewai_llm_emit() -> None:
+    """Patch ``BaseLLM`` so the activity log updates on the calling thread.
+
+    CrewAI's own event bus dispatches sync handlers through a
+    ``ThreadPoolExecutor`` (``CrewAIEventsBus.emit``), fire-and-forget. It copies
+    the context, so :func:`audit_scope` and :func:`event_scope` survive, but the
+    handlers neither run in order nor complete before the call returns — and the
+    TUI renders a live operation timeline that needs both. These wrappers record
+    the operation synchronously, then hand off to CrewAI's own emit.
+
+    Only the native-provider path is patched. ``crewai.llm.LLM`` dispatches to a
+    provider subclass on construction (``LLM(model=...)`` returns an
+    ``OpenAICompletion``), and its own litellm path requires the ``litellm``
+    extra that vdentify does not install — so ``BaseLLM._emit_call_*`` is the
+    only reachable emit site.
+    """
     from crewai.llms.base_llm import BaseLLM
 
-    # ── Path 1: LiteLLM (LLM.call + _handle_emit_call_events) ─────────
+    original_emit_started = BaseLLM._emit_call_started_event
+    original_emit_completed = BaseLLM._emit_call_completed_event
+    original_emit_failed = BaseLLM._emit_call_failed_event
 
-    _original_llm_call = LLM.call
-    _original_handle_emit = LLM._handle_emit_call_events
+    started_signature = inspect.signature(original_emit_started)
+    completed_signature = inspect.signature(original_emit_completed)
 
-    def _patched_llm_call(self, messages=None, tools=None, callbacks=None,
-                          available_functions=None, from_task=None,
-                          from_agent=None, response_model=None):
-        call_key = _log_call_started(self, messages, tools)
-        token = _llm_operation_context.set(call_key)
-        try:
-            return _original_llm_call(
-                self, messages=messages, tools=tools, callbacks=callbacks,
-                available_functions=available_functions, from_task=from_task,
-                from_agent=from_agent, response_model=response_model,
-            )
-        except Exception:
-            _log_call_failed(call_key, "call failed")
-            raise
-        finally:
-            _llm_operation_context.reset(token)
-
-    def _patched_handle_emit(self, response=None, call_type=None,
-                             from_task=None, from_agent=None,
-                             messages=None, usage=None):
-        call_key = _llm_operation_context.get()
-        _log_call_completed(call_key, response, call_type, usage)
-        return _original_handle_emit(
-            self, response=response, call_type=call_type,
-            from_task=from_task, from_agent=from_agent,
-            messages=messages, usage=usage,
-        )
-
-    LLM.call = _patched_llm_call  # type: ignore[method-assign]
-    LLM._handle_emit_call_events = _patched_handle_emit  # type: ignore[method-assign]
-
-    # ── Path 2: Native providers (BaseLLM._emit_call_* helpers) ────────
-
-    _original_emit_started = BaseLLM._emit_call_started_event
-    _original_emit_completed = BaseLLM._emit_call_completed_event
-    _original_emit_failed = BaseLLM._emit_call_failed_event
-
-    def _patched_emit_started(self, messages=None, tools=None,
-                              callbacks=None, available_functions=None,
-                              from_task=None, from_agent=None):
-        call_key = _log_call_started(self, messages, tools)
+    def _patched_emit_started(self, *args: Any, **kwargs: Any):
+        bound = _wrapped_call_arguments(started_signature, (self, *args), kwargs)
+        call_key = _log_call_started(self, bound.get("messages"), bound.get("tools"))
         _llm_operation_context.set(call_key)
-        return _original_emit_started(
-            self, messages=messages, tools=tools,
-            callbacks=callbacks, available_functions=available_functions,
-            from_task=from_task, from_agent=from_agent,
-        )
+        return original_emit_started(self, *args, **kwargs)
 
-    def _patched_emit_completed(self, response=None, call_type=None,
-                                from_task=None, from_agent=None,
-                                messages=None, usage=None):
+    def _patched_emit_completed(self, *args: Any, **kwargs: Any):
+        bound = _wrapped_call_arguments(completed_signature, (self, *args), kwargs)
         call_key = _llm_operation_context.get()
-        _log_call_completed(call_key, response, call_type, usage)
-        _llm_operation_context.set(None)
-        return _original_emit_completed(
-            self, response=response, call_type=call_type,
-            from_task=from_task, from_agent=from_agent,
-            messages=messages, usage=usage,
+        _log_call_completed(
+            call_key,
+            bound.get("response"),
+            bound.get("call_type"),
+            bound.get("usage"),
         )
+        _llm_operation_context.set(None)
+        return original_emit_completed(self, *args, **kwargs)
 
-    def _patched_emit_failed(self, error=None, from_task=None,
-                             from_agent=None):
+    def _patched_emit_failed(self, *args: Any, **kwargs: Any):
         call_key = _llm_operation_context.get()
-        _log_call_failed(call_key, error)
+        _log_call_failed(call_key, args[0] if args else kwargs.get("error"))
         _llm_operation_context.set(None)
-        return _original_emit_failed(
-            self, error=error, from_task=from_task, from_agent=from_agent,
-        )
+        return original_emit_failed(self, *args, **kwargs)
 
     BaseLLM._emit_call_started_event = _patched_emit_started  # type: ignore[method-assign]
     BaseLLM._emit_call_completed_event = _patched_emit_completed  # type: ignore[method-assign]
     BaseLLM._emit_call_failed_event = _patched_emit_failed  # type: ignore[method-assign]
 
-    logger.debug("Patched LLM + BaseLLM for audit and structured events")
+    logger.debug("Patched BaseLLM emit helpers for audit and structured events")
 
 
 # ── JSON parser patch (still needed) ────────────────────────────────────────
@@ -1084,8 +1067,6 @@ def register_llm_logging_hooks() -> None:
 
     # Silence noisy third-party libraries — only errors matter
     for name in (
-        "LiteLLM", "litellm", "litellm.utils", "litellm.proxy",
-        "litellm.router", "litellm.cost_calculator",
         "openai", "openai._base_client", "openai.http_client",
         "httpx", "httpcore",
         "crewai", "crewai.agent", "crewai.task", "crewai.crew",

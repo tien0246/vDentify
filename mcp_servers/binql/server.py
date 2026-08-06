@@ -1384,7 +1384,7 @@ def get_address_references(
             order by kind, functionAddress, siteAddress, itemIndex
         """
         rows = _run_json_query(query)
-        page = rows[offset : offset + limit]
+        page_rows = rows[offset : offset + limit]
         return json.dumps(
             {
                 "status": "success",
@@ -1393,7 +1393,7 @@ def get_address_references(
                 "address": canonical,
                 "offset": offset,
                 "total": len(rows),
-                "has_more": offset + len(page) < len(rows),
+                "has_more": offset + len(page_rows) < len(rows),
                 "references": [
                     {
                         "kind": row[0],
@@ -1403,7 +1403,7 @@ def get_address_references(
                         "item_index": row[4],
                         "text": row[5],
                     }
-                    for row in page
+                    for row in page_rows
                 ],
             }
         )
@@ -1488,7 +1488,7 @@ def get_microcode_slice(
         identities = {(str(row[0]), str(row[1])) for row in [*summary_rows, *rows]}
         if len(identities) > 1:
             raise RuntimeError(f"selector {function_name_or_address!r} resolved ambiguously")
-        page = rows[offset : offset + limit]
+        page_rows = rows[offset : offset + limit]
         function_name, function_address = identities.pop() if identities else ("", "")
         return json.dumps(
             {
@@ -1499,7 +1499,7 @@ def get_microcode_slice(
                 "offset": offset,
                 "start_address": start_address,
                 "total": len(rows),
-                "has_more": offset + len(page) < len(rows),
+                "has_more": offset + len(page_rows) < len(rows),
                 "microcode": (
                     {
                         "status": summary_rows[0][2],
@@ -1522,7 +1522,7 @@ def get_microcode_slice(
                         "opcode": row[5],
                         "text": row[6],
                     }
-                    for row in page
+                    for row in page_rows
                 ],
             }
         )
@@ -1795,7 +1795,7 @@ def get_function_types(
     """
     try:
         rows = _run_json_query(query)
-        page = rows[offset : offset + limit]
+        page_rows = rows[offset : offset + limit]
         entries = [
             {
                 "kind": row[2],
@@ -1806,7 +1806,7 @@ def get_function_types(
                 "variable_kind": row[7],
                 "location_kind": row[8],
             }
-            for row in page
+            for row in page_rows
         ]
         return json.dumps(
             {
@@ -1816,7 +1816,7 @@ def get_function_types(
                 "function_address": rows[0][1] if rows else "",
                 "offset": offset,
                 "total": len(rows),
-                "has_more": offset + len(page) < len(rows),
+                "has_more": offset + len(page_rows) < len(rows),
                 "entries": entries,
             }
         )
