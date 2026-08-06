@@ -18,6 +18,7 @@ from ida_typeinf import (
     ALOC_STATIC,
 )
 
+from ..argument_positions import signature_positions
 from .base import BaseExtractor
 
 logger = logging.getLogger(__name__)
@@ -84,7 +85,9 @@ class DecompiledCodeExtractor(BaseExtractor):
                 func, func_id, decompiled_code_lines
             )
 
-            variable_ids = self._extract_variables(pseudocode, func, func_id)
+            variable_ids = self._extract_variables(
+                pseudocode, func, func_id, function_type
+            )
             instructions = list(pseudocode.walk_instructions())
             expressions = list(pseudocode.walk_expressions())
             node_ids = {}
@@ -646,9 +649,10 @@ class DecompiledCodeExtractor(BaseExtractor):
             ]
         return []
 
-    def _extract_variables(self, pseudocode, func, func_id):
+    def _extract_variables(self, pseudocode, func, func_id, function_type):
+        argument_positions = self._argument_positions(function_type)
+        unresolved_arguments = []
         variable_ids = {}
-        argument_index = 0
         for variable_index, variable in enumerate(pseudocode.local_variables):
             variable_id = self.trap.define_label(
                 self.eid('local_variable', func.start_ea, variable_index)
@@ -677,13 +681,20 @@ class DecompiledCodeExtractor(BaseExtractor):
             )
 
             if variable.is_arg:
-                self.trap.write_tuple(
-                    "function_arguments",
-                    func_id,
-                    variable_id,
-                    argument_index,
+                position = argument_positions.get(
+                    self._location_key(variable.location)
                 )
-                argument_index += 1
+                if position is None:
+                    unresolved_arguments.append(
+                        variable.name or f"lvar{variable_index}"
+                    )
+                else:
+                    self.trap.write_tuple(
+                        "function_arguments",
+                        func_id,
+                        variable_id,
+                        position,
+                    )
 
             self._extract_variable_location(variable_id, variable.location)
 
@@ -696,7 +707,63 @@ class DecompiledCodeExtractor(BaseExtractor):
                     variable.definition_block,
                 )
 
+        if unresolved_arguments:
+            self._write_argument_status(func, func_id, unresolved_arguments)
+
         return variable_ids
+
+    def _argument_positions(self, function_type):
+        """Map each parameter's storage location to its position in the signature."""
+        if function_type is None or function_type.empty():
+            return {}
+        if not function_type.is_func():
+            return {}
+        return signature_positions(
+            self._location_key(argument.argloc)
+            for argument in function_type.iter_func()
+        )
+
+    def _location_key(self, location):
+        """Return a comparable identity for one argument location, or None.
+
+        ``None`` means this location kind carries no identity this extractor can
+        compare — a scattered or custom location — so a parameter held there cannot
+        be matched to a local variable by storage.
+        """
+        atype = location.atype()
+        if atype == ALOC_STACK:
+            return ("stack", location.stkoff())
+        if atype == ALOC_REG1:
+            return ("register", location.reg1(), location.regoff())
+        if atype == ALOC_REG2:
+            return ("register_pair", location.reg1(), location.reg2())
+        if atype == ALOC_RREL:
+            relative = location.get_rrel()
+            return ("register_relative", relative.reg, relative.off)
+        if atype == ALOC_STATIC:
+            return ("static", location.get_ea())
+        return None
+
+    def _write_argument_status(self, func, func_id, unresolved):
+        """Record the arguments whose signature position could not be established.
+
+        These variables get no ``function_arguments`` tuple, so a query asking for an
+        argument position finds none instead of finding a wrong one. The status row is
+        what tells the analyst the position is unavailable rather than absent.
+        """
+        status_id = self.trap.define_label(
+            self.eid("analysis_status", func.start_ea, "function_arguments")
+        )
+        self.trap.write_tuple(
+            "function_analysis_status",
+            status_id,
+            func_id,
+            "function_arguments",
+            "failure",
+            "UnresolvedArgumentLocation",
+            "no signature parameter matches the storage of: "
+            + ", ".join(unresolved),
+        )
 
     def _extract_variable_location(self, variable_id, location):
         handlers = {

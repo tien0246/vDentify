@@ -59,8 +59,9 @@ def _binql_tools():
         SimpleNamespace(name="get_pseudocode"),
         SimpleNamespace(name="get_function_types"),
         SimpleNamespace(name="get_microcode_slice"),
+        SimpleNamespace(name="list_local_def_use_edges"),
         SimpleNamespace(name="read_memory"),
-        SimpleNamespace(name="trace_value_flow"),
+        SimpleNamespace(name="check_local_microcode_def_use"),
         SimpleNamespace(name="verify_call_chain"),
     ]
 

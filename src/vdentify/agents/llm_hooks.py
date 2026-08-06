@@ -408,7 +408,8 @@ def _record_invalid_input_role(tool_name: str, tool_args: dict | str) -> None:
         "get_microcode_slice",
         "get_callers",
         "get_callees",
-        "trace_value_flow",
+        "list_local_def_use_edges",
+        "check_local_microcode_def_use",
         "verify_call_chain",
     }:
         return
@@ -473,7 +474,7 @@ def _record_verified_direct_edges(tool_name: str, output: Any) -> None:
 
 
 def _record_value_flow_evidence(tool_name: str, output: Any) -> None:
-    if not tool_name.endswith("trace_value_flow"):
+    if not tool_name.endswith("check_local_microcode_def_use"):
         return
     match output:
         case str() as encoded_output:

@@ -54,8 +54,9 @@ DEEP_ANALYSIS_TOOLS = {
     "get_callees",
     "get_function_types",
     "get_microcode_slice",
+    "list_local_def_use_edges",
     "read_memory",
-    "trace_value_flow",
+    "check_local_microcode_def_use",
     "verify_call_chain",
 }
 
@@ -133,9 +134,12 @@ Use tools only to answer a named evidence gap. get_pseudocode returns the comple
 pseudocode body. Use type and microcode evidence when pseudocode does not establish the
 required object, memory, state, ownership, or value semantics.
 Use assembly only when pseudocode is absent or ambiguous. Call adjacency proves
-reachability, not value flow; use trace_value_flow only after selecting exact local
-source and sink instruction addresses from microcode or assembly. An unavailable tool
-result is not negative evidence.
+reachability, not value flow. The def-use tools establish one local relation each:
+list_local_def_use_edges shows which instruction pairs a storage location connects
+inside one block, and check_local_microcode_def_use confirms one such pair. Neither
+joins edges across blocks, resolves a memory alias, or relates an argument to a callee
+parameter, so a claim spanning those has to be established another way. An unavailable
+tool result is not negative evidence.
 
 Targeted work orders from the deterministic gate:
 {work_order_json}

@@ -1080,7 +1080,7 @@ def run_analysis(
                     )
                 elif work_order.kind == "value_flow":
                     raw = call_tool(
-                        binql_tools_by_name["trace_value_flow"],
+                        binql_tools_by_name["check_local_microcode_def_use"],
                         role=work_order.role,
                         function_name_or_address=selector,
                         source_instruction_address=work_order.source_instruction_address,
@@ -1978,7 +1978,8 @@ def _preflight_check(mcp: "MCPConnection") -> None:
         "get_callers",
         "get_callees",
         "get_function_types",
-        "trace_value_flow",
+        "list_local_def_use_edges",
+        "check_local_microcode_def_use",
         "verify_call_chain",
     }
     missing_binql = required_binql - binql_names

@@ -132,3 +132,23 @@ def test_shared_tail_relations_allow_multiple_owners() -> None:
     assert "#keyset[function, instruction]\nfunction_instructions(" in schema
     relation_prefix = schema.split("basic_block_instructions(", 1)[0].rsplit(");", 1)[-1]
     assert "#keyset[instruction]" not in relation_prefix
+
+
+def test_decompile_flow_crosses_no_call() -> None:
+    """`flowsTo` relates expressions in one function body and nothing further.
+
+    Both interprocedural steps this module once had were unsound. The argument step
+    matched a call argument to the callee parameter at the same local-variable number,
+    which is not the parameter position. The return step joined a callee's return value
+    to every call of that callee, without distinguishing the invocation that consumed
+    it. Restoring either needs a parameter identified by signature position and a
+    return tied to one callsite.
+    """
+    source = (QL_PACK_ROOT / "dataflow" / "DecompileFlow.qll").read_text(
+        encoding="utf-8"
+    )
+
+    assert "argumentStep" not in source
+    assert "returnStep" not in source
+    assert "getCallee()" not in source
+    assert "TypeModel::getArgument" not in source

@@ -51,7 +51,7 @@ class EventCandidatePipelineObserver:
         return {
             "pseudocode": "get_pseudocode",
             "type_context": "get_function_types",
-            "value_flow": "trace_value_flow",
+            "value_flow": "check_local_microcode_def_use",
             "callers": "get_callers",
             "callees": "get_callees",
             "call_chain": "verify_call_chain",

@@ -70,8 +70,9 @@ def test_deep_analysis_tool_set_matches_surviving_binql_tools():
         "get_pseudocode",
         "get_function_types",
         "get_microcode_slice",
+        "list_local_def_use_edges",
         "read_memory",
-        "trace_value_flow",
+        "check_local_microcode_def_use",
         "verify_call_chain",
     }
     assert DEEP_ANALYSIS_TOOLS == focused_tools

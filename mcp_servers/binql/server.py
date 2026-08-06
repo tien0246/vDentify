@@ -1763,7 +1763,17 @@ def get_function_types(
     offset: int | None = None,
     limit: int | None = None,
 ) -> str:
-    """Return typed return, argument, and local-variable metadata."""
+    """Return the declared return type, parameter positions, and local-variable storage.
+
+    ``index`` is the decompiler's local-variable number, which orders arguments and
+    locals together and is not a parameter position. ``argument_position`` is the
+    parameter's position in the function signature, and is null for a local and for
+    an argument whose storage matched no signature parameter.
+
+    This establishes declared type, width, and storage only. It does not establish
+    that a value is externally influenced, which structure field a pointer refers to,
+    what owns an object, how long it stays valid, or what aliases it.
+    """
     page = _resolve_pagination(offset, limit)
     if page is None:
         return _INVALID_PAGINATION
@@ -1772,7 +1782,7 @@ def get_function_types(
         import Binary
         from Binary::BinaryInput input, Binary::Function f, string kind,
           int index, string name, string spelling, int width,
-          string variableKind, string locationKind
+          string variableKind, string locationKind, int argumentPosition
         where input.getFile() = f.getFile() and
           input.getRole() = {json.dumps(role)} and
           {_function_filter(function_name_or_address)} and (
@@ -1780,7 +1790,7 @@ def get_function_types(
               ft = Binary::TypeModel::getFunctionType(f) and
               kind = "return" and index = -1 and name = "" and
               spelling = ft.getReturnType().getSpelling() and width = 0 and
-              variableKind = "" and locationKind = "")
+              variableKind = "" and locationKind = "" and argumentPosition = -1)
             or
             exists(Binary::LocalVariable variable |
               variable.getFunction() = f and kind = "variable" and
@@ -1788,15 +1798,30 @@ def get_function_types(
               spelling = variable.getType().getSpelling() and
               width = variable.getWidth() and
               variableKind = variable.getKind() and
-              locationKind = variable.getLocationKind())
+              locationKind = variable.getLocationKind() and
+              (
+                argumentPosition = variable.getArgumentIndex()
+                or
+                not exists(variable.getArgumentIndex()) and argumentPosition = -1
+              ))
+            or
+            exists(Binary::FunctionAnalysisStatus status |
+              status.getFunction() = f and
+              status.getStage() = "function_arguments" and status.failed() and
+              kind = "unresolved_arguments" and index = -1 and
+              name = status.getErrorKind() and spelling = status.getMessage() and
+              width = 0 and variableKind = "" and locationKind = "" and
+              argumentPosition = -1)
           )
         select f.getName(), f.getAddressStart(), kind, index, name, spelling,
-          width, variableKind, locationKind
+          width, variableKind, locationKind, argumentPosition
         order by kind, index
     """
     try:
         rows = _run_json_query(query)
-        page_rows = rows[offset : offset + limit]
+        unresolved = [row[5] for row in rows if row[2] == "unresolved_arguments"]
+        type_rows = [row for row in rows if row[2] != "unresolved_arguments"]
+        page_rows = type_rows[offset : offset + limit]
         entries = [
             {
                 "kind": row[2],
@@ -1805,6 +1830,7 @@ def get_function_types(
                 "type": row[5],
                 "width": row[6],
                 "variable_kind": row[7],
+                "argument_position": row[9] if row[9] >= 0 else None,
                 "location_kind": row[8],
             }
             for row in page_rows
@@ -1816,8 +1842,10 @@ def get_function_types(
                 "function_name": rows[0][0] if rows else "",
                 "function_address": rows[0][1] if rows else "",
                 "offset": offset,
-                "total": len(rows),
-                "has_more": offset + len(page_rows) < len(rows),
+                "total": len(type_rows),
+                "has_more": offset + len(page_rows) < len(type_rows),
+                "index_meaning": "decompiler local-variable number, not a parameter position",
+                "unresolved_argument_positions": unresolved,
                 "entries": entries,
             }
         )
@@ -1826,8 +1854,81 @@ def get_function_types(
         return json.dumps({"status": "failure", "error": str(error)})
 
 
+@dataclass(frozen=True)
+class _MicrocodeDetail:
+    """Whether one function's extracted microcode carries per-operand details."""
+
+    function_name: str
+    function_address: str
+    level: str
+    reason: str
+
+
+_MICROCODE_DETAIL_STATUS = {
+    "missing": "unavailable",
+    "unavailable": "unavailable",
+    "top_level": "unsupported",
+}
+
+
+def _microcode_operand_detail(
+    role: InputRole,
+    function_name_or_address: str,
+) -> _MicrocodeDetail:
+    """Resolve the selected function and the detail level of its microcode.
+
+    Def-use edges exist only where operand details were extracted, so both def-use
+    tools gate on this before querying edges. ``level`` is ``full`` when operands are
+    available, ``top_level`` when only instruction summaries were kept,
+    ``unavailable`` when microcode generation failed, and ``missing`` when no status
+    was recorded for the function at all.
+    """
+    query = f"""
+        import Binary
+        from Binary::BinaryInput input, Binary::Function f,
+          Binary::FunctionAnalysisStatus status, string detail
+        where input.getFile() = f.getFile() and
+          input.getRole() = {json.dumps(role)} and
+          {_function_filter(function_name_or_address)} and
+          status.getFunction() = f and status.getStage() = "microcode" and (
+            exists(Binary::FunctionMicrocodeSummary summary |
+              summary.getFunction() = f and (
+                summary.hasDetails() and detail = "full"
+                or
+                not summary.hasDetails() and detail = "top_level"
+              )
+            )
+            or status.failed() and detail = "unavailable"
+          )
+        select f.getName(), f.getAddressStart(), status.getStatus(),
+          status.getErrorKind(), status.getMessage(), detail
+    """
+    rows = _run_json_query(query)
+    if not rows:
+        return _MicrocodeDetail(
+            "", "", "missing",
+            "microcode status is missing for the selected function",
+        )
+    identities = {(str(row[0]), str(row[1])) for row in rows}
+    if len(identities) != 1:
+        raise RuntimeError(f"selector {function_name_or_address!r} resolved ambiguously")
+    function_name, function_address = identities.pop()
+    status = rows[0]
+    if status[5] == "unavailable":
+        return _MicrocodeDetail(
+            function_name, function_address, "unavailable",
+            status[4] or status[3] or "microcode generation failed",
+        )
+    if status[5] != "full":
+        return _MicrocodeDetail(
+            function_name, function_address, "top_level",
+            "full microcode operand details were not extracted",
+        )
+    return _MicrocodeDetail(function_name, function_address, "full", "")
+
+
 @mcp.tool()
-def trace_value_flow(
+def check_local_microcode_def_use(
     role: InputRole,
     function_name_or_address: str,
     source_instruction_address: str = "",
@@ -1835,10 +1936,13 @@ def trace_value_flow(
 ) -> str:
     """Check one direct same-block microcode def-use relation.
 
-    The source and sink are instruction addresses from the selected function.
-    This is intentionally not an interprocedural taint analysis: a successful
-    result proves only the returned local def-use edge, while an empty result
-    does not establish that no longer or cross-block flow exists.
+    The source and sink are instruction addresses from the selected function. A
+    successful result proves the returned local def-use edge and nothing beyond it:
+    not a cross-block chain, not an interprocedural path, not a memory alias, not a
+    field relationship, and not an argument reaching a callee parameter. An empty
+    result does not establish that no longer or cross-block flow exists.
+
+    Use list_local_def_use_edges to find endpoint pairs that exist before checking one.
     """
     if not source_instruction_address or not sink_instruction_address:
         return json.dumps(
@@ -1848,11 +1952,14 @@ def trace_value_flow(
                 "function_name": "",
                 "function_address": "",
                 "reason": (
-                    "trace_value_flow requires source_instruction_address and "
+                    "check_local_microcode_def_use requires source_instruction_address and "
                     "sink_instruction_address from the selected function"
                 ),
                 "remediation": [
-                    "Inspect microcode or assembly to select the two instruction addresses.",
+                    (
+                        "Call list_local_def_use_edges on this function to see which "
+                        "instruction pairs are connected, then check one of them."
+                    ),
                     "Do not infer value flow from call adjacency alone.",
                 ],
                 "edges": [],
@@ -1875,26 +1982,6 @@ def trace_value_flow(
                 "edges": [],
             }
         )
-    status_query = f"""
-        import Binary
-        from Binary::BinaryInput input, Binary::Function f,
-          Binary::FunctionAnalysisStatus status, string detail
-        where input.getFile() = f.getFile() and
-          input.getRole() = {json.dumps(role)} and
-          {_function_filter(function_name_or_address)} and
-          status.getFunction() = f and status.getStage() = "microcode" and (
-            exists(Binary::FunctionMicrocodeSummary summary |
-              summary.getFunction() = f and (
-                summary.hasDetails() and detail = "full"
-                or
-                not summary.hasDetails() and detail = "top_level"
-              )
-            )
-            or status.failed() and detail = "unavailable"
-          )
-        select f.getName(), f.getAddressStart(), status.getStatus(),
-          status.getErrorKind(), status.getMessage(), detail
-    """
     flow_query = f"""
         import Binary
         from Binary::BinaryInput input, Binary::Function f,
@@ -1942,45 +2029,20 @@ def trace_value_flow(
         order by edgeIndex
     """
     try:
-        status_rows = _run_json_query(status_query)
-        if not status_rows:
+        detail = _microcode_operand_detail(role, function_name_or_address)
+        if detail.level != "full":
             return json.dumps(
                 {
-                    "status": "unavailable",
+                    "status": _MICROCODE_DETAIL_STATUS[detail.level],
                     "role": role,
-                    "function_name": "",
-                    "function_address": "",
-                    "reason": "microcode status is missing for the selected function",
+                    "function_name": detail.function_name,
+                    "function_address": detail.function_address,
+                    "reason": detail.reason,
                     "edges": [],
                 }
             )
-        identities = {(str(row[0]), str(row[1])) for row in status_rows}
-        if len(identities) != 1:
-            raise RuntimeError(f"selector {function_name_or_address!r} resolved ambiguously")
-        function_name, function_address = identities.pop()
-        status = status_rows[0]
-        if status[5] == "unavailable":
-            return json.dumps(
-                {
-                    "status": "unavailable",
-                    "role": role,
-                    "function_name": function_name,
-                    "function_address": function_address,
-                    "reason": status[4] or status[3] or "microcode generation failed",
-                    "edges": [],
-                }
-            )
-        if status[5] != "full":
-            return json.dumps(
-                {
-                    "status": "unsupported",
-                    "role": role,
-                    "function_name": function_name,
-                    "function_address": function_address,
-                    "reason": "full microcode operand details were not extracted",
-                    "edges": [],
-                }
-            )
+        function_name = detail.function_name
+        function_address = detail.function_address
         rows = _run_json_query(flow_query)
         edges = [
             {
@@ -2046,7 +2108,122 @@ def trace_value_flow(
             }
         )
     except Exception as error:
-        logger.error("trace_value_flow failed: %s", error)
+        logger.error("check_local_microcode_def_use failed: %s", error)
+        return json.dumps({"status": "failure", "error": str(error)})
+
+
+@mcp.tool()
+def list_local_def_use_edges(
+    role: InputRole,
+    function_name_or_address: str,
+    storage_key: str = "",
+    offset: int | None = None,
+    limit: int | None = None,
+) -> str:
+    """List the direct same-block microcode def-use edges inside one function.
+
+    Every returned edge is an endpoint pair check_local_microcode_def_use will
+    confirm, so this is how to find a pair that exists instead of guessing one.
+    Pass storage_key to keep only edges carrying one storage location, which is how
+    to follow a single register or stack slot.
+
+    The listing is the extracted local def-use relation and nothing more. It does not
+    order edges into a path, join edges across blocks, resolve memory aliases, or
+    relate an argument to a callee parameter. An absent edge is not evidence that no
+    flow exists.
+    """
+    page = _resolve_pagination(offset, limit)
+    if page is None:
+        return _INVALID_PAGINATION
+    offset, limit = page
+    storage_filter = (
+        f"and storageKey = {json.dumps(storage_key)}" if storage_key else ""
+    )
+    edge_query = f"""
+        import Binary
+        from Binary::BinaryInput input, Binary::Function f,
+          Binary::MicrocodeDefUseEdge edge,
+          Binary::MicrocodeOperand source, Binary::MicrocodeOperand sink,
+          int edgeIndex, string storageKind, string storageKey, string provenance
+        where input.getFile() = f.getFile() and
+          input.getRole() = {json.dumps(role)} and
+          {_function_filter(function_name_or_address)} and
+          edge.getFunction() = f and
+          edgeIndex = edge.getIndex() and
+          source = edge.getDefinition() and sink = edge.getUse() and
+          storageKind = edge.getStorageKind() and
+          storageKey = edge.getStorageKey() and
+          provenance = edge.getProvenance()
+          {storage_filter}
+        select edgeIndex, storageKind, storageKey, provenance,
+          source.getInstruction().getAddress(),
+          source.getInstruction().getBlock().getSerial(),
+          source.getInstruction().getOpcode(),
+          source.getInstruction().getText(), source.getOperand(),
+          source.getRole(),
+          sink.getInstruction().getAddress(),
+          sink.getInstruction().getBlock().getSerial(),
+          sink.getInstruction().getOpcode(),
+          sink.getInstruction().getText(), sink.getOperand(),
+          sink.getRole()
+        order by edgeIndex
+    """
+    try:
+        detail = _microcode_operand_detail(role, function_name_or_address)
+        if detail.level != "full":
+            return json.dumps(
+                {
+                    "status": _MICROCODE_DETAIL_STATUS[detail.level],
+                    "role": role,
+                    "function_name": detail.function_name,
+                    "function_address": detail.function_address,
+                    "reason": detail.reason,
+                    "edges": [],
+                }
+            )
+        rows = _run_json_query(edge_query)
+        page_rows = rows[offset : offset + limit]
+        edges = [
+            {
+                "edge_index": row[0],
+                "storage_kind": row[1],
+                "storage_key": row[2],
+                "provenance": row[3],
+                "source": {
+                    "instruction_address": row[4],
+                    "block": row[5],
+                    "opcode": row[6],
+                    "instruction": row[7],
+                    "operand": row[8],
+                    "operand_role": row[9],
+                },
+                "sink": {
+                    "instruction_address": row[10],
+                    "block": row[11],
+                    "opcode": row[12],
+                    "instruction": row[13],
+                    "operand": row[14],
+                    "operand_role": row[15],
+                },
+            }
+            for row in page_rows
+        ]
+        return json.dumps(
+            {
+                "status": "success",
+                "role": role,
+                "function_name": detail.function_name,
+                "function_address": detail.function_address,
+                "storage_key": storage_key,
+                "scope": "same_block_direct_def_use",
+                "offset": offset,
+                "total": len(rows),
+                "has_more": offset + len(page_rows) < len(rows),
+                "edges": edges,
+            }
+        )
+    except Exception as error:
+        logger.error("list_local_def_use_edges failed: %s", error)
         return json.dumps({"status": "failure", "error": str(error)})
 
 

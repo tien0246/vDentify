@@ -47,7 +47,7 @@ Each agent receives tools from the appropriate MCP server:
 |-------|------------|-------|
 | BinDiff candidate selection (deterministic) | Diff (8891) | `get_diff_summary`, `list_matched_functions`, `list_unmatched_functions` |
 | Compact evidence per candidate (deterministic) | BinQL (8892) | `compare_function_evidence_batch` |
-| Investigation (LLM) | BinQL (8892) | the 10 tools in `DEEP_ANALYSIS_TOOLS` (see below) |
+| Investigation (LLM) | BinQL (8892) | the 11 tools in `DEEP_ANALYSIS_TOOLS` (see below) |
 | Frontier expansion (deterministic) | Diff (8891) + BinQL (8892) | `list_matched_functions`, `list_unmatched_functions`, `compare_function_evidence_batch` |
 
 Classification and the Evidence Report crew receive no MCP tools.
@@ -189,7 +189,7 @@ The Diff server reads the same `VDENTIFY_OUTPUT_ROOT`, `HOST`, and `PORT`
 The database is not a tool parameter: every tool resolves the one shared database
 at `$VDENTIFY_OUTPUT_ROOT/codeql-db` (default `/data/output/codeql-db`). There is
 no arbitrary-query tool. Every tool returns a JSON string whose `status` is
-`"success"` or `"failure"` (`trace_value_flow` can also return `"unavailable"` or
+`"success"` or `"failure"` (the two def-use tools can also return `"unavailable"` or
 `"unsupported"`).
 
 `role` is always the literal `"before"` or `"after"`. Selectors named
@@ -198,7 +198,7 @@ hexadecimal address; `address` selectors accept a `0x…` address or an extracte
 symbol name.
 
 Per-function paging (`offset`, `limit`) is optional on `get_address_references`,
-`get_function_types`, `get_microcode_slice`, and `trace_value_flow`. Omitting it — or
+`get_function_types`, `get_microcode_slice`, and `list_local_def_use_edges`. Omitting it — or
 passing `null`, which CrewAI's MCP adapter does for any optional parameter the model
 leaves out — returns a full page (`limit` = 200) from the start. An explicitly
 out-of-range page is still refused with `{"status": "failure", "error": "invalid
@@ -221,7 +221,8 @@ The server exposes 11 tools. One is for the deterministic orchestrator; the othe
 | `get_assembly_diff` | Investigation agent |
 | `get_pseudocode` | Investigation agent |
 | `get_function_types` | Investigation agent |
-| `trace_value_flow` | Investigation agent |
+| `list_local_def_use_edges` | Investigation agent |
+| `check_local_microcode_def_use` | Investigation agent |
 | `get_callers` | Investigation agent |
 | `get_callees` | Investigation agent |
 | `verify_call_chain` | Investigation agent |
@@ -358,29 +359,71 @@ get_function_types(
 ) -> str
 ```
 
-Typed return and local-variable metadata (`limit` <= 200). Returns `entries` of
-`{kind, index, name, type, width, variable_kind, location_kind}`, where `kind` is
-`return` (with `index` -1) or `variable`, plus `total` and `has_more`.
+Declared return type, parameter positions, and local-variable storage (`limit` <= 200).
+Returns `entries` of `{kind, index, name, type, width, variable_kind,
+argument_position, location_kind}`, where `kind` is `return` (with `index` -1) or
+`variable`, plus `total` and `has_more`.
 
-#### `trace_value_flow`
+`index` is the decompiler's local-variable number, which orders arguments and locals
+together and is **not** a parameter position; `index_meaning` says so in every
+response. `argument_position` is the position in the function signature, and is null
+for a local and for an argument whose storage matched no signature parameter. Those
+arguments are listed in `unresolved_argument_positions`, carrying the extractor's
+`function_arguments` status message.
+
+The tool establishes declared type, width, and storage only. It does not establish
+external influence, structure field identity, ownership, lifetime, or aliasing.
+
+#### `list_local_def_use_edges`
 
 ```python
-trace_value_flow(
+list_local_def_use_edges(
     role: InputRole,
     function_name_or_address: str,
+    storage_key: str = "",
     offset: int | None = None,
     limit: int | None = None,
 ) -> str
 ```
 
-Normalized typed microcode def-use edges for one function. Full operand trees are
-required: the response never substitutes pseudocode or call adjacency. Returns
-`status` `unavailable` when microcode generation failed, `unsupported` when full
-operand detail was not extracted (both with a `reason` and empty `edges`), and
-otherwise `success` with interned tables - `instruction_columns` /
-`instructions`, `operand_columns` / `operands`, and `edge_columns` / `edges`
-(`source_operand_id`, `sink_operand_id`, `storage_kind`, `storage_key`,
-`provenance`) - so repeated edge endpoints are not duplicated.
+Every direct same-block microcode def-use edge inside one function, so a caller can
+find an endpoint pair that exists instead of guessing one. `storage_key` keeps only
+edges carrying one storage location, which is how to follow a single register or stack
+slot. Returns `scope` `same_block_direct_def_use`, `total`, `has_more`, and `edges` of
+`{edge_index, storage_kind, storage_key, provenance, source, sink}`, where each
+endpoint carries `instruction_address`, `block`, `opcode`, `instruction`, `operand`,
+and `operand_role`.
+
+Full operand trees are required, so `status` is `unavailable` when microcode generation
+failed and `unsupported` when only instruction summaries were kept — both with a
+`reason` and empty `edges`.
+
+The listing is the extracted local def-use relation and nothing more: it does not order
+edges into a path, join edges across blocks, resolve memory aliases, or relate an
+argument to a callee parameter.
+
+#### `check_local_microcode_def_use`
+
+```python
+check_local_microcode_def_use(
+    role: InputRole,
+    function_name_or_address: str,
+    source_instruction_address: str = "",
+    sink_instruction_address: str = "",
+) -> str
+```
+
+Confirms one direct same-block microcode def-use relation between two instruction
+addresses. Both endpoints are required: without them the response is
+`needs_endpoints` with a `remediation` pointing at `list_local_def_use_edges`.
+Returns the same `unavailable` and `unsupported` statuses as the listing, `not_found`
+when the two addresses are not connected, and otherwise `success` with `scope`
+`same_block_direct_def_use`, `edge_count`, and `edges`.
+
+A `success` proves the returned edge and nothing beyond it — not a cross-block chain,
+not an interprocedural path, not a memory alias, not a field relationship, and not an
+argument reaching a callee parameter. A `not_found` does not establish that no longer
+or cross-block flow exists.
 
 #### `get_callers` / `get_callees`
 

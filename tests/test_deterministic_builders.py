@@ -112,6 +112,7 @@ _PAGINATED_TOOLS = {
     "get_address_references": "address",
     "get_microcode_slice": "function_name_or_address",
     "get_function_types": "function_name_or_address",
+    "list_local_def_use_edges": "function_name_or_address",
 }
 
 
@@ -592,13 +593,13 @@ class TestCompactEvidenceBatch:
         assert types["status"] == "success"
         assert types["offset"] == 0
 
-    def test_trace_value_flow_requires_exact_instruction_endpoints(self, binql_server):
-        flow = json.loads(binql_server.trace_value_flow("before", "copy_field"))
+    def test_check_local_microcode_def_use_requires_exact_instruction_endpoints(self, binql_server):
+        flow = json.loads(binql_server.check_local_microcode_def_use("before", "copy_field"))
 
         assert flow["status"] == "needs_endpoints"
         assert flow["edges"] == []
 
-    def test_trace_value_flow_returns_exact_local_def_use_edges(
+    def test_check_local_microcode_def_use_returns_exact_local_def_use_edges(
         self, binql_server, monkeypatch
     ):
         queries = []
@@ -643,7 +644,7 @@ class TestCompactEvidenceBatch:
         monkeypatch.setattr(binql_server, "_run_json_query", run_query)
 
         flow = json.loads(
-            binql_server.trace_value_flow(
+            binql_server.check_local_microcode_def_use(
                 "before", "copy_field", "0x1010", "0x1018"
             )
         )
@@ -692,7 +693,7 @@ class TestCompactEvidenceBatch:
             }
         ]
 
-    def test_trace_value_flow_does_not_treat_an_empty_local_result_as_no_flow(
+    def test_check_local_microcode_def_use_does_not_treat_an_empty_local_result_as_no_flow(
         self, binql_server, monkeypatch
     ):
         monkeypatch.setattr(
@@ -704,7 +705,7 @@ class TestCompactEvidenceBatch:
         )
 
         flow = json.loads(
-            binql_server.trace_value_flow(
+            binql_server.check_local_microcode_def_use(
                 "before", "copy_field", "0x1010", "0x1020"
             )
         )
@@ -713,7 +714,7 @@ class TestCompactEvidenceBatch:
         assert "does not rule out longer or cross-block flow" in flow["reason"]
         assert flow["edges"] == []
 
-    def test_trace_value_flow_reports_top_level_microcode_as_unsupported(
+    def test_check_local_microcode_def_use_reports_top_level_microcode_as_unsupported(
         self, binql_server, monkeypatch
     ):
         monkeypatch.setattr(
@@ -723,13 +724,13 @@ class TestCompactEvidenceBatch:
         )
 
         flow = json.loads(
-            binql_server.trace_value_flow("after", "helper", "0x2010", "0x2018")
+            binql_server.check_local_microcode_def_use("after", "helper", "0x2010", "0x2018")
         )
 
         assert flow["status"] == "unsupported"
         assert flow["edges"] == []
 
-    def test_trace_value_flow_reports_microcode_failure_as_unavailable(
+    def test_check_local_microcode_def_use_reports_microcode_failure_as_unavailable(
         self, binql_server, monkeypatch
     ):
         monkeypatch.setattr(
@@ -748,11 +749,170 @@ class TestCompactEvidenceBatch:
         )
 
         flow = json.loads(
-            binql_server.trace_value_flow("before", "broken", "0x3010", "0x3018")
+            binql_server.check_local_microcode_def_use("before", "broken", "0x3010", "0x3018")
         )
 
         assert flow["status"] == "unavailable"
         assert flow["reason"] == "microcode generation failed"
+
+    def test_function_types_separate_signature_position_from_variable_number(
+        self, binql_server, monkeypatch
+    ):
+        """The parameter position and the local-variable number are different columns.
+
+        The decompiler numbered the string pointer first while the signature passes it
+        last, so a caller reading ``index`` as a parameter position would name the
+        wrong parameter.
+        """
+        monkeypatch.setattr(
+            binql_server,
+            "_run_json_query",
+            lambda query: [
+                ["copy_field", "0x1000", "variable", 0, "s", "char *", 8,
+                 "argument", "register", 3],
+                ["copy_field", "0x1000", "variable", 1, "a1", "__int64", 8,
+                 "argument", "register", 0],
+                ["copy_field", "0x1000", "variable", 7, "v7", "size_t", 8,
+                 "local", "register", -1],
+            ],
+        )
+
+        types = json.loads(binql_server.get_function_types("before", "copy_field"))
+
+        assert types["status"] == "success"
+        assert [
+            (entry["name"], entry["index"], entry["argument_position"])
+            for entry in types["entries"]
+        ] == [("s", 0, 3), ("a1", 1, 0), ("v7", 7, None)]
+        assert "not a parameter position" in types["index_meaning"]
+
+    def test_function_types_report_an_argument_whose_position_is_unresolved(
+        self, binql_server, monkeypatch
+    ):
+        """An unresolved position is stated, not silently rendered as absent."""
+        monkeypatch.setattr(
+            binql_server,
+            "_run_json_query",
+            lambda query: [
+                ["odd", "0x2000", "unresolved_arguments", -1,
+                 "UnresolvedArgumentLocation",
+                 "no signature parameter matches the storage of: a1", 0, "", "", -1],
+                ["odd", "0x2000", "variable", 0, "a1", "__int64", 8,
+                 "argument", "scattered", -1],
+            ],
+        )
+
+        types = json.loads(binql_server.get_function_types("before", "odd"))
+
+        assert types["unresolved_argument_positions"] == [
+            "no signature parameter matches the storage of: a1"
+        ]
+        assert types["total"] == 1
+        assert [entry["kind"] for entry in types["entries"]] == ["variable"]
+        assert types["entries"][0]["argument_position"] is None
+
+    def test_listed_def_use_edges_carry_both_endpoint_addresses(
+        self, binql_server, monkeypatch
+    ):
+        """Every listed edge is a pair the check tool can be given directly."""
+        results = iter([
+            [["copy_field", "0x1000", "success", "", "", "full"]],
+            [[3, "register", "0", "microcode_same_block_def_use",
+              "0x1010", 1, "MOV", "mov x1.8, r0.8", "r0.8", "dest",
+              "0x1018", 1, "STX", "stx r0.8, cs.2, x2.8", "r0.8", "left"]],
+        ])
+        monkeypatch.setattr(binql_server, "_run_json_query", lambda query: next(results))
+
+        listing = json.loads(
+            binql_server.list_local_def_use_edges("before", "copy_field")
+        )
+
+        assert listing["status"] == "success"
+        assert listing["scope"] == "same_block_direct_def_use"
+        assert listing["total"] == 1
+        edge = listing["edges"][0]
+        assert edge["source"]["instruction_address"] == "0x1010"
+        assert edge["sink"]["instruction_address"] == "0x1018"
+        assert edge["storage_key"] == "0"
+
+    def test_listed_def_use_edges_filter_to_one_storage_location(
+        self, binql_server, monkeypatch
+    ):
+        queries = []
+
+        def run_query(query):
+            queries.append(query)
+            return (
+                [["copy_field", "0x1000", "success", "", "", "full"]]
+                if len(queries) == 1
+                else []
+            )
+
+        monkeypatch.setattr(binql_server, "_run_json_query", run_query)
+
+        listing = json.loads(
+            binql_server.list_local_def_use_edges("before", "copy_field", "r0")
+        )
+
+        assert listing["status"] == "success"
+        assert listing["storage_key"] == "r0"
+        assert 'storageKey = "r0"' in queries[1]
+
+    def test_listed_def_use_edges_without_a_storage_filter_constrain_no_key(
+        self, binql_server, monkeypatch
+    ):
+        queries = []
+
+        def run_query(query):
+            queries.append(query)
+            return (
+                [["copy_field", "0x1000", "success", "", "", "full"]]
+                if len(queries) == 1
+                else []
+            )
+
+        monkeypatch.setattr(binql_server, "_run_json_query", run_query)
+
+        json.loads(binql_server.list_local_def_use_edges("before", "copy_field"))
+
+        assert "storageKey = edge.getStorageKey()" in queries[1]
+        assert "and storageKey = \"" not in queries[1]
+
+    def test_listed_def_use_edges_report_top_level_microcode_as_unsupported(
+        self, binql_server, monkeypatch
+    ):
+        """Def-use edges exist only where operand details were extracted."""
+        monkeypatch.setattr(
+            binql_server,
+            "_run_json_query",
+            lambda query: [["helper", "0x2000", "success", "", "", "top_level"]],
+        )
+
+        listing = json.loads(
+            binql_server.list_local_def_use_edges("after", "helper")
+        )
+
+        assert listing["status"] == "unsupported"
+        assert listing["edges"] == []
+
+    def test_listed_def_use_edges_report_microcode_failure_as_unavailable(
+        self, binql_server, monkeypatch
+    ):
+        monkeypatch.setattr(
+            binql_server,
+            "_run_json_query",
+            lambda query: [
+                ["broken", "0x3000", "failure", "decompiler_error",
+                 "microcode generation failed", "unavailable"]
+            ],
+        )
+
+        listing = json.loads(
+            binql_server.list_local_def_use_edges("before", "broken")
+        )
+
+        assert listing["status"] == "unavailable"
+        assert listing["reason"] == "microcode generation failed"
 
 
 class TestBoundedBinaryEvidenceTools:
@@ -1286,7 +1446,8 @@ class TestPreflightCheck:
                 SimpleNamespace(name="get_callers"),
                 SimpleNamespace(name="get_callees"),
                 SimpleNamespace(name="get_function_types"),
-                SimpleNamespace(name="trace_value_flow"),
+                SimpleNamespace(name="list_local_def_use_edges"),
+                SimpleNamespace(name="check_local_microcode_def_use"),
                 SimpleNamespace(name="verify_call_chain"),
             ],
             diff_tools=[

@@ -1,6 +1,12 @@
-/** Variable and expression flow derived from typed pseudocode and its CFG. */
+/**
+ * Intraprocedural variable and expression flow derived from typed pseudocode
+ * and its CFG.
+ *
+ * Nothing here crosses a call. `flowsTo` relates two expressions in one function
+ * body and says nothing about a value that leaves through an argument or arrives
+ * through a return.
+ */
 
-private import internal.Assembly as Assembly
 private import internal.Pseudocode as Pseudocode
 private import controlflow.ControlFlow as ControlFlowImpl
 
@@ -120,7 +126,15 @@ module DecompileFlow {
     )
   }
 
-  private predicate expressionStep(
+  /**
+   * Holds if `sink` reads a value `source` produced in the same function.
+   *
+   * Every step stays inside one function body. A value passed to a call and a
+   * value returned from one are not steps: relating them needs the callee's
+   * parameter to be identified by signature position and the return to be tied
+   * to the invocation that consumed it, and neither is modelled here.
+   */
+  predicate valueFlowStep(
     Pseudocode::PseudocodeExpression source,
     Pseudocode::PseudocodeExpression sink
   ) {
@@ -130,44 +144,6 @@ module DecompileFlow {
     source.getNode().getChildRole() != "argument"
     or
     definitionReachesUse(source, sink)
-  }
-
-  private predicate argumentStep(
-    Pseudocode::PseudocodeExpression source,
-    Pseudocode::VariableExpression sink
-  ) {
-    exists(
-      Pseudocode::CallExpression call,
-      Assembly::Function callee,
-      Pseudocode::LocalVariable parameter,
-      int index
-    |
-      source = call.getArgument(index) and
-      callee = call.getCallee() and
-      parameter = Pseudocode::TypeModel::getArgument(callee, index) and
-      argumentReachesUse(parameter, sink)
-    )
-  }
-
-  private predicate returnStep(
-    Pseudocode::PseudocodeExpression source,
-    Pseudocode::CallExpression sink
-  ) {
-    exists(Pseudocode::ReturnInstruction returnInstruction |
-      source = returnInstruction.getValue() and
-      sink.getCallee() = returnInstruction.getFunction()
-    )
-  }
-
-  predicate valueFlowStep(
-    Pseudocode::PseudocodeExpression source,
-    Pseudocode::PseudocodeExpression sink
-  ) {
-    expressionStep(source, sink)
-    or
-    argumentStep(source, sink)
-    or
-    returnStep(source, sink)
   }
 
   predicate flowsTo(

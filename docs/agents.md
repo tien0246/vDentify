@@ -182,7 +182,8 @@ hypothesis over evidence that could never have existed. A retryable failure is s
 missed attempt and is re-issued; only permanent unavailability closes the request.
 
 Reachability (`verify_call_chain`) is kept
-distinct from value flow (`trace_value_flow`); only assembly-verified edges count as
+distinct from local def-use (`list_local_def_use_edges`,
+`check_local_microcode_def_use`); only assembly-verified edges count as
 direct machine-level transitions.
 
 `CandidateInvestigation.conclusion` is **derived, not declared**. The hypotheses and the
@@ -294,7 +295,7 @@ when the evidence is missing, publishing a consequence nothing traced as confirm
 
 A capped result is the same gap wearing a success status, so it blocks too. Paging tools
 report `has_more`, and the request carries no offset to follow it with — measured on one
-candidate, `trace_value_flow` matched 2319 def-use edges, returned the first 200, and the
+candidate, listing def-use edges matched 2319 of them, returned the first 200, and the
 gate read that prefix as the whole answer. Those 200 edges are also whole-function and
 unordered with respect to the changed expression, which is why a truncated flow result
 cannot carry a value to its consumer even when the consumer is inside the returned rows.
