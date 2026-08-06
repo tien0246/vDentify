@@ -102,6 +102,7 @@ def candidate_analyst_prompt_contract() -> dict[str, str]:
 def create_candidate_analyst(tools: list, max_iter: int, verbose: bool) -> "Agent":
     """Create an analyst whose context is limited to one candidate."""
     from crewai import Agent
+    from crewai.tools.tool_failure import ToolFailurePolicy
 
     return Agent(
         role=CANDIDATE_ANALYST_ROLE,
@@ -110,6 +111,11 @@ def create_candidate_analyst(tools: list, max_iter: int, verbose: bool) -> "Agen
         llm=get_llm("candidate_analyst"),
         tools=list(tools),
         skills=[ANALYSIS_SKILLS_ROOT],
+        # Stated rather than inherited, because the alternative is wrong here: an
+        # unavailable tool result is an evidence limitation the analyst has to
+        # reason about and record in uncertainty, not a reason to abort the
+        # candidate. WARN records the typed failure and lets it continue.
+        tool_failure_policy=ToolFailurePolicy.WARN,
         max_iter=max_iter,
         verbose=verbose,
         allow_delegation=False,

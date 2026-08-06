@@ -197,6 +197,58 @@ def test_log_call_started_tolerates_an_llm_object_without_a_base_url() -> None:
     assert sink.events[0].data["base_url"] == ""
 
 
+def test_tool_failure_reasons_split_agent_errors_from_pipeline_limitations() -> None:
+    # The report has to keep the two apart: a bad argument is the agent's mistake,
+    # an unreachable MCP server is a limit on what this run could establish. Every
+    # reason CrewAI can classify must land on one side or the other.
+    from crewai.tools.tool_failure import ToolFailureReason
+
+    mapping = llm_hooks._TOOL_FAILURE_DIAGNOSTIC_KINDS
+
+    assert {reason.value for reason in ToolFailureReason} == set(mapping)
+    assert set(mapping.values()) == {"agent_error", "pipeline_limitation"}
+    assert mapping["invalid_input"] == "agent_error"
+    assert mapping["mcp_error"] == "pipeline_limitation"
+
+
+def test_tool_failure_event_records_a_typed_diagnostic() -> None:
+    from crewai.events.event_bus import crewai_event_bus
+    from crewai.events.types.tool_usage_events import ToolFailureDetectedEvent
+    from crewai.tools.tool_failure import (
+        ToolFailure,
+        ToolFailurePolicy,
+        ToolFailureReason,
+    )
+
+    llm_hooks.reset_tool_call_counter()
+    llm_hooks.register_llm_logging_hooks()
+
+    crewai_event_bus.emit(
+        None,
+        ToolFailureDetectedEvent(
+            tool_name="get_code_slice",
+            tool_args={"role": "before"},
+            policy=ToolFailurePolicy.WARN,
+            failure=ToolFailure(
+                message="BinQL server returned isError",
+                reason=ToolFailureReason.MCP_ERROR,
+                code="mcp_unavailable",
+                retryable=True,
+                details={},
+            ),
+        ),
+    )
+    crewai_event_bus.flush()
+
+    diagnostics = llm_hooks.get_tool_diagnostics()
+    assert len(diagnostics) == 1
+    kind, code, message = diagnostics[0]
+    assert kind == "pipeline_limitation"
+    assert code == "mcp_unavailable"
+    assert "get_code_slice" in message
+    assert "retryable" in message
+
+
 def test_wrapped_call_arguments_names_values_a_later_crewai_release_may_reorder() -> None:
     # The emit wrappers read arguments by name out of whatever CrewAI passed,
     # so a caller may supply them positionally, by keyword, or omit the ones

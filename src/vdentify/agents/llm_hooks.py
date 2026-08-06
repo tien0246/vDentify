@@ -372,6 +372,26 @@ def get_tool_diagnostics() -> tuple[tuple[str, str, str], ...]:
         return tuple(_tool_diagnostics)
 
 
+_TOOL_FAILURE_DIAGNOSTIC_KINDS: dict[str, str] = {
+    # The agent asked for something the tool contract does not offer.
+    "invalid_input": "agent_error",
+    "unknown_tool": "agent_error",
+    "usage_limit": "agent_error",
+    # The tool or the server behind it could not answer.
+    "mcp_error": "pipeline_limitation",
+    "exception": "pipeline_limitation",
+    "tool_reported": "pipeline_limitation",
+}
+"""Split CrewAI's typed failure reasons the way the report has to read them.
+
+AGENTS.md requires agent output errors and pipeline limitations to stay
+distinguishable, and until 1.15 the only signal was prose in a
+``ToolUsageErrorEvent``. ``ToolFailureDetectedEvent`` carries a ``ToolFailure``
+whose ``reason`` already draws that line, so the classification is read from the
+framework rather than pattern-matched out of an error string.
+"""
+
+
 def _record_diagnostic(diagnostic: tuple[str, str, str]) -> None:
     with _tool_state_lock:
         if diagnostic not in _tool_diagnostics:
@@ -584,6 +604,7 @@ class _EventLogger:
             LLMThinkingChunkEvent,
         )
         from crewai.events.types.tool_usage_events import (
+            ToolFailureDetectedEvent,
             ToolUsageErrorEvent,
             ToolUsageFinishedEvent,
             ToolUsageStartedEvent,
@@ -769,6 +790,43 @@ class _EventLogger:
                     message=error_msg,
                     data={"kind": "tool", "tool_name": tool_name},
                 )
+
+        @crewai_event_bus.on(ToolFailureDetectedEvent)
+        def on_tool_failure(_source: Any, event: ToolFailureDetectedEvent) -> None:
+            try:
+                _on_tool_failure(event)
+            except Exception:
+                logger.warning("on_tool_failure handler error", exc_info=True)
+
+        def _on_tool_failure(event: ToolFailureDetectedEvent) -> None:
+            """Record a tool failure under the reason CrewAI classified it with.
+
+            Complements ``_on_tool_error``, which only ever sees an error string.
+            The report separates what the agent got wrong from what this pipeline
+            could not supply, and ``ToolFailure.reason`` is that distinction stated
+            by the framework instead of inferred from prose.
+            """
+            failure = event.failure
+            tool_name = event.tool_name or "?"
+            reason = str(getattr(failure.reason, "value", failure.reason))
+            _write_audit(
+                "tool-calls.jsonl",
+                "tool_failure",
+                call_id=event.started_event_id,
+                tool_name=tool_name,
+                reason=reason,
+                code=failure.code,
+                retryable=failure.retryable,
+                policy=str(event.policy),
+                message=failure.message,
+            )
+            _record_diagnostic((
+                _TOOL_FAILURE_DIAGNOSTIC_KINDS.get(reason, "pipeline_limitation"),
+                failure.code or reason,
+                f"{tool_name} failed ({reason}"
+                + (", retryable" if failure.retryable else "")
+                + f"): {failure.message}",
+            ))
 
 
 def _log_call_started(llm_self: Any, messages: Any = None,
