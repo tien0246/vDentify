@@ -1752,6 +1752,49 @@ def get_assembly_diff(
         return json.dumps({"status": "failure", "error": str(error)})
 
 
+def _selector_failure(
+    role: InputRole,
+    selector: str,
+    rows: list[list],
+) -> dict[str, object]:
+    """Describe a function selector that named no function, or more than one.
+
+    The two are different problems with different answers, and the analyst is told
+    tool failures carry a reason and remediation. Returning only a count left it with
+    a dead end and no next step, which it can only respond to by guessing again.
+    """
+    if not rows:
+        return {
+            "status": "failure",
+            "role": role,
+            "error": f"selector {selector!r} names no function in the {role} binary",
+            "remediation": [
+                (
+                    "Check the role: a function present on one side may be absent or "
+                    "renamed on the other."
+                ),
+                (
+                    "Use the identity from the candidate scope or from a caller or "
+                    "callee listing rather than a name inferred from context."
+                ),
+                "Select by 0x address when the name is uncertain.",
+            ],
+        }
+    return {
+        "status": "failure",
+        "role": role,
+        "error": (
+            f"selector {selector!r} names {len(rows)} functions in the {role} binary"
+        ),
+        "candidates": [
+            {"function_name": row[0], "function_address": row[1]} for row in rows[:20]
+        ],
+        "remediation": [
+            "Select one of the listed identities by its 0x address.",
+        ],
+    }
+
+
 @mcp.tool()
 def get_pseudocode(
     role: InputRole,
@@ -1770,12 +1813,7 @@ def get_pseudocode(
     try:
         rows = _run_json_query(query)
         if len(rows) != 1:
-            return json.dumps(
-                {
-                    "status": "failure",
-                    "error": f"selector resolved to {len(rows)} functions",
-                }
-            )
+            return json.dumps(_selector_failure(role, function_name_or_address, rows))
         name, address, code = rows[0]
         if function_name_or_address.startswith("0x"):
             requested_address = int(function_name_or_address, 16)

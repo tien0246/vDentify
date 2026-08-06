@@ -889,6 +889,46 @@ class TestCompactEvidenceBatch:
         assert listing["reason"] == "microcode generation failed"
 
 
+class TestSelectorFailures:
+    """A selector naming nothing and one naming several need different answers."""
+
+    def test_an_unknown_selector_says_the_role_may_not_hold_it(
+        self, binql_server, monkeypatch
+    ):
+        monkeypatch.setattr(binql_server, "_run_json_query", lambda query: [])
+
+        payload = json.loads(binql_server.get_pseudocode("before", "sub_missing"))
+
+        assert payload["status"] == "failure"
+        assert "names no function" in payload["error"]
+        assert payload["role"] == "before"
+        assert any("role" in step for step in payload["remediation"])
+
+    def test_an_ambiguous_selector_lists_the_identities_to_choose_from(
+        self, binql_server, monkeypatch
+    ):
+        monkeypatch.setattr(
+            binql_server,
+            "_run_json_query",
+            lambda query: [["copy_field", "0x1000", "a"], ["copy_field", "0x2000", "b"]],
+        )
+
+        payload = json.loads(binql_server.get_pseudocode("after", "copy_field"))
+
+        assert payload["status"] == "failure"
+        assert "names 2 functions" in payload["error"]
+        assert payload["candidates"] == [
+            {"function_name": "copy_field", "function_address": "0x1000"},
+            {"function_name": "copy_field", "function_address": "0x2000"},
+        ]
+
+    def test_every_selector_failure_carries_a_next_step(self, binql_server):
+        """The analyst is told failures carry remediation, so each one must."""
+        for rows in ([], [["f", "0x1", "a"], ["f", "0x2", "b"]]):
+            payload = binql_server._selector_failure("before", "sel", rows)
+            assert payload["remediation"]
+
+
 class TestQueryCache:
     """The database is immutable during analysis, so one query text has one answer."""
 
