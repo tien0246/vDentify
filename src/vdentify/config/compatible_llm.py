@@ -13,7 +13,7 @@ from typing import Any
 
 from crewai.llms.providers.openai.completion import OpenAICompletion
 from crewai.utilities.types import LLMMessage
-from openai import APIStatusError
+from openai import APIConnectionError, APIStatusError, APITimeoutError
 from pydantic import TypeAdapter, ValidationError
 
 logger = logging.getLogger(__name__)
@@ -240,7 +240,7 @@ class CompatibleCompletion(OpenAICompletion):
         mode = self._mode_for_call(tools, response_model)
         for attempt in range(self.truncated_response_retries + 1):
             try:
-                return self._call_once(
+                result = self._call_once(
                     mode=mode,
                     messages=messages,
                     tools=tools,
@@ -250,6 +250,27 @@ class CompatibleCompletion(OpenAICompletion):
                     from_agent=from_agent,
                     response_model=response_model,
                 )
+                if result is not None and result != "":
+                    return result
+                if attempt >= self.truncated_response_retries:
+                    return result
+                logger.warning(
+                    "LLM returned no content; retrying identical request "
+                    "(attempt %d/%d)",
+                    attempt + 1,
+                    self.truncated_response_retries,
+                )
+                time.sleep(min(2**attempt, 4))
+            except (APIConnectionError, APITimeoutError):
+                if attempt >= self.truncated_response_retries:
+                    raise
+                logger.warning(
+                    "LLM transport failed; retrying identical request "
+                    "(attempt %d/%d)",
+                    attempt + 1,
+                    self.truncated_response_retries,
+                )
+                time.sleep(min(2**attempt, 4))
             except APIStatusError as error:
                 translated = _as_context_length_error(error)
                 if translated is None:
@@ -325,7 +346,7 @@ class CompatibleCompletion(OpenAICompletion):
         mode = await self._amode_for_call(tools, response_model)
         for attempt in range(self.truncated_response_retries + 1):
             try:
-                return await self._acall_once(
+                result = await self._acall_once(
                     mode=mode,
                     messages=messages,
                     tools=tools,
@@ -335,6 +356,27 @@ class CompatibleCompletion(OpenAICompletion):
                     from_agent=from_agent,
                     response_model=response_model,
                 )
+                if result is not None and result != "":
+                    return result
+                if attempt >= self.truncated_response_retries:
+                    return result
+                logger.warning(
+                    "LLM returned no content; retrying identical request "
+                    "(attempt %d/%d)",
+                    attempt + 1,
+                    self.truncated_response_retries,
+                )
+                await asyncio.sleep(min(2**attempt, 4))
+            except (APIConnectionError, APITimeoutError):
+                if attempt >= self.truncated_response_retries:
+                    raise
+                logger.warning(
+                    "LLM transport failed; retrying identical request "
+                    "(attempt %d/%d)",
+                    attempt + 1,
+                    self.truncated_response_retries,
+                )
+                await asyncio.sleep(min(2**attempt, 4))
             except APIStatusError as error:
                 translated = _as_context_length_error(error)
                 if translated is None:

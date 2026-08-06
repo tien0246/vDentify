@@ -674,6 +674,26 @@ class TestCompatibleCompletion:
         assert result == self.Result(status="ok")
         assert call.call_count == 2
 
+    def test_retries_an_empty_response(self):
+        from crewai.llms.providers.openai.completion import OpenAICompletion
+
+        from vdentify.config.compatible_llm import CompatibleCompletion
+
+        completion = CompatibleCompletion(
+            model="deepseek-v4-flash",
+            api_key="sk-test",
+            base_url="https://opencode.ai/zen/go/v1",
+            truncated_response_retries=1,
+        )
+        with (
+            patch.object(OpenAICompletion, "call", side_effect=["", "ok"]) as call,
+            patch("vdentify.config.compatible_llm.time.sleep"),
+        ):
+            result = completion.call(messages="ping")
+
+        assert result == "ok"
+        assert call.call_count == 2
+
     @pytest.mark.asyncio
     async def test_async_retries_truncated_structured_response(self):
         from crewai.llms.providers.openai.completion import OpenAICompletion
@@ -705,6 +725,32 @@ class TestCompatibleCompletion:
             )
 
         assert result == self.Result(status="ok")
+        assert call.call_count == 2
+
+    @pytest.mark.asyncio
+    async def test_async_retries_an_empty_response(self):
+        from crewai.llms.providers.openai.completion import OpenAICompletion
+
+        from vdentify.config.compatible_llm import CompatibleCompletion
+
+        completion = CompatibleCompletion(
+            model="deepseek-v4-flash",
+            api_key="sk-test",
+            base_url="https://opencode.ai/zen/go/v1",
+            truncated_response_retries=1,
+        )
+        with (
+            patch.object(
+                OpenAICompletion,
+                "acall",
+                new_callable=AsyncMock,
+                side_effect=["", "ok"],
+            ) as call,
+            patch("vdentify.config.compatible_llm.asyncio.sleep", new_callable=AsyncMock),
+        ):
+            result = await completion.acall(messages="ping")
+
+        assert result == "ok"
         assert call.call_count == 2
 
     def test_does_not_retry_complete_json_with_wrong_schema(self):
