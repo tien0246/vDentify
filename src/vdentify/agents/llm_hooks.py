@@ -83,27 +83,6 @@ def _extract_preview(text: str, max_len: int = 100) -> str:
     return textwrap.shorten(s, max_len) if s else ""
 
 
-def _extract_prompt_preview(messages: Any, max_len: int = 120) -> str:
-    """Extract a short preview of the last user/system message from messages list."""
-    if not isinstance(messages, list) or not messages:
-        return ""
-    # Walk backwards to find the last user or system message
-    for msg in reversed(messages):
-        if not isinstance(msg, dict):
-            continue
-        role = msg.get("role", "")
-        content = msg.get("content", "")
-        if role in ("user", "system") and isinstance(content, str) and len(content) > 5:
-            # Strip common CrewAI boilerplate prefixes
-            text = content.strip()
-            for prefix in ("You are ", "Current Task:", "This is the summary", "Begin!"):
-                if text.startswith(prefix):
-                    text = text[len(prefix):]
-                    break
-            return textwrap.shorten(text.replace("\n", " ").strip(), max_len)
-    return ""
-
-
 def _format_tool_args(args: Any, max_len: int = 200) -> str:
     """Format tool arguments into a compact display string."""
     if not args:
@@ -1023,16 +1002,26 @@ def _patch_crewai_llm_emit() -> None:
     logger.debug("Patched BaseLLM emit helpers for audit and structured events")
 
 
-# ── JSON parser patch (still needed) ────────────────────────────────────────
+# ── JSON parser patch ───────────────────────────────────────────────────────
 
 def _patch_crewai_json_parser() -> None:
-    """Monkey-patch CrewAI's convert_to_model to use raw_decode.
+    """Resolve a multi-object answer without paying for another LLM call.
 
-    CrewAI's built-in JSON parser fails on trailing characters after valid JSON
-    (e.g., when the LLM appends explanation text after a JSON object). Its
-    fallback uses a greedy regex that over-captures. We replace the initial
-    json.loads() with JSONDecoder.raw_decode() which stops at the first valid
-    JSON boundary.
+    This was written when CrewAI's converter failed on any trailing text after a
+    JSON object. It no longer does: as of 1.15 its own recovery handles a trailing
+    explanation, a leading preamble, and a markdown fence unaided, so none of
+    those justify this patch any more.
+
+    What it still buys is the case CrewAI can only resolve by re-prompting: the
+    answer contains more than one top-level JSON value, and the first one is not
+    the schema-valid one — a tool result echoed ahead of the real answer, or a
+    partial object written before a retry. CrewAI hands that to
+    ``convert_with_instructions``, which spends a whole extra LLM round trip per
+    occurrence. Scanning for the first value that validates costs nothing.
+
+    ``test_llm_streaming`` pins exactly that difference. If those cases start
+    passing unpatched, this function has no remaining purpose — delete it rather
+    than keep a monkeypatch alive for a problem upstream has fixed.
     """
     import json as _json
 

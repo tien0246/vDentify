@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import inspect
+import json
 
 import pytest
 
@@ -195,6 +196,40 @@ def test_log_call_started_tolerates_an_llm_object_without_a_base_url() -> None:
     with event_scope(run_id="run-1", scope_id="candidate:a", group=EventGroup.INITIAL):
         llm_hooks._log_call_started(_MinimalLLM())
     assert sink.events[0].data["base_url"] == ""
+
+
+def test_json_parser_patch_still_earns_its_place() -> None:
+    # The patch was written for trailing text after a JSON object, which CrewAI
+    # 1.15 now recovers from on its own. What still justifies it is an answer whose
+    # first top-level value is not the schema-valid one — upstream resolves that
+    # only by re-prompting the model. Measured against an unpatched converter, the
+    # last two cases below raise there and pass here; that comparison is not
+    # re-derived per run because unpatching is global state other tests share.
+    from crewai.utilities import converter
+    from pydantic import BaseModel
+
+    class _Investigation(BaseModel):
+        candidate_id: str
+        conclusion: str
+
+    valid = json.dumps({"candidate_id": "candidate-1", "conclusion": "supported"})
+    # agent=None throughout: every one of these has to resolve without a model
+    # call, because paying for one is exactly what the patch exists to avoid. The
+    # first three are cases upstream already recovers from; the last two are the
+    # ones it can only answer by re-prompting.
+    answers = (
+        f"{valid}\n\nThat completes the analysis.",
+        f"Here is my answer:\n{valid}",
+        f"```json\n{valid}\n```",
+        f"{json.dumps({'unrelated': 1})}\n{valid}",
+        f"{json.dumps({'candidate_id': 5})}\n{valid}",
+    )
+
+    llm_hooks._patch_crewai_json_parser()
+    for raw in answers:
+        parsed = converter.convert_to_model(raw, _Investigation, None, None, None)
+        assert isinstance(parsed, _Investigation), raw
+        assert parsed.candidate_id == "candidate-1"
 
 
 def test_tool_failure_reasons_split_agent_errors_from_pipeline_limitations() -> None:

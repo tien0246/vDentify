@@ -70,8 +70,19 @@ def _kv(key: str, value: str, key_width: int = 18) -> str:
 
 # ── Data extraction ─────────────────────────────────────────────────────
 
-def _extract_data(result: Any) -> dict:
-    """Pull structured data from CrewOutput / dict / pydantic model."""
+def extract_report_data(result: Any) -> dict:
+    """Pull structured data out of whatever representation carries the report.
+
+    A ``CrewOutput`` is CrewAI's type, so which of its representations is populated
+    is not vdentify's contract to assert — hence the attribute probing, which
+    AGENTS.md permits at an external boundary. Callers reach here after
+    :func:`vdentify.agents.analysis_loop.synchronize_result` has written the typed
+    report into all three, so in practice the first branch answers; the rest cover a
+    result produced some other way.
+
+    Shared with ``vdentify.cli``'s ``--output-json`` writer, which previously
+    restated this chain and could drift from it.
+    """
     if hasattr(result, "pydantic") and result.pydantic is not None:
         return cast(dict, result.pydantic.model_dump())
     if hasattr(result, "json_dict") and result.json_dict:
@@ -400,7 +411,7 @@ def format_report(
 ) -> None:
     """Render a VulnerabilityReport (or raw crew output) to the terminal."""
     console = Console()
-    data = _extract_data(result)
+    data = extract_report_data(result)
 
     if not data:
         console.print()

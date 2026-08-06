@@ -806,8 +806,6 @@ def run_analysis(
         )
         from vdentify.schemas.models import (
             CandidateAssessment,
-            CandidateClassification,
-            CandidateInvestigation,
             CandidateRunMetrics,
             TargetedEvidence,
             WeaknessHypothesis,
@@ -1138,9 +1136,10 @@ def run_analysis(
                 # A typed output scoped to this candidate is enforced by the task's
                 # guardrail, which re-prompts before giving up — see
                 # vdentify.agents.crew._candidate_scoped_guardrail.
-                investigation = CandidateInvestigation.model_validate(
-                    investigation_result.pydantic.model_dump()
-                )
+                # Already a CandidateInvestigation — output_pydantic validated it —
+                # so this is a deep copy, not a re-parse: evidence binding mutates
+                # the model in place and CrewAI still holds the task's own output.
+                investigation = investigation_result.pydantic.model_copy(deep=True)
                 bind_investigation_evidence(candidate, investigation)
                 investigation_cache.put(
                     candidate,
@@ -1316,9 +1315,7 @@ def run_analysis(
             # As with the investigation, the task's guardrail already enforces a
             # typed output carrying this candidate's id, retrying before it gives up.
             classification_usage = classification_result.token_usage
-            classification = CandidateClassification.model_validate(
-                classification_result.pydantic.model_dump()
-            )
+            classification = classification_result.pydantic.model_copy(deep=True)
             # The task explicitly invites selecting a record the hypothesis did not
             # propose when it matches the evidence more closely, so the check is that
             # the choice stays inside the same root family rather than inside the
@@ -2146,15 +2143,11 @@ def execute(
     if args.output_json:
         try:
             args.output_json.parent.mkdir(parents=True, exist_ok=True)
+            from vdentify.report_formatter import extract_report_data
+
+            report_data = extract_report_data(result)
             with open(args.output_json, "w") as f:
-                if hasattr(result, "pydantic") and result.pydantic is not None:
-                    json.dump(result.pydantic.model_dump(), f, indent=2)
-                elif hasattr(result, "json_dict") and result.json_dict:
-                    json.dump(result.json_dict, f, indent=2)
-                elif hasattr(result, "model_dump"):
-                    json.dump(result.model_dump(), f, indent=2)
-                else:
-                    json.dump({"result": str(result)}, f, indent=2)
+                json.dump(report_data or {"result": str(result)}, f, indent=2)
             logger.info("Report saved to %s", args.output_json)
         except OSError as e:
             logger.error("Failed to write report to %s: %s", args.output_json, e)
