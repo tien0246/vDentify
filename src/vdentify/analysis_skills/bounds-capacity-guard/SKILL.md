@@ -8,10 +8,12 @@ For a hypothesis using this procedure, establish every proof obligation separate
 1. Identify the object the access reads or writes — the allocation, buffer, or field it
    belongs to — and state its extent where the evidence shows it.
 2. Identify the value that indexes or offsets the access, and where that value is produced.
-   Where the value reaches several accesses, carry the hypothesis on one whose extent and
-   operation the evidence reaches. An access behind an unresolved indirect call or an
-   unavailable body cannot discharge these obligations, and choosing it abandons a claim
-   another access on the same value would have established.
+   Enumerate every access that value reaches before choosing which one the hypothesis is
+   about, including the writes the changed function performs itself — a stored length, a
+   terminator, a field update — and not only the ones it passes to a callee. Then carry the
+   hypothesis on an access whose extent and operation the evidence reaches. An access behind
+   an unresolved indirect call or an unavailable body cannot discharge these obligations, and
+   settling on one abandons a claim another access on the same value would have established.
 3. Show a reachable before-side path to the access on which no constraint relates that value
    to the object's extent. A constraint on another path, on a different value, or on one of
    several accesses does not cover this one.

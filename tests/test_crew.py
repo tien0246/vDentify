@@ -1332,7 +1332,9 @@ class TestAnalysisSkillObligations:
         """
         body = _skill_bodies()["bounds-capacity-guard"]
 
-        assert "Where the value reaches several accesses" in body
+        assert "Enumerate every access that value reaches before choosing" in body
+        assert "the writes the changed function performs itself" in body
+        assert "not only the ones it passes to a callee" in body
         assert "an unresolved indirect call" in body
         assert "another access on the same value would have established" in body
 
