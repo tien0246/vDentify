@@ -799,3 +799,23 @@ class TestFieldValidation:
                 exploitability="Remote code execution possible",
                 attack_vectors=["Network"],
             )
+
+
+def test_the_chain_contract_does_not_require_reaching_the_effect():
+    """An all-or-nothing reading empties the chain and the gate then drops the finding.
+
+    A hypothesis whose last step is unproven is still a claim: it is reported with its
+    verification state and its gap. The field descriptions are the contract the model
+    reads, so they have to say the steps reached are recorded and the unreached one
+    goes to uncertainty.
+    """
+    hypothesis = WeaknessHypothesis.model_json_schema()["properties"]
+
+    chain = hypothesis["causal_chain"]["description"]
+    assert "even when a later step is unproven" in chain
+    assert "rather than leaving" in chain
+    assert "uncertainty" in chain
+
+    primitive = hypothesis["exploitation_primitive"]["description"]
+    assert "stops short of belongs in uncertainty" in primitive
+    assert "not omitted" in primitive

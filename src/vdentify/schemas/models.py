@@ -542,7 +542,11 @@ class WeaknessHypothesis(HypothesisRevision):
     )
     exploitation_primitive: str = Field(
         default="",
-        description="Concrete operation capability established by static evidence",
+        description=(
+            "Concrete capability the changed operation grants, as the evidence shows "
+            "it. State the capability reached; a consequence the evidence stops short "
+            "of belongs in uncertainty, not here and not omitted"
+        ),
     )
     demonstrated_effect: str = Field(
         min_length=5,
@@ -550,7 +554,12 @@ class WeaknessHypothesis(HypothesisRevision):
     )
     causal_chain: list[str] = Field(
         default_factory=list,
-        description="Ordered evidence-backed steps from invariant violation to effect",
+        description=(
+            "Ordered steps the evidence establishes, from the invariant violation "
+            "toward the effect. Record the steps reached even when a later step is "
+            "unproven; name the unreached step in uncertainty rather than leaving "
+            "this empty"
+        ),
     )
     candidate_cwe_ids: list[str] = Field(
         min_length=1,
