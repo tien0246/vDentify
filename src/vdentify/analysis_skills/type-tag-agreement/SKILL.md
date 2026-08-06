@@ -6,8 +6,12 @@ description: Proof obligations for a type-or-tag-agreement hypothesis - a value 
 For a hypothesis using this procedure, establish every proof obligation separately.
 
 1. Identify the value and the discriminant that is supposed to govern how it is interpreted —
-   a tag field, a kind or class member, a length prefix, a virtual or function-pointer slot, or
-   a union selector — and the representation that shows the discriminant exists.
+   a tag field, enum kind, class identifier, variant selector, union selector, or another value
+   explicitly used to choose the consumer's interpretation or layout — and the representation
+   that shows the discriminant exists. A length prefix governs extent, not interpretation, and
+   belongs to bounds-capacity-guard; a function-pointer slot is a control-flow target or
+   consumed datum, not a discriminant, unless the evidence shows a consumer selecting a layout
+   from it.
 2. Identify the producer: where the value is created or stored, and the type or layout it is
    given there.
 3. Identify the consumer: where the value is read back, and the type or layout it is read under.

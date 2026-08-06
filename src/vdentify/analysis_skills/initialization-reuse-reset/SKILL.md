@@ -22,5 +22,7 @@ Mark an obligation unresolved when the storage cannot be connected to the read, 
 reaches the read without a covering write, or when the representation does not show the write's
 extent. Do not infer missing initialization from an added memset-like call, a zeroing
 constant, a constructor-like or cleanup-like name, or from a declaration without a visible
-initializer; an unavailable tool result is not proof that the storage was written. Do not
+initializer. An unavailable tool result is evidence neither that the storage was written nor
+that it was not: this family is the one where absence reads both ways, so an unproven write
+leaves the obligation unresolved rather than supporting an uninitialized-read claim. Do not
 assign a classification.

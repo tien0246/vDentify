@@ -8,10 +8,13 @@ For a hypothesis using this procedure, establish every proof obligation separate
 1. Identify the object the access reads or writes — the allocation, buffer, or field it
    belongs to — and state its extent where the evidence shows it.
 2. Identify the value that indexes or offsets the access, and where that value is produced.
-3. Show that the before side performs the access without constraining that value against the
-   object's extent.
-4. Show how the after side constrains the value — a comparison, clamp, or capacity check —
-   before the access, and connect the checked value to the accessed operand.
+3. Show a reachable before-side path to the access on which no constraint relates that value
+   to the object's extent. A constraint on another path, on a different value, or on one of
+   several accesses does not cover this one.
+4. Show that the after side's constraint — a comparison, clamp, or capacity check — dominates
+   the claimed access on every path the hypothesis covers, and that the value it checks is the
+   value that access uses. Reaching the constraint earlier in the text or in one predecessor is
+   not domination.
 5. State whether the unconstrained access reads or writes, because a read past the extent and
    a write past it are different weaknesses.
 
@@ -20,3 +23,8 @@ the checked value to the access or the access to memory outside the extent. Do n
 out-of-bounds access from an added comparison alone, from an allocator-like name, or from a
 familiar size constant, and do not treat an unavailable tool result as proof of safety. Do
 not assign a classification.
+
+Where the indexing value is produced by a changed computation, arithmetic-domain-consumer
+covers that computation and this procedure covers the access. Use both only when evidence
+establishes them as two distinct causal primitives. Do not restate one causal claim under both
+procedures merely because a numeric value reaches a memory operation.

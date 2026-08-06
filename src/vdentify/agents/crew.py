@@ -101,7 +101,8 @@ Use broad invariant families only to generate alternatives to test:
     ordering relative to its last use;
   - initialization, clearing, or reset of a reused buffer or field;
   - type or tag agreement between the producer of a value and its consumers;
-  - arithmetic domain: overflow, truncation, sign, or a zero divisor;
+  - arithmetic domain: overflow, truncation, unintended sign conversion, or a zero
+    divisor;
   - authorization or a state precondition guarding the operation.
 
 For each plausible family, identify the relevant object, value, state, ordering, or
@@ -353,11 +354,8 @@ def _typed_output_guardrail(
         if typed is None and model is not None:
             raw = getattr(output, "raw", None)
             if isinstance(raw, str):
-                try:
-                    typed = model.model_validate_json(raw)
-                except (TypeError, ValueError):
-                    typed = None
-                else:
+                typed = _parse_typed_output(raw, model)
+                if typed is not None:
                     output.pydantic = typed
         if typed is None:
             return False, (
@@ -371,6 +369,36 @@ def _typed_output_guardrail(
         return True, output
 
     return guardrail
+
+
+def _parse_typed_output(raw: str, model: type[Any]) -> Any | None:
+    """Return the first complete JSON object that validates as ``model``.
+
+    Tool-capable models sometimes wrap their final object in a short explanation or
+    a Markdown fence. Re-prompting cannot improve an answer whose typed payload is
+    already present, so inspect complete JSON values locally and accept only one that
+    satisfies the full Pydantic contract.
+    """
+    try:
+        return model.model_validate_json(raw)
+    except (TypeError, ValueError):
+        pass
+
+    decoder = json.JSONDecoder()
+    for index, character in enumerate(raw):
+        if character != "{":
+            continue
+        try:
+            payload, _end = decoder.raw_decode(raw[index:])
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(payload, dict):
+            continue
+        try:
+            return model.model_validate(payload)
+        except (TypeError, ValueError):
+            continue
+    return None
 
 
 def _investigation_label_check(

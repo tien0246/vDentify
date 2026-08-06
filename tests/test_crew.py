@@ -539,6 +539,30 @@ def test_typed_output_guardrail_parses_raw_before_checking_labels():
     assert isinstance(output.pydantic, CandidateInvestigation)
 
 
+def test_typed_output_guardrail_accepts_a_valid_object_after_prose():
+    from vdentify.agents.crew import _typed_output_guardrail
+    from vdentify.schemas.models import CandidateInvestigation
+
+    investigation = CandidateInvestigation(
+        analyses=[],
+        conclusion="rejected",
+        conclusion_reason=(
+            "The changed operations do not establish a security-relevant effect."
+        ),
+    )
+    output = SimpleNamespace(
+        pydantic=None,
+        raw=f"The evidence supports this result:\n{investigation.model_dump_json()}",
+    )
+    guardrail = _typed_output_guardrail(
+        "CandidateInvestigation",
+        model=CandidateInvestigation,
+    )
+
+    assert guardrail(output) == (True, output)
+    assert output.pydantic == investigation
+
+
 def test_typed_output_guardrail_rejects_an_unknown_semantic_change_label():
     from vdentify.agents.crew import (
         _investigation_label_check,
@@ -1081,3 +1105,119 @@ def test_investigation_task_generalizes_its_do_not_infer_rule():
     )
     for primed in ("ownership operation", "bookkeeping operation", "allocator, callback"):
         assert primed not in template
+
+
+def _skill_bodies() -> dict[str, str]:
+    """Each skill's text with hard wrapping normalized away."""
+    from vdentify.agents.candidate_analyst import analysis_skill_contract
+
+    return {name: " ".join(body.split()) for name, body in analysis_skill_contract().items()}
+
+
+class TestAnalysisSkillObligations:
+    """Every skill states obligations the family it names can actually carry.
+
+    A skill is the only family-specific text that reaches the analyst, so an
+    obligation that is too strict, too loose, or aimed at the wrong family steers the
+    hypothesis it was meant to discipline.
+    """
+
+    def test_every_skill_defers_classification_and_admits_unresolved(self):
+        for name, body in _skill_bodies().items():
+            assert "Do not assign a classification." in body, name
+            assert "unresolved" in body, name
+            # Taxonomy belongs to the classification stage; a skill naming a record
+            # would let the investigation pre-empt it.
+            assert "CWE" not in body, name
+
+    def test_arithmetic_domain_names_a_zero_divisor_not_any_zero_operand(self):
+        body = _skill_bodies()["arithmetic-domain-consumer"]
+
+        assert "zero divisor" in body
+        assert "or a zero operand." not in body
+        # A deliberate sign change is not a domain violation.
+        assert "unintended sign conversion" in body
+        assert "sign change, or a zero" not in body
+
+    def test_authorization_links_by_semantics_not_by_storage_identity(self):
+        """A role read from a session governs an operation on an unrelated object.
+
+        Requiring the check and the operation to touch the same storage rejects most
+        real authorization checks, and two reads of one field prove no relation.
+        """
+        body = _skill_bodies()["authorization-state-precondition"]
+
+        assert "by object identity, principal identity, capability, state transition" in body
+        assert "Storage identity is neither required nor sufficient" in body
+        assert "the same storage the check reads is the storage" not in body
+
+    def test_authorization_does_not_claim_to_prove_lock_protection(self):
+        """Establishing a precondition and holding one across an interval differ.
+
+        Domination can settle a local state guard; lock protection additionally needs
+        identity, a successful acquire, continued hold, no intervening release, and
+        atomicity semantics — none of which this procedure establishes.
+        """
+        body = _skill_bodies()["authorization-state-precondition"]
+
+        assert "sequence number, or lock" not in body
+        assert "held across" in body
+        assert "nothing releases it in between" in body
+
+    def test_bounds_requires_the_guard_to_dominate_the_claimed_access(self):
+        """Ordering in the text is not coverage.
+
+        A guard can sit on another branch, check a different value, or cover one of
+        several accesses.
+        """
+        body = _skill_bodies()["bounds-capacity-guard"]
+
+        assert "dominates the claimed access on every path the hypothesis covers" in body
+        assert "the value it checks is the value that access uses" in body
+        assert "reachable before-side path" in body
+
+    def test_initialization_is_neutral_about_an_unavailable_result(self):
+        """This family is the one where absence of evidence reads both ways.
+
+        Elsewhere the rule is "absence is not proof of safety". Here the mirror image
+        matters too: an unproven write must not support an uninitialized-read claim.
+        """
+        body = _skill_bodies()["initialization-reuse-reset"]
+
+        assert "neither that the storage was written nor that it was not" in body
+
+    def test_lifetime_requires_a_post_boundary_use_not_just_control_flow(self):
+        body = _skill_bodies()["object-lifetime-reclamation"]
+
+        assert "Continued control flow alone does not establish a post-boundary use" in body
+        assert "continued execution in its owning context after that boundary" not in body
+
+    def test_lifetime_does_not_presuppose_the_after_side_is_a_fix(self):
+        """The task forbids assuming an after-only operation is remediation.
+
+        A skill that asks how the after side "restores the missing protection"
+        presupposes the protection was missing and the hypothesis correct.
+        """
+        body = _skill_bodies()["object-lifetime-reclamation"]
+
+        assert "Do not assume that the changed operation is remediation" in body
+        assert "restores the missing protection" not in body
+
+    def test_type_agreement_excludes_extent_and_control_flow_discriminants(self):
+        """A length prefix governs extent; a function-pointer slot is a target.
+
+        Listing them pulled bounds and control-flow cases into the type/tag family.
+        """
+        body = _skill_bodies()["type-tag-agreement"]
+
+        assert "A length prefix governs extent, not interpretation" in body
+        assert "a length prefix, a virtual or function-pointer slot" not in body
+        assert "variant selector, union selector" in body
+
+    def test_arithmetic_and_bounds_state_their_shared_boundary(self):
+        """One numeric value reaching a memory access is one causal claim by default."""
+        bodies = _skill_bodies()
+
+        for name in ("arithmetic-domain-consumer", "bounds-capacity-guard"):
+            assert "distinct causal primitives" in bodies[name], name
+            assert "Do not restate one causal claim under both procedures" in bodies[name], name
