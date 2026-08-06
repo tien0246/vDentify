@@ -14,12 +14,19 @@ For a hypothesis using this procedure, establish every proof obligation separate
    hypothesis on an access whose extent and operation the evidence reaches. An access behind
    an unresolved indirect call or an unavailable body cannot discharge these obligations, and
    settling on one abandons a claim another access on the same value would have established.
-3. Show a reachable before-side path to the access on which no constraint relates that value
-   to the object's extent. A constraint on another path, on a different value, or on one of
-   several accesses does not cover this one.
-4. Establish a reachable before-side value or value range for which the accessed region falls
-   outside the object's extent. An absent constraint does not by itself establish that the access
+3. Show a before-side path to the access on which no constraint relates that value to the
+   object's extent. A constraint on another path, on a different value, or on one of several
+   accesses does not cover this one.
+4. Establish a before-side value or value range for which the accessed region falls outside
+   the object's extent. An absent constraint does not by itself establish that the access
    leaves the extent.
+
+Reachability in obligations 3 and 4 is control flow inside the changed function: a path its
+own branches admit and a value its own operations can produce. Whether an external input can
+drive that value is a question about exploitability, not about the extent, and it is recorded
+in uncertainty and in the verification state rather than gating the claim. Leaving the extent
+claim unmade because no caller could be shown to supply the value reports the mechanism and
+withholds the violated invariant.
 5. Show that the after side's constraint — a comparison, clamp, or capacity check — dominates
    the claimed access on every path the hypothesis covers, and that the value it checks is the
    value that access uses. Reaching the constraint earlier in the text or in one predecessor is

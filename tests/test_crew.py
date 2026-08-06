@@ -1274,7 +1274,10 @@ class TestAnalysisSkillObligations:
 
         assert "dominates the claimed access on every path the hypothesis covers" in body
         assert "the value it checks is the value that access uses" in body
-        assert "reachable before-side path" in body
+        assert "a before-side path to the access on which no constraint" in body
+        # Reachability must stay control flow: an undefined reading sent a run hunting
+        # external influence in callers and cost it the extent claim.
+        assert "reachable before-side path" not in body
 
     def test_initialization_is_neutral_about_an_unavailable_result(self):
         """This family is the one where absence of evidence reads both ways.
@@ -1321,6 +1324,20 @@ class TestAnalysisSkillObligations:
         for name in ("arithmetic-domain-consumer", "bounds-capacity-guard"):
             assert "two genuinely separate primitives" in bodies[name], name
             assert "one semantic change backs one finding" in bodies[name].lower(), name
+
+    def test_bounds_reachability_is_control_flow_not_attacker_reach(self):
+        """Undefined "reachable" sent a run to callers hunting external influence.
+
+        It spent its requests on a caller, recorded that no externally influenced input was
+        shown to exceed the threshold, and reported the numeric conversion — while a run on
+        identical evidence that stayed on the local terminator write established the extent
+        violation.
+        """
+        body = _skill_bodies()["bounds-capacity-guard"]
+
+        assert "Reachability in obligations 3 and 4 is control flow inside the changed function" in body
+        assert "a question about exploitability, not about the extent" in body
+        assert "rather than gating the claim" in body
 
     def test_bounds_prefers_an_access_the_evidence_reaches(self):
         """One value can reach several accesses, and only some are establishable.
