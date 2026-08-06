@@ -59,6 +59,33 @@ def test_llm_context_strips_internal_evidence_identifiers():
     assert context == {"nested": {"reasoning": "retained"}}
 
 
+def test_only_the_tool_holding_crew_caches_tool_results(monkeypatch):
+    """Tool caching is on where tools exist and absent where they do not.
+
+    Every BinQL tool reads one immutable CodeQL database, so an identical call has an
+    identical answer for the life of the run. The classification crew holds no tools,
+    so enabling it there would claim a behaviour it cannot have.
+    """
+    from vdentify.agents.crew import (
+        create_candidate_classification_crew,
+        create_candidate_investigation_crew,
+    )
+    from vdentify.schemas.models import CandidateInvestigation
+
+    _stub_agent_construction(monkeypatch)
+    candidate = _labelled_candidate()
+
+    investigation_crew, _task = create_candidate_investigation_crew(
+        candidate, (), [], ()
+    )
+    classification_crew, _classification_task = create_candidate_classification_crew(
+        candidate, CandidateInvestigation(analyses=[]), []
+    )
+
+    assert investigation_crew.cache is True
+    assert classification_crew.cache is False
+
+
 def test_deep_analysis_tool_set_matches_surviving_binql_tools():
     from vdentify.agents.crew import DEEP_ANALYSIS_TOOLS
 

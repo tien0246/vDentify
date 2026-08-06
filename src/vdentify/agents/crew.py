@@ -496,7 +496,13 @@ def create_candidate_investigation_crew(
     binql_mcp_tools: list,
     prior_hypotheses: tuple[Any, ...] = (),
 ) -> tuple[Crew, Task]:
-    """Investigate one candidate and propose taxonomy hypotheses without findings."""
+    """Investigate one candidate and propose taxonomy hypotheses without findings.
+
+    This is the only crew holding MCP tools, so it is the only one ``cache`` affects.
+    Every BinQL tool is a read over one immutable CodeQL database built during
+    preprocessing, so identical arguments have an identical answer for the life of the
+    run and re-answering one costs a CodeQL evaluation.
+    """
     from crewai import Crew, Process, Task
 
     from vdentify.agents.candidate_analyst import create_candidate_analyst
@@ -567,6 +573,7 @@ def create_candidate_investigation_crew(
         tasks=[investigation_task],
         process=Process.sequential,
         verbose=False,
+        cache=True,
         task_callback=_task_completion_callback,
     )
     return crew, investigation_task

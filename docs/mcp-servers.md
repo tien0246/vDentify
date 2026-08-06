@@ -52,6 +52,12 @@ Each agent receives tools from the appropriate MCP server:
 
 Classification and the Evidence Report crew receive no MCP tools.
 
+The investigation crew sets `cache=True`, and it is the only crew that holds tools.
+Every BinQL tool reads the one immutable CodeQL database built during preprocessing, so
+identical arguments have an identical answer for the life of the run while re-answering
+one costs a CodeQL evaluation. `from_cache` on each `tool_response` audit record says
+whether a call was served from the cache.
+
 Connection uses FastMCP's HTTP transport (`mcp.run(transport="http", ...)`);
 `pyproject.toml` and both server images pin `fastmcp>=2.0.0`.
 Server URLs are configured with `VDENTIFY_MCP_DIFF_SERVER_URL` and
