@@ -4,6 +4,8 @@ import json
 from io import StringIO
 from types import SimpleNamespace
 
+from crewai.task import NOT_SPECIFIED
+
 
 def test_select_tools_uses_stage_allowlist():
     from vdentify.agents.crew import _select_tools
@@ -62,21 +64,21 @@ def test_zero_agent_iterations_means_unbounded(monkeypatch):
     assert crew._agent_max_iterations() == sys.maxsize
 
 
-def test_investigation_task_states_the_patch_direction():
+def test_investigation_task_does_not_presuppose_patch_security_direction():
     from vdentify.agents.crew import INVESTIGATION_TASK_TEMPLATE
 
     # Normalized because the template is hard-wrapped, so a phrase may span lines.
     template = " ".join(INVESTIGATION_TASK_TEMPLATE.lower().split())
-    # A 1-day diff is analyzed against the vulnerable build: an after-only operation
-    # is the remediation, so the weakness is the before side's missing invariant.
-    assert "before side is the vulnerable build" in template
-    assert "after side is the fixed build" in template
-    assert "remediation" in template
-    # Object lifetime is a first-class invariant family, not a footnote to bounds.
+    assert "patch direction is before to after" in template
+    assert "do not assume that the candidate contains a weakness" in template
+    assert "do not assume that an after-only operation is remediation" in template
+    assert "before side is the vulnerable build" not in template
+    assert "after side is the fixed build" not in template
+    # Object lifetime remains one broad family, without a family-specific playbook.
     assert "object lifetime and reclamation" in template
-    assert "object-lifetime or reclamation hypothesis" in template
-    assert "make reclamation possible" in template
-    assert "reclamation can be conditional" in template
+    assert "object-lifetime or reclamation hypothesis" not in template
+    assert "make reclamation possible" not in template
+    assert "reclamation can be conditional" not in template
     # A missing tool result does not establish that an invariant family is impossible.
     assert "unresolved is not refuted" in template
     assert "paired publish/unpublish" not in template
@@ -92,8 +94,10 @@ def test_investigation_task_keeps_ambiguous_families_evidence_driven():
 
     template = " ".join(INVESTIGATION_TASK_TEMPLATE.lower().split())
     assert "several invariant families can fit" in template
-    assert "demonstrated before-side effect" in template
+    assert "demonstrated effect" in template
     assert "unresolved is not refuted" in template
+    assert "pattern similarity alone is insufficient" in template
+    assert "missing required semantic edge" in template
     assert "publish/unpublish" not in template
 
 
@@ -397,7 +401,14 @@ def _report_crew(*, correlate: bool):
             candidate_id="candidate-1",
             analyses=[],
             findings=[_report_finding("parse_record", "0x1000")],
-        )
+        ),
+        CandidateAssessment(
+            candidate_id="candidate-2",
+            analyses=[],
+            findings=[],
+            conclusion="rejected",
+            conclusion_reason="The changed operations are semantically equivalent.",
+        ),
     ]
     with (
         patch.object(
@@ -411,6 +422,17 @@ def _report_crew(*, correlate: bool):
         )
 
 
+def _embedded_json(description: str, prefix: str) -> str:
+    """Return the one serialized artifact a task description embeds.
+
+    Deterministic artifacts are substituted into the instructions as compact
+    ``json.dumps`` output, so each occupies exactly one line.
+    """
+    return next(
+        line for line in description.splitlines() if line.startswith(prefix)
+    )
+
+
 def test_report_crew_runs_correlation_when_a_merge_is_possible():
     crew = _report_crew(correlate=True)
 
@@ -418,6 +440,16 @@ def test_report_crew_runs_correlation_when_a_merge_is_possible():
     assert len(crew.agents) == 2
     # No prebuilt output: the correlation task is executed by its agent.
     assert crew.tasks[0].output is None
+    # The assessments are deterministic, so they are substituted into the
+    # instructions rather than carried by a placeholder context task.
+    assert crew.tasks[0].context is NOT_SPECIFIED
+    bundle = json.loads(_embedded_json(crew.tasks[0].description, '{"assessments"'))
+    assert [item["candidate_id"] for item in bundle["assessments"]] == [
+        "candidate-1",
+        "candidate-2",
+    ]
+    # Provenance keys stay out of the prompt.
+    assert '"evidence_id"' not in crew.tasks[0].description
 
 
 def test_report_crew_substitutes_a_deterministic_correlation_pass_through():

@@ -17,13 +17,18 @@ PRIMARY OBJECTIVE:
 Generate a final report that is schema-correct, evidence-consistent, and actionable \
 for both engineering and security stakeholders.
 
-INPUT ARTIFACTS (from context):
-• DiffCheckResult: patch scope, candidate function list, summary
-• DeepAnalysisResult: one entry per analyzed function, each carrying \
+INPUT ARTIFACTS:
+• VulnAnalysisResult — classified findings with CWE, CVSS, and exploitability. \
+  Supplied as the upstream task's output.
+• DiffCheckResult — patch scope, candidate function list, summary. Produced \
+  deterministically by the BinDiff stage:
+{diff_check_json}
+• DeepAnalysisResult — one entry per analyzed function, each carrying \
   change_description, evidence-backed reasoning, interesting_patterns, and summary. \
   It contains no call chains, data-flow paths, or security disposition — those live \
-  only on the VulnAnalysisResult findings.
-• VulnAnalysisResult: classified findings with CWE, CVSS, and exploitability
+  only on the VulnAnalysisResult findings. Produced deterministically by the \
+  candidate pipeline:
+{deep_analysis_json}
 
 CONSTRAINTS:
 • Never invent findings, addresses, CWE IDs, CVSS metrics, scores, or attack vectors.
@@ -147,28 +152,34 @@ EXPECTED_OUTPUT = (
 def create_report_writing_task(
     agent: Agent,
     vuln_analysis_task: Task,
-    deep_analysis_task: Task,
-    diff_context_task: Task | None = None,
+    deep_analysis_json: str,
+    diff_check_json: str,
 ) -> Task:
     """Create the Report Writing task.
+
+    Only the classified findings arrive through CrewAI's task context, because
+    only they are produced by an LLM stage. The deep analyses and the BinDiff
+    result are deterministic, so they are substituted into the instructions as
+    values rather than wrapped in placeholder tasks carrying a hand-assigned
+    ``TaskOutput``.
 
     Args:
         agent: The Report Writer agent.
         vuln_analysis_task: Upstream vulnerability analysis task.
-        deep_analysis_task: Upstream deep analysis task.
-        diff_context_task: Optional task whose output contains the DiffCheckResult.
+        deep_analysis_json: Serialized ``DeepAnalysisResult`` for report context.
+        diff_check_json: Serialized ``DiffCheckResult`` for report context.
     """
     from crewai import Task
     from vdentify.agents.tasks import JSON_OUTPUT_CONSTRAINT
 
-    context = [vuln_analysis_task, deep_analysis_task]
-    if diff_context_task:
-        context.append(diff_context_task)
-
     return Task(
-        description=DESCRIPTION + JSON_OUTPUT_CONSTRAINT,
+        description=DESCRIPTION.format(
+            deep_analysis_json=deep_analysis_json,
+            diff_check_json=diff_check_json,
+        )
+        + JSON_OUTPUT_CONSTRAINT,
         expected_output=EXPECTED_OUTPUT,
         agent=agent,
-        context=context,
+        context=[vuln_analysis_task],
         output_pydantic=VulnerabilityReport,
     )
