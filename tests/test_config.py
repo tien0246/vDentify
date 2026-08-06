@@ -113,7 +113,7 @@ class TestLLMConfig:
             "api_key": "test-key",
         }
         del values[missing]
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError):
             LLMConfig(**values)
 
     def test_explicit_model(self):
@@ -125,13 +125,13 @@ class TestLLMConfig:
         assert cfg.resolve_model() == "deepseek/deepseek-r1"
 
     def test_temperature_validation(self):
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError):
             make_llm_config(temperature=3.0)
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError):
             make_llm_config(temperature=-0.1)
 
     def test_max_tokens_validation(self):
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError):
             make_llm_config(max_tokens=0)
         cfg = make_llm_config(max_tokens=1000)
         assert cfg.max_tokens == 1000
@@ -578,6 +578,7 @@ class TestCompatibleCompletion:
 
     def test_drops_native_response_model_but_keeps_tools(self):
         from crewai.llms.providers.openai.completion import OpenAICompletion
+
         from vdentify.config.compatible_llm import CompatibleCompletion
 
         completion = CompatibleCompletion(
@@ -601,6 +602,7 @@ class TestCompatibleCompletion:
     @pytest.mark.asyncio
     async def test_async_keeps_native_response_model_without_tools(self):
         from crewai.llms.providers.openai.completion import OpenAICompletion
+
         from vdentify.config.compatible_llm import CompatibleCompletion
 
         completion = CompatibleCompletion(
@@ -622,6 +624,7 @@ class TestCompatibleCompletion:
 
     def test_json_object_response_is_validated_locally(self):
         from crewai.llms.providers.openai.completion import OpenAICompletion
+
         from vdentify.config.compatible_llm import CompatibleCompletion
 
         completion = CompatibleCompletion(
@@ -642,6 +645,7 @@ class TestCompatibleCompletion:
 
     def test_retries_truncated_structured_response(self):
         from crewai.llms.providers.openai.completion import OpenAICompletion
+
         from vdentify.config.compatible_llm import CompatibleCompletion
 
         with pytest.raises(ValidationError) as captured:
@@ -673,6 +677,7 @@ class TestCompatibleCompletion:
     @pytest.mark.asyncio
     async def test_async_retries_truncated_structured_response(self):
         from crewai.llms.providers.openai.completion import OpenAICompletion
+
         from vdentify.config.compatible_llm import CompatibleCompletion
 
         with pytest.raises(ValidationError) as captured:
@@ -704,6 +709,7 @@ class TestCompatibleCompletion:
 
     def test_does_not_retry_complete_json_with_wrong_schema(self):
         from crewai.llms.providers.openai.completion import OpenAICompletion
+
         from vdentify.config.compatible_llm import CompatibleCompletion
 
         with pytest.raises(ValidationError) as captured:
@@ -720,12 +726,11 @@ class TestCompatibleCompletion:
             OpenAICompletion,
             "call",
             side_effect=captured.value,
-        ) as call:
-            with pytest.raises(type(captured.value)):
-                completion.call(
-                    messages="Return JSON",
-                    response_model=self.Result,
-                )
+        ) as call, pytest.raises(type(captured.value)):
+            completion.call(
+                messages="Return JSON",
+                response_model=self.Result,
+            )
 
         assert call.call_count == 1
 

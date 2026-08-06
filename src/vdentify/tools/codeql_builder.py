@@ -7,8 +7,8 @@ All public functions are pure helpers with no side-effects beyond logging.
 
 from __future__ import annotations
 
-import json
 import hashlib
+import json
 import logging
 import re
 from collections import defaultdict
@@ -20,8 +20,8 @@ if TYPE_CHECKING:
         EvidenceBundle,
         FunctionEvidencePair,
         SemanticChangeUnit,
-        UnresolvedFunctionIdentity,
         UnmatchedFunction,
+        UnresolvedFunctionIdentity,
     )
 
 logger = logging.getLogger("vdentify")
@@ -74,7 +74,7 @@ _C_TYPE_TOKENS = {
 
 
 def _candidate_id(before_address: str, after_address: str) -> str:
-    identity = f"{before_address}\0{after_address}".encode("utf-8")
+    identity = f"{before_address}\0{after_address}".encode()
     return hashlib.sha256(identity).hexdigest()[:24]
 
 
@@ -151,7 +151,7 @@ def _hunk_fingerprint(hunk) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
-def _representation_fingerprint(candidate: "FunctionEvidencePair") -> str:
+def _representation_fingerprint(candidate: FunctionEvidencePair) -> str:
     payload = {
         "changed_evidence": sorted(candidate.changed_evidence),
         "before_assembly": (
@@ -167,8 +167,8 @@ def _representation_fingerprint(candidate: "FunctionEvidencePair") -> str:
 
 
 def _attach_semantic_changes(
-    candidates: list["FunctionEvidencePair"],
-) -> list["SemanticChangeUnit"]:
+    candidates: list[FunctionEvidencePair],
+) -> list[SemanticChangeUnit]:
     """Group repeated semantic edit shapes while preserving every local instance."""
     from vdentify.schemas.models import (
         SemanticChangeInstance,
@@ -196,9 +196,7 @@ def _attach_semantic_changes(
             fingerprint = _representation_fingerprint(candidate)
             if candidate.has_more_diff_hunks:
                 fingerprint = hashlib.sha256(
-                    f"{fingerprint}\0omitted-hunks\0{candidate.candidate_id}".encode(
-                        "utf-8"
-                    )
+                    f"{fingerprint}\0omitted-hunks\0{candidate.candidate_id}".encode()
                 ).hexdigest()
             grouped[("representation_delta", fingerprint)].append(
                 SemanticChangeInstance(
@@ -211,7 +209,7 @@ def _attach_semantic_changes(
     by_candidate: dict[str, list[SemanticChangeUnit]] = defaultdict(list)
     for (provenance, fingerprint), instances in sorted(grouped.items()):
         change_id = hashlib.sha256(
-            f"{provenance}\0{fingerprint}".encode("utf-8")
+            f"{provenance}\0{fingerprint}".encode()
         ).hexdigest()[:24]
         unit = SemanticChangeUnit(
             change_id=change_id,
@@ -256,7 +254,7 @@ def _request_has_selector(
 def _collect_compact_evidence(
     batch_tool,
     requests: list[dict[str, str | float]],
-) -> tuple[list[dict], list["UnresolvedFunctionIdentity"]]:
+) -> tuple[list[dict], list[UnresolvedFunctionIdentity]]:
     from vdentify.schemas.models import UnresolvedFunctionIdentity
 
     if not requests:
@@ -330,9 +328,9 @@ def _collect_compact_evidence(
 
 def build_deterministic_evidence_bundle(
     binql_tools: list,
-    candidate_functions: list["CandidateFunction"],
-    unmatched_functions: list["UnmatchedFunction"] | None = None,
-) -> "EvidenceBundle":
+    candidate_functions: list[CandidateFunction],
+    unmatched_functions: list[UnmatchedFunction] | None = None,
+) -> EvidenceBundle:
     """Collect compact evidence for functions backed by internal CodeQL entities.
 
     Matched pairs are collected in bounded query batches. BinExport and IDA can
@@ -457,10 +455,10 @@ def discover_frontier_functions(
     patched_export: str,
     min_confidence: float,
     seed_addresses: list[str],
-    unmatched_functions: list["UnmatchedFunction"],
+    unmatched_functions: list[UnmatchedFunction],
     visited_addresses: set[str],
     max_new: int = 15,
-) -> tuple[list["CandidateFunction"], list["UnmatchedFunction"]]:
+) -> tuple[list[CandidateFunction], list[UnmatchedFunction]]:
     """Find changed functions to analyze in the next frontier-expansion round.
 
     Deterministic (no LLM). Selects two kinds of function, both of which carry a
@@ -476,8 +474,8 @@ def discover_frontier_functions(
     deduplicated against it. At most ``max_new`` functions are returned in total,
     ordered deterministically by address.
     """
-    from vdentify.tools.diff_builder import build_deterministic_candidate_seed_from_mcp
     from vdentify.schemas.models import CandidateFunction
+    from vdentify.tools.diff_builder import build_deterministic_candidate_seed_from_mcp
 
     if max_new <= 0:
         return [], []
@@ -584,8 +582,8 @@ def discover_frontier_functions(
 
 def resolve_unmatched_candidates(
     binql_tools: list,
-    unmatched_functions: list["UnmatchedFunction"],
-) -> list["FunctionEvidencePair"]:
+    unmatched_functions: list[UnmatchedFunction],
+) -> list[FunctionEvidencePair]:
     """Return the compact evidence for unmatched functions that resolve in CodeQL.
 
     ``list_unmatched_functions`` derives its addresses from BinExport/BinDiff, which
@@ -626,7 +624,7 @@ def parse_json_payload(raw: object) -> dict:
         return raw
 
     if hasattr(raw, "content"):
-        return parse_json_payload(getattr(raw, "content"))
+        return parse_json_payload(raw.content)
 
     if isinstance(raw, (list, tuple)):
         for item in raw:
@@ -645,11 +643,10 @@ def parse_json_payload(raw: object) -> dict:
 
     try:
         payload = json.loads(text)
-        if not isinstance(payload, dict):
-            raise ValueError("Expected JSON object payload")
+    except json.JSONDecodeError:
+        payload = None
+    if isinstance(payload, dict):
         return payload
-    except (TypeError, ValueError, json.JSONDecodeError):
-        pass
 
     fence_match = re.search(r"```(?:json)?\s*(.*?)```", text, re.DOTALL | re.IGNORECASE)
     if fence_match:

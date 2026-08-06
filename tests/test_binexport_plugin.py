@@ -43,9 +43,8 @@ def test_generate_binexport_rejects_plugin_load_failure(tmp_path):
         "idc": SimpleNamespace(eval_idc=Mock()),
     }
 
-    with patch.dict(sys.modules, modules):
-        with pytest.raises(RuntimeError, match="could not load"):
-            generate_binexport(tmp_path / "output.BinExport", plugin_path)
+    with patch.dict(sys.modules, modules), pytest.raises(RuntimeError, match="could not load"):
+        generate_binexport(tmp_path / "output.BinExport", plugin_path)
 
 
 def test_generate_binexport_requires_nonempty_output(tmp_path):
@@ -56,6 +55,8 @@ def test_generate_binexport_requires_nonempty_output(tmp_path):
         "idc": SimpleNamespace(eval_idc=Mock(return_value=0)),
     }
 
-    with patch.dict(sys.modules, modules):
-        with pytest.raises(RuntimeError, match="did not produce output"):
-            generate_binexport(tmp_path / "output.BinExport", plugin_path)
+    with (
+        patch.dict(sys.modules, modules),
+        pytest.raises(RuntimeError, match="did not produce output"),
+    ):
+        generate_binexport(tmp_path / "output.BinExport", plugin_path)

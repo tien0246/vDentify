@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
 import re
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import MagicMock, patch
 
 
@@ -137,7 +137,7 @@ def test_active_security_prompts_do_not_embed_cwe_decision_tables():
         analyst = create_candidate_analyst([], max_iter=10, verbose=False)
         classifier = create_candidate_classifier(max_iter=10, verbose=False)
 
-    prompts = "\n".join((analyst.backstory, classifier.backstory, REPORT_TASK))
+    prompts = f"{analyst.backstory}\n{classifier.backstory}\n{REPORT_TASK}"
     assert re.search(r"CWE-\d+", prompts) is None
     assert "KNOWLEDGE BASE" not in prompts
     assert FUNCTION_BODY_EVIDENCE_RULE in analyst.backstory
@@ -151,7 +151,7 @@ class TestReportWriterAgent:
     @patch("crewai.Agent", _FakeAgent)
     @patch("vdentify.agents.report_writer.get_llm", return_value="fake-llm")
     def test_creates_agent(self, mock_llm):
-        from vdentify.agents.report_writer import create_report_writer_agent, ROLE
+        from vdentify.agents.report_writer import ROLE, create_report_writer_agent
 
         agent = create_report_writer_agent()
         assert agent.role == ROLE

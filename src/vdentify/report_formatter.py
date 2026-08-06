@@ -54,7 +54,7 @@ def _cvss_color(score: float) -> str:
 
 
 def _confidence_bar(value: float, width: int = 10) -> Text:
-    filled = int(round(value * width))
+    filled = round(value * width)
     color = "green" if value >= 0.7 else "yellow" if value >= 0.5 else "red"
     bar_text = Text()
     bar_text.append("█" * filled, style=color)

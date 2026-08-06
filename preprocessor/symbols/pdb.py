@@ -5,7 +5,6 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-
 MICROSOFT_PUBLIC_SYMBOL_SERVER = "https://msdl.microsoft.com/download/symbols"
 
 

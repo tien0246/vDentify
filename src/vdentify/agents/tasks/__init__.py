@@ -24,6 +24,6 @@ Violation of these rules will cause a parsing failure.
 # forward instead — see CandidatePipeline and EvidenceRequest.
 
 __all__ = [
-    "create_report_writing_task",
     "JSON_OUTPUT_CONSTRAINT",
+    "create_report_writing_task",
 ]

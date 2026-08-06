@@ -13,7 +13,6 @@ import pytest
 
 from vdentify.tools.codeql_builder import parse_json_payload as _parse_json_payload
 
-
 # ── _parse_json_payload ─────────────────────────────────────────────
 
 
@@ -1276,8 +1275,9 @@ class TestPreflightCheck:
     """Tests for _preflight_check validation."""
 
     def test_all_tools_present(self, caplog):
-        from vdentify.cli import _preflight_check
         from types import SimpleNamespace
+
+        from vdentify.cli import _preflight_check
 
         mcp = SimpleNamespace(
             binql_tools=[
@@ -1302,8 +1302,9 @@ class TestPreflightCheck:
         assert "Pre-flight OK" in caplog.text
 
     def test_missing_binql_tools(self):
-        from vdentify.cli import _preflight_check
         from types import SimpleNamespace
+
+        from vdentify.cli import _preflight_check
 
         mcp = SimpleNamespace(binql_tools=[], diff_tools=[])
         with pytest.raises(RuntimeError, match="BinQL MCP missing required tools"):

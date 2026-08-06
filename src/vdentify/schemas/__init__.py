@@ -8,8 +8,8 @@ from vdentify.schemas.models import (
     CandidateState,
     CandidateWorkState,
     CodeDiffHunk,
-    CweAdjudication,
     CVSS31Metrics,
+    CweAdjudication,
     DeepAnalysisEntry,
     DeepAnalysisResult,
     DiffCheckResult,
@@ -36,6 +36,7 @@ from vdentify.schemas.models import (
 )
 
 __all__ = [
+    "CVSS31Metrics",
     "CandidateAssessment",
     "CandidateAssessmentBundle",
     "CandidateClassification",
@@ -46,7 +47,6 @@ __all__ = [
     "CandidateWorkState",
     "CodeDiffHunk",
     "CweAdjudication",
-    "CVSS31Metrics",
     "DeepAnalysisEntry",
     "DeepAnalysisResult",
     "DiffCheckResult",

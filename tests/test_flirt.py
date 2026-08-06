@@ -621,7 +621,7 @@ def test_isolated_probe_saves_one_baseline_and_uses_a_worker(
 
     commands: list[list[str]] = []
 
-    def run_worker(command, *, capture_output, text):
+    def run_worker(command, **_kwargs):
         commands.append(command)
         output_path = Path(command[command.index("--output") + 1])
         output_path.write_text(

@@ -9,8 +9,8 @@ or MCP servers required. They validate:
 from __future__ import annotations
 
 from vdentify.schemas.models import (
-    CandidateFunction,
     CallEdgeEvidence,
+    CandidateFunction,
     CVSS31Metrics,
     DeepAnalysisEntry,
     DeepAnalysisResult,

@@ -1,7 +1,7 @@
 """Tests for report finalization: quality scoring and tool-evidence gating."""
 
+import itertools
 from types import SimpleNamespace
-
 
 from vdentify.agents.analysis_loop import (
     _enforce_tool_provenance,
@@ -59,7 +59,7 @@ def _make_entry(
                 kind="direct",
                 evidence=f"CodeQL direct edge confirmed: {caller} calls {callee}",
             )
-            for caller, callee in zip(resolved_chain, resolved_chain[1:])
+            for caller, callee in itertools.pairwise(resolved_chain)
         ]
     return VulnerabilityReportEntry(
         function_name=func_name,
@@ -383,8 +383,10 @@ class TestToolEvidenceRegistry:
         assert get_tool_diagnostics() == ((
             "agent_error",
             "invalid_input_role",
-            "The agent called get_code_slice with role='unknown'; "
-            "the allowed values are 'before' and 'after'.",
+            (
+                "The agent called get_code_slice with role='unknown'; "
+                "the allowed values are 'before' and 'after'."
+            ),
         ),)
 
     def test_verified_findings_score_higher(self):

@@ -76,7 +76,7 @@ def extract_trap_isolated(
         ordinal,
         signature_database_root,
     )
-    result = subprocess.run(command, cwd=output_dir, text=True)
+    result = subprocess.run(command, cwd=output_dir, text=True, check=False)
     if result.returncode != 0:
         raise RuntimeError(
             f"ida-domain extraction worker failed for {binary_path} "

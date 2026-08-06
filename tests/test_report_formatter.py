@@ -10,7 +10,6 @@ from rich.console import Console
 
 from vdentify.report_formatter import _badge, format_report
 
-
 # ── Helpers ──────────────────────────────────────────────────────────
 
 def _make_finding(**overrides) -> dict:

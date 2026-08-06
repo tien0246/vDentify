@@ -11,11 +11,10 @@ import hashlib
 import json
 import re
 from enum import Enum
-from typing import Literal, Optional
+from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
-
 
 MIN_VERIFICATION_EVIDENCE_CHARS = 40
 """Shortest ``verification_evidence`` that can carry a concrete static claim.
@@ -267,7 +266,7 @@ class TargetedEvidence(BaseModel):
     evidence_id: str = ""
 
     @model_validator(mode="after")
-    def assign_evidence_id(self) -> "TargetedEvidence":
+    def assign_evidence_id(self) -> TargetedEvidence:
         if self.evidence_id:
             return self
         encoded = json.dumps(
@@ -560,7 +559,7 @@ class WeaknessHypothesis(HypothesisRevision):
         return normalized
 
     @model_validator(mode="after")
-    def assign_hypothesis_id(self) -> "WeaknessHypothesis":
+    def assign_hypothesis_id(self) -> WeaknessHypothesis:
         if not self.hypothesis_id:
             encoded = json.dumps(
                 {
@@ -594,7 +593,7 @@ class CandidateInvestigation(BaseModel):
     conclusion_evidence_ids: SkipJsonSchema[list[str]] = Field(default_factory=list)
 
     @model_validator(mode="after")
-    def validate_conclusion(self) -> "CandidateInvestigation":
+    def validate_conclusion(self) -> CandidateInvestigation:
         # The conclusion restates what the hypotheses and evidence requests
         # already establish, so derive it wherever they admit one consistent
         # value instead of trusting the stated label. Enforcing the label made
@@ -698,22 +697,22 @@ class VulnerabilityFinding(BaseModel):
     confidence: float = Field(
         ge=0.0, le=1.0, description="Agent confidence in this classification"
     )
-    source_function: Optional[str] = Field(
+    source_function: str | None = Field(
         default=None,
         description="Evidence-backed external influence entry point",
     )
-    sink_function: Optional[str] = Field(
+    sink_function: str | None = Field(
         default=None,
         description="Evidence-backed operation where the relevant effect occurs",
     )
-    source_instruction_address: Optional[str] = Field(
+    source_instruction_address: str | None = Field(
         default=None,
         description=(
             "Instruction address for the local value-flow source inside this finding's "
             "function"
         ),
     )
-    sink_instruction_address: Optional[str] = Field(
+    sink_instruction_address: str | None = Field(
         default=None,
         description=(
             "Instruction address for the local value-flow sink inside this finding's "
@@ -844,7 +843,7 @@ class CweAdjudication(BaseModel):
         return values
 
     @model_validator(mode="after")
-    def validate_distinct_alternatives(self) -> "CweAdjudication":
+    def validate_distinct_alternatives(self) -> CweAdjudication:
         if self.selected_cwe_id in self.rejected_cwe_ids:
             raise ValueError("Selected CWE cannot also be a rejected alternative")
         return self
@@ -932,17 +931,17 @@ class VulnerabilityReportEntry(BaseModel):
     cvss_metrics: CVSS31Metrics
     exploitability: str = Field(min_length=5)
     attack_vectors: list[str] = Field(min_length=1)
-    source_function: Optional[str] = Field(
+    source_function: str | None = Field(
         default=None, description="Input source / entry point where attacker data enters"
     )
-    sink_function: Optional[str] = Field(
+    sink_function: str | None = Field(
         default=None, description="Dangerous sink operation triggered by tainted data"
     )
-    source_instruction_address: Optional[str] = Field(
+    source_instruction_address: str | None = Field(
         default=None,
         description="Instruction address for the local value-flow source",
     )
-    sink_instruction_address: Optional[str] = Field(
+    sink_instruction_address: str | None = Field(
         default=None,
         description="Instruction address for the local value-flow sink",
     )
@@ -961,7 +960,7 @@ class VulnerabilityReportEntry(BaseModel):
         default_factory=list,
         description="Ordered static events supporting a local or temporal root cause",
     )
-    confidence: Optional[float] = Field(
+    confidence: float | None = Field(
         default=None,
         ge=0.0,
         le=1.0,
@@ -1090,7 +1089,7 @@ class VulnerabilityReport(BaseModel):
     )
 
     @model_validator(mode="after")
-    def sync_total_findings(self) -> "VulnerabilityReport":
+    def sync_total_findings(self) -> VulnerabilityReport:
         """Ensure total_findings matches the actual findings list length."""
         self.total_findings = len(self.findings)
         return self

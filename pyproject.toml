@@ -68,12 +68,20 @@ line-length = 100
 target-version = "py312"
 
 [tool.ruff.lint]
-# Selected explicitly so the enforced rule set is a project decision rather than
-# whatever the installed Ruff happens to default to: Ruff 0.16 widened its
-# implicit default from these rules to nearly every rule group, which turned a
-# clean tree into 235 findings on a version bump alone. Widen deliberately.
-select = ["E4", "E7", "E9", "F"]
-ignore = ["E741"]
+ignore = [
+    "E741",
+    # BLE001 (blind `except Exception`). Every occurrence is an isolation
+    # boundary where narrowing would be a regression, not a fix: an MCP tool
+    # handler answering `{"status": "failure"}` instead of killing the server, a
+    # per-candidate worker failing one candidate instead of the run, a benchmark
+    # case recording ok=false, a logging handler that must not raise from inside
+    # logging. Each names an unbounded failure surface - CodeQL, IDA, a gateway,
+    # a model response - so an exception list would only list the failures seen
+    # so far. What makes it safe is that every one records the failure: a log
+    # line, a failure payload, pipeline state, or an error propagated to waiters.
+    # Review a new handler against that, not against the exception type.
+    "BLE001",
+]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["F811", "E402"]

@@ -2,10 +2,9 @@
 
 import hashlib
 import json
-from datetime import datetime, timezone
+from collections.abc import Iterable, Mapping
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Iterable, Mapping
-
 
 PREPROCESSING_CONTRACT_ASSETS = (
     "preprocessor/Dockerfile",
@@ -181,7 +180,7 @@ def write_cache_manifest(
     data = {
         "before_hash": compute_binary_hash(before_path),
         "after_hash": compute_binary_hash(after_path),
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": datetime.now(UTC).isoformat(),
         "tool_versions": dict(tool_versions or {}),
         "config": dict(config or {}),
         "contract_fingerprint": preprocessing_contract_fingerprint(

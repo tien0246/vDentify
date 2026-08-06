@@ -6,6 +6,7 @@ during the Docker preprocessing phase. It does NOT trigger database creation.
 
 import difflib
 import hashlib
+import itertools
 import json
 import logging
 import os
@@ -193,7 +194,7 @@ def _evidence_reference(role: InputRole, context: dict) -> dict:
     code = context["decompiled_code"]
     address = context["address"]
     digest = hashlib.sha256(code.encode("utf-8")).hexdigest()
-    identity = hashlib.sha256(f"{role}\0{address}\0decompiled_code".encode("utf-8")).hexdigest()[
+    identity = hashlib.sha256(f"{role}\0{address}\0decompiled_code".encode()).hexdigest()[
         :24
     ]
     return {
@@ -2192,7 +2193,7 @@ def verify_call_chain(role: InputRole, function_names: list[str]) -> str:
             }
         )
     branches = []
-    for index, (caller, callee) in enumerate(zip(function_names, function_names[1:])):
+    for index, (caller, callee) in enumerate(itertools.pairwise(function_names)):
         branches.append(
             f"(edgeIndex = {index} and {_function_selector('caller', caller)} and "
             f"{_function_selector('callee', callee)})"
@@ -2254,7 +2255,7 @@ def verify_call_chain(role: InputRole, function_names: list[str]) -> str:
             )
         edges = []
         for index, (requested_caller, requested_callee) in enumerate(
-            zip(function_names, function_names[1:])
+            itertools.pairwise(function_names)
         ):
             matches = rows_by_index.get(index, [])
             match_row = matches[0] if matches else None

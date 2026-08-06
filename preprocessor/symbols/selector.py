@@ -6,7 +6,6 @@ from collections.abc import Callable, Iterable
 from .catalog import normalize_evidence
 from .models import BinaryIdentity, ProbeResult, SignatureCandidate, SignatureSelection
 
-
 ProbeFunction = Callable[[SignatureCandidate], ProbeResult]
 MINIMUM_SIGNATURE_FUNCTION_MATCHES = 10
 

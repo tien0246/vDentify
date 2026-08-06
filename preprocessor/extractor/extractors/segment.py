@@ -1,10 +1,14 @@
 import logging
+
 from .base import BaseExtractor
+
+logger = logging.getLogger(__name__)
+
 
 class SegmentExtractor(BaseExtractor):
     """Extracts segment information."""
     def extract(self):
-        logging.info(f"Extracting segments from {self.source_file}")
+        logger.info(f"Extracting segments from {self.source_file}")
         from ida_domain.segments import SegmentPermissions
         for seg in self.segments.get_all():
             seg_id_str = self.eid('seg', seg.start_ea)

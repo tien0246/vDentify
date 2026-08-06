@@ -1,10 +1,14 @@
 import logging
+
 from .base import BaseExtractor
+
+logger = logging.getLogger(__name__)
+
 
 class FunctionExtractor(BaseExtractor):
     """Extracts function information."""
     def extract(self):
-        logging.info(f"Extracting functions from {self.source_file}")
+        logger.info(f"Extracting functions from {self.source_file}")
         for func in self.functions.get_all():
             segment = self.segments.get_at(func.start_ea)
             if segment and self.segments.get_name(segment) == 'extern':

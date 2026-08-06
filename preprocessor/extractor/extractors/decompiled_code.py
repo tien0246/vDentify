@@ -1,4 +1,5 @@
 import logging
+from typing import ClassVar
 
 from ida_domain.functions import DecompilerError
 from ida_domain.pseudocode import (
@@ -19,11 +20,13 @@ from ida_typeinf import (
 
 from .base import BaseExtractor
 
+logger = logging.getLogger(__name__)
+
 
 class DecompiledCodeExtractor(BaseExtractor):
     """Extracts decompiled text, ctree structure, types, and local variables."""
 
-    LOCATION_KINDS = {
+    LOCATION_KINDS: ClassVar[dict[int, str]] = {
         ALOC_NONE: "none",
         ALOC_STACK: "stack",
         ALOC_DIST: "scattered",
@@ -35,7 +38,7 @@ class DecompiledCodeExtractor(BaseExtractor):
     }
 
     def extract(self):
-        logging.info(f"Extracting decompiled code from {self.source_file}")
+        logger.info(f"Extracting decompiled code from {self.source_file}")
 
         total_functions = len(self.context["function_addresses"])
         completed_functions = 0
@@ -52,7 +55,7 @@ class DecompiledCodeExtractor(BaseExtractor):
                     flags=DecompilationFlags.NO_CACHE,
                 )
             except DecompilerError as error:
-                logging.warning(
+                logger.warning(
                     f"Could not decompile function {func.start_ea:#x}: {error}"
                 )
                 self._write_analysis_status(
@@ -171,7 +174,7 @@ class DecompiledCodeExtractor(BaseExtractor):
 
         completed_percent = completed * 100 // total
         while next_milestone <= completed_percent:
-            logging.info(
+            logger.info(
                 "Pseudocode extraction from %s: %d%% (%d/%d functions)",
                 self.source_file,
                 next_milestone,

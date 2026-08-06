@@ -4,6 +4,7 @@ import argparse
 import io
 import json
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 
@@ -476,7 +477,7 @@ def test_download_file_rejects_truncated_responses_atomically(
     monkeypatch,
 ):
     class TruncatedResponse(io.BytesIO):
-        headers = {"Content-Length": "8"}
+        headers: ClassVar[dict[str, str]] = {"Content-Length": "8"}
 
         def __enter__(self):
             return self
@@ -650,13 +651,7 @@ def test_cmake_build_supports_projects_with_legacy_policy_versions(tmp_path: Pat
 def test_windows_autotools_uses_gnu_static_archive_tools(tmp_path: Path):
     libtool = tmp_path / "libtool"
     libtool.write_text(
-        "\n".join(
-            [
-                "libext=lib",
-                'old_archive_cmds="lib -OUT:\\$oldlib\\$oldobjs\\$old_deplibs"',
-                'old_archive_from_new_cmds="true"',
-            ]
-        )
+        'libext=lib\nold_archive_cmds="lib -OUT:\\$oldlib\\$oldobjs\\$old_deplibs"\nold_archive_from_new_cmds="true"'
         + "\n",
         encoding="utf-8",
     )

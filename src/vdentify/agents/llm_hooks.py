@@ -47,14 +47,18 @@ def _extract_preview(text: str, max_len: int = 100) -> str:
     Strips markdown fences, JSON braces, and common boilerplate to surface
     the actual content the model produced.
     """
-    import json as _json
-
     s = text.strip()
 
-    # Try to extract a meaningful field from JSON responses
+    # Try to extract a meaningful field from JSON responses. An answer that only
+    # starts like an object is expected — a truncated stream, a prose preamble —
+    # so a decode failure falls through to the line-based preview below. The dict
+    # check keeps that the only failure this has to tolerate.
     if s.startswith("{"):
         try:
-            obj, _ = _json.JSONDecoder().raw_decode(s)
+            obj, _ = json.JSONDecoder().raw_decode(s)
+        except json.JSONDecodeError:
+            obj = None
+        if isinstance(obj, dict):
             # Look for common summary fields
             for key in ("executive_summary", "summary", "description",
                         "analysis", "root_cause", "vulnerability_type"):
@@ -65,8 +69,6 @@ def _extract_preview(text: str, max_len: int = 100) -> str:
             for val in obj.values():
                 if isinstance(val, str) and len(val) > 10:
                     return textwrap.shorten(val, max_len)
-        except Exception:
-            pass
 
     # Strip markdown code fences
     for fence in ("```json", "```", "~~~"):
@@ -192,9 +194,9 @@ _logging_filter_installed = False
 _audit_dir: Path | None = None
 _audit_run_id = ""
 _audit_lock = threading.Lock()
-_audit_context: ContextVar[dict[str, str]] = ContextVar(
+_audit_context: ContextVar[dict[str, str] | None] = ContextVar(
     "vdentify_audit_context",
-    default={},
+    default=None,
 )
 _tool_trace_context: ContextVar[ToolTrace | None] = ContextVar(
     "vdentify_tool_trace_context",
@@ -218,7 +220,7 @@ def configure_audit(output_dir: Path) -> None:
 @contextmanager
 def audit_scope(**context: str):
     """Attach stable stage and candidate metadata to nested LLM/tool calls."""
-    current = dict(_audit_context.get())
+    current = dict(_audit_context.get() or {})
     current.update({key: value for key, value in context.items() if value})
     token = _audit_context.set(current)
     try:
@@ -285,14 +287,13 @@ def _write_audit(filename: str, event: str, **payload: Any) -> None:
         "run_id": _audit_run_id,
         "timestamp": time.time(),
         "event": event,
-        **_audit_context.get(),
+        **(_audit_context.get() or {}),
         **safe_payload,
     }
     encoded = json.dumps(record, ensure_ascii=True, separators=(",", ":"))
-    with _audit_lock:
-        with (_audit_dir / filename).open("a", encoding="utf-8") as stream:
-            stream.write(encoded)
-            stream.write("\n")
+    with _audit_lock, (_audit_dir / filename).open("a", encoding="utf-8") as stream:
+        stream.write(encoded)
+        stream.write("\n")
 
 
 def reset_tool_call_counter() -> None:
@@ -590,9 +591,8 @@ class _EventLogger:
     """
 
     def __init__(self) -> None:
-        from crewai.events.event_listener import event_listener as _crewai_listener  # noqa: F401
         from crewai.events.event_bus import crewai_event_bus
-
+        from crewai.events.event_listener import event_listener as _crewai_listener  # noqa: F401
         from crewai.events.types.agent_events import (
             AgentExecutionStartedEvent,
         )
@@ -662,7 +662,10 @@ class _EventLogger:
             try:
                 _on_stream_chunk(event)
             except Exception:
-                pass  # streaming chunks are best-effort
+                # Best-effort: a dropped preview must not fail the LLM call. Logged
+                # at debug because chunks arrive per token, so a warning per chunk
+                # would bury the run's real output.
+                logger.debug("on_stream_chunk handler error", exc_info=True)
 
         def _on_stream_chunk(event: LLMStreamChunkEvent) -> None:
             _emit_stream_progress(
@@ -674,7 +677,7 @@ class _EventLogger:
             try:
                 _on_thinking_chunk(event)
             except Exception:
-                pass  # thinking chunks are best-effort
+                logger.debug("on_thinking_chunk handler error", exc_info=True)
 
         def _on_thinking_chunk(event: LLMThinkingChunkEvent) -> None:
             _emit_stream_progress(
@@ -1032,10 +1035,10 @@ def _patch_crewai_json_parser() -> None:
     JSON boundary.
     """
     import json as _json
-    from pydantic import ValidationError
 
-    import crewai.utilities.converter as _converter
     import crewai.task as _task
+    import crewai.utilities.converter as _converter
+    from pydantic import ValidationError
 
     _original_convert = _converter.convert_to_model
 
@@ -1078,6 +1081,10 @@ def _patch_crewai_json_parser() -> None:
                 except _json.JSONDecodeError:
                     idx += 1
             except Exception:
+                logger.warning(
+                    "Aborting JSON payload scan after an unexpected error",
+                    exc_info=True,
+                )
                 break
 
         # Fall through to original for LLM re-prompting and other recovery paths.

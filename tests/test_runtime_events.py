@@ -105,9 +105,8 @@ def test_context_is_isolated_between_threads() -> None:
             context = current_event_context()
             return context.candidate_id, context.parent_scope_id
 
-    with event_scope(scope_id="parent"):
-        with ThreadPoolExecutor(max_workers=2) as executor:
-            results = list(executor.map(inspect, ("a", "b")))
+    with event_scope(scope_id="parent"), ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(inspect, ("a", "b")))
 
     assert results == [("a", None), ("b", None)]
     assert current_event_context().scope_id is None

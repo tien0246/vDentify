@@ -8,7 +8,7 @@ import json
 import logging
 from enum import Enum
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, Optional
+from typing import TYPE_CHECKING, Any, Literal
 
 from dotenv import dotenv_values
 from pydantic import BaseModel, Field
@@ -148,9 +148,9 @@ class LLMConfig(BaseModel):
     api_key: str = Field(min_length=1)
     base_url: str = Field(min_length=1)
     temperature: float = Field(default=0.1, ge=0.0, le=2.0)
-    max_tokens: Optional[int] = Field(default=None, gt=0)
+    max_tokens: int | None = Field(default=None, gt=0)
     truncated_response_retries: int = Field(default=2, ge=0, le=10)
-    reasoning_effort: Optional[str] = Field(default=None, min_length=1)
+    reasoning_effort: str | None = Field(default=None, min_length=1)
     structured_output_mode: StructuredOutputMode = StructuredOutputMode.AUTO
     api_flavor: Literal["auto", "anthropic", "openai"] = "auto"
     agent_models: dict[str, str] = Field(default_factory=dict)
@@ -161,7 +161,7 @@ class LLMConfig(BaseModel):
     request_timeout_seconds: float = Field(default=300.0, ge=0.0)
     context_window_tokens: int = Field(default=0, ge=0)
 
-    def resolve_model(self, agent_name: Optional[str] = None) -> str:
+    def resolve_model(self, agent_name: str | None = None) -> str:
         """Resolve the final model string for a given agent.
 
         Uses agent-specific override if configured, otherwise the global model.
@@ -175,17 +175,17 @@ class LLMConfig(BaseModel):
 
         return model
 
-    def resolve_temperature(self, agent_name: Optional[str] = None) -> float:
+    def resolve_temperature(self, agent_name: str | None = None) -> float:
         """Resolve the effective temperature for a given agent."""
         if agent_name and agent_name in self.agent_temperatures:
             return self.agent_temperatures[agent_name]
         return self.temperature
 
-    def resolve_timeout(self) -> Optional[float]:
+    def resolve_timeout(self) -> float | None:
         """Return the per-request HTTP timeout, or ``None`` to wait indefinitely."""
         return self.request_timeout_seconds or None
 
-    def build_llm(self, agent_name: Optional[str] = None) -> "BaseLLM":
+    def build_llm(self, agent_name: str | None = None) -> "BaseLLM":
         """Build a CrewAI LLM instance for the specified agent.
 
         Claude identifiers use Anthropic's native Messages API. Other identifiers
@@ -431,7 +431,7 @@ def get_config_value(key: str, default: Any = None) -> Any:
     return default
 
 
-def get_llm(agent_name: Optional[str] = None) -> "BaseLLM":
+def get_llm(agent_name: str | None = None) -> "BaseLLM":
     """Get a CrewAI LLM instance for the specified agent.
 
     Args:

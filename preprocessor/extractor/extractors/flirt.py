@@ -4,6 +4,8 @@ import logging
 
 from .base import BaseExtractor
 
+logger = logging.getLogger(__name__)
+
 
 class FlirtProvenanceExtractor(BaseExtractor):
     def extract(self):
@@ -11,7 +13,7 @@ class FlirtProvenanceExtractor(BaseExtractor):
         if not applications:
             return
 
-        logging.info("Extracting custom FLIRT provenance from %s", self.source_file)
+        logger.info("Extracting custom FLIRT provenance from %s", self.source_file)
         for application in applications:
             candidate = application.candidate
             application_id = self.trap.define_label(

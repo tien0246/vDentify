@@ -10,9 +10,14 @@ from collections.abc import Callable
 from pathlib import Path
 
 from .catalog import load_catalog, normalize_evidence
-from .models import BinaryIdentity, FlirtApplication, ProbeResult, SignatureCandidate, SignatureMatch
+from .models import (
+    BinaryIdentity,
+    FlirtApplication,
+    ProbeResult,
+    SignatureCandidate,
+    SignatureMatch,
+)
 from .selector import select_signatures, target_compatible_candidates
-
 
 logger = logging.getLogger(__name__)
 
@@ -304,7 +309,7 @@ class _IsolatedSignatureProbe:
             "--output",
             str(result_path),
         ]
-        result = subprocess.run(command, capture_output=True, text=True)
+        result = subprocess.run(command, capture_output=True, text=True, check=False)
         if result.returncode != 0:
             detail = result.stderr.strip() or result.stdout.strip()
             raise RuntimeError(

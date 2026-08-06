@@ -8,7 +8,7 @@ import threading
 from abc import ABC, abstractmethod
 from pathlib import Path
 from types import TracebackType
-from typing import Any, TextIO
+from typing import Any, Self, TextIO
 
 from vdentify.runtime.event_context import current_event_context
 from vdentify.runtime.events import (
@@ -30,7 +30,7 @@ class EventSink(ABC):
     def close(self) -> None:
         """Flush and release resources owned by the sink."""
 
-    def __enter__(self) -> EventSink:
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(

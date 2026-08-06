@@ -1,12 +1,13 @@
 """Tests for Pydantic output models."""
 
 import pytest
+from pydantic import ValidationError
 
 from vdentify.schemas.models import (
-    CVSS31Metrics,
     CallEdgeEvidence,
-    CandidateInvestigation,
     CandidateFunction,
+    CandidateInvestigation,
+    CVSS31Metrics,
     DeepAnalysisEntry,
     DeepAnalysisResult,
     DiffCheckResult,
@@ -409,7 +410,7 @@ class TestVulnerabilityFinding:
         assert finding.sink_function == "collector"
 
     def test_cvss_bounds(self):
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError):
             VulnerabilityFinding(
                 function_name="f",
                 function_address="0x0",
@@ -425,7 +426,7 @@ class TestVulnerabilityFinding:
             )
 
     def test_confidence_bounds(self):
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError):
             VulnerabilityFinding(
                 function_name="f",
                 function_address="0x0",
@@ -694,7 +695,7 @@ class TestFieldValidation:
             assert f.cwe_id == cwe
 
     def test_root_cause_too_short(self):
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError):
             VulnerabilityFinding(
                 function_name="fn",
                 function_address="0x0",
@@ -710,7 +711,7 @@ class TestFieldValidation:
             )
 
     def test_empty_attack_vectors_rejected(self):
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError):
             VulnerabilityFinding(
                 function_name="fn",
                 function_address="0x0",
@@ -726,7 +727,7 @@ class TestFieldValidation:
             )
 
     def test_similarity_bounds(self):
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError):
             CandidateFunction(
                 primary_name="f",
                 primary_address="0x0",

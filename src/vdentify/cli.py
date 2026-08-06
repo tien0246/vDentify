@@ -8,15 +8,16 @@ Main entry point that orchestrates:
 """
 
 import argparse
-from collections import Counter, deque
-from contextlib import contextmanager
-from dataclasses import dataclass
 import json
 import logging
 import subprocess
 import time
+from collections import Counter, deque
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Iterator, TypedDict, cast
+from typing import TYPE_CHECKING, Any, TypedDict, cast
 
 if TYPE_CHECKING:
     from vdentify.tools.mcp import MCPConnection
@@ -197,12 +198,12 @@ def _runtime_scope(
 # ── Extracted tool modules ──────────────────────────────────────────
 # Deterministic builder functions live in vdentify.tools.{diff_builder,codeql_builder}.
 
-from vdentify.tools.diff_builder import (  # noqa: E402
-    build_deterministic_diff_result_from_mcp,
-)
-from vdentify.tools.codeql_builder import (  # noqa: E402
+from vdentify.tools.codeql_builder import (
     call_tool,
     parse_json_payload,
+)
+from vdentify.tools.diff_builder import (
+    build_deterministic_diff_result_from_mcp,
 )
 
 
@@ -542,9 +543,11 @@ def _build_report_without_findings(diff_result: Any) -> Any:
         ),
         recommendations=[
             "Apply the analyzed patch to all deployed instances.",
-            "Review the analysis diagnostics for candidates whose required "
-            "semantic evidence was unavailable, and re-run those candidates once "
-            "the missing evidence can be collected.",
+            (
+                "Review the analysis diagnostics for candidates whose required "
+                "semantic evidence was unavailable, and re-run those candidates "
+                "once the missing evidence can be collected."
+            ),
         ],
     )
 
@@ -606,7 +609,7 @@ def _reconcile_standalone_findings(report: Any, assessments: list[Any]) -> None:
 
 # Preprocessing and MCP server management are in the preprocessing module.
 # Re-export for backward compatibility with call sites in this file.
-from vdentify.preprocessing import run_preprocessing, start_mcp_servers  # noqa: E402
+from vdentify.preprocessing import run_preprocessing, start_mcp_servers
 
 
 def run_analysis(
@@ -640,6 +643,12 @@ def run_analysis(
     Returns:
         Analysis result (CrewOutput or dict).
     """
+    from vdentify.agents.llm_hooks import (
+        audit_scope,
+        configure_audit,
+        register_llm_logging_hooks,
+        reset_tool_call_counter,
+    )
     from vdentify.config.llm_config import (
         ToolCallProbeStatus,
         get_config,
@@ -647,12 +656,6 @@ def run_analysis(
         load_llm_config,
         override_model,
         probe_model_tool_calling,
-    )
-    from vdentify.agents.llm_hooks import (
-        audit_scope,
-        configure_audit,
-        register_llm_logging_hooks,
-        reset_tool_call_counter,
     )
     from vdentify.tools.mcp import create_mcp_connection
 
@@ -792,6 +795,15 @@ def run_analysis(
             most_specific_cwe_ids,
             shares_cwe_family,
         )
+        from vdentify.runtime import (
+            EventCategory,
+            EventGroup,
+            EventStatus,
+            build_scope_id,
+            current_event_context,
+            emit_event,
+            event_scope,
+        )
         from vdentify.schemas.models import (
             CandidateAssessment,
             CandidateClassification,
@@ -806,15 +818,6 @@ def run_analysis(
             build_deterministic_evidence_bundle,
             discover_frontier_functions,
             resolve_unmatched_candidates,
-        )
-        from vdentify.runtime import (
-            EventCategory,
-            EventGroup,
-            EventStatus,
-            build_scope_id,
-            current_event_context,
-            emit_event,
-            event_scope,
         )
 
         compact_evidence_data: dict[str, Any] = {}
@@ -1717,9 +1720,11 @@ def run_analysis(
                     all_assessments,
                     correlate=correlate,
                 )
-            with _runtime_scope("report:writer", "report", "Writing final report"):
-                with audit_scope(stage="finalization"):
-                    result = cast(Any, report_crew.kickoff())
+            with (
+                _runtime_scope("report:writer", "report", "Writing final report"),
+                audit_scope(stage="finalization"),
+            ):
+                result = cast(Any, report_crew.kickoff())
             if result.pydantic is None:
                 raise RuntimeError(
                     "Report writer produced no typed VulnerabilityReport"
@@ -1985,7 +1990,7 @@ def execute(
     runtime = runtime or RuntimeOptions()
 
     # Apply log_level from config if available
-    from vdentify.config.llm_config import load_llm_config, get_config_value
+    from vdentify.config.llm_config import get_config_value, load_llm_config
     load_llm_config()
     config_log_level = get_config_value("log_level", "INFO")
     logging.getLogger().setLevel(getattr(logging, config_log_level.upper(), logging.INFO))

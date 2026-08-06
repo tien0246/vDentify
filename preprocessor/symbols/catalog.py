@@ -7,7 +7,6 @@ from pathlib import Path, PurePosixPath
 
 from .models import SignatureCandidate, SignatureLibrary, SignatureSource, SignatureTarget
 
-
 CATALOG_FILE = "catalog.json"
 CATALOG_SCHEMA_VERSION = 1
 SUPPORTED_ARCHITECTURES = frozenset({"arm", "x86"})
@@ -250,7 +249,7 @@ def _validate_target_matrix(candidates: tuple[SignatureCandidate, ...]) -> None:
         if targets != SIGNATURE_TARGET_SCOPES[identity[3]]
     }
     if incomplete:
-        identity = sorted(incomplete)[0]
+        identity = min(incomplete)
         raise ValueError(
             f"Incomplete signature target matrix for {identity}: "
             f"missing={incomplete[identity]}"

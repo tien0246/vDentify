@@ -25,19 +25,18 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from crewai import Crew, Task
 
+from vdentify.agents.candidate_analyst import FUNCTION_BODY_EVIDENCE_RULE
+from vdentify.agents.evidence_binding import model_context_without_evidence_ids
+from vdentify.agents.report_writer import create_report_writer_agent
+from vdentify.agents.tasks import create_report_writing_task
+from vdentify.agents.vuln_analysis import create_finding_correlation_agent
+from vdentify.config.llm_config import get_config_value
 from vdentify.runtime import (
     EventCategory,
     EventStatus,
     current_event_context,
     emit_event,
 )
-from vdentify.agents.candidate_analyst import FUNCTION_BODY_EVIDENCE_RULE
-from vdentify.agents.evidence_binding import model_context_without_evidence_ids
-from vdentify.agents.vuln_analysis import create_finding_correlation_agent
-from vdentify.agents.report_writer import create_report_writer_agent
-from vdentify.agents.tasks import create_report_writing_task
-from vdentify.config.llm_config import get_config_value
-
 
 logger = logging.getLogger(__name__)
 
@@ -347,7 +346,7 @@ def create_candidate_investigation_crew(
     work_orders: tuple[Any, ...],
     binql_mcp_tools: list,
     prior_hypotheses: tuple[Any, ...] = (),
-) -> tuple["Crew", "Task"]:
+) -> tuple[Crew, Task]:
     """Investigate one candidate and propose taxonomy hypotheses without findings."""
     from crewai import Crew, Process, Task
 
@@ -420,7 +419,7 @@ def create_candidate_classification_crew(
     evidence: Any,
     investigation: Any,
     cwe_reference: str,
-) -> tuple["Crew", "Task"]:
+) -> tuple[Crew, Task]:
     """Classify an investigated candidate using only scoped taxonomy context."""
     from crewai import Crew, Process, Task
 
@@ -589,7 +588,7 @@ def create_evidence_report_crew(
     assessments: list[Any],
     *,
     correlate: bool = True,
-) -> "Crew":
+) -> Crew:
     """Correlate compact candidate assessments, then write the final report.
 
     Set ``correlate=False`` when the caller has proven no cross-function merge

@@ -4,12 +4,11 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-
 
 SCHEMA_VERSION = 1
 
@@ -77,7 +76,7 @@ class EventStatus(StrEnum):
 def utc_timestamp() -> str:
     """Return a protocol timestamp in canonical UTC form."""
 
-    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    return datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 def build_scope_id(*parts: str | int) -> str:
@@ -167,12 +166,12 @@ class EventEnvelope(BaseModel):
     @classmethod
     def _validate_timestamp(cls, value: str) -> str:
         try:
-            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            parsed = datetime.fromisoformat(value)
         except ValueError as exc:
             raise ValueError("timestamp must be ISO 8601") from exc
-        if parsed.tzinfo is None or parsed.utcoffset() != timezone.utc.utcoffset(parsed):
+        if parsed.tzinfo is None or parsed.utcoffset() != UTC.utcoffset(parsed):
             raise ValueError("timestamp must use UTC")
-        return parsed.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace(
+        return parsed.astimezone(UTC).isoformat(timespec="milliseconds").replace(
             "+00:00", "Z"
         )
 

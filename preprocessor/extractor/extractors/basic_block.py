@@ -1,11 +1,15 @@
 import logging
+
 from .base import BaseExtractor
+
+logger = logging.getLogger(__name__)
+
 
 class BasicBlockExtractor(BaseExtractor):
     """Extracts basic block information."""
     def extract(self):
         from ida_domain.flowchart import FlowChart, FlowChartFlags
-        logging.info(f"Extracting basic blocks from {self.source_file}")
+        logger.info(f"Extracting basic blocks from {self.source_file}")
         for func in self.iter_functions():
             func_id_str = self.eid('func', func.start_ea)
             func_id = self.trap.define_label(func_id_str)

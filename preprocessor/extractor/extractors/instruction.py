@@ -11,12 +11,14 @@ from ida_domain.operands import (
 
 from .base import BaseExtractor
 
+logger = logging.getLogger(__name__)
+
 
 class InstructionExtractor(BaseExtractor):
     """Extracts instruction and operand information."""
 
     def extract(self):
-        logging.info(f"Extracting instructions and operands from {self.source_file}")
+        logger.info(f"Extracting instructions and operands from {self.source_file}")
         extracted_addresses: set[int] = set()
 
         for func in self.iter_functions():
@@ -182,7 +184,7 @@ class InstructionExtractor(BaseExtractor):
         except ValueError as error:
             # ida-domain exposes optional text, but a null IDA renderer result can
             # currently reach tag_remove() and raise instead of returning None.
-            logging.warning(
+            logger.warning(
                 "Could not format operand %d at %#x: %s",
                 operand_index,
                 instruction_address,

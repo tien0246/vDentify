@@ -52,12 +52,12 @@ def _matched(primary_address: str, name: str) -> dict:
 
 
 def _kwargs() -> dict:
-    return dict(
-        diff_path="/data/output/diff.BinDiff",
-        vuln_export="/data/output/inputs/before",
-        patched_export="/data/output/inputs/after",
-        min_confidence=0.2,
-    )
+    return {
+        "diff_path": "/data/output/diff.BinDiff",
+        "vuln_export": "/data/output/inputs/before",
+        "patched_export": "/data/output/inputs/after",
+        "min_confidence": 0.2,
+    }
 
 
 def test_selects_changed_neighbor_and_patched_only_function():

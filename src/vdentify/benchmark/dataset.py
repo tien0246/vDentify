@@ -9,7 +9,7 @@ import subprocess
 from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal, TypeVar, cast
+from typing import Literal, cast
 from urllib.parse import quote
 
 import httpx
@@ -32,7 +32,6 @@ AIXCC_ORGANIZATION = "AIxCyberChallenge"
 AIXCC_REPOSITORY_PREFIX = "afc-"
 AIXCC_API_URL = f"https://api.github.com/orgs/{AIXCC_ORGANIZATION}/repos"
 
-_T = TypeVar("_T", bound=BaseModel)
 logger = logging.getLogger(__name__)
 
 
@@ -57,10 +56,10 @@ def write_jsonl(path: Path, entries: Iterable[BaseModel]) -> None:
             handle.write("\n")
 
 
-def read_jsonl(path: Path, model: type[_T]) -> tuple[_T, ...]:
+def read_jsonl[ModelT: BaseModel](path: Path, model: type[ModelT]) -> tuple[ModelT, ...]:
     if not path.is_file():
         return ()
-    entries: list[_T] = []
+    entries: list[ModelT] = []
     with path.open(encoding="utf-8") as handle:
         for number, line in enumerate(handle, start=1):
             if line.strip():

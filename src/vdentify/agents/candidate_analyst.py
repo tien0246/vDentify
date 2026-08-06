@@ -10,7 +10,6 @@ if TYPE_CHECKING:
 
 from vdentify.config.llm_config import get_llm
 
-
 ANALYSIS_SKILLS_ROOT = Path(__file__).resolve().parent.parent / "analysis_skills"
 """Per-family proof procedures, disclosed only when the analyst reaches for one.
 
@@ -99,7 +98,7 @@ def candidate_analyst_prompt_contract() -> dict[str, str]:
     }
 
 
-def create_candidate_analyst(tools: list, max_iter: int, verbose: bool) -> "Agent":
+def create_candidate_analyst(tools: list, max_iter: int, verbose: bool) -> Agent:
     """Create an analyst whose context is limited to one candidate."""
     from crewai import Agent
     from crewai.tools.tool_failure import ToolFailurePolicy
@@ -122,7 +121,7 @@ def create_candidate_analyst(tools: list, max_iter: int, verbose: bool) -> "Agen
     )
 
 
-def create_candidate_classifier(max_iter: int, verbose: bool) -> "Agent":
+def create_candidate_classifier(max_iter: int, verbose: bool) -> Agent:
     """Create a taxonomy classifier that cannot acquire or alter code evidence."""
     from crewai import Agent
 

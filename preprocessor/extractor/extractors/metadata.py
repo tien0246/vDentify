@@ -1,10 +1,14 @@
 import logging
+
 from .base import BaseExtractor
+
+logger = logging.getLogger(__name__)
+
 
 class MetadataExtractor(BaseExtractor):
     """Extracts database metadata."""
     def extract(self):
-        logging.info(f"Extracting metadata from {self.source_file}")
+        logger.info(f"Extracting metadata from {self.source_file}")
 
         metadata = self.db.metadata
 

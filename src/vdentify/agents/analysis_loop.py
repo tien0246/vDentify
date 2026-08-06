@@ -30,7 +30,6 @@ from vdentify.schemas.models import (
     VulnerabilityReport,
 )
 
-
 # ── Quality scoring ─────────────────────────────────────────────────
 
 @dataclass

@@ -7,12 +7,14 @@ from ida_domain.microcode import MicroOperand, MicroOperandType
 from ..local_flow import AccessMode, LocalDefUseBuilder, StorageAccess
 from .base import BaseExtractor
 
+logger = logging.getLogger(__name__)
+
 
 class MicrocodeExtractor(BaseExtractor):
     """Extract microcode CFGs and full normalized operand trees."""
 
     def extract(self):
-        logging.info(f"Extracting microcode from {self.source_file}")
+        logger.info(f"Extracting microcode from {self.source_file}")
 
         for func in self.iter_functions():
             func_id = self.trap.define_label(self.eid("func", func.start_ea))
@@ -20,7 +22,7 @@ class MicrocodeExtractor(BaseExtractor):
             try:
                 microcode = self.functions.get_microcode(func)
             except DecompilerError as error:
-                logging.warning(f"Could not extract microcode for {func.start_ea:#x}: {error}")
+                logger.warning(f"Could not extract microcode for {func.start_ea:#x}: {error}")
                 self._write_analysis_status(
                     func,
                     func_id,

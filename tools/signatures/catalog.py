@@ -18,7 +18,6 @@ from tools.signatures.releases import (
     load_release_manifest,
 )
 
-
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 DATABASE_ROOT = REPOSITORY_ROOT / "signatures"
 FLAIR_PROCESSOR_IDS = {

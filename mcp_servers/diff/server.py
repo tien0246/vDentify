@@ -161,8 +161,8 @@ def list_matched_functions(
     Returns:
         JSON string with matched function pairs and their metrics.
     """
-    from binexport import ProgramBinExport
     from bindiff.file import BindiffFile
+    from binexport import ProgramBinExport
 
     if max_similarity is None:
         max_similarity = 1.0
@@ -244,8 +244,8 @@ def list_unmatched_functions(
     Returns:
         JSON string with unmatched functions from both primary and secondary binaries.
     """
-    from binexport import ProgramBinExport
     from bindiff.file import BindiffFile
+    from binexport import ProgramBinExport
 
     logger.info("Tool call: list_unmatched_functions(diff_path=%s, count=%s)", diff_path, count)
     try:

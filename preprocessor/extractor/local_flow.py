@@ -1,7 +1,6 @@
 from dataclasses import dataclass
 from typing import Literal
 
-
 AccessMode = Literal["definition", "use"]
 StorageKind = Literal["register", "stack", "address"]
 

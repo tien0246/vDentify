@@ -9,8 +9,8 @@ import pytest
 
 from vdentify.preprocessing.artifacts import PreprocessingArtifacts
 from vdentify.preprocessing.cache import (
-    compute_contract_fingerprint,
     compute_binary_hash,
+    compute_contract_fingerprint,
     get_cache_key,
     is_cached,
     write_cache_manifest,

@@ -16,7 +16,6 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from urllib.error import HTTPError
 
-
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 RELEASE_MANIFEST = REPOSITORY_ROOT / "signatures" / "releases.json"
 RELEASE_MANIFEST_SCHEMA_VERSION = 1
@@ -912,7 +911,13 @@ def _build_direct_archives(
     archives: dict[str, dict[str, Path]] = {}
     for artifact in recipe.artifacts:
 
-        def build_target(target_name: str) -> Path:
+        # ``artifact`` is bound as a default rather than captured: the executor
+        # currently joins inside this iteration, so a late-bound closure happens to
+        # read the right value, but hoisting the executor out of the loop would
+        # silently build every target against the last artifact.
+        def build_target(
+            target_name: str, artifact: ArtifactRecipe = artifact
+        ) -> Path:
             return _build_archive(
                 zig,
                 recipe,

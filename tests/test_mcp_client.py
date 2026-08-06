@@ -140,9 +140,8 @@ def test_worker_pool_uses_one_connection_per_thread():
         assert pool.binql_tools() == tools
         return tools
 
-    with MCPWorkerPool(factory) as pool:
-        with ThreadPoolExecutor(max_workers=2) as executor:
-            first, second = executor.map(get_tools, (pool, pool))
+    with MCPWorkerPool(factory) as pool, ThreadPoolExecutor(max_workers=2) as executor:
+        first, second = executor.map(get_tools, (pool, pool))
 
     assert first != second
     assert len(created) == 2

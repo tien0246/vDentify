@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from io import StringIO
 
+from vdentify.agents.candidate_pipeline import CandidatePipeline
 from vdentify.runtime import StdoutEventSink, configure_event_sink, reset_event_sink
 from vdentify.runtime.candidate_observer import EventCandidatePipelineObserver
 from vdentify.schemas.models import (
@@ -14,7 +15,6 @@ from vdentify.schemas.models import (
     FunctionEvidencePair,
     TargetedEvidence,
 )
-from vdentify.agents.candidate_pipeline import CandidatePipeline
 
 
 def _candidate() -> FunctionEvidencePair:

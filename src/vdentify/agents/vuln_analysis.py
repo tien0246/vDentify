@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from crewai import Agent, LLM
+    from crewai import LLM, Agent
 
 from vdentify.config.llm_config import get_llm
 

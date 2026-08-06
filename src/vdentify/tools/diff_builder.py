@@ -119,7 +119,7 @@ def build_deterministic_diff_result_from_mcp(
     patched_export: str,
     count: int | None,
     min_confidence: float,
-) -> "DiffCheckResult | None":
+) -> DiffCheckResult | None:
     """Build a complete DiffCheckResult deterministically from MCP tools.
 
     Bypasses the LLM-based Diff Check Agent entirely by constructing the result
@@ -128,11 +128,11 @@ def build_deterministic_diff_result_from_mcp(
 
     Returns None if the MCP tools fail or produce no candidates.
     """
-    from vdentify.tools.codeql_builder import call_tool, parse_json_payload
     from vdentify.schemas.models import (
         CandidateFunction,
         DiffCheckResult,
     )
+    from vdentify.tools.codeql_builder import call_tool, parse_json_payload
 
     # Build candidate list
     candidates_raw = build_deterministic_candidate_seed_from_mcp(
@@ -203,14 +203,14 @@ def build_unmatched_functions_from_mcp(
     vuln_export: str,
     patched_export: str,
     count: int | None,
-) -> "list[UnmatchedFunction]":
+) -> list[UnmatchedFunction]:
     """Return functions present in only one binary, via the Diff MCP.
 
     ``count`` bounds the result per side; pass ``None`` to retrieve the complete
     set (used by frontier expansion, which must not be limited by ``--count``).
     """
-    from vdentify.tools.codeql_builder import call_tool, parse_json_payload
     from vdentify.schemas.models import UnmatchedFunction
+    from vdentify.tools.codeql_builder import call_tool, parse_json_payload
 
     unmatched_tool = next(
         (tool for tool in diff_tools if tool.name == "list_unmatched_functions"),

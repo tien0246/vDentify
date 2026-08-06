@@ -34,7 +34,6 @@ from vdentify.schemas.models import (
 )
 from vdentify.tools.codeql_builder import _canonical_address
 
-
 _RequestKey = tuple[str, str, str, tuple[str, ...], str, str, str, int | None]
 
 _IDENTITY_LABEL_SEPARATOR = re.compile(r"\s*[/|]\s*")
@@ -1462,15 +1461,7 @@ class CandidatePipeline:
         outside what this check can speak to.
         """
         claimed = _prose_addresses(
-            " ".join(
-                (
-                    finding.root_cause,
-                    finding.exploitability,
-                    finding.exploitation_primitive,
-                    finding.verification_evidence,
-                    finding.trigger_analysis,
-                )
-            )
+            f"{finding.root_cause} {finding.exploitability} {finding.exploitation_primitive} {finding.verification_evidence} {finding.trigger_analysis}"
         )
         for address in sorted(claimed & transfer_targets):
             return (
@@ -2030,8 +2021,10 @@ class CandidatePipeline:
                     "type_context",
                     role,
                     selector,
-                    "Resolve object and value types before accepting a negative "
-                    "assessment.",
+                    (
+                        "Resolve object and value types before accepting a "
+                        "negative assessment."
+                    ),
                 ))
             # The deterministic bundle already carries this side's callers and
             # callees. Re-asking adds evidence only when the call structure itself
@@ -2041,23 +2034,29 @@ class CandidatePipeline:
                     "callers",
                     role,
                     selector,
-                    "Inspect incoming semantic context before accepting a negative "
-                    "assessment.",
+                    (
+                        "Inspect incoming semantic context before accepting a "
+                        "negative assessment."
+                    ),
                 ))
                 requirements.append((
                     "callees",
                     role,
                     selector,
-                    "Resolve changed callee semantics before accepting a negative "
-                    "assessment.",
+                    (
+                        "Resolve changed callee semantics before accepting a "
+                        "negative assessment."
+                    ),
                 ))
             if needs_microcode:
                 requirements.append((
                     "microcode_slice",
                     role,
                     selector,
-                    "Inspect transformed memory and lifetime operations before "
-                    "rejection.",
+                    (
+                        "Inspect transformed memory and lifetime operations "
+                        "before rejection."
+                    ),
                 ))
         return requirements
 

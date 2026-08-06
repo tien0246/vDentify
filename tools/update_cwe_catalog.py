@@ -20,7 +20,7 @@ CHILD_OF_PATTERN = re.compile(
 
 def build_catalog(source_url: str) -> dict[str, object]:
     """Download and reduce the official comprehensive CWE view."""
-    with urllib.request.urlopen(source_url) as response:  # noqa: S310
+    with urllib.request.urlopen(source_url) as response:
         archive_bytes = response.read()
     with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
         csv_names = [name for name in archive.namelist() if name.endswith(".csv")]

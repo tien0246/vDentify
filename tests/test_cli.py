@@ -225,7 +225,7 @@ class TestConfigWiring:
     """Test that config values are properly wired."""
 
     def test_get_config_value(self, tmp_path):
-        from vdentify.config.llm_config import load_llm_config, get_config_value
+        from vdentify.config.llm_config import get_config_value, load_llm_config
 
         env_path = tmp_path / ".env"
         env_path.write_text(
@@ -896,8 +896,8 @@ class TestReportWithoutFindings:
 
     def test_deterministic_result_exposes_the_crew_result_surface(self):
         from vdentify.cli import (
-            _DeterministicReportResult,
             _build_report_without_findings,
+            _DeterministicReportResult,
         )
 
         report = _build_report_without_findings(
@@ -917,28 +917,28 @@ class TestReconcileStandaloneFindings:
 
     @staticmethod
     def _finding(**overrides):
-        base = dict(
-            function_name="parse",
-            function_address="0x1000",
-            vulnerability_type="Use-After-Free",
-            cwe_id="CWE-416",
-            verified=False,
-            root_cause="original root cause",
-            cvss_metrics={"attack_vector": "network"},
-            exploitability="Denial of service",
-            attack_vectors=["network"],
-            source_function=None,
-            sink_function=None,
-            call_chain=[],
-            edge_evidence=[],
-            ordered_evidence=[],
-            confidence=0.9,
-            verification_evidence="",
-            feature_context="",
-            exploitation_primitive="",
-            trigger_analysis="",
-            correlated_from=[],
-        )
+        base = {
+            "function_name": "parse",
+            "function_address": "0x1000",
+            "vulnerability_type": "Use-After-Free",
+            "cwe_id": "CWE-416",
+            "verified": False,
+            "root_cause": "original root cause",
+            "cvss_metrics": {"attack_vector": "network"},
+            "exploitability": "Denial of service",
+            "attack_vectors": ["network"],
+            "source_function": None,
+            "sink_function": None,
+            "call_chain": [],
+            "edge_evidence": [],
+            "ordered_evidence": [],
+            "confidence": 0.9,
+            "verification_evidence": "",
+            "feature_context": "",
+            "exploitation_primitive": "",
+            "trigger_analysis": "",
+            "correlated_from": [],
+        }
         base.update(overrides)
         return SimpleNamespace(**base)
 

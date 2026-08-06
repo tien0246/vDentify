@@ -4,8 +4,8 @@ Extracted from ``vdentify.cli`` — runs the Docker preprocessing container
 and starts MCP servers via docker-compose.
 """
 
-import logging
 import hashlib
+import logging
 import os
 import shutil
 import subprocess
@@ -166,7 +166,7 @@ def run_preprocessing(
 
     logger.info("Running preprocessing: %s", " ".join(cmd))
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True)
+        result = subprocess.run(cmd, capture_output=True, text=True, check=False)
     except KeyboardInterrupt:
         subprocess.run(
             ["docker", "rm", "-f", container_name],

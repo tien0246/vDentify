@@ -257,14 +257,15 @@ class QueryServerClient(_PersistentProcess):
                 else:
                     pending.result = message.get("result")
                 pending.event.set()
-        except BaseException as error:
+        except Exception as error:
             failure = error
-        details = self._recent_stderr()
-        if failure is None:
-            failure = CodeQLServerError("CodeQL query server exited")
-        if details:
-            failure = CodeQLServerError(f"{failure}\n{details}")
-        self._fail_pending(failure)
+        finally:
+            details = self._recent_stderr()
+            if failure is None:
+                failure = CodeQLServerError("CodeQL query server exited")
+            if details:
+                failure = CodeQLServerError(f"{failure}\n{details}")
+            self._fail_pending(failure)
 
     def _fail_pending(self, error: BaseException) -> None:
         with self._pending_lock:

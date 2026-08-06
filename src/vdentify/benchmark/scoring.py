@@ -24,8 +24,8 @@ from vdentify.benchmark.workspace import BenchmarkWorkspace
 from vdentify.cwe_taxonomy import CweTaxonomy, get_cwe_taxonomy
 from vdentify.schemas.models import (
     DiffCheckResult,
-    VulnerabilityReportEntry,
     VulnerabilityReport,
+    VulnerabilityReportEntry,
 )
 
 
@@ -434,11 +434,11 @@ def _format_interval(value: dict[str, float] | None) -> str:
 
 
 def write_report(workspace: BenchmarkWorkspace) -> dict[str, object]:
-    scores = list(
+    scores = [
         CaseScore.model_validate_json(line)
         for line in workspace.scores_path.read_text(encoding="utf-8").splitlines()
         if line.strip()
-    )
+    ]
     report = aggregate_scores(workspace, scores)
     workspace.report_json_path.write_text(
         json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8"

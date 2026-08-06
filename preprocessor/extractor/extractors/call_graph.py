@@ -1,11 +1,16 @@
 import logging
-from .base import BaseExtractor
+
 from ida_domain.xrefs import XrefsFlags
+
+from .base import BaseExtractor
+
+logger = logging.getLogger(__name__)
+
 
 class CallGraphExtractor(BaseExtractor):
     """Extracts call graph information."""
     def extract(self):
-        logging.info(f"Extracting call graph from {self.source_file}")
+        logger.info(f"Extracting call graph from {self.source_file}")
         for insn_ea in sorted(self.context['call_instruction_addresses']):
             insn = self.instructions.get_at(insn_ea)
             if insn is None:

@@ -3,19 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+import time
 from collections.abc import Iterator
 from contextvars import ContextVar
 from enum import Enum
-import logging
 from threading import Lock
-import time
 from typing import Any
-
-from openai import APIStatusError
-from pydantic import TypeAdapter, ValidationError
 
 from crewai.llms.providers.openai.completion import OpenAICompletion
 from crewai.utilities.types import LLMMessage
+from openai import APIStatusError
+from pydantic import TypeAdapter, ValidationError
 
 logger = logging.getLogger(__name__)
 
@@ -398,7 +397,7 @@ class CompatibleCompletion(OpenAICompletion):
             response_model=schema_model,
         )
 
-    def _caller_for(self, response_model: type[Any] | None) -> "CompatibleCompletion":
+    def _caller_for(self, response_model: type[Any] | None) -> CompatibleCompletion:
         """Return the view of this LLM that may carry a schema safely.
 
         Streaming and structured output cannot be combined over the OpenAI SDK:

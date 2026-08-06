@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Self
 
 import httpx
 
@@ -171,7 +171,7 @@ class MCPConnection:
                 setattr(self, f"_{name}_adapter", None)
         self._connected = False
 
-    def __enter__(self) -> MCPConnection:
+    def __enter__(self) -> Self:
         self.connect()
         return self
 
@@ -222,7 +222,7 @@ class MCPWorkerPool:
         for connection in connections:
             connection.close()
 
-    def __enter__(self) -> MCPWorkerPool:
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb) -> None:

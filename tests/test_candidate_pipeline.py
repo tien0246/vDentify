@@ -13,15 +13,15 @@ from vdentify.agents.candidate_pipeline import (
 )
 from vdentify.cvss import calculate_cvss31, severity_for_score
 from vdentify.schemas.models import (
+    CallEdgeEvidence,
     CandidateAssessment,
     CandidateInvestigation,
     CandidateRunMetrics,
     CandidateState,
     CandidateWorkState,
-    CallEdgeEvidence,
     CodeDiffHunk,
-    CweAdjudication,
     CVSS31Metrics,
+    CweAdjudication,
     EvidenceReference,
     EvidenceRequest,
     FunctionEvidencePair,

@@ -3,25 +3,27 @@ import pathlib
 import shutil
 import tempfile
 
+from pipeline.binexport import generate_binexport
 from symbols.flirt import prepare_database_artifacts
 from symbols.pdb import pdb_symbol_environment
 
-from .trap_writer import LineWriter, TrapWriter
 from .extractors import (
-    SegmentExtractor,
-    FunctionExtractor,
-    InstructionExtractor,
     BasicBlockExtractor,
     CallGraphExtractor,
-    StringExtractor,
-    NameExtractor,
-    MetadataExtractor,
-    ImportExtractor,
-    MicrocodeExtractor,
     DecompiledCodeExtractor,
     FlirtProvenanceExtractor,
+    FunctionExtractor,
+    ImportExtractor,
+    InstructionExtractor,
+    MetadataExtractor,
+    MicrocodeExtractor,
+    NameExtractor,
+    SegmentExtractor,
+    StringExtractor,
 )
-from pipeline.binexport import generate_binexport
+from .trap_writer import LineWriter, TrapWriter
+
+logger = logging.getLogger(__name__)
 
 
 class BinaryExtractor:
@@ -61,7 +63,7 @@ class BinaryExtractor:
 
     def extract(self):
         """Main extraction method."""
-        logging.info(f"Processing file: {self.source_file}")
+        logger.info(f"Processing file: {self.source_file}")
 
         from ida_domain import Database
         from ida_domain.database import IdaCommandOptions
@@ -77,7 +79,7 @@ class BinaryExtractor:
         self._archive_source_file(archive_rel_path)
 
         trap_path = (self.output_dir / rel_path).with_suffix(".trap.gz")
-        logging.info(f"Outputting TRAP to: {trap_path}")
+        logger.info(f"Outputting TRAP to: {trap_path}")
 
         listing_archive_rel_path = pathlib.Path(f"{archive_rel_path}.asm")
         pseudocode_archive_rel_path = pathlib.Path(f"{archive_rel_path}.pseudocode.c")
@@ -168,7 +170,7 @@ class BinaryExtractor:
                         MicrocodeExtractor(db, trap, rel_path, self.context).extract()
 
             except Exception as e:
-                logging.error(
+                logger.error(
                     f"An error occurred while processing {self.source_file} (TRAP: {trap_path}): {e}"
                 )
                 raise

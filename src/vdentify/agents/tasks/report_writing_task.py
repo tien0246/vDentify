@@ -170,6 +170,7 @@ def create_report_writing_task(
         diff_check_json: Serialized ``DiffCheckResult`` for report context.
     """
     from crewai import Task
+
     from vdentify.agents.tasks import JSON_OUTPUT_CONSTRAINT
 
     return Task(

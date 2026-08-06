@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
-from typing import Iterator, NotRequired, TypedDict, Unpack
+from typing import NotRequired, TypedDict, Unpack
 
 from vdentify.runtime.events import EventGroup
 
@@ -37,8 +38,17 @@ class EventScopeFields(TypedDict):
     agent_role: NotRequired[str | None]
 
 
+_ROOT_CONTEXT = EventContext()
+"""The context in force before any :func:`event_scope` is entered.
+
+Shared by every task and thread rather than rebuilt per read: ``EventContext`` is
+a frozen slots dataclass and :func:`event_scope` overlays it with
+``dataclasses.replace``, so no caller can mutate what the others see.
+"""
+
 _EVENT_CONTEXT: ContextVar[EventContext] = ContextVar(
-    "vdentify_event_context", default=EventContext()
+    "vdentify_event_context",
+    default=_ROOT_CONTEXT,
 )
 
 

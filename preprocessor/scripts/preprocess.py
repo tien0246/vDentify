@@ -30,9 +30,9 @@ SIGNATURE_DATABASE_ROOT = Path("/data/signatures")
 # Add pipeline module to path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from pipeline.bindiff import run_bindiff  # noqa: E402
-from pipeline.trap_extractor import extract_trap_isolated  # noqa: E402
-from pipeline.codeql_builder import CodeQLInput, build_codeql_database  # noqa: E402
+from pipeline.bindiff import run_bindiff
+from pipeline.codeql_builder import CodeQLInput, build_codeql_database
+from pipeline.trap_extractor import extract_trap_isolated
 
 
 def _comparison_key(before_binary: Path, after_binary: Path) -> str:

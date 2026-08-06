@@ -4,6 +4,8 @@ from types import SimpleNamespace
 import pytest
 
 from vdentify.benchmark.build import (
+    BuildError,
+    SourceMappingUnsupported,
     _binary_name,
     _build_harness,
     _diff_lines,
@@ -11,8 +13,6 @@ from vdentify.benchmark.build import (
     _PreparedSources,
     _select_artifact,
     _validate_oracle_pair_provenance,
-    BuildError,
-    SourceMappingUnsupported,
     build_case,
 )
 from vdentify.benchmark.models import BenchmarkCase, BuildRecord, SourceLocation

@@ -4,7 +4,6 @@ import shutil
 import subprocess
 from pathlib import Path
 
-
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 QL_PACK_ROOT = REPOSITORY_ROOT / "ql"
 DBSCHEME = REPOSITORY_ROOT / "schemas" / "binary.dbscheme"
