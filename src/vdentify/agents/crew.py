@@ -73,7 +73,7 @@ operation, object, value, state, ordering, before behavior, after behavior, and
 demonstrated effect. Do not classify the CWE in this stage, and do not assume that the
 candidate contains a weakness.
 
-When ``structured_diff_hunks`` are present, start with them. They are deterministic
+When structured_diff_hunks are present, start with them. They are deterministic
 CTree statement and condition roots, with the generating instruction address on each
 line. They identify the local operations that actually changed; use their paired raw
 pseudocode hunk only to resolve syntax the projection does not retain. Do not inspect a
