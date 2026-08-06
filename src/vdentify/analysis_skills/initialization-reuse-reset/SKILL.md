@@ -9,13 +9,16 @@ For a hypothesis using this procedure, establish every proof obligation separate
    register-backed local — and the representation that shows its extent and where it lives.
 2. Identify the read that consumes it, and show that the value it reads is the one the claim
    says is uninitialized, stale, or incompletely reset.
-3. Establish the path. Show a route to that read on which no write covers the storage the read
-   consumes, and name the branch or early return that reaches it. A write on one path does not
-   cover a read reached by another.
-4. Distinguish absent initialization from partial initialization: state which bytes, fields, or
+3. Identify the initialization, reuse, or reset boundary that starts the logical instance whose
+   value is later read.
+4. Establish the path. Show a route from that boundary to the read on which no write covers the
+   storage the read consumes for the current logical instance, and name the branch or early
+   return that reaches it. A write on one path does not cover a read reached by another, and a
+   write belonging to an earlier instance does not cover this one.
+5. Distinguish absent initialization from partial initialization: state which bytes, fields, or
    elements the write covers and which the read consumes, because a partial write and no write
    at all are different weaknesses with different extents.
-5. State what the read's consumer does with the value, and how the before and after sides
+6. State what the read's consumer does with the value, and how the before and after sides
    differ — in the write, in its extent, or in a guard that decides whether the read happens.
 
 Mark an obligation unresolved when the storage cannot be connected to the read, when no path

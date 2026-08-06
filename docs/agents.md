@@ -85,18 +85,19 @@ loader tool fetches the obligations of the one it reaches for. A candidate's pro
 therefore carries the catalog plus at most the procedures actually loaded, not every
 body.
 
-Fourteen families are covered:
+Fifteen families are covered:
 
 | Family | Causal topology |
 |--------|-----------------|
 | `bounds-capacity-guard` | an access beyond one object's extent |
 | `arithmetic-domain-consumer` | a computation wrong for the consumer that uses it |
 | `object-lifetime-reclamation` | use across a boundary that invalidates the object |
+| `managed-reachability-root` | a value unreachable from a scanned root across a span that can reclaim |
 | `resource-release-accounting` | release count or ownership wrong on some path |
 | `initialization-reuse-reset` | a read of storage no path writes first |
 | `return-status-nullability-contract` | a contract-conforming failure value used as success |
 | `type-tag-agreement` | producer and consumer disagree on interpretation or layout |
-| `parser-structural-consistency` | a required relation between input fields is unenforced |
+| `parser-structural-consistency` | a structural format invariant is unenforced |
 | `authorization-state-precondition` | a precondition not established before the operation |
 | `authenticity-integrity-binding` | data consumed is not the data that was verified |
 | `resource-identity-control-sphere` | an identifier resolves outside its intended sphere |

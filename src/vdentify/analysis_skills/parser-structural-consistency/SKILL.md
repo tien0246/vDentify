@@ -26,7 +26,8 @@ not infer this family from a name suggesting parsing, from a field whose name su
 a count, from a loop over elements, or from a comparison against a constant marker. Do not assign
 a classification.
 
-This procedure covers a relation *between fields*. One value carrying an access beyond one
-object's extent is bounds-capacity-guard; one field's computation being wrong for its consumer is
-arithmetic-domain-consumer. Cross-field inconsistency is a distinct causal primitive from either,
-so do not restate one of them here.
+This procedure covers structural format invariants, including cross-field relations, required
+presence, nesting, ordering, and valid terminal parser state. One value carrying an access beyond
+one object's extent is bounds-capacity-guard; one field's computation being wrong for its consumer is
+arithmetic-domain-consumer. A structural inconsistency is a distinct causal primitive from
+either, so do not restate one of them here.

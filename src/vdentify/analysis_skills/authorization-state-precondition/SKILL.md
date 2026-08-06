@@ -13,8 +13,8 @@ For a hypothesis using this procedure, establish every proof obligation separate
 3. Connect the checked precondition to the operation by object identity, principal identity,
    capability, state transition, or another explicit semantic relation, and show that the check
    dominates the operation on the path being claimed. Storage identity is neither required nor
-   sufficient: a role read from a session legitimately governs an operation on an unrelated
-   target object, while two reads of one field prove no relation at all.
+   sufficient: a role read from a session may legitimately govern an operation on a target
+   object stored elsewhere, while two reads of one field prove no relation at all.
 4. Show that the before side reaches the operation on a path where the precondition is not
    established, and name that path. A precondition enforced by an unreached caller, or by one
    caller among several, does not cover the operation.

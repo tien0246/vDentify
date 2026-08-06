@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from crewai import Agent
@@ -103,8 +103,19 @@ def candidate_analyst_prompt_contract() -> dict[str, str]:
     }
 
 
-def create_candidate_analyst(tools: list, max_iter: int, verbose: bool) -> Agent:
-    """Create an analyst whose context is limited to one candidate."""
+def create_candidate_analyst(
+    tools: list,
+    max_iter: int,
+    verbose: bool,
+    cache_handler: Any = None,
+) -> Agent:
+    """Create an analyst whose context is limited to one candidate.
+
+    ``cache_handler`` is supplied by the caller so tool results survive past this
+    agent. A crew builds its own handler per instance and one crew is built per
+    candidate round, so the crew's handler expires with the round that created it and
+    never answers the next round's repeat of the same call.
+    """
     from crewai import Agent
     from crewai.tools.tool_failure import ToolFailurePolicy
 
@@ -115,6 +126,7 @@ def create_candidate_analyst(tools: list, max_iter: int, verbose: bool) -> Agent
         llm=get_llm("candidate_analyst"),
         tools=list(tools),
         skills=[ANALYSIS_SKILLS_ROOT],
+        cache_handler=cache_handler,
         # Stated rather than inherited, because the alternative is wrong here: an
         # unavailable tool result is an evidence limitation the analyst has to
         # reason about and record in uncertainty, not a reason to abort the

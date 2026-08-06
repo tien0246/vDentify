@@ -9,12 +9,17 @@ For a hypothesis using this procedure, establish every proof obligation separate
    truncation, unintended sign conversion, or a zero divisor. A zero operand is a domain
    violation only where the operation's precondition excludes it, and a deliberate sign
    change is not one at all.
-2. Identify the operation that consumes the value — an allocation size, an index, a copy
-   length, or a pointer offset — and connect the value to it.
+2. Identify the consumer whose behaviour the domain violation changes. Usually that is a later
+   operation the value reaches — an allocation size, an index, a copy length, or a pointer
+   offset — and the value must be connected to it. Where the violated precondition belongs to the
+   arithmetic operation itself, as a zero divisor does, that operation is the consumer and the
+   obligation is to establish its precondition rather than a downstream use.
 3. Show, from evidence rather than assumption, an input under which the computation leaves the
    value wrong for that consumer.
-4. State what the consumer does with a wrong value and the extent of the object it then
-   touches; a wrong number is a defect only through what the consumer does with it.
+4. State what the consumer does with a wrong value, and the extent of the object it then
+   touches where the consumer is a memory operation; a wrong number is a defect only through what
+   the consumer does with it. Where the operation itself is the consumer, state the effect at that
+   operation instead.
 5. Show how the before and after sides differ in the computation or in a guard on it.
 
 Mark an obligation unresolved when the value cannot be connected to the consumer, when the

@@ -11,11 +11,14 @@ For a hypothesis using this procedure, establish every proof obligation separate
 3. Show a reachable before-side path to the access on which no constraint relates that value
    to the object's extent. A constraint on another path, on a different value, or on one of
    several accesses does not cover this one.
-4. Show that the after side's constraint — a comparison, clamp, or capacity check — dominates
+4. Establish a reachable before-side value or value range for which the accessed region falls
+   outside the object's extent. An absent constraint does not by itself establish that the access
+   leaves the extent.
+5. Show that the after side's constraint — a comparison, clamp, or capacity check — dominates
    the claimed access on every path the hypothesis covers, and that the value it checks is the
    value that access uses. Reaching the constraint earlier in the text or in one predecessor is
    not domination.
-5. State whether the unconstrained access reads or writes, because a read past the extent and
+6. State whether the unconstrained access reads or writes, because a read past the extent and
    a write past it are different weaknesses.
 
 Mark an obligation unresolved when its required representation is absent or does not connect

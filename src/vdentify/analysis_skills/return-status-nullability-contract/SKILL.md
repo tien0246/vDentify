@@ -10,12 +10,13 @@ For a hypothesis using this procedure, establish every proof obligation separate
    sentinel, or a partial result.
 2. Identify what the producer returns on each path out of it, and which paths yield a value the
    contract marks as unsuccessful or absent.
-3. Connect that exact returned value to the consumer, showing the consumer reads the value this
-   producer yielded rather than a reassigned, copied, or unrelated one.
+3. Connect the returned value to the consumer through direct use or value-preserving copies,
+   and show it was not overwritten or replaced by an unrelated value.
 4. Show a reachable before-side path where the consumer uses the value without first
    establishing the contract's precondition, and state what the consumer does with the
    unsuccessful value.
-5. Show how the after side adds, corrects, or relocates a check on that same returned value.
+5. Show how the after side establishes the required precondition, changes the producer
+   contract, or prevents the unsuccessful value from reaching the consumer.
 
 Mark an obligation unresolved when the contract cannot be established, when the returned value
 cannot be connected to the consumer, or when no path is shown to produce the unsuccessful value.

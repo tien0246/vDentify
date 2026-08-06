@@ -5,13 +5,14 @@ description: Proof obligations for a type-or-tag-agreement hypothesis - a value 
 
 For a hypothesis using this procedure, establish every proof obligation separately.
 
-1. Identify the value and the discriminant that is supposed to govern how it is interpreted —
+1. When a discriminant governs interpretation, identify it and show how it selects the layout —
    a tag field, enum kind, class identifier, variant selector, union selector, or another value
-   explicitly used to choose the consumer's interpretation or layout — and the representation
-   that shows the discriminant exists. A length prefix governs extent, not interpretation, and
-   belongs to bounds-capacity-guard; a function-pointer slot is a control-flow target or
-   consumed datum, not a discriminant, unless the evidence shows a consumer selecting a layout
-   from it.
+   explicitly used to choose the consumer's interpretation. For a direct type or layout
+   disagreement with no discriminant, establish the producer and consumer contracts directly. A
+   length prefix normally governs extent; treat it as a discriminant only when evidence shows the
+   consumer using it to select an interpretation or layout, and otherwise as
+   bounds-capacity-guard. A function-pointer slot is a control-flow target or consumed datum, not
+   a discriminant, unless the evidence shows a consumer selecting a layout from it.
 2. Identify the producer: where the value is created or stored, and the type or layout it is
    given there.
 3. Identify the consumer: where the value is read back, and the type or layout it is read under.
@@ -23,8 +24,9 @@ For a hypothesis using this procedure, establish every proof obligation separate
    producer's object, or a control transfer through a slot the producer did not set — and how
    the before and after sides differ in the check, the tag, or the layout.
 
-Mark an obligation unresolved when the discriminant cannot be located, when the producer and
-consumer cannot be connected to the same storage, or when only pseudocode syntax distinguishes
+Mark an obligation unresolved when a claimed discriminant cannot be located, when neither
+producer nor consumer contract can be established, when the producer and consumer cannot be
+connected to the same storage, or when only pseudocode syntax distinguishes
 the two types. Do not infer disagreement from a cast, from a name suggesting a type, from a
 pointer parameter's declared type alone, or from a union's mere presence, and do not treat an
 unavailable type-recovery result as evidence of a mismatch. Do not assign a classification.

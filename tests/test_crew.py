@@ -13,6 +13,7 @@ ANALYSIS_SKILL_NAMES = [
     "bounds-capacity-guard",
     "check-use-resource-stability",
     "initialization-reuse-reset",
+    "managed-reachability-root",
     "object-lifetime-reclamation",
     "parser-structural-consistency",
     "resource-consumption-limit",
@@ -84,6 +85,28 @@ def test_only_the_tool_holding_crew_caches_tool_results(monkeypatch):
 
     assert investigation_crew.cache is True
     assert classification_crew.cache is False
+
+
+def test_the_tool_cache_outlives_the_crew_that_used_it(monkeypatch):
+    """A crew's own handler expires with the round, so repeats never hit it.
+
+    One crew is built per candidate round. The handler has to be the run's, or the
+    second round re-runs every read the first round already paid for.
+    """
+    from vdentify.agents.crew import create_candidate_investigation_crew, run_tool_cache
+
+    _stub_agent_construction(monkeypatch)
+    candidate = _labelled_candidate()
+
+    first, _first_task = create_candidate_investigation_crew(candidate, (), [], ())
+    second, _second_task = create_candidate_investigation_crew(candidate, (), [], ())
+
+    shared = run_tool_cache()
+    assert shared is not None
+    for built in (first, second):
+        assert built._cache_handler is shared
+        assert built.agents[0].cache_handler is shared
+        assert built.agents[0].tools_handler.cache is shared
 
 
 def test_deep_analysis_tool_set_matches_surviving_binql_tools():
@@ -1270,7 +1293,7 @@ class TestAnalysisSkillObligations:
         """
         body = _skill_bodies()["type-tag-agreement"]
 
-        assert "A length prefix governs extent, not interpretation" in body
+        assert "A length prefix normally governs extent" in body
         assert "a length prefix, a virtual or function-pointer slot" not in body
         assert "variant selector, union selector" in body
 
@@ -1305,7 +1328,7 @@ class TestAddedFamilyObligations:
 
         assert "including error paths and early returns" in body
         # The three ways accounting goes wrong, kept distinct.
-        assert "no release after the last use responsible for it" in body
+        assert "no release once the ownership obligation ends" in body
         assert "more than one release of the same instance" in body
         assert "already transferred responsibility away" in body
         # An error path with no visible release is not a leak on its own.
@@ -1323,7 +1346,7 @@ class TestAddedFamilyObligations:
     def test_check_use_requires_one_identity_and_a_named_changing_agent(self):
         body = _skill_bodies()["check-use-resource-stability"]
 
-        assert "an equivalent identity derived a second time, is not the same identity" in body
+        assert "a second derivation does not by itself establish the same resource identity" in body
         assert "A check of one property does not stabilise another" in body
         assert "name what changes" in body
         assert "not infer this shape from a check and a use merely appearing in sequence" in body
@@ -1331,11 +1354,12 @@ class TestAddedFamilyObligations:
     def test_authenticity_binds_the_verified_object_to_the_consumed_one(self):
         body = _skill_bodies()["authenticity-integrity-binding"]
 
-        assert "excludes verifying one and consuming another" in body
-        assert "a buffer written after verification are all distinct objects" in body
+        assert "value-preserving data-flow relation" in body
+        assert "a buffer written after verification, is not the verified content" in body
         # A hash nobody compares is not a verification.
         assert "whose result no evidence compares against anything" in body
-        assert "corruption detection rather than origin" in body
+        assert "may establish content integrity" in body
+        assert "does not by itself establish authenticity or origin" in body
 
     def test_consumption_limit_requires_an_established_range_and_no_release(self):
         body = _skill_bodies()["resource-consumption-limit"]
@@ -1350,7 +1374,7 @@ class TestAddedFamilyObligations:
 
         assert "an intended sphere the evidence does not pin is not a boundary" in body
         # Validating one form and resolving another is the same defect as no validation.
-        assert "same defect as validating nothing" in body
+        assert "unless their equivalence and identity binding are established" in body
         assert "not infer this family from a composition of two strings" in body
 
     def test_parser_consistency_is_about_a_relation_between_fields(self):
@@ -1358,7 +1382,7 @@ class TestAddedFamilyObligations:
 
         assert "relation the claim says must hold between fields" in body
         assert "A format the evidence does not pin has no relation to violate" in body
-        assert "Cross-field inconsistency is a distinct causal primitive" in body
+        assert "A structural inconsistency is a distinct causal primitive" in body
 
     def test_every_overlapping_pair_names_the_boundary_from_both_sides(self):
         """A skill is loaded alone, so a one-sided boundary is invisible half the time."""
@@ -1373,6 +1397,7 @@ class TestAddedFamilyObligations:
             ("bounds-capacity-guard", "resource-consumption-limit"),
             ("bounds-capacity-guard", "parser-structural-consistency"),
             ("authenticity-integrity-binding", "resource-identity-control-sphere"),
+            ("object-lifetime-reclamation", "managed-reachability-root"),
         ]
         for left, right in pairs:
             assert right in bodies[left], f"{left} does not name {right}"
@@ -1395,3 +1420,35 @@ class TestAddedFamilyObligations:
             assert "unresolved" in bodies[name], name
             assert "CWE" not in bodies[name], name
             assert "establish every proof obligation separately" in bodies[name], name
+
+    def test_managed_reachability_root_needs_no_release_operation(self):
+        """The family exists because a collector runs where no release is visible.
+
+        Requiring one is what locked the family: reclamation driven from a runtime
+        reached through an intervening call shows no release at the changed site, so an
+        obligation naming one can never be discharged.
+        """
+        body = _skill_bodies()["managed-reachability-root"]
+
+        assert "a release this procedure never requires" in body
+        for obligation in ("registry", "span", "reclamation"):
+            assert obligation in body, obligation
+
+    def test_managed_reachability_root_forbids_reasoning_from_the_change_itself(self):
+        """Otherwise "after adds a record, so before was broken" discharges everything.
+
+        The record is the most visible part of the change, and a bookkeeping,
+        ordering, or iteration record looks identical to a reachability one.
+        """
+        body = _skill_bodies()["managed-reachability-root"]
+
+        assert "paired add and remove alone" in body
+        assert "is correcting a defect" in body
+        assert "unrelated to reclamation" in body
+        assert "establish the registry's role from its own representation" in body
+
+    def test_managed_reachability_root_requires_both_sides_to_hold_the_value(self):
+        """A side that never holds the value is not a side missing the record."""
+        body = _skill_bodies()["managed-reachability-root"]
+
+        assert "not a side missing the record" in body

@@ -6,8 +6,8 @@ description: Proof obligations for a check-then-use hypothesis - a property esta
 For a hypothesis using this procedure, establish every proof obligation separately.
 
 1. Identify the check and the use, and show both apply to the same resource identity — the same
-   object, handle, entry, or record. The same name, or an equivalent identity derived a second
-   time, is not the same identity.
+   object, handle, entry, or record. The same name or a second derivation does not by itself
+   establish the same resource identity.
 2. Identify the property the check establishes, and show it is the property the use depends on.
    A check of one property does not stabilise another.
 3. Establish the window: an intervening operation, a released exclusion, or a concurrently
@@ -17,8 +17,8 @@ For a hypothesis using this procedure, establish every proof obligation separate
    handle or identity the use re-derives from the checked object, no operation combining check
    and use indivisibly.
 5. State what the use does once the property no longer holds.
-6. Show how the after side narrows the window, binds the identity, or merges the check into the
-   use.
+6. Show how the after side narrows or removes the window, holds an exclusion across it,
+   stabilizes the property, binds the identity, or combines check and use indivisibly.
 
 Mark an obligation unresolved when check and use cannot be shown to address one resource
 identity, when the window cannot be established, or when no evidence names an agent that changes

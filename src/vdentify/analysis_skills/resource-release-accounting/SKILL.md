@@ -5,18 +5,22 @@ description: Proof obligations for a release-accounting hypothesis - a resource 
 
 For a hypothesis using this procedure, establish every proof obligation separately.
 
-1. Identify the resource and its identity: the acquisition that produces it, and the
-   representation that distinguishes this instance from others of the same kind.
+1. Identify the resource and its identity through its acquisition, an incoming ownership
+   transfer, or a pre-existing owned reference, together with the representation that
+   distinguishes this instance from others of the same kind.
 2. Identify what carries release responsibility — an ownership field, a reference or use count,
    a table or handle entry, or a transfer the evidence shows — and where that accounting is
    updated.
 3. Enumerate every release, transfer, and accounting update the resource undergoes on each path
    the hypothesis covers, including error paths and early returns.
-4. Show a reachable path whose accounting is wrong, and state which way: no release after the
-   last use responsible for it, more than one release of the same instance, a release by a
-   context that already transferred responsibility away, or a count that never returns to its
-   balanced value.
-5. Show how the after side changes the accounting, the transfer, or which paths cleanup covers.
+4. Identify the ownership or accounting boundary at which responsibility must have been
+   transferred, released, or balanced, and establish the expected state at that boundary. A count
+   above its balanced value is correct while the resource is still owned.
+5. Show a reachable path whose accounting is wrong at that boundary, and state which way: no
+   release once the ownership obligation ends, more than one release of the same instance, a
+   release by a context that already transferred responsibility away, or a count that never
+   returns to its balanced value.
+6. Show how the after side changes the accounting, the transfer, or which paths cleanup covers.
 
 Mark an obligation unresolved when the instance cannot be distinguished from another, when
 release responsibility cannot be established, when a path's releases cannot be enumerated, or

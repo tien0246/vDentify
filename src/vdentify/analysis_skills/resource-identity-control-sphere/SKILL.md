@@ -15,8 +15,8 @@ For a hypothesis using this procedure, establish every proof obligation separate
 4. Connect the resolved identity to the operation, showing the operation acts on what resolution
    produced rather than on the identifier as supplied.
 5. Show a reachable before-side path where the resolved identity leaves that sphere, or differs
-   from the identity a validation step examined. Validating one form and resolving another is the
-   same defect as validating nothing.
+   from the identity a validation step examined. Validating one representation does not cover
+   resolution of another unless their equivalence and identity binding are established.
 6. Show how the after side constrains the identifier, the resolution, or the sphere check.
 
 Mark an obligation unresolved when the intended sphere cannot be established, when the resolution
