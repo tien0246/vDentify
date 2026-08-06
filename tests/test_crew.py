@@ -1322,6 +1322,20 @@ class TestAnalysisSkillObligations:
             assert "two genuinely separate primitives" in bodies[name], name
             assert "one semantic change backs one finding" in bodies[name].lower(), name
 
+    def test_bounds_prefers_an_access_the_evidence_reaches(self):
+        """One value can reach several accesses, and only some are establishable.
+
+        A measured candidate carried the same wrapped offset to a local terminator write
+        and to a transfer forwarded through an indirect callback. One run established the
+        terminator write; another followed the callback, hit an unresolvable target, and
+        reported the numeric defect instead.
+        """
+        body = _skill_bodies()["bounds-capacity-guard"]
+
+        assert "Where the value reaches several accesses" in body
+        assert "an unresolved indirect call" in body
+        assert "another access on the same value would have established" in body
+
     def test_the_violated_invariant_decides_which_of_the_two_applies(self):
         """A wrong value that leaves the extent violates the extent, not the domain.
 
