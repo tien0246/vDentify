@@ -38,6 +38,7 @@ from vdentify.runtime import (
 )
 from vdentify.schemas.labels import change_labels as change_label_map
 from vdentify.schemas.labels import (
+    classifiable,
     format_label_set,
     hypothesis_labels,
     label_of,
@@ -645,7 +646,11 @@ def create_candidate_classification_crew(
         max_iter=_agent_max_iterations(),
         verbose=_agent_verbose(),
     )
-    recorded_labels = hypothesis_labels(investigation.weakness_hypotheses)
+    recorded_labels = hypothesis_labels([
+        hypothesis
+        for hypothesis in investigation.weakness_hypotheses
+        if classifiable(hypothesis)
+    ])
     change_labels = change_label_map(evidence.change_units)
     classification_task = Task(
         description=CLASSIFICATION_TASK_TEMPLATE.format(

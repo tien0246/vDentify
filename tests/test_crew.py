@@ -409,7 +409,13 @@ def test_classification_prompt_carries_labels_and_leaks_no_digest(monkeypatch):
         invariant="The destination must stay inside its allocated object.",
         causal_operation="copies a caller-supplied length",
         demonstrated_effect="writes past the destination object",
+        exploitation_primitive="Write beyond the destination object boundary.",
+        causal_chain=[
+            "The caller controls the copy length.",
+            "The copy writes beyond the destination object.",
+        ],
         candidate_cwe_ids=["CWE-787"],
+        evidence_ids=["before-code-evidence"],
     )
     investigation = CandidateInvestigation(
         candidate_id=candidate.candidate_id,
@@ -429,6 +435,37 @@ def test_classification_prompt_carries_labels_and_leaks_no_digest(monkeypatch):
         assert digest not in task.description
     assert '"label": "H1"' in task.description
     assert "The valid labels are exactly: H1" in task.description
+
+
+def test_an_incomplete_hypothesis_is_offered_no_classification_label(monkeypatch):
+    """A finding named from it would be discarded by the gate after the rounds end.
+
+    The label set is closed, so withholding the label is what stops the classifier
+    from spending the candidate on a claim the report cannot carry.
+    """
+    from vdentify.agents.crew import create_candidate_classification_crew
+    from vdentify.schemas.models import CandidateInvestigation, WeaknessHypothesis
+
+    _stub_agent_construction(monkeypatch)
+    candidate = _labelled_candidate()
+    investigation = CandidateInvestigation(
+        candidate_id=candidate.candidate_id,
+        analyses=[],
+        weakness_hypotheses=[
+            WeaknessHypothesis(
+                invariant="The destination must stay inside its allocated object.",
+                causal_operation="copies a caller-supplied length",
+                demonstrated_effect="writes past the destination object",
+                candidate_cwe_ids=["CWE-787"],
+            )
+        ],
+    )
+
+    _crew, task = create_candidate_classification_crew(
+        candidate, investigation, "CWE-787: Out-of-bounds Write"
+    )
+
+    assert "The valid labels are exactly: (none)" in task.description
 
 
 def test_labelled_evidence_context_names_change_units_by_label_not_digest():

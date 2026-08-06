@@ -1336,10 +1336,16 @@ def run_analysis(
                 investigation.weakness_hypotheses,
                 call.established_hypotheses,
             )
+            # The same predicate the classification task's label set is built from, so
+            # the labels it offers and the list this resolves them against agree.
+            # Labels are positional: filtering one side and not the other would attach
+            # a finding to a different claim than the one named.
+            from vdentify.schemas.labels import classifiable
+
             classifiable_hypotheses = [
                 hypothesis
                 for hypothesis in investigation.weakness_hypotheses
-                if hypothesis.evidence_ids
+                if classifiable(hypothesis)
             ]
             if not classifiable_hypotheses:
                 return (
@@ -1437,10 +1443,13 @@ def run_analysis(
             # output whose hypothesis labels all resolve, retrying before it gives up.
             classification_usage = classification_result.token_usage
             classification = classification_result.pydantic.model_copy(deep=True)
+            # The same filtered list the task enumerated. Labels are positional, so
+            # numbering one side over every hypothesis and the other over the offered
+            # subset would resolve a label to a different claim than the one named.
             _resolve_classification_labels(
                 candidate,
                 classification,
-                investigation.weakness_hypotheses,
+                classifiable_hypotheses,
             )
             # The task explicitly invites selecting a record the hypothesis did not
             # propose when it matches the evidence more closely, so the check is that

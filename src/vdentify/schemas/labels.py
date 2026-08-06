@@ -68,6 +68,24 @@ def hypothesis_labels(
     return labels
 
 
+def classifiable(revision: HypothesisRevision) -> bool:
+    """Whether a finding classified from this claim can survive the finding gate.
+
+    The gate keeps a finding only when its hypothesis cites evidence, names an
+    exploitation primitive, and carries at least two ordered causal steps. Offering the
+    classifier a label for a claim missing any of those invites a finding the gate then
+    discards, which costs the whole candidate. The label set is closed, so filtering on
+    this predicate means the incomplete claim cannot be named at all.
+    """
+    from vdentify.schemas.models import CAUSAL_CHAIN_MIN_STEPS
+
+    return bool(
+        revision.evidence_ids
+        and revision.exploitation_primitive
+        and len(revision.causal_chain) >= CAUSAL_CHAIN_MIN_STEPS
+    )
+
+
 def change_labels(units: Sequence[SemanticChangeUnit]) -> dict[str, str]:
     """Map ``C<n>`` to each semantic change unit the candidate carries."""
     labels: dict[str, str] = {}

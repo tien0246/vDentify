@@ -29,14 +29,22 @@ from vdentify.schemas.models import (
 )
 
 
-def _revision(hypothesis_id: str, action: str = "support") -> HypothesisRevision:
+def _revision(
+    hypothesis_id: str,
+    action: str = "support",
+    primitive: str = "Write beyond the destination object boundary.",
+    steps: int = 2,
+) -> HypothesisRevision:
     return HypothesisRevision(
         hypothesis_id=hypothesis_id,
         action=action,
         invariant="The destination must stay inside its allocated object.",
         causal_operation="copies a caller-supplied length",
         demonstrated_effect="writes past the destination object",
+        exploitation_primitive=primitive,
+        causal_chain=[f"step {index + 1}" for index in range(steps)],
         candidate_cwe_ids=["CWE-787"],
+        evidence_ids=["before-code-evidence"],
     )
 
 
@@ -189,3 +197,32 @@ class TestModelContract:
                 hypothesis_label="digest-a",
                 reason="The microcode contradicts the recorded causal operation.",
             )
+
+
+def test_classifiable_needs_evidence_a_primitive_and_ordered_steps():
+    """Each is a criterion the finding gate applies, so each must gate the label."""
+    from vdentify.schemas.labels import classifiable
+
+    assert classifiable(_revision("complete-id"))
+    assert not classifiable(_revision("no-primitive-id", primitive=""))
+    assert not classifiable(_revision("one-step-id", steps=1))
+    assert not classifiable(
+        _revision("no-evidence-id").model_copy(update={"evidence_ids": []})
+    )
+
+
+def test_filtering_renumbers_labels_so_both_sides_must_use_one_list():
+    """Labels are positional, so the offered set and the resolved set must match.
+
+    Enumerating the prompt over completed claims while resolving over every claim
+    would silently attach a finding to a different hypothesis than the one named.
+    """
+    from vdentify.schemas.labels import classifiable, hypothesis_labels
+
+    incomplete = _revision("incomplete-id", primitive="", steps=0)
+    complete = _revision("complete-id")
+    every = [incomplete, complete]
+
+    assert hypothesis_labels(every)["H1"] == "incomplete-id"
+    offered = [revision for revision in every if classifiable(revision)]
+    assert hypothesis_labels(offered)["H1"] == "complete-id"
