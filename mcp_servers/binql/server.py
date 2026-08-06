@@ -1767,8 +1767,7 @@ def get_function_types(
 
     ``index`` is the decompiler's local-variable number, which orders arguments and
     locals together and is not a parameter position. ``argument_position`` is the
-    parameter's position in the function signature, and is null for a local and for
-    an argument whose storage matched no signature parameter.
+    argument's position among the arguments, and is null for a local.
 
     This establishes declared type, width, and storage only. It does not establish
     that a value is externally influenced, which structure field a pointer refers to,
@@ -1804,14 +1803,6 @@ def get_function_types(
                 or
                 not exists(variable.getArgumentIndex()) and argumentPosition = -1
               ))
-            or
-            exists(Binary::FunctionAnalysisStatus status |
-              status.getFunction() = f and
-              status.getStage() = "function_arguments" and status.failed() and
-              kind = "unresolved_arguments" and index = -1 and
-              name = status.getErrorKind() and spelling = status.getMessage() and
-              width = 0 and variableKind = "" and locationKind = "" and
-              argumentPosition = -1)
           )
         select f.getName(), f.getAddressStart(), kind, index, name, spelling,
           width, variableKind, locationKind, argumentPosition
@@ -1819,9 +1810,7 @@ def get_function_types(
     """
     try:
         rows = _run_json_query(query)
-        unresolved = [row[5] for row in rows if row[2] == "unresolved_arguments"]
-        type_rows = [row for row in rows if row[2] != "unresolved_arguments"]
-        page_rows = type_rows[offset : offset + limit]
+        page_rows = rows[offset : offset + limit]
         entries = [
             {
                 "kind": row[2],
@@ -1842,10 +1831,9 @@ def get_function_types(
                 "function_name": rows[0][0] if rows else "",
                 "function_address": rows[0][1] if rows else "",
                 "offset": offset,
-                "total": len(type_rows),
-                "has_more": offset + len(page_rows) < len(type_rows),
+                "total": len(rows),
+                "has_more": offset + len(page_rows) < len(rows),
                 "index_meaning": "decompiler local-variable number, not a parameter position",
-                "unresolved_argument_positions": unresolved,
                 "entries": entries,
             }
         )

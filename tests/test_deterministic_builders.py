@@ -758,20 +758,19 @@ class TestCompactEvidenceBatch:
     def test_function_types_separate_signature_position_from_variable_number(
         self, binql_server, monkeypatch
     ):
-        """The parameter position and the local-variable number are different columns.
+        """The argument position and the local-variable number are different columns.
 
-        The decompiler numbered the string pointer first while the signature passes it
-        last, so a caller reading ``index`` as a parameter position would name the
-        wrong parameter.
+        ``index`` counts arguments and locals together, so it skips values on an
+        argument and a caller reading it as a position would name the wrong one.
         """
         monkeypatch.setattr(
             binql_server,
             "_run_json_query",
             lambda query: [
                 ["copy_field", "0x1000", "variable", 0, "s", "char *", 8,
-                 "argument", "register", 3],
-                ["copy_field", "0x1000", "variable", 1, "a1", "__int64", 8,
                  "argument", "register", 0],
+                ["copy_field", "0x1000", "variable", 4, "n", "__int64", 8,
+                 "argument", "register", 1],
                 ["copy_field", "0x1000", "variable", 7, "v7", "size_t", 8,
                  "local", "register", -1],
             ],
@@ -783,33 +782,8 @@ class TestCompactEvidenceBatch:
         assert [
             (entry["name"], entry["index"], entry["argument_position"])
             for entry in types["entries"]
-        ] == [("s", 0, 3), ("a1", 1, 0), ("v7", 7, None)]
+        ] == [("s", 0, 0), ("n", 4, 1), ("v7", 7, None)]
         assert "not a parameter position" in types["index_meaning"]
-
-    def test_function_types_report_an_argument_whose_position_is_unresolved(
-        self, binql_server, monkeypatch
-    ):
-        """An unresolved position is stated, not silently rendered as absent."""
-        monkeypatch.setattr(
-            binql_server,
-            "_run_json_query",
-            lambda query: [
-                ["odd", "0x2000", "unresolved_arguments", -1,
-                 "UnresolvedArgumentLocation",
-                 "no signature parameter matches the storage of: a1", 0, "", "", -1],
-                ["odd", "0x2000", "variable", 0, "a1", "__int64", 8,
-                 "argument", "scattered", -1],
-            ],
-        )
-
-        types = json.loads(binql_server.get_function_types("before", "odd"))
-
-        assert types["unresolved_argument_positions"] == [
-            "no signature parameter matches the storage of: a1"
-        ]
-        assert types["total"] == 1
-        assert [entry["kind"] for entry in types["entries"]] == ["variable"]
-        assert types["entries"][0]["argument_position"] is None
 
     def test_listed_def_use_edges_carry_both_endpoint_addresses(
         self, binql_server, monkeypatch

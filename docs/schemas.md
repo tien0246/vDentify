@@ -118,8 +118,7 @@ show the change. The `change_id` is what a hypothesis' `change_ids` and the nega
 
 ### `FunctionAnalysisStatus`
 
-Extractor outcome for one stage (`decompile`, `function_arguments`, or `microcode`) on one
-function: `status` of
+Extractor outcome for one stage (`decompile` or `microcode`) on one function: `status` of
 `success` or `failure` plus `error_kind` and `message`. It lets the analyst distinguish
 "no change" from "decompilation failed".
 

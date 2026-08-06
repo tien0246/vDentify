@@ -137,12 +137,12 @@ def test_shared_tail_relations_allow_multiple_owners() -> None:
 def test_decompile_flow_crosses_no_call() -> None:
     """`flowsTo` relates expressions in one function body and nothing further.
 
-    Both interprocedural steps this module once had were unsound. The argument step
-    matched a call argument to the callee parameter at the same local-variable number,
-    which is not the parameter position. The return step joined a callee's return value
-    to every call of that callee, without distinguishing the invocation that consumed
-    it. Restoring either needs a parameter identified by signature position and a
-    return tied to one callsite.
+    Both interprocedural steps this module once had were context-insensitive. The
+    return step joined a callee's return value to every call of that callee, without
+    distinguishing the invocation that consumed it. The argument step matched a call
+    argument to a callee parameter by position alone, so a value entering one callsite
+    reached uses reachable only from another. Restoring either needs the step tied to
+    the invocation it belongs to.
     """
     source = (QL_PACK_ROOT / "dataflow" / "DecompileFlow.qll").read_text(
         encoding="utf-8"

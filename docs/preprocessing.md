@@ -123,16 +123,8 @@ For PE inputs, PDB loading is separate from FLIRT. PDBIDA receives a symbol path
 CodeView identity before accepting a local or downloaded PDB.
 
 Local variables are written in the decompiler's own numbering, which orders arguments and
-locals together. That number is not a parameter position: on one Redis build 2105 of the
-11334 functions carrying arguments had a local-variable order that differed from their
-signature order, and the two are always permutations of each other, so a count of
-arguments cannot detect the disagreement. `function_arguments` therefore carries the
-position from the function signature, matched to a local variable by the storage the
-parameter arrives in — see `preprocessor/extractor/argument_positions.py`. A storage
-identity two parameters share resolves to neither, and a scattered or custom location
-resolves to nothing; either way the variable gets no `function_arguments` tuple and the
-function gets a `function_arguments` status row naming it, so a query asking for a
-position finds none rather than a wrong one.
+locals together, so that number skips values on an argument and is not a position.
+`function_arguments` carries the position among the arguments separately.
 
 Each session traverses microcode once. It stores a status, digest, block CFG,
 top-level instructions, call/jump evidence, and the complete recursive operand and

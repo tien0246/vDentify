@@ -130,9 +130,8 @@ module DecompileFlow {
    * Holds if `sink` reads a value `source` produced in the same function.
    *
    * Every step stays inside one function body. A value passed to a call and a
-   * value returned from one are not steps: relating them needs the callee's
-   * parameter to be identified by signature position and the return to be tied
-   * to the invocation that consumed it, and neither is modelled here.
+   * value returned from one are not steps: relating either to the invocation it
+   * belongs to needs a callsite identity, which is not modelled here.
    */
   predicate valueFlowStep(
     Pseudocode::PseudocodeExpression source,

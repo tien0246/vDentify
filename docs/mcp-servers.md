@@ -371,11 +371,8 @@ argument_position, location_kind}`, where `kind` is `return` (with `index` -1) o
 `variable`, plus `total` and `has_more`.
 
 `index` is the decompiler's local-variable number, which orders arguments and locals
-together and is **not** a parameter position; `index_meaning` says so in every
-response. `argument_position` is the position in the function signature, and is null
-for a local and for an argument whose storage matched no signature parameter. Those
-arguments are listed in `unresolved_argument_positions`, carrying the extractor's
-`function_arguments` status message.
+together and is **not** a position; `index_meaning` says so in every response.
+`argument_position` is the position among the arguments, and is null for a local.
 
 The tool establishes declared type, width, and storage only. It does not establish
 external influence, structure field identity, ownership, lifetime, or aliasing.
