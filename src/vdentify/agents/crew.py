@@ -240,8 +240,17 @@ advisory label. Where two supplied records differ only by a condition the hypoth
 establishes — the storage an object lives in, the direction of an access, the kind of
 value — select the record that condition matches, and do not descend to one whose extra
 condition the hypothesis leaves unestablished. Stopping at the more general record
-because the hypothesis proposed it reports less than the investigation established. A record from the reference that is not one of the hypothesis' own
-candidate_cwe_ids is a legitimate choice when it matches the evidence more closely.
+because the hypothesis proposed it reports less than the investigation established.
+
+Some records name a mechanism leading to a consequence rather than a weakness of their
+own. Such a record describes how a weakness arises. When another supplied record names
+the invariant the hypothesis recorded as violated, that record is the finding and the
+chain record is not: the report states which invariant broke, and the mechanism is
+already carried by the recorded causal chain. Select the chain record only when no
+supplied record matches the violated invariant itself.
+
+A record from the reference that is not one of the hypothesis' own candidate_cwe_ids is a
+legitimate choice when it matches the evidence more closely.
 If the supplied taxonomy records cannot support a classification, request the missing
 evidence or return no finding.
 

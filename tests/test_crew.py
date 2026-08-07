@@ -420,6 +420,25 @@ def test_classification_picks_the_record_a_established_condition_matches():
     assert "because the hypothesis proposed it reports less than the investigation established" in template
 
 
+def test_classification_reports_the_violated_invariant_not_the_chain_record():
+    """A chain record describes the route; the finding states which invariant broke.
+
+    A run established the write lands outside the allocation 26 times, proposed both the
+    heap-overflow record and the integer-overflow-to-buffer-overflow chain record, and
+    selected the chain. The two are not parent and child, so the more-specific rule does
+    not separate them.
+    """
+    from vdentify.agents.crew import CLASSIFICATION_TASK_TEMPLATE
+
+    template = " ".join(CLASSIFICATION_TASK_TEMPLATE.split())
+
+    assert "name a mechanism leading to a consequence rather than a weakness of their own" in template
+    assert "that record is the finding and the chain record is not" in template
+    assert "already carried by the recorded causal chain" in template
+    # Not a blanket demotion: a chain record stays selectable when nothing else fits.
+    assert "only when no supplied record matches the violated invariant itself" in template
+
+
 def test_bounds_asks_where_the_object_lives():
     """The same access beyond the same extent is a different weakness per storage."""
     bodies = _skill_bodies()
