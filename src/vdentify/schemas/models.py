@@ -32,6 +32,12 @@ stops the report gate and the quality gate from disagreeing about the same findi
 """
 
 REJECTION_RATIONALE_MIN_CHARS = 20
+"""Shortest ``conclusion_reason`` that can justify dismissing a candidate.
+
+Dismissal is terminal for a candidate, so it has to state why the change is
+safe rather than assert it. A reason below this length names no operation and
+no reason, and the investigation is asked for another round instead.
+"""
 
 CAUSAL_CHAIN_MIN_STEPS = 2
 """Ordered steps a hypothesis needs before a finding may be classified from it.
@@ -39,12 +45,6 @@ CAUSAL_CHAIN_MIN_STEPS = 2
 One step is the claim restated. The gate in
 :meth:`~vdentify.agents.candidate_pipeline.CandidatePipeline._gate_findings` reads the
 same constant, so the conclusion a run reaches and the findings it keeps cannot drift.
-"""
-"""Shortest ``conclusion_reason`` that can justify dismissing a candidate.
-
-Dismissal is terminal for a candidate, so it has to state why the change is
-safe rather than assert it. A reason below this length names no operation and
-no reason, and the investigation is asked for another round instead.
 """
 
 
@@ -566,7 +566,11 @@ class WeaknessHypothesis(HypothesisRevision):
         max_length=5,
         description=(
             "Plausible CWE identifiers to compare after evidence analysis; these are "
-            "hypotheses, not final classifications"
+            "hypotheses, not final classifications. They scope the taxonomy the next "
+            "stage may choose from, so they must cover the invariant this record states "
+            "was violated: an invariant about an object's extent needs an extent record "
+            "here even when the mechanism is arithmetic, or the extent can never be the "
+            "reported weakness"
         ),
     )
     change_labels: list[str] = Field(

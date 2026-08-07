@@ -823,3 +823,17 @@ def test_the_chain_contract_does_not_require_reaching_the_effect():
     # The field the other two send the gap to must say it holds one.
     gap = hypothesis["uncertainty"]["description"]
     assert "a step the causal chain stops short of" in gap
+
+
+def test_candidate_cwe_ids_say_they_scope_what_can_be_reported():
+    """A retrieval key silently bounded the classifier's whole option set.
+
+    A run established that the access lands outside the allocation and proposed only
+    arithmetic records. The reference is built from these keys, so the extent records were
+    never offered and the most specific reachable answer was a truncation record.
+    """
+    field = WeaknessHypothesis.model_json_schema()["properties"]["candidate_cwe_ids"]
+
+    assert "They scope the taxonomy the next stage may choose from" in field["description"]
+    assert "must cover the invariant this record states was violated" in field["description"]
+    assert "even when the mechanism is arithmetic" in field["description"]
