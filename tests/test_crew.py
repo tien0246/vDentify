@@ -149,6 +149,29 @@ def test_investigation_task_does_not_presuppose_patch_security_direction():
     assert "without assuming that either side is vulnerable" in backstory
 
 
+def test_the_rejection_rule_names_the_side_the_invariant_is_assessed_on():
+    """An unsided rule let a run reject a candidate for having been fixed.
+
+    A FreeRDP candidate allocated from strlen and copied ASN1_STRING_length, and the
+    analyst wrote that "the copy exceeds the allocation when the stored length exceeds
+    strlen+1". It then emitted no hypothesis, reasoning that the change "narrows rather
+    than widens the vulnerable input set and introduces no new causal weakness" — an
+    answer to whether the patch adds a weakness, not whether the before side holds one.
+    """
+    from vdentify.agents.crew import INVESTIGATION_TASK_TEMPLATE
+
+    template = " ".join(INVESTIGATION_TASK_TEMPLATE.split())
+
+    assert "that the before side upholds the invariant" in template
+    assert "The invariant is assessed on the before side" in template
+    assert "not whether the after side introduces one" in template
+    # Symmetric: a safe after side must not become evidence either way.
+    assert "it neither establishes a before-side weakness nor refutes one" in template
+    assert "narrows the accepted input set is not thereby a change with nothing to report" in template
+    # The existing guard against the opposite reflex has to survive.
+    assert "Do not assume that an after-only operation is remediation" in template
+
+
 def test_investigation_task_keeps_ambiguous_families_evidence_driven():
     """The task must not privilege one implementation pattern over another."""
     from vdentify.agents.crew import INVESTIGATION_TASK_TEMPLATE

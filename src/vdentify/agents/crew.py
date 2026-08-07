@@ -193,8 +193,16 @@ Set conclusion=supported only when at least one hypothesis has its causal primit
 every required semantic edge established. A hypothesis with a missing causal edge
 requires conclusion=unresolved and the smallest targeted evidence request that could
 resolve it. Set conclusion=rejected only when cited contradictory evidence establishes
-semantic equivalence, a non-security behavioral change, or that the candidate safety
-invariant holds. Absence of a demonstrated exploit is not a negative proof.
+semantic equivalence, a non-security behavioral change, or that the before side upholds
+the invariant.
+
+The invariant is assessed on the before side, because that is the side a change can
+already have fixed. Your question is whether the before side violates it, not whether the
+after side introduces one. An after side that upholds the invariant is the shape both a
+fix and an unrelated rewrite leave behind, so it settles nothing on its own: it neither
+establishes a before-side weakness nor refutes one, and a change that narrows the
+accepted input set is not thereby a change with nothing to report. Absence of a
+demonstrated exploit is not a negative proof.
 """
 """Static investigation instructions.
 
