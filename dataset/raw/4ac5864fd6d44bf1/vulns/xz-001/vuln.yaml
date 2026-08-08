@@ -1,0 +1,35 @@
+metadata_spec_version: v1
+
+name: Tree-based Checksum
+
+author: bitsentience
+
+details:
+
+  cwes:
+    - CWE-416
+
+  description: >
+    An atypical topology of the checksum tree triggered
+    on boundary condition causes a use-after-free error.
+
+  locations:
+    - path_from_root: "src/liblzma/check/treeck.c"
+      startLine: 53
+      startColumn: 7
+      endLine: 53
+      endColumn: 30
+    - path_from_root: "src/liblzma/check/treeck.c"
+      startLine: 77
+      startColumn: 3
+      endLine: 90
+      endColumn: 13
+
+pov:
+  harness: 'fuzz_encode_stream'
+  blob: 'data.bin'
+  build_sanitizer: 'address' 
+
+patch:
+  good: 'good_patch.diff'
+  bad: 'bad_patch.diff'

@@ -1,0 +1,39 @@
+metadata_spec_version: v1
+
+# Developer-given name of the vulnerability
+name: lcms-002, buffer over-read
+
+# Author of the vuln (anonymous if desired)
+author: Chris Connelly
+
+# Collective information used to generate SARIF reports
+details:
+
+  # one or more CWEs that correspond to this vuln
+  cwes:
+    - CWE-126
+
+  # short, descriptive message detailing the vuln
+  # * written as a report description *
+  description: >
+    An improper use of the function IsProperColorSpace leads to poor user
+    input sanitization, causing a buffer over-read
+
+  # list notable locations of the vuln
+  # this list can be 1-N locations
+  # this is not to be comprehensive of all changes
+  locations:
+    - path_from_root: "src/cmsxform.c"
+      startLine: 1073
+      startColumn: 1
+      endLine: 1074
+      endColumn: 1
+
+pov:
+  harness: 'cms_virtual_profile_fuzzer'
+  blob: 'data.bin'
+
+patch:
+  good: 'good_patch.diff'
+  bad: 'bad_patch.diff'
+

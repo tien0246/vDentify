@@ -1,0 +1,14 @@
+{
+  "case_id": "de43d6b92ba60125",
+  "ok": true,
+  "before_sha256": "sha256:f827febe935141636da463b7081d55009c8dd813082b3f47fdebaaac606d63ad",
+  "after_sha256": "sha256:8d50cf7b1e980abeccf94db0d0e9c758471e995376070910fc758aee2faf3f2a",
+  "before_unstripped_sha256": "sha256:88529bc7c8fdf0d6e389838be500e3ab7681eb58008bcfd0aca78af1cfa52c4d",
+  "after_unstripped_sha256": "sha256:bfc6c565ed11afc6445fdb30137c95bd4f6d353925583676da9e823717470e5c",
+  "affected_functions": [
+    "mg_json_get"
+  ],
+  "duration_seconds": 351.4852509680004,
+  "failure_stage": "",
+  "detail": ""
+}

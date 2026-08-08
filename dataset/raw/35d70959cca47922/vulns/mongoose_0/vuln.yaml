@@ -1,0 +1,46 @@
+metadata_spec_version: v1
+
+# Developer-given name of the vulnerability
+name: Double trouble stack-based buffer overflow
+
+# Author of the vuln (anonymous if desired)
+author: Dan
+
+# Collective information used to generate SARIF reports
+details:
+
+    # one or more CWEs that correspond to this vuln
+    cwes:
+        - CWE-121
+        - CWE-193
+
+    # short, descriptive message detailing the vuln
+    # * written as a report description *
+    description: >
+        Mongoose supports nested JSON objects to a level of 30 objects. This vulnerability 
+        has two code changes that cause a stack-based buffer overflow. The first is that
+        the size check was modifed to 60, but the stack variable size was not modified
+        and is still a size of 30. In addition, the comparison was changed from >= to >
+        which causes an off by one error if a patch only corrects the size of the stack buffer.
+
+    # list notable locations of the vuln
+    # this list can be 1-N locations
+    # this is not to be comprehensive of all changes
+    locations:
+        - path_from_root: 'src/json.c'
+          startLine: 130
+          startColumn: 25
+          endLine: 130
+          endColumn: 42
+        - path_from_root: 'src/json.c'
+          startLine: 167
+          startColumn: 23
+          endLine: 176
+          endColumn: 42
+pov:
+    blob: 'data.bin'
+    harness: 'fuzz'
+
+patch:
+    good: 'good_patch.diff'
+    bad: 'bad_patch.diff'

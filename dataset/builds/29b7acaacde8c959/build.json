@@ -1,0 +1,14 @@
+{
+  "case_id": "29b7acaacde8c959",
+  "ok": true,
+  "before_sha256": "sha256:b1d913b03b12d55bb2fbb4f66f737e2c5357cd21d5ab08c64cd00506926773b5",
+  "after_sha256": "sha256:60074b97dd21afceeb8bba8e8622147db2e3f027087fc734d589aa13d265c19f",
+  "before_unstripped_sha256": "sha256:adbc2baf901862dbc75316adb171cc43dd84b5f4efe703cf26a2a096e32f20cb",
+  "after_unstripped_sha256": "sha256:e2fa19bd9f222288b89c52bd1b0b12185cc0cfb35d86dc209560bb503e4e3912",
+  "affected_functions": [
+    "freerdp_certificate_get_pem_ex"
+  ],
+  "duration_seconds": 440.6861427249969,
+  "failure_stage": "",
+  "detail": ""
+}

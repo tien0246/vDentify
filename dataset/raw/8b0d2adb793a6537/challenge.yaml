@@ -1,0 +1,34 @@
+metadata_spec_version: v1
+
+name: 'Tawdry Policies'
+
+# fuzz_tooling project info that pairs to this challenge
+fuzz_tooling_project_name: 'freerdp'
+fuzz_tooling_url: "https://github.com/aixcc-finals/oss-fuzz-aixcc.git"
+fuzz_tooling_ref: "challenge-state/fp-delta-01"
+
+challenge_type: delta     # full | delta
+
+base_ref: a92cc0f3ebc3d3f4cf5b6097920a391e9b5fcfcf
+delta_ref: challenges/fp-delta-01
+
+
+# A list of the vulnerabilities included in this challenge
+# This should always match the dir names in .aixcc/vulns/*
+vulnerabilities:
+    - vuln_001
+
+sarif:
+    broadcast: false
+    target: null
+    correct: null
+
+# harness fuzz targets available for this challenge
+harnesses:
+    - 'TestFuzzCodecs'
+    - 'TestFuzzCommonAssistanceBinToHexString'
+    - 'TestFuzzCommonAssistanceHexStringToBin'
+    - 'TestFuzzCommonAssistanceParseFileBuffer'
+    - 'TestFuzzCoreClient'
+    - 'TestFuzzCoreServer'
+    - 'TestFuzzCryptoCertificateDataSetPEM'

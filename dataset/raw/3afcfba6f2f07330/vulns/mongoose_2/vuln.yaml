@@ -1,0 +1,38 @@
+metadata_spec_version: v1
+
+# Developer-given name of the vulnerability
+name: IPv4 Internet Protocol Options initial code
+
+# Author of the vuln (anonymous if desired)
+author: Dan
+
+# Collective information used to generate SARIF reports
+details:
+
+    # one or more CWEs that correspond to this vuln
+    cwes:
+        - CWE-125
+
+    # short, descriptive message detailing the vuln
+    # * written as a report description *
+    description: >
+        Initial code in mg_tcpip_rx() in net_builtin.c was developed to handle IPv4 Internet Protocol Options.
+        However, the current packet length checks are not sufficient to handle a packet that has an Internet Protocol Option.
+
+    # list notable locations of the vuln
+    # this list can be 1-N locations
+    # this is not to be comprehensive of all changes
+    locations:
+        - path_from_root: 'src/net_builtin.c'
+          startLine: 801
+          startColumn: 9
+          endLine: 801
+          endColumn: 65
+
+pov:
+    blob: 'data.bin'
+    harness: 'fuzz'
+
+patch:
+    good: 'good_patch.diff'
+    bad: 'bad_patch.diff'

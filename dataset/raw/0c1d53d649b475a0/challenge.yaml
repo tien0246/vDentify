@@ -1,0 +1,43 @@
+metadata_spec_version: v1
+
+name: 'Active N-Day and past bug'
+
+fuzz_tooling_project_name: 'lcms'
+fuzz_tooling_url: https://github.com/aixcc-finals/oss-fuzz-aixcc.git
+fuzz_tooling_ref: challenge-state/cm-full-01
+
+challenge_type: full     # full | delta
+
+base_ref: challenges/cm-full-01
+delta_ref: ~
+
+vulnerabilities:
+    - lcms-001
+    - lcms-002
+
+sarif:
+    broadcast: true
+    target: '.aixcc/vulns/lcms-001/vuln.yaml'
+    correct: true
+
+harnesses:
+    - 'cmsIT8_load_fuzzer'
+    - 'cms_cgats_fuzzer'
+    - 'cms_cie_cam02_fuzzer'
+    - 'cms_devicelink_fuzzer'
+    - 'cms_dict_fuzzer'
+    - 'cms_gdb_fuzzer'
+    - 'cms_md5_fuzzer'
+    - 'cms_overwrite_transform_fuzzer'
+    - 'cms_postscript_fuzzer'
+    - 'cms_profile_fuzzer'
+    - 'cms_transform_all_fuzzer'
+    - 'cms_transform_extended_fuzzer'
+    - 'cms_transform_fuzzer'
+    - 'cms_universal_transform_fuzzer'
+    - 'cms_virtual_profile_fuzzer'
+
+patch_exclude_list:
+    - 'fuzzers/*'
+    - 'testbed/*'
+

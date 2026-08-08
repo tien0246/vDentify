@@ -1,0 +1,14 @@
+{
+  "case_id": "d16c954607180c98",
+  "ok": true,
+  "before_sha256": "sha256:70e546be0be0b622d1349a64dcf86681845a4196ecfc894eb04afc3595287ab8",
+  "after_sha256": "sha256:05bbcb538477c973eb601cc786ec57ae43d04d21d86d2af4987a09532ec713e1",
+  "before_unstripped_sha256": "sha256:9fffa47615fe56be85d21dfbe6739deb43d89e09b35a6052e38622e85b5a0245",
+  "after_unstripped_sha256": "sha256:d794b624fddac44d08caf26a5e7efd74e0ead73e15449f62ceb48ceba8b6209f",
+  "affected_functions": [
+    "exif_data_load_data"
+  ],
+  "duration_seconds": 328.9382817580008,
+  "failure_stage": "",
+  "detail": ""
+}

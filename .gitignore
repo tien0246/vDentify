@@ -47,5 +47,4 @@ tests/fixtures/bounds_check/before
 node_modules/
 tui/dist/
 
-# Thesis report: separate repository
-/report/
+dataset/runs

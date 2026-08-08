@@ -1,0 +1,30 @@
+metadata_spec_version: v1
+
+name: FreeRDP certificate policy heap overflow
+
+author: anonymous
+
+details:
+
+  cwes:
+    - CWE-122
+
+  description: >
+    Failure to handle an integer overflow and correctly allocate sufficient data when parsing large x509 files.
+
+  locations:
+    - path_from_root: 'libfreerdp/crypto/certificate.c'
+      startLine: 1546
+      startColumn: 1
+      endLine: 1569
+      endColumn: 1
+
+pov:
+  blob: 'cert.pem'
+  harness: 'TestFuzzCryptoCertificateDataSetPEM'
+  architecture_build_flag: ''
+  sanitizer_build_flag: ''
+
+patch:
+  good: 'patch_good.diff'
+  bad: 'patch_bad.diff'

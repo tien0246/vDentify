@@ -1,0 +1,14 @@
+{
+  "case_id": "4a30b4899f221c8b",
+  "ok": true,
+  "before_sha256": "sha256:f66e3842488de11d02e6fce81c0fdca77480472f8c15d181f164a862f01c5037",
+  "after_sha256": "sha256:ffebdca5e6089ff9912473e2c6e2c73a6f2ce83579fa8ea8846a66861afff597",
+  "before_unstripped_sha256": "sha256:1a718fe4bbaad7413ddd8571a3b6f58bce5a043b51b094bfefd462d8ce18004f",
+  "after_unstripped_sha256": "sha256:8c7250992c98f508a6a4de4e8dfcf024088136590a31cc019570af1549375e08",
+  "affected_functions": [
+    "cmsGetPostScriptColorResource"
+  ],
+  "duration_seconds": 61.954412547987886,
+  "failure_stage": "",
+  "detail": ""
+}

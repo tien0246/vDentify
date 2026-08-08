@@ -1,0 +1,2219 @@
+{
+  "case_id": "2560e7af6aca729d",
+  "kind": "vulnerability",
+  "vulnerability_id": "systemd-001",
+  "expected_cwes": [
+    "CWE-787"
+  ],
+  "before": {
+    "role": "before",
+    "unstripped_sha256": "sha256:a992458a216e08664f3d2bd39058541a4aa1ffb1ebc8dcbd929e1e8cedb85a5a",
+    "text": {
+      "name": ".text",
+      "address": 71392,
+      "size": 310197,
+      "sha256": "sha256:de251793b90794780e5ac1a05221ddbefdd6723fbe84646e52f6cb0752455d98"
+    },
+    "functions": [
+      {
+        "name": "_start",
+        "start": 71392,
+        "end": 71439
+      },
+      {
+        "name": "LLVMFuzzerTestOneInput",
+        "start": 71632,
+        "end": 72217
+      },
+      {
+        "name": "sancov.module_ctor_trace_pc_guard",
+        "start": 72224,
+        "end": 72248
+      },
+      {
+        "name": "udev_rules_free",
+        "start": 72256,
+        "end": 72512
+      },
+      {
+        "name": "udev_rule_file_free",
+        "start": 72512,
+        "end": 72927
+      },
+      {
+        "name": "udev_rule_parse_value",
+        "start": 72928,
+        "end": 74478
+      },
+      {
+        "name": "udev_rules_parse_file",
+        "start": 74480,
+        "end": 88689
+      },
+      {
+        "name": "udev_rule_file_get_issues",
+        "start": 88704,
+        "end": 88824
+      },
+      {
+        "name": "udev_rules_new",
+        "start": 88832,
+        "end": 89021
+      },
+      {
+        "name": "udev_rules_load",
+        "start": 89024,
+        "end": 90030
+      },
+      {
+        "name": "udev_rules_should_reload",
+        "start": 90032,
+        "end": 90521
+      },
+      {
+        "name": "udev_rules_apply_to_event",
+        "start": 90528,
+        "end": 91904
+      },
+      {
+        "name": "udev_rules_apply_static_dev_perms",
+        "start": 91904,
+        "end": 92970
+      },
+      {
+        "name": "resolve_name_timing_to_string",
+        "start": 92976,
+        "end": 93080
+      },
+      {
+        "name": "resolve_name_timing_from_string",
+        "start": 93088,
+        "end": 93146
+      },
+      {
+        "name": "udev_rule_line_free",
+        "start": 93152,
+        "end": 93802
+      },
+      {
+        "name": "parse_token",
+        "start": 93808,
+        "end": 119776
+      },
+      {
+        "name": "rule_line_add_token",
+        "start": 119776,
+        "end": 122082
+      },
+      {
+        "name": "check_value_format_and_warn",
+        "start": 122096,
+        "end": 122919
+      },
+      {
+        "name": "check_attr_format_and_warn",
+        "start": 122928,
+        "end": 123701
+      },
+      {
+        "name": "rule_get_substitution_type",
+        "start": 123712,
+        "end": 123944
+      },
+      {
+        "name": "rule_resolve_user",
+        "start": 123952,
+        "end": 124638
+      },
+      {
+        "name": "rule_resolve_group",
+        "start": 124640,
+        "end": 125318
+      },
+      {
+        "name": "log_unknown_owner",
+        "start": 125328,
+        "end": 126414
+      },
+      {
+        "name": "udev_rule_apply_token_to_event",
+        "start": 126416,
+        "end": 169092
+      },
+      {
+        "name": "token_match_string",
+        "start": 169104,
+        "end": 170197
+      },
+      {
+        "name": "log_event_truncated",
+        "start": 170208,
+        "end": 171525
+      },
+      {
+        "name": "attr_subst_subdir",
+        "start": 171536,
+        "end": 172186
+      },
+      {
+        "name": "get_property_from_string",
+        "start": 172192,
+        "end": 172876
+      },
+      {
+        "name": "import_parent_into_properties",
+        "start": 172880,
+        "end": 173416
+      },
+      {
+        "name": "free_and_strdup_warn",
+        "start": 173424,
+        "end": 173557
+      },
+      {
+        "name": "udev_event_spawn",
+        "start": 173568,
+        "end": 178570
+      },
+      {
+        "name": "spawn_wait",
+        "start": 178576,
+        "end": 181777
+      },
+      {
+        "name": "udev_event_execute_run",
+        "start": 181792,
+        "end": 184459
+      },
+      {
+        "name": "on_spawn_timeout_warning",
+        "start": 184464,
+        "end": 184917
+      },
+      {
+        "name": "on_spawn_timeout",
+        "start": 184928,
+        "end": 185392
+      },
+      {
+        "name": "on_spawn_io",
+        "start": 185392,
+        "end": 188152
+      },
+      {
+        "name": "on_spawn_sigchld",
+        "start": 188160,
+        "end": 189547
+      },
+      {
+        "name": "udev_builtin_init",
+        "start": 189552,
+        "end": 190233
+      },
+      {
+        "name": "udev_builtin_exit",
+        "start": 190240,
+        "end": 190921
+      },
+      {
+        "name": "udev_builtin_should_reload",
+        "start": 190928,
+        "end": 191636
+      },
+      {
+        "name": "udev_builtin_list",
+        "start": 191648,
+        "end": 191946
+      },
+      {
+        "name": "udev_builtin_name",
+        "start": 191952,
+        "end": 192085
+      },
+      {
+        "name": "udev_builtin_run_once",
+        "start": 192096,
+        "end": 192230
+      },
+      {
+        "name": "udev_builtin_lookup",
+        "start": 192240,
+        "end": 192866
+      },
+      {
+        "name": "udev_builtin_run",
+        "start": 192880,
+        "end": 193441
+      },
+      {
+        "name": "udev_builtin_add_property",
+        "start": 193456,
+        "end": 194148
+      },
+      {
+        "name": "udev_builtin_add_propertyf",
+        "start": 194160,
+        "end": 194698
+      },
+      {
+        "name": "udev_builtin_import_property",
+        "start": 194704,
+        "end": 195315
+      },
+      {
+        "name": "udev_event_apply_format",
+        "start": 195328,
+        "end": 202285
+      },
+      {
+        "name": "get_subst_type",
+        "start": 202288,
+        "end": 204304
+      },
+      {
+        "name": "udev_check_format",
+        "start": 204304,
+        "end": 205285
+      },
+      {
+        "name": "safe_atou_optional_plus",
+        "start": 205296,
+        "end": 205822
+      },
+      {
+        "name": "udev_resolve_subsys_kernel",
+        "start": 205824,
+        "end": 207096
+      },
+      {
+        "name": "udev_node_escape_path",
+        "start": 207104,
+        "end": 207927
+      },
+      {
+        "name": "udev_node_update",
+        "start": 207936,
+        "end": 209882
+      },
+      {
+        "name": "link_update",
+        "start": 209888,
+        "end": 216028
+      },
+      {
+        "name": "node_create_symlink",
+        "start": 216032,
+        "end": 217867
+      },
+      {
+        "name": "udev_node_remove",
+        "start": 217872,
+        "end": 218808
+      },
+      {
+        "name": "node_remove_symlink",
+        "start": 218816,
+        "end": 219397
+      },
+      {
+        "name": "udev_node_apply_permissions",
+        "start": 219408,
+        "end": 220436
+      },
+      {
+        "name": "udev_node_apply_permissions_impl",
+        "start": 220448,
+        "end": 225435
+      },
+      {
+        "name": "static_node_apply_permissions",
+        "start": 225440,
+        "end": 227643
+      },
+      {
+        "name": "stack_directory_read_one",
+        "start": 227648,
+        "end": 228882
+      },
+      {
+        "name": "builtin_btrfs",
+        "start": 228896,
+        "end": 230316
+      },
+      {
+        "name": "udev_builtin_hwdb_lookup",
+        "start": 230320,
+        "end": 230897
+      },
+      {
+        "name": "builtin_hwdb",
+        "start": 230912,
+        "end": 234210
+      },
+      {
+        "name": "builtin_hwdb_init",
+        "start": 234224,
+        "end": 234338
+      },
+      {
+        "name": "builtin_hwdb_exit",
+        "start": 234352,
+        "end": 234407
+      },
+      {
+        "name": "builtin_hwdb_should_reload",
+        "start": 234416,
+        "end": 234601
+      },
+      {
+        "name": "builtin_input_id",
+        "start": 234608,
+        "end": 242449
+      },
+      {
+        "name": "get_cap_mask",
+        "start": 242464,
+        "end": 245339
+      },
+      {
+        "name": "snprintf_ok",
+        "start": 245344,
+        "end": 245651
+      },
+      {
+        "name": "builtin_keyboard",
+        "start": 245664,
+        "end": 254799
+      },
+      {
+        "name": "snprintf_ok",
+        "start": 254800,
+        "end": 255066
+      },
+      {
+        "name": "builtin_net_driver_set_driver",
+        "start": 255072,
+        "end": 256357
+      },
+      {
+        "name": "builtin_net_id",
+        "start": 256368,
+        "end": 276464
+      },
+      {
+        "name": "builtin_net_id_init",
+        "start": 276464,
+        "end": 276507
+      },
+      {
+        "name": "names_platform",
+        "start": 276512,
+        "end": 280101
+      },
+      {
+        "name": "snprintf_ok",
+        "start": 280112,
+        "end": 280419
+      },
+      {
+        "name": "ieee_oui",
+        "start": 280432,
+        "end": 280999
+      },
+      {
+        "name": "get_matching_parent",
+        "start": 281008,
+        "end": 281695
+      },
+      {
+        "name": "names_pci_slot",
+        "start": 281696,
+        "end": 289748
+      },
+      {
+        "name": "get_port_specifier",
+        "start": 289760,
+        "end": 291159
+      },
+      {
+        "name": "is_pci_multifunction",
+        "start": 291168,
+        "end": 291711
+      },
+      {
+        "name": "get_device_firmware_node_sun",
+        "start": 291712,
+        "end": 292640
+      },
+      {
+        "name": "is_pci_bridge",
+        "start": 292640,
+        "end": 293156
+      },
+      {
+        "name": "get_usb_specifier",
+        "start": 293168,
+        "end": 295290
+      },
+      {
+        "name": "builtin_net_setup_link",
+        "start": 295296,
+        "end": 297871
+      },
+      {
+        "name": "builtin_net_setup_link_init",
+        "start": 297872,
+        "end": 298109
+      },
+      {
+        "name": "builtin_net_setup_link_exit",
+        "start": 298112,
+        "end": 298273
+      },
+      {
+        "name": "builtin_net_setup_link_should_reload",
+        "start": 298288,
+        "end": 298485
+      },
+      {
+        "name": "builtin_path_id",
+        "start": 298496,
+        "end": 307966
+      },
+      {
+        "name": "path_prepend",
+        "start": 307968,
+        "end": 308434
+      },
+      {
+        "name": "skip_subsystem",
+        "start": 308448,
+        "end": 308844
+      },
+      {
+        "name": "handle_ap",
+        "start": 308848,
+        "end": 309468
+      },
+      {
+        "name": "find_real_nvme_parent",
+        "start": 309472,
+        "end": 310324
+      },
+      {
+        "name": "handle_scsi_iscsi",
+        "start": 310336,
+        "end": 311418
+      },
+      {
+        "name": "handle_scsi_ata",
+        "start": 311424,
+        "end": 312169
+      },
+      {
+        "name": "handle_scsi_hyperv",
+        "start": 312176,
+        "end": 313072
+      },
+      {
+        "name": "handle_scsi_default",
+        "start": 313072,
+        "end": 314247
+      },
+      {
+        "name": "format_lun_number",
+        "start": 314256,
+        "end": 314532
+      },
+      {
+        "name": "handle_scsi_sas_wide_port",
+        "start": 314544,
+        "end": 315303
+      },
+      {
+        "name": "builtin_usb_id",
+        "start": 315312,
+        "end": 322979
+      },
+      {
+        "name": "dev_if_packed_info",
+        "start": 322992,
+        "end": 324992
+      },
+      {
+        "name": "set_usb_mass_storage_ifsubtype",
+        "start": 324992,
+        "end": 325274
+      },
+      {
+        "name": "set_usb_iftype",
+        "start": 325280,
+        "end": 325498
+      },
+      {
+        "name": "set_scsi_type",
+        "start": 325504,
+        "end": 325809
+      },
+      {
+        "name": "link_config_ctx_free",
+        "start": 325824,
+        "end": 326051
+      },
+      {
+        "name": "link_config_ctx_new",
+        "start": 326064,
+        "end": 326246
+      },
+      {
+        "name": "link_load_one",
+        "start": 326256,
+        "end": 330399
+      },
+      {
+        "name": "link_config_load",
+        "start": 330400,
+        "end": 331129
+      },
+      {
+        "name": "link_config_should_reload",
+        "start": 331136,
+        "end": 331567
+      },
+      {
+        "name": "link_free",
+        "start": 331568,
+        "end": 331717
+      },
+      {
+        "name": "link_new",
+        "start": 331728,
+        "end": 333536
+      },
+      {
+        "name": "device_unsigned_attribute",
+        "start": 333536,
+        "end": 334422
+      },
+      {
+        "name": "link_get_config",
+        "start": 334432,
+        "end": 335344
+      },
+      {
+        "name": "link_apply_config",
+        "start": 335344,
+        "end": 350690
+      },
+      {
+        "name": "config_parse_udev_property",
+        "start": 350704,
+        "end": 352560
+      },
+      {
+        "name": "config_parse_udev_property_name",
+        "start": 352560,
+        "end": 354230
+      },
+      {
+        "name": "config_parse_ifalias",
+        "start": 354240,
+        "end": 355007
+      },
+      {
+        "name": "config_parse_rx_tx_queues",
+        "start": 355008,
+        "end": 355514
+      },
+      {
+        "name": "config_parse_txqueuelen",
+        "start": 355520,
+        "end": 355999
+      },
+      {
+        "name": "config_parse_wol_password",
+        "start": 356000,
+        "end": 357149
+      },
+      {
+        "name": "link_parse_wol_password",
+        "start": 357152,
+        "end": 357669
+      },
+      {
+        "name": "config_parse_rps_cpu_mask",
+        "start": 357680,
+        "end": 358806
+      },
+      {
+        "name": "mac_address_policy_to_string",
+        "start": 358816,
+        "end": 358920
+      },
+      {
+        "name": "mac_address_policy_from_string",
+        "start": 358928,
+        "end": 358986
+      },
+      {
+        "name": "config_parse_mac_address_policy",
+        "start": 358992,
+        "end": 359436
+      },
+      {
+        "name": "config_parse_name_policy",
+        "start": 359440,
+        "end": 360706
+      },
+      {
+        "name": "config_parse_alternative_names_policy",
+        "start": 360720,
+        "end": 361986
+      },
+      {
+        "name": "link_config_free",
+        "start": 362000,
+        "end": 362528
+      },
+      {
+        "name": "hw_addr_is_valid",
+        "start": 362528,
+        "end": 363073
+      },
+      {
+        "name": "link_config_gperf_lookup",
+        "start": 363088,
+        "end": 363581
+      },
+      {
+        "name": "__asan_poison_memory_region",
+        "start": 363584,
+        "end": 363585
+      },
+      {
+        "name": "__asan_unpoison_memory_region",
+        "start": 363600,
+        "end": 363601
+      },
+      {
+        "name": "__decide_deferred_forkserver",
+        "start": 363616,
+        "end": 363669
+      },
+      {
+        "name": "LLVMFuzzerMutate",
+        "start": 363680,
+        "end": 363683
+      },
+      {
+        "name": "main",
+        "start": 363696,
+        "end": 363902
+      },
+      {
+        "name": "LLVMFuzzerRunDriver",
+        "start": 363904,
+        "end": 365245
+      },
+      {
+        "name": "ExecuteFilesOnyByOne",
+        "start": 365248,
+        "end": 365555
+      },
+      {
+        "name": "__afl_trace",
+        "start": 365568,
+        "end": 365624
+      },
+      {
+        "name": "write_error_with_location",
+        "start": 365632,
+        "end": 365831
+      },
+      {
+        "name": "__afl_persistent_loop",
+        "start": 365840,
+        "end": 366036
+      },
+      {
+        "name": "__afl_manual_init",
+        "start": 366048,
+        "end": 368728
+      },
+      {
+        "name": "__afl_auto_init",
+        "start": 368736,
+        "end": 368797
+      },
+      {
+        "name": "__early_forkserver",
+        "start": 368800,
+        "end": 368878
+      },
+      {
+        "name": "__afl_auto_early",
+        "start": 368880,
+        "end": 368944
+      },
+      {
+        "name": "__afl_map_shm",
+        "start": 368944,
+        "end": 371023
+      },
+      {
+        "name": "__afl_auto_second",
+        "start": 371024,
+        "end": 371353
+      },
+      {
+        "name": "__afl_auto_first",
+        "start": 371360,
+        "end": 371391
+      },
+      {
+        "name": "__sanitizer_cov_trace_pc_guard",
+        "start": 371392,
+        "end": 371408
+      },
+      {
+        "name": "__sanitizer_cov_trace_pc_guard_init",
+        "start": 371408,
+        "end": 372688
+      },
+      {
+        "name": "__cmplog_ins_hook1",
+        "start": 372688,
+        "end": 372689
+      },
+      {
+        "name": "__cmplog_ins_hook2",
+        "start": 372704,
+        "end": 373075
+      },
+      {
+        "name": "__cmplog_ins_hook4",
+        "start": 373088,
+        "end": 373465
+      },
+      {
+        "name": "__cmplog_ins_hook8",
+        "start": 373472,
+        "end": 373846
+      },
+      {
+        "name": "__cmplog_ins_hookN",
+        "start": 373856,
+        "end": 374305
+      },
+      {
+        "name": "__cmplog_ins_hook16",
+        "start": 374320,
+        "end": 374714
+      },
+      {
+        "name": "__sanitizer_cov_trace_cmp1",
+        "start": 374720,
+        "end": 374721
+      },
+      {
+        "name": "__sanitizer_cov_trace_const_cmp1",
+        "start": 374736,
+        "end": 374737
+      },
+      {
+        "name": "__sanitizer_cov_trace_cmp2",
+        "start": 374752,
+        "end": 374759
+      },
+      {
+        "name": "__sanitizer_cov_trace_const_cmp2",
+        "start": 374768,
+        "end": 374775
+      },
+      {
+        "name": "__sanitizer_cov_trace_cmp4",
+        "start": 374784,
+        "end": 375148
+      },
+      {
+        "name": "__sanitizer_cov_trace_const_cmp4",
+        "start": 375152,
+        "end": 375516
+      },
+      {
+        "name": "__sanitizer_cov_trace_cmp8",
+        "start": 375520,
+        "end": 375881
+      },
+      {
+        "name": "__sanitizer_cov_trace_const_cmp8",
+        "start": 375888,
+        "end": 376249
+      },
+      {
+        "name": "__sanitizer_cov_trace_cmp16",
+        "start": 376256,
+        "end": 376634
+      },
+      {
+        "name": "__sanitizer_cov_trace_const_cmp16",
+        "start": 376640,
+        "end": 377018
+      },
+      {
+        "name": "__sanitizer_cov_trace_switch",
+        "start": 377024,
+        "end": 377510
+      },
+      {
+        "name": "__asan_region_is_poisoned",
+        "start": 377520,
+        "end": 377523
+      },
+      {
+        "name": "__cmplog_rtn_hook_strn",
+        "start": 377536,
+        "end": 378321
+      },
+      {
+        "name": "__cmplog_rtn_hook_str",
+        "start": 378336,
+        "end": 378822
+      },
+      {
+        "name": "__cmplog_rtn_hook",
+        "start": 378832,
+        "end": 379505
+      },
+      {
+        "name": "__cmplog_rtn_hook_n",
+        "start": 379520,
+        "end": 379525
+      },
+      {
+        "name": "__cmplog_rtn_gcc_stdstring_cstring",
+        "start": 379536,
+        "end": 379820
+      },
+      {
+        "name": "__cmplog_rtn_gcc_stdstring_stdstring",
+        "start": 379824,
+        "end": 380123
+      },
+      {
+        "name": "__cmplog_rtn_llvm_stdstring_cstring",
+        "start": 380128,
+        "end": 380411
+      },
+      {
+        "name": "__cmplog_rtn_llvm_stdstring_stdstring",
+        "start": 380416,
+        "end": 380713
+      },
+      {
+        "name": "__afl_coverage_off",
+        "start": 380720,
+        "end": 380764
+      },
+      {
+        "name": "__afl_coverage_on",
+        "start": 380768,
+        "end": 380832
+      },
+      {
+        "name": "__afl_coverage_discard",
+        "start": 380832,
+        "end": 380892
+      },
+      {
+        "name": "__afl_coverage_skip",
+        "start": 380896,
+        "end": 381014
+      },
+      {
+        "name": "__afl_coverage_interesting",
+        "start": 381024,
+        "end": 381041
+      },
+      {
+        "name": "__afl_set_persistent_mode",
+        "start": 381056,
+        "end": 381064
+      },
+      {
+        "name": "at_exit",
+        "start": 381072,
+        "end": 381125
+      },
+      {
+        "name": "__afl_map_shm_fuzz",
+        "start": 381136,
+        "end": 381418
+      },
+      {
+        "name": "send_forkserver_error",
+        "start": 381424,
+        "end": 381462
+      },
+      {
+        "name": "__libc_csu_init",
+        "start": 381472,
+        "end": 381573
+      },
+      {
+        "name": "__libc_csu_fini",
+        "start": 381584,
+        "end": 381589
+      }
+    ],
+    "line_map_size": 19190,
+    "changed_path_count": 1,
+    "mapped_path_count": 1,
+    "covered_path_count": 1,
+    "function_covered_path_count": 1,
+    "compiled_files": [
+      "../../src/systemd/src/basic/alloc-util.h",
+      "../../src/systemd/src/basic/errno-util.h",
+      "../../src/systemd/src/basic/escape.h",
+      "../../src/systemd/src/basic/ether-addr-util.h",
+      "../../src/systemd/src/basic/fd-util.h",
+      "../../src/systemd/src/basic/fileio.h",
+      "../../src/systemd/src/basic/fs-util.h",
+      "../../src/systemd/src/basic/glob-util.h",
+      "../../src/systemd/src/basic/glyph-util.h",
+      "../../src/systemd/src/basic/hashmap.h",
+      "../../src/systemd/src/basic/lock-util.h",
+      "../../src/systemd/src/basic/memory-util.h",
+      "../../src/systemd/src/basic/mkdir.h",
+      "../../src/systemd/src/basic/nulstr-util.h",
+      "../../src/systemd/src/basic/parse-util.h",
+      "../../src/systemd/src/basic/path-util.h",
+      "../../src/systemd/src/basic/siphash24.h",
+      "../../src/systemd/src/basic/socket-util.h",
+      "../../src/systemd/src/basic/stat-util.h",
+      "../../src/systemd/src/basic/stdio-util.h",
+      "../../src/systemd/src/basic/string-util.h",
+      "../../src/systemd/src/basic/strv.h",
+      "../../src/systemd/src/basic/strxcpyx.h",
+      "../../src/systemd/src/basic/sysctl-util.h",
+      "../../src/systemd/src/basic/time-util.h",
+      "../../src/systemd/src/basic/user-util.h",
+      "../../src/systemd/src/basic/utf8.h",
+      "../../src/systemd/src/fundamental/memory-util-fundamental.h",
+      "../../src/systemd/src/fundamental/string-util-fundamental.h",
+      "../../src/systemd/src/fuzz/fuzz.h",
+      "../../src/systemd/src/libsystemd/sd-device/device-private.h",
+      "../../src/systemd/src/libsystemd/sd-device/device-util.h",
+      "../../src/systemd/src/shared/condition.h",
+      "../../src/systemd/src/shared/cpu-set-util.h",
+      "../../src/systemd/src/shared/mkdir-label.h",
+      "../../src/systemd/src/shared/netif-naming-scheme.h",
+      "../../src/systemd/src/systemd/sd-device.h",
+      "../../src/systemd/src/systemd/sd-event.h",
+      "../../src/systemd/src/systemd/sd-netlink.h",
+      "../../src/systemd/src/udev/net/link-config-gperf.gperf",
+      "../../src/systemd/src/udev/net/link-config.h",
+      "../../src/systemd/src/udev/udev-event.h",
+      "../../src/systemd/src/udev/udev-rules.h",
+      "../../src/systemd/src/udev/udev-spawn.h",
+      "./include/snapshot-inl.h",
+      "./include/xxhash.h",
+      "/src/aflplusplus/utils/aflpp_driver/aflpp_driver.c",
+      "/usr/include/stdlib.h",
+      "/usr/include/x86_64-linux-gnu/sys/stat.h",
+      "/usr/include/x86_64-linux-gnu/sys/sysmacros.h",
+      "/work/build/../../src/systemd/src/udev/fuzz-udev-rule-parse-value.c",
+      "/work/build/../../src/systemd/src/udev/net/link-config.c",
+      "/work/build/../../src/systemd/src/udev/udev-builtin-btrfs.c",
+      "/work/build/../../src/systemd/src/udev/udev-builtin-hwdb.c",
+      "/work/build/../../src/systemd/src/udev/udev-builtin-input_id.c",
+      "/work/build/../../src/systemd/src/udev/udev-builtin-keyboard.c",
+      "/work/build/../../src/systemd/src/udev/udev-builtin-net_driver.c",
+      "/work/build/../../src/systemd/src/udev/udev-builtin-net_id.c",
+      "/work/build/../../src/systemd/src/udev/udev-builtin-net_setup_link.c",
+      "/work/build/../../src/systemd/src/udev/udev-builtin-path_id.c",
+      "/work/build/../../src/systemd/src/udev/udev-builtin-usb_id.c",
+      "/work/build/../../src/systemd/src/udev/udev-builtin.c",
+      "/work/build/../../src/systemd/src/udev/udev-format.c",
+      "/work/build/../../src/systemd/src/udev/udev-node.c",
+      "/work/build/../../src/systemd/src/udev/udev-rules.c",
+      "/work/build/../../src/systemd/src/udev/udev-spawn.c",
+      "llvm_mode/instrumentation/afl-compiler-rt.o.c",
+      "src/udev/keyboard-keys-from-name.gperf"
+    ],
+    "changed_ranges": [
+      {
+        "start": 74105,
+        "end": 74151,
+        "function": "udev_rule_parse_value"
+      }
+    ],
+    "changed_functions": [
+      "udev_rule_parse_value"
+    ],
+    "unresolved_paths": [],
+    "uncovered_paths": [],
+    "matched_files": [
+      "/work/build/../../src/systemd/src/udev/udev-rules.c"
+    ],
+    "source_language": "c"
+  },
+  "after": {
+    "role": "after",
+    "unstripped_sha256": "sha256:3f2123f41c38b7dae0d40f53099d9c81ba46a63ac80f03feccd30fd035ae3047",
+    "text": {
+      "name": ".text",
+      "address": 71392,
+      "size": 310373,
+      "sha256": "sha256:ed3a998a77c51ab7403d9452d733f048cf06f0bf5b24bd4a020788999291f5b3"
+    },
+    "functions": [
+      {
+        "name": "_start",
+        "start": 71392,
+        "end": 71439
+      },
+      {
+        "name": "LLVMFuzzerTestOneInput",
+        "start": 71632,
+        "end": 72217
+      },
+      {
+        "name": "sancov.module_ctor_trace_pc_guard",
+        "start": 72224,
+        "end": 72248
+      },
+      {
+        "name": "udev_rules_free",
+        "start": 72256,
+        "end": 72512
+      },
+      {
+        "name": "udev_rule_file_free",
+        "start": 72512,
+        "end": 72927
+      },
+      {
+        "name": "udev_rule_parse_value",
+        "start": 72928,
+        "end": 74647
+      },
+      {
+        "name": "udev_rules_parse_file",
+        "start": 74656,
+        "end": 88865
+      },
+      {
+        "name": "udev_rule_file_get_issues",
+        "start": 88880,
+        "end": 89000
+      },
+      {
+        "name": "udev_rules_new",
+        "start": 89008,
+        "end": 89197
+      },
+      {
+        "name": "udev_rules_load",
+        "start": 89200,
+        "end": 90206
+      },
+      {
+        "name": "udev_rules_should_reload",
+        "start": 90208,
+        "end": 90697
+      },
+      {
+        "name": "udev_rules_apply_to_event",
+        "start": 90704,
+        "end": 92080
+      },
+      {
+        "name": "udev_rules_apply_static_dev_perms",
+        "start": 92080,
+        "end": 93146
+      },
+      {
+        "name": "resolve_name_timing_to_string",
+        "start": 93152,
+        "end": 93256
+      },
+      {
+        "name": "resolve_name_timing_from_string",
+        "start": 93264,
+        "end": 93322
+      },
+      {
+        "name": "udev_rule_line_free",
+        "start": 93328,
+        "end": 93978
+      },
+      {
+        "name": "parse_token",
+        "start": 93984,
+        "end": 119952
+      },
+      {
+        "name": "rule_line_add_token",
+        "start": 119952,
+        "end": 122258
+      },
+      {
+        "name": "check_value_format_and_warn",
+        "start": 122272,
+        "end": 123095
+      },
+      {
+        "name": "check_attr_format_and_warn",
+        "start": 123104,
+        "end": 123877
+      },
+      {
+        "name": "rule_get_substitution_type",
+        "start": 123888,
+        "end": 124120
+      },
+      {
+        "name": "rule_resolve_user",
+        "start": 124128,
+        "end": 124814
+      },
+      {
+        "name": "rule_resolve_group",
+        "start": 124816,
+        "end": 125494
+      },
+      {
+        "name": "log_unknown_owner",
+        "start": 125504,
+        "end": 126590
+      },
+      {
+        "name": "udev_rule_apply_token_to_event",
+        "start": 126592,
+        "end": 169268
+      },
+      {
+        "name": "token_match_string",
+        "start": 169280,
+        "end": 170373
+      },
+      {
+        "name": "log_event_truncated",
+        "start": 170384,
+        "end": 171701
+      },
+      {
+        "name": "attr_subst_subdir",
+        "start": 171712,
+        "end": 172362
+      },
+      {
+        "name": "get_property_from_string",
+        "start": 172368,
+        "end": 173052
+      },
+      {
+        "name": "import_parent_into_properties",
+        "start": 173056,
+        "end": 173592
+      },
+      {
+        "name": "free_and_strdup_warn",
+        "start": 173600,
+        "end": 173733
+      },
+      {
+        "name": "udev_event_spawn",
+        "start": 173744,
+        "end": 178746
+      },
+      {
+        "name": "spawn_wait",
+        "start": 178752,
+        "end": 181953
+      },
+      {
+        "name": "udev_event_execute_run",
+        "start": 181968,
+        "end": 184635
+      },
+      {
+        "name": "on_spawn_timeout_warning",
+        "start": 184640,
+        "end": 185093
+      },
+      {
+        "name": "on_spawn_timeout",
+        "start": 185104,
+        "end": 185568
+      },
+      {
+        "name": "on_spawn_io",
+        "start": 185568,
+        "end": 188328
+      },
+      {
+        "name": "on_spawn_sigchld",
+        "start": 188336,
+        "end": 189723
+      },
+      {
+        "name": "udev_builtin_init",
+        "start": 189728,
+        "end": 190409
+      },
+      {
+        "name": "udev_builtin_exit",
+        "start": 190416,
+        "end": 191097
+      },
+      {
+        "name": "udev_builtin_should_reload",
+        "start": 191104,
+        "end": 191812
+      },
+      {
+        "name": "udev_builtin_list",
+        "start": 191824,
+        "end": 192122
+      },
+      {
+        "name": "udev_builtin_name",
+        "start": 192128,
+        "end": 192261
+      },
+      {
+        "name": "udev_builtin_run_once",
+        "start": 192272,
+        "end": 192406
+      },
+      {
+        "name": "udev_builtin_lookup",
+        "start": 192416,
+        "end": 193042
+      },
+      {
+        "name": "udev_builtin_run",
+        "start": 193056,
+        "end": 193617
+      },
+      {
+        "name": "udev_builtin_add_property",
+        "start": 193632,
+        "end": 194324
+      },
+      {
+        "name": "udev_builtin_add_propertyf",
+        "start": 194336,
+        "end": 194874
+      },
+      {
+        "name": "udev_builtin_import_property",
+        "start": 194880,
+        "end": 195491
+      },
+      {
+        "name": "udev_event_apply_format",
+        "start": 195504,
+        "end": 202461
+      },
+      {
+        "name": "get_subst_type",
+        "start": 202464,
+        "end": 204480
+      },
+      {
+        "name": "udev_check_format",
+        "start": 204480,
+        "end": 205461
+      },
+      {
+        "name": "safe_atou_optional_plus",
+        "start": 205472,
+        "end": 205998
+      },
+      {
+        "name": "udev_resolve_subsys_kernel",
+        "start": 206000,
+        "end": 207272
+      },
+      {
+        "name": "udev_node_escape_path",
+        "start": 207280,
+        "end": 208103
+      },
+      {
+        "name": "udev_node_update",
+        "start": 208112,
+        "end": 210058
+      },
+      {
+        "name": "link_update",
+        "start": 210064,
+        "end": 216204
+      },
+      {
+        "name": "node_create_symlink",
+        "start": 216208,
+        "end": 218043
+      },
+      {
+        "name": "udev_node_remove",
+        "start": 218048,
+        "end": 218984
+      },
+      {
+        "name": "node_remove_symlink",
+        "start": 218992,
+        "end": 219573
+      },
+      {
+        "name": "udev_node_apply_permissions",
+        "start": 219584,
+        "end": 220612
+      },
+      {
+        "name": "udev_node_apply_permissions_impl",
+        "start": 220624,
+        "end": 225611
+      },
+      {
+        "name": "static_node_apply_permissions",
+        "start": 225616,
+        "end": 227819
+      },
+      {
+        "name": "stack_directory_read_one",
+        "start": 227824,
+        "end": 229058
+      },
+      {
+        "name": "builtin_btrfs",
+        "start": 229072,
+        "end": 230492
+      },
+      {
+        "name": "udev_builtin_hwdb_lookup",
+        "start": 230496,
+        "end": 231073
+      },
+      {
+        "name": "builtin_hwdb",
+        "start": 231088,
+        "end": 234386
+      },
+      {
+        "name": "builtin_hwdb_init",
+        "start": 234400,
+        "end": 234514
+      },
+      {
+        "name": "builtin_hwdb_exit",
+        "start": 234528,
+        "end": 234583
+      },
+      {
+        "name": "builtin_hwdb_should_reload",
+        "start": 234592,
+        "end": 234777
+      },
+      {
+        "name": "builtin_input_id",
+        "start": 234784,
+        "end": 242625
+      },
+      {
+        "name": "get_cap_mask",
+        "start": 242640,
+        "end": 245515
+      },
+      {
+        "name": "snprintf_ok",
+        "start": 245520,
+        "end": 245827
+      },
+      {
+        "name": "builtin_keyboard",
+        "start": 245840,
+        "end": 254975
+      },
+      {
+        "name": "snprintf_ok",
+        "start": 254976,
+        "end": 255242
+      },
+      {
+        "name": "builtin_net_driver_set_driver",
+        "start": 255248,
+        "end": 256533
+      },
+      {
+        "name": "builtin_net_id",
+        "start": 256544,
+        "end": 276640
+      },
+      {
+        "name": "builtin_net_id_init",
+        "start": 276640,
+        "end": 276683
+      },
+      {
+        "name": "names_platform",
+        "start": 276688,
+        "end": 280277
+      },
+      {
+        "name": "snprintf_ok",
+        "start": 280288,
+        "end": 280595
+      },
+      {
+        "name": "ieee_oui",
+        "start": 280608,
+        "end": 281175
+      },
+      {
+        "name": "get_matching_parent",
+        "start": 281184,
+        "end": 281871
+      },
+      {
+        "name": "names_pci_slot",
+        "start": 281872,
+        "end": 289924
+      },
+      {
+        "name": "get_port_specifier",
+        "start": 289936,
+        "end": 291335
+      },
+      {
+        "name": "is_pci_multifunction",
+        "start": 291344,
+        "end": 291887
+      },
+      {
+        "name": "get_device_firmware_node_sun",
+        "start": 291888,
+        "end": 292816
+      },
+      {
+        "name": "is_pci_bridge",
+        "start": 292816,
+        "end": 293332
+      },
+      {
+        "name": "get_usb_specifier",
+        "start": 293344,
+        "end": 295466
+      },
+      {
+        "name": "builtin_net_setup_link",
+        "start": 295472,
+        "end": 298047
+      },
+      {
+        "name": "builtin_net_setup_link_init",
+        "start": 298048,
+        "end": 298285
+      },
+      {
+        "name": "builtin_net_setup_link_exit",
+        "start": 298288,
+        "end": 298449
+      },
+      {
+        "name": "builtin_net_setup_link_should_reload",
+        "start": 298464,
+        "end": 298661
+      },
+      {
+        "name": "builtin_path_id",
+        "start": 298672,
+        "end": 308142
+      },
+      {
+        "name": "path_prepend",
+        "start": 308144,
+        "end": 308610
+      },
+      {
+        "name": "skip_subsystem",
+        "start": 308624,
+        "end": 309020
+      },
+      {
+        "name": "handle_ap",
+        "start": 309024,
+        "end": 309644
+      },
+      {
+        "name": "find_real_nvme_parent",
+        "start": 309648,
+        "end": 310500
+      },
+      {
+        "name": "handle_scsi_iscsi",
+        "start": 310512,
+        "end": 311594
+      },
+      {
+        "name": "handle_scsi_ata",
+        "start": 311600,
+        "end": 312345
+      },
+      {
+        "name": "handle_scsi_hyperv",
+        "start": 312352,
+        "end": 313248
+      },
+      {
+        "name": "handle_scsi_default",
+        "start": 313248,
+        "end": 314423
+      },
+      {
+        "name": "format_lun_number",
+        "start": 314432,
+        "end": 314708
+      },
+      {
+        "name": "handle_scsi_sas_wide_port",
+        "start": 314720,
+        "end": 315479
+      },
+      {
+        "name": "builtin_usb_id",
+        "start": 315488,
+        "end": 323155
+      },
+      {
+        "name": "dev_if_packed_info",
+        "start": 323168,
+        "end": 325168
+      },
+      {
+        "name": "set_usb_mass_storage_ifsubtype",
+        "start": 325168,
+        "end": 325450
+      },
+      {
+        "name": "set_usb_iftype",
+        "start": 325456,
+        "end": 325674
+      },
+      {
+        "name": "set_scsi_type",
+        "start": 325680,
+        "end": 325985
+      },
+      {
+        "name": "link_config_ctx_free",
+        "start": 326000,
+        "end": 326227
+      },
+      {
+        "name": "link_config_ctx_new",
+        "start": 326240,
+        "end": 326422
+      },
+      {
+        "name": "link_load_one",
+        "start": 326432,
+        "end": 330575
+      },
+      {
+        "name": "link_config_load",
+        "start": 330576,
+        "end": 331305
+      },
+      {
+        "name": "link_config_should_reload",
+        "start": 331312,
+        "end": 331743
+      },
+      {
+        "name": "link_free",
+        "start": 331744,
+        "end": 331893
+      },
+      {
+        "name": "link_new",
+        "start": 331904,
+        "end": 333712
+      },
+      {
+        "name": "device_unsigned_attribute",
+        "start": 333712,
+        "end": 334598
+      },
+      {
+        "name": "link_get_config",
+        "start": 334608,
+        "end": 335520
+      },
+      {
+        "name": "link_apply_config",
+        "start": 335520,
+        "end": 350866
+      },
+      {
+        "name": "config_parse_udev_property",
+        "start": 350880,
+        "end": 352736
+      },
+      {
+        "name": "config_parse_udev_property_name",
+        "start": 352736,
+        "end": 354406
+      },
+      {
+        "name": "config_parse_ifalias",
+        "start": 354416,
+        "end": 355183
+      },
+      {
+        "name": "config_parse_rx_tx_queues",
+        "start": 355184,
+        "end": 355690
+      },
+      {
+        "name": "config_parse_txqueuelen",
+        "start": 355696,
+        "end": 356175
+      },
+      {
+        "name": "config_parse_wol_password",
+        "start": 356176,
+        "end": 357325
+      },
+      {
+        "name": "link_parse_wol_password",
+        "start": 357328,
+        "end": 357845
+      },
+      {
+        "name": "config_parse_rps_cpu_mask",
+        "start": 357856,
+        "end": 358982
+      },
+      {
+        "name": "mac_address_policy_to_string",
+        "start": 358992,
+        "end": 359096
+      },
+      {
+        "name": "mac_address_policy_from_string",
+        "start": 359104,
+        "end": 359162
+      },
+      {
+        "name": "config_parse_mac_address_policy",
+        "start": 359168,
+        "end": 359612
+      },
+      {
+        "name": "config_parse_name_policy",
+        "start": 359616,
+        "end": 360882
+      },
+      {
+        "name": "config_parse_alternative_names_policy",
+        "start": 360896,
+        "end": 362162
+      },
+      {
+        "name": "link_config_free",
+        "start": 362176,
+        "end": 362704
+      },
+      {
+        "name": "hw_addr_is_valid",
+        "start": 362704,
+        "end": 363249
+      },
+      {
+        "name": "link_config_gperf_lookup",
+        "start": 363264,
+        "end": 363757
+      },
+      {
+        "name": "__asan_poison_memory_region",
+        "start": 363760,
+        "end": 363761
+      },
+      {
+        "name": "__asan_unpoison_memory_region",
+        "start": 363776,
+        "end": 363777
+      },
+      {
+        "name": "__decide_deferred_forkserver",
+        "start": 363792,
+        "end": 363845
+      },
+      {
+        "name": "LLVMFuzzerMutate",
+        "start": 363856,
+        "end": 363859
+      },
+      {
+        "name": "main",
+        "start": 363872,
+        "end": 364078
+      },
+      {
+        "name": "LLVMFuzzerRunDriver",
+        "start": 364080,
+        "end": 365421
+      },
+      {
+        "name": "ExecuteFilesOnyByOne",
+        "start": 365424,
+        "end": 365731
+      },
+      {
+        "name": "__afl_trace",
+        "start": 365744,
+        "end": 365800
+      },
+      {
+        "name": "write_error_with_location",
+        "start": 365808,
+        "end": 366007
+      },
+      {
+        "name": "__afl_persistent_loop",
+        "start": 366016,
+        "end": 366212
+      },
+      {
+        "name": "__afl_manual_init",
+        "start": 366224,
+        "end": 368904
+      },
+      {
+        "name": "__afl_auto_init",
+        "start": 368912,
+        "end": 368973
+      },
+      {
+        "name": "__early_forkserver",
+        "start": 368976,
+        "end": 369054
+      },
+      {
+        "name": "__afl_auto_early",
+        "start": 369056,
+        "end": 369120
+      },
+      {
+        "name": "__afl_map_shm",
+        "start": 369120,
+        "end": 371199
+      },
+      {
+        "name": "__afl_auto_second",
+        "start": 371200,
+        "end": 371529
+      },
+      {
+        "name": "__afl_auto_first",
+        "start": 371536,
+        "end": 371567
+      },
+      {
+        "name": "__sanitizer_cov_trace_pc_guard",
+        "start": 371568,
+        "end": 371584
+      },
+      {
+        "name": "__sanitizer_cov_trace_pc_guard_init",
+        "start": 371584,
+        "end": 372864
+      },
+      {
+        "name": "__cmplog_ins_hook1",
+        "start": 372864,
+        "end": 372865
+      },
+      {
+        "name": "__cmplog_ins_hook2",
+        "start": 372880,
+        "end": 373251
+      },
+      {
+        "name": "__cmplog_ins_hook4",
+        "start": 373264,
+        "end": 373641
+      },
+      {
+        "name": "__cmplog_ins_hook8",
+        "start": 373648,
+        "end": 374022
+      },
+      {
+        "name": "__cmplog_ins_hookN",
+        "start": 374032,
+        "end": 374481
+      },
+      {
+        "name": "__cmplog_ins_hook16",
+        "start": 374496,
+        "end": 374890
+      },
+      {
+        "name": "__sanitizer_cov_trace_cmp1",
+        "start": 374896,
+        "end": 374897
+      },
+      {
+        "name": "__sanitizer_cov_trace_const_cmp1",
+        "start": 374912,
+        "end": 374913
+      },
+      {
+        "name": "__sanitizer_cov_trace_cmp2",
+        "start": 374928,
+        "end": 374935
+      },
+      {
+        "name": "__sanitizer_cov_trace_const_cmp2",
+        "start": 374944,
+        "end": 374951
+      },
+      {
+        "name": "__sanitizer_cov_trace_cmp4",
+        "start": 374960,
+        "end": 375324
+      },
+      {
+        "name": "__sanitizer_cov_trace_const_cmp4",
+        "start": 375328,
+        "end": 375692
+      },
+      {
+        "name": "__sanitizer_cov_trace_cmp8",
+        "start": 375696,
+        "end": 376057
+      },
+      {
+        "name": "__sanitizer_cov_trace_const_cmp8",
+        "start": 376064,
+        "end": 376425
+      },
+      {
+        "name": "__sanitizer_cov_trace_cmp16",
+        "start": 376432,
+        "end": 376810
+      },
+      {
+        "name": "__sanitizer_cov_trace_const_cmp16",
+        "start": 376816,
+        "end": 377194
+      },
+      {
+        "name": "__sanitizer_cov_trace_switch",
+        "start": 377200,
+        "end": 377686
+      },
+      {
+        "name": "__asan_region_is_poisoned",
+        "start": 377696,
+        "end": 377699
+      },
+      {
+        "name": "__cmplog_rtn_hook_strn",
+        "start": 377712,
+        "end": 378497
+      },
+      {
+        "name": "__cmplog_rtn_hook_str",
+        "start": 378512,
+        "end": 378998
+      },
+      {
+        "name": "__cmplog_rtn_hook",
+        "start": 379008,
+        "end": 379681
+      },
+      {
+        "name": "__cmplog_rtn_hook_n",
+        "start": 379696,
+        "end": 379701
+      },
+      {
+        "name": "__cmplog_rtn_gcc_stdstring_cstring",
+        "start": 379712,
+        "end": 379996
+      },
+      {
+        "name": "__cmplog_rtn_gcc_stdstring_stdstring",
+        "start": 380000,
+        "end": 380299
+      },
+      {
+        "name": "__cmplog_rtn_llvm_stdstring_cstring",
+        "start": 380304,
+        "end": 380587
+      },
+      {
+        "name": "__cmplog_rtn_llvm_stdstring_stdstring",
+        "start": 380592,
+        "end": 380889
+      },
+      {
+        "name": "__afl_coverage_off",
+        "start": 380896,
+        "end": 380940
+      },
+      {
+        "name": "__afl_coverage_on",
+        "start": 380944,
+        "end": 381008
+      },
+      {
+        "name": "__afl_coverage_discard",
+        "start": 381008,
+        "end": 381068
+      },
+      {
+        "name": "__afl_coverage_skip",
+        "start": 381072,
+        "end": 381190
+      },
+      {
+        "name": "__afl_coverage_interesting",
+        "start": 381200,
+        "end": 381217
+      },
+      {
+        "name": "__afl_set_persistent_mode",
+        "start": 381232,
+        "end": 381240
+      },
+      {
+        "name": "at_exit",
+        "start": 381248,
+        "end": 381301
+      },
+      {
+        "name": "__afl_map_shm_fuzz",
+        "start": 381312,
+        "end": 381594
+      },
+      {
+        "name": "send_forkserver_error",
+        "start": 381600,
+        "end": 381638
+      },
+      {
+        "name": "__libc_csu_init",
+        "start": 381648,
+        "end": 381749
+      },
+      {
+        "name": "__libc_csu_fini",
+        "start": 381760,
+        "end": 381765
+      }
+    ],
+    "line_map_size": 19203,
+    "changed_path_count": 1,
+    "mapped_path_count": 1,
+    "covered_path_count": 1,
+    "function_covered_path_count": 1,
+    "compiled_files": [
+      "../../src/systemd/src/basic/alloc-util.h",
+      "../../src/systemd/src/basic/errno-util.h",
+      "../../src/systemd/src/basic/escape.h",
+      "../../src/systemd/src/basic/ether-addr-util.h",
+      "../../src/systemd/src/basic/fd-util.h",
+      "../../src/systemd/src/basic/fileio.h",
+      "../../src/systemd/src/basic/fs-util.h",
+      "../../src/systemd/src/basic/glob-util.h",
+      "../../src/systemd/src/basic/glyph-util.h",
+      "../../src/systemd/src/basic/hashmap.h",
+      "../../src/systemd/src/basic/lock-util.h",
+      "../../src/systemd/src/basic/memory-util.h",
+      "../../src/systemd/src/basic/mkdir.h",
+      "../../src/systemd/src/basic/nulstr-util.h",
+      "../../src/systemd/src/basic/parse-util.h",
+      "../../src/systemd/src/basic/path-util.h",
+      "../../src/systemd/src/basic/siphash24.h",
+      "../../src/systemd/src/basic/socket-util.h",
+      "../../src/systemd/src/basic/stat-util.h",
+      "../../src/systemd/src/basic/stdio-util.h",
+      "../../src/systemd/src/basic/string-util.h",
+      "../../src/systemd/src/basic/strv.h",
+      "../../src/systemd/src/basic/strxcpyx.h",
+      "../../src/systemd/src/basic/sysctl-util.h",
+      "../../src/systemd/src/basic/time-util.h",
+      "../../src/systemd/src/basic/user-util.h",
+      "../../src/systemd/src/basic/utf8.h",
+      "../../src/systemd/src/fundamental/memory-util-fundamental.h",
+      "../../src/systemd/src/fundamental/string-util-fundamental.h",
+      "../../src/systemd/src/fuzz/fuzz.h",
+      "../../src/systemd/src/libsystemd/sd-device/device-private.h",
+      "../../src/systemd/src/libsystemd/sd-device/device-util.h",
+      "../../src/systemd/src/shared/condition.h",
+      "../../src/systemd/src/shared/cpu-set-util.h",
+      "../../src/systemd/src/shared/mkdir-label.h",
+      "../../src/systemd/src/shared/netif-naming-scheme.h",
+      "../../src/systemd/src/systemd/sd-device.h",
+      "../../src/systemd/src/systemd/sd-event.h",
+      "../../src/systemd/src/systemd/sd-netlink.h",
+      "../../src/systemd/src/udev/net/link-config-gperf.gperf",
+      "../../src/systemd/src/udev/net/link-config.h",
+      "../../src/systemd/src/udev/udev-event.h",
+      "../../src/systemd/src/udev/udev-rules.h",
+      "../../src/systemd/src/udev/udev-spawn.h",
+      "./include/snapshot-inl.h",
+      "./include/xxhash.h",
+      "/src/aflplusplus/utils/aflpp_driver/aflpp_driver.c",
+      "/usr/include/stdlib.h",
+      "/usr/include/x86_64-linux-gnu/sys/stat.h",
+      "/usr/include/x86_64-linux-gnu/sys/sysmacros.h",
+      "/work/build/../../src/systemd/src/udev/fuzz-udev-rule-parse-value.c",
+      "/work/build/../../src/systemd/src/udev/net/link-config.c",
+      "/work/build/../../src/systemd/src/udev/udev-builtin-btrfs.c",
+      "/work/build/../../src/systemd/src/udev/udev-builtin-hwdb.c",
+      "/work/build/../../src/systemd/src/udev/udev-builtin-input_id.c",
+      "/work/build/../../src/systemd/src/udev/udev-builtin-keyboard.c",
+      "/work/build/../../src/systemd/src/udev/udev-builtin-net_driver.c",
+      "/work/build/../../src/systemd/src/udev/udev-builtin-net_id.c",
+      "/work/build/../../src/systemd/src/udev/udev-builtin-net_setup_link.c",
+      "/work/build/../../src/systemd/src/udev/udev-builtin-path_id.c",
+      "/work/build/../../src/systemd/src/udev/udev-builtin-usb_id.c",
+      "/work/build/../../src/systemd/src/udev/udev-builtin.c",
+      "/work/build/../../src/systemd/src/udev/udev-format.c",
+      "/work/build/../../src/systemd/src/udev/udev-node.c",
+      "/work/build/../../src/systemd/src/udev/udev-rules.c",
+      "/work/build/../../src/systemd/src/udev/udev-spawn.c",
+      "llvm_mode/instrumentation/afl-compiler-rt.o.c",
+      "src/udev/keyboard-keys-from-name.gperf"
+    ],
+    "changed_ranges": [
+      {
+        "start": 73092,
+        "end": 73177,
+        "function": "udev_rule_parse_value"
+      },
+      {
+        "start": 73182,
+        "end": 73190,
+        "function": "udev_rule_parse_value"
+      },
+      {
+        "start": 73200,
+        "end": 73241,
+        "function": "udev_rule_parse_value"
+      },
+      {
+        "start": 73246,
+        "end": 73255,
+        "function": "udev_rule_parse_value"
+      },
+      {
+        "start": 73264,
+        "end": 73313,
+        "function": "udev_rule_parse_value"
+      },
+      {
+        "start": 73320,
+        "end": 73326,
+        "function": "udev_rule_parse_value"
+      },
+      {
+        "start": 73395,
+        "end": 73421,
+        "function": "udev_rule_parse_value"
+      },
+      {
+        "start": 73424,
+        "end": 73471,
+        "function": "udev_rule_parse_value"
+      },
+      {
+        "start": 73485,
+        "end": 73489,
+        "function": "udev_rule_parse_value"
+      },
+      {
+        "start": 73504,
+        "end": 73553,
+        "function": "udev_rule_parse_value"
+      },
+      {
+        "start": 73609,
+        "end": 73612,
+        "function": "udev_rule_parse_value"
+      },
+      {
+        "start": 73645,
+        "end": 73656,
+        "function": "udev_rule_parse_value"
+      },
+      {
+        "start": 73896,
+        "end": 73899,
+        "function": "udev_rule_parse_value"
+      },
+      {
+        "start": 73902,
+        "end": 73911,
+        "function": "udev_rule_parse_value"
+      },
+      {
+        "start": 73915,
+        "end": 73941,
+        "function": "udev_rule_parse_value"
+      },
+      {
+        "start": 73950,
+        "end": 73957,
+        "function": "udev_rule_parse_value"
+      },
+      {
+        "start": 73978,
+        "end": 73984,
+        "function": "udev_rule_parse_value"
+      },
+      {
+        "start": 74016,
+        "end": 74026,
+        "function": "udev_rule_parse_value"
+      },
+      {
+        "start": 74065,
+        "end": 74068,
+        "function": "udev_rule_parse_value"
+      },
+      {
+        "start": 74074,
+        "end": 74154,
+        "function": "udev_rule_parse_value"
+      },
+      {
+        "start": 74263,
+        "end": 74289,
+        "function": "udev_rule_parse_value"
+      },
+      {
+        "start": 74587,
+        "end": 74642,
+        "function": "udev_rule_parse_value"
+      }
+    ],
+    "changed_functions": [
+      "udev_rule_parse_value"
+    ],
+    "unresolved_paths": [],
+    "uncovered_paths": [],
+    "matched_files": [
+      "/work/build/../../src/systemd/src/udev/udev-rules.c"
+    ],
+    "source_language": "c"
+  }
+}

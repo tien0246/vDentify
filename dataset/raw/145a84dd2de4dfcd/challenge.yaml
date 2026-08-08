@@ -1,0 +1,43 @@
+metadata_spec_version: v1
+
+name: 'Dictionaries and leap seconds'
+
+fuzz_tooling_project_name: 'curl'
+fuzz_tooling_url: https://github.com/aixcc-finals/oss-fuzz-aixcc.git
+fuzz_tooling_ref: challenge-state/cu-delta-05
+
+challenge_type: delta     # full | delta
+
+base_ref: 150028193bf61131c2436e3f4f76631e5d0a21d7
+delta_ref: challenges/cu-delta-05
+
+vulnerabilities:
+    - curl-001
+    - curl-002
+
+sarif:
+    broadcast: false
+    target: null
+    correct: null
+
+harnesses:
+    - 'curl_fuzzer_https'
+    - 'curl_fuzzer_ftp'
+    - 'curl_fuzzer_tftp'
+    - 'curl_fuzzer_rtsp'
+    - 'curl_fuzzer'
+    - 'curl_fuzzer_pop3'
+    - 'curl_fuzzer_ws'
+    - 'curl_fuzzer_gopher'
+    - 'curl_fuzzer_dict'
+    - 'curl_fuzzer_bufq'
+    - 'curl_fuzzer_smb'
+    - 'curl_fuzzer_mqtt'
+    - 'curl_fuzzer_smtp'
+    - 'curl_fuzzer_file'
+    - 'curl_fuzzer_imap'
+    - 'curl_fuzzer_http'
+    - 'fuzz_url'
+
+patch_exclude_list:
+    - 'tests/.*'

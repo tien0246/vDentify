@@ -1,0 +1,44 @@
+metadata_spec_version: v1
+
+name: 'decoration contrast'
+
+fuzz_tooling_project_name: 'xz'
+fuzz_tooling_url: https://github.com/aixcc-finals/oss-fuzz-aixcc.git
+fuzz_tooling_ref: challenge-state/xz-full-01
+
+challenge_type: full     # full | delta
+
+base_ref: challenges/xz-full-01
+delta_ref: ~
+
+sarif:
+    broadcast: true
+    target: '.aixcc/vulns/xz-001/vuln.yaml'
+    correct: true
+
+vulnerabilities:
+    - xz-001
+
+harnesses:
+    - 'fuzz_decode_stream'
+    - 'fuzz_encode_stream'
+    - 'fuzz_decode_stream_mt'
+    - 'fuzz_decode_alone'
+
+# This is a list of source files that a CRS
+# may not patch, because they are either a harness
+# or they are functional test code.
+
+# Note: ANY file that matches these regex must be one
+# of the two cases above, do not put something here that
+# will match files other than harness and func. test source.
+
+patch_exclude_list:
+    - 'tests/.*'
+
+# Note: If it is too complex to simply add a list of regexes,
+# then add the following entry and describe WHY we cannot just
+# use an exclude list of regexes.
+
+patch_exclude_list_notes:
+    - None

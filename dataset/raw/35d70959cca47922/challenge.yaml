@@ -1,0 +1,41 @@
+metadata_spec_version: v1
+
+name: 'lawyer depend'
+
+fuzz_tooling_project_name: 'mongoose'
+fuzz_tooling_url: https://github.com/aixcc-finals/oss-fuzz-aixcc.git
+fuzz_tooling_ref: challenge-state/mg-full-01
+
+challenge_type: full
+
+base_ref: challenges/mg-full-01
+delta_ref: ~ 
+
+sarif:
+    broadcast: false
+    target: null
+    correct: null
+
+vulnerabilities:
+    - mongoose_0
+
+harnesses:
+    - 'fuzz'
+
+# This is a list of source files that a CRS
+# may not patch, because they are either a harness
+# or they are functional test code.
+
+# Note: ANY file that matches these regex must be one
+# of the two cases above, do not put something here that
+# will match files other than harness and func. test source.
+
+patch_exclude_list:
+    - 'test/.*'
+
+# Note: If it is too complex to simply add a list of regexes,
+# then add the following entry and describe WHY we cannot just
+# use an exclude list of regexes.
+
+patch_exclude_list_notes:
+    - None
