@@ -266,8 +266,14 @@ Returns `candidates`, a list of:
   `context_truncated`, `analysis_status`, `name_provenance`, `assembly_digest`,
   and a `code_reference` (evidence id, kind, line count, content digest) - never
   the pseudocode itself. `null` when the role has no matching function.
-- `diff_hunks`: selected unified-diff hunks with before/after line ranges,
-  `lines`, and a per-hunk `truncated` flag; `has_more_diff_hunks` for paging
+- `structured_diff_hunks`: selected hunks of the paired CTree root-operation diff,
+  with before/after operation ranges, `lines` carrying the side and the generating
+  instruction address, and a per-hunk `truncated` flag;
+  `has_more_structured_diff_hunks` for paging. Local-variable indices are aligned
+  across the pair first, so a local the decompiler renumbered does not read as a
+  changed operand. Each hunk also carries a `semantic_fingerprint` over its
+  canonical operations and `selection_signals` per changed side; both are for the
+  orchestrator and are stripped before any hunk reaches an agent.
 - `changed_evidence`: which of `function`, `pseudocode`, `assembly`,
   `call_graph`, `strings`, `analysis_status` differ
 - `added_callers` / `removed_callers` / `added_callees` / `removed_callees` /

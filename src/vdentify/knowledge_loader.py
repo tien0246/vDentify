@@ -38,12 +38,82 @@ def _label(cwe_id: str, record: CweRecord | None) -> str:
 
 def get_cwe_classification_scope(cwe_ids: Iterable[str]) -> frozenset[str]:
     """Return every taxonomy ID included by scoped hypothesis retrieval."""
-    return get_cwe_taxonomy().classification_scope(set(cwe_ids))
+    taxonomy = get_cwe_taxonomy()
+    scope = set(taxonomy.classification_scope(set(cwe_ids)))
+    for cwe_id in cwe_ids:
+        for successor in taxonomy.consequences(cwe_id):
+            scope.add(successor)
+            scope.update(taxonomy.children(successor))
+    return frozenset(scope)
+
+
+def is_taxonomy_pillar(cwe_id: str) -> bool:
+    """Whether a CWE is a Pillar, which groups the catalog rather than naming a flaw.
+
+    One definition, because two stages act on it: the classification guardrail
+    rejects a Pillar before it costs an evidence round, and the finding gate
+    discards one that reaches it anyway.
+    """
+    return get_cwe_taxonomy().is_pillar(cwe_id)
+
+
+def is_discouraged_taxonomy_mapping(cwe_id: str) -> bool:
+    """Whether MITRE states this record must not classify a real weakness.
+
+    One definition for the same two stages the Pillar rule serves: the
+    classification guardrail refuses the record before it costs an evidence round,
+    and the finding gate discards one that reaches it anyway.
+    """
+    return get_cwe_taxonomy().is_discouraged_mapping(cwe_id)
+
+
+def is_taxonomy_ancestor(cwe_id: str, descendant_cwe_id: str) -> bool:
+    """Whether one record sits above another on the same abstraction chain.
+
+    Report correlation asks this to tell a roll-up from a choice: subsuming a
+    component whose record is an ancestor of the merged finding's own reports
+    strictly more, while subsuming an unrelated record reports one classification
+    and discards the other.
+    """
+    if not cwe_id or not descendant_cwe_id or cwe_id == descendant_cwe_id:
+        return False
+    return cwe_id in get_cwe_taxonomy().ancestors(descendant_cwe_id)
 
 
 def most_specific_cwe_ids(cwe_ids: Iterable[str]) -> list[str]:
     """Return the proposed CWEs with ancestors of other proposals removed."""
     return get_cwe_taxonomy().most_specific(cwe_ids)
+
+
+def mappable_cwe_ids(cwe_ids: Iterable[str]) -> list[str]:
+    """Return proposals with unmappable records replaced by what may be chosen.
+
+    The classification stage may only select from the records the investigation
+    proposed, so a proposal MITRE forbids mapping to leaves it with nothing to
+    choose. Across six archived attempts on one candidate the proposals were
+    ``['CWE-20']`` five times and ``['CWE-119', 'CWE-20']`` once — both records
+    Discouraged — and the expected CWE-787 never entered the scope at all. The
+    stage was not choosing wrongly; it was never offered the answer.
+
+    Substitution is not widening: it keeps a proposal on the branch the evidence
+    named and moves it to the abstraction the catalog says is reportable. What
+    the stage then has to justify is unchanged, and a record whose branch offers
+    nothing mappable is left in place so the existing guardrail still refuses it
+    rather than the proposal disappearing here.
+
+    Pillars are exempt. One expands to 98 records, which would replace a single
+    over-broad proposal with most of a family, and the classification guardrail
+    already refuses a Pillar before it costs a round.
+    """
+    taxonomy = get_cwe_taxonomy()
+    resolved: list[str] = []
+    for cwe_id in cwe_ids:
+        if not taxonomy.is_discouraged_mapping(cwe_id) or taxonomy.is_pillar(cwe_id):
+            resolved.append(cwe_id)
+            continue
+        descendants = sorted(taxonomy.mappable_descendants(cwe_id))
+        resolved.extend(descendants or [cwe_id])
+    return resolved
 
 
 def shares_cwe_family(cwe_id: str, proposed: Iterable[str]) -> bool:
@@ -97,11 +167,33 @@ def get_cwe_classification_reference(cwe_ids: Iterable[str]) -> str:
             lines.append(f"Definition: {record.description}")
         if record is not None and record.abstraction:
             lines.append(f"Abstraction: {record.abstraction}")
+        # MITRE states per record whether it may classify a real weakness. Showing it
+        # is what lets the classifier tell a broad-but-usable record from one the
+        # catalog says not to map to; abstraction alone does not, since CWE-119 is a
+        # Class and Discouraged at the same time.
+        if record is not None and record.mapping_usage:
+            lines.append(f"MITRE mapping usage: {record.mapping_usage}")
         if ancestors:
             lines.append("Ancestor chain:")
             lines.extend(
                 f"- {_label(item, taxonomy.record(item))}" for item in ancestors
             )
+        consequences = sorted(
+            (
+                cwe_id
+                for cwe_id in taxonomy.consequences(candidate)
+                if not taxonomy.is_pillar(cwe_id) and cwe_id not in related
+            ),
+            key=_sort_key,
+        )
+        if consequences:
+            lines.append("Weaknesses this record can lead to, and their specializations:")
+            for item in consequences:
+                lines.append(f"- {_label(item, taxonomy.record(item))}")
+                lines.extend(
+                    f"  - {_label(child, taxonomy.record(child))}"
+                    for child in sorted(taxonomy.children(item), key=_sort_key)
+                )
         if related:
             lines.append("Same-parent alternatives or direct children:")
             for item in related:
@@ -121,7 +213,8 @@ def get_cwe_classification_reference(cwe_ids: Iterable[str]) -> str:
         "- Which candidate directly describes the violated invariant and causal operation?",
         "- Is a proposed child-specific distinction actually established by the evidence?",
         "- Is a proposed parent necessary because the evidence cannot support a narrower claim?",
-        "- Does any candidate describe only a manifestation or impact rather than the weakness?",
+        "- Does any candidate name an impact rather than a weakness? Every record listed here is a weakness, so a record naming the erroneous operation itself is a classification of that weakness, not an impact.",
+        "- Among the records the evidence already supports, is one an ancestor of another? Abstraction orders a record against its own ancestors and descendants only, so prefer the descendant when its added distinction is established. Two records on different ancestor chains are not ordered by abstraction: choose between them on which invariant and operation the evidence establishes, not on which sounds more specific.",
         "- If the evidence cannot distinguish candidates, retain the uncertainty.",
     ))
     return "\n".join(lines)

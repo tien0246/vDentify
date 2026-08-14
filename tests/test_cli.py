@@ -60,6 +60,8 @@ def _binql_tools():
         SimpleNamespace(name="get_function_types"),
         SimpleNamespace(name="get_microcode_slice"),
         SimpleNamespace(name="list_local_def_use_edges"),
+        SimpleNamespace(name="summarize_local_def_use_edges"),
+        SimpleNamespace(name="list_call_arguments"),
         SimpleNamespace(name="read_memory"),
         SimpleNamespace(name="check_local_microcode_def_use"),
         SimpleNamespace(name="verify_call_chain"),
@@ -570,6 +572,64 @@ class TestFinalFindingGate:
 
         _validate_report_provenance(report, assessments)
 
+    def test_accepts_the_same_address_spelled_with_different_padding(self):
+        """Identity is the address, not the way a stage spells it.
+
+        The candidate assessment carries the extractor's zero-padded address while
+        the report stage restates the same entry point unpadded. Compared as text the
+        single finding counted as both an unexpected report entry and a missing
+        candidate entry, so a completed analysis that had already classified the
+        weakness was discarded as a provenance divergence.
+        """
+        from vdentify.cli import _validate_report_provenance
+
+        candidate_finding = self._finding("parse")
+        candidate_finding.function_address = "0x00000000001c7130"
+        report_finding = self._finding("parse")
+        report_finding.function_address = "0x1c7130"
+
+        _validate_report_provenance(
+            SimpleNamespace(findings=[report_finding]),
+            [SimpleNamespace(findings=[candidate_finding])],
+        )
+
+    def test_accepts_a_retyped_function_name_at_the_same_address(self):
+        """The address identifies the function; the generated name only labels it.
+
+        Every stage that restates a finding retypes the name as an opaque token, and
+        a transcription slip in one cannot be normalized the way a differently
+        spelled number can. One measured run wrote ``sub_1EF5F5F0`` for the
+        candidate's ``sub_1EF5F0`` while address, type, CWE and verification state
+        all matched; the finding counted as one unexpected report entry and one
+        missing candidate entry, and a correctly classified case was lost.
+        """
+        from vdentify.cli import _reconcile_standalone_findings, _validate_report_provenance
+
+        candidate_finding = self._finding("sub_1EF5F0")
+        report_finding = self._finding("sub_1EF5F5F0")
+        report = SimpleNamespace(findings=[report_finding])
+        assessments = [SimpleNamespace(findings=[candidate_finding])]
+
+        _validate_report_provenance(report, assessments)
+
+        # The report still carries the pipeline's spelling, not the retyped one.
+        _reconcile_standalone_findings(report, assessments)
+        assert report_finding.function_name == "sub_1EF5F0"
+
+    def test_still_rejects_a_finding_at_an_address_no_candidate_reported(self):
+        """Dropping the name from the identity must not weaken the address check."""
+        from vdentify.cli import _validate_report_provenance
+
+        candidate_finding = self._finding("parse")
+        report_finding = self._finding("parse")
+        report_finding.function_address = "0x2000"
+
+        with pytest.raises(RuntimeError, match="not traceable to any candidate"):
+            _validate_report_provenance(
+                SimpleNamespace(findings=[report_finding]),
+                [SimpleNamespace(findings=[candidate_finding])],
+            )
+
     def test_rejects_dropped_candidate_finding(self):
         from vdentify.cli import _validate_report_provenance
 
@@ -825,6 +885,9 @@ class TestCorrelationGate:
         Two findings sharing one ``(name, address)`` can be merged with no call
         edge at all, so the stage must still run — reporting "impossible" here
         would discard a merge the gate accepts.
+
+        The components roll up: CWE-825 sits above CWE-416, so keeping CWE-416
+        reports strictly more than the pair did, rather than choosing between them.
         """
         from vdentify.cli import (
             _correlation_can_change_findings,
@@ -832,7 +895,7 @@ class TestCorrelationGate:
         )
 
         first = self._finding("parse", cwe_id="CWE-416")
-        second = self._finding("parse", cwe_id="CWE-415")
+        second = self._finding("parse", cwe_id="CWE-825")
         assessments = [SimpleNamespace(findings=[first, second])]
 
         assert _correlation_can_change_findings(assessments, frozenset())
@@ -844,6 +907,35 @@ class TestCorrelationGate:
             assessments,
             verified_direct_edges=frozenset(),
         )
+
+    def test_a_merge_across_unrelated_classifications_warns_but_survives(self, caplog):
+        """Correlation combines evidence about one weakness; it does not pick a CWE.
+
+        The merged headline is wrong when the components are unrelated in the
+        taxonomy, and it is worth saying so. It is not worth discarding the run: the
+        components are still carried in ``correlated_from``, so nothing the analysis
+        established is lost, and one measured run died at the report stage after five
+        evidence rounds when this was raised instead of logged.
+        """
+        import logging
+
+        from vdentify.cli import _validate_report_provenance
+
+        first = self._finding("parse", cwe_id="CWE-1288")
+        second = self._finding("parse", cwe_id="CWE-119")
+        assessments = [SimpleNamespace(findings=[first, second])]
+
+        correlated = self._finding("parse", cwe_id="CWE-1288")
+        correlated.correlated_from = [first, second]
+
+        with caplog.at_level(logging.WARNING):
+            _validate_report_provenance(
+                SimpleNamespace(findings=[correlated]),
+                assessments,
+                verified_direct_edges=frozenset(),
+            )
+
+        assert "CWE-119" in caplog.text
 
     def test_raw_addresses_are_compared_exactly(self):
         """Identity uses raw address strings, matching the gate it stands in for."""
@@ -1041,7 +1133,7 @@ class TestLabelResolution:
                     fingerprint=f"fingerprint-{change_id}",
                     instances=[SemanticChangeInstance(candidate_id="candidate-1")],
                     occurrence_count=1,
-                    provenance="normalized_pseudocode",
+                    provenance="normalized_ctree",
                 )
                 for change_id in change_ids
             ],
@@ -1257,6 +1349,49 @@ class TestLabelResolution:
         assert [a.hypothesis_id for a in classification.cwe_adjudications] == [
             recorded[1].hypothesis_id
         ]
+
+    def test_a_resolved_classification_still_survives_a_checkpoint_round_trip(self):
+        """Clearing a consumed label must not make the record unreadable.
+
+        The pipeline writes each assessment to a checkpoint and validates it back on
+        the next run. Resolution clears the labels by assignment, which no field
+        constraint sees, so a constraint that refused the cleared value only ever
+        failed on the way back in — and it failed the whole run, for three of four
+        measured cases, before a single candidate was analysed.
+        """
+        from vdentify.cli import _resolve_classification_labels
+        from vdentify.schemas.models import (
+            CandidateClassification,
+            CweAdjudication,
+        )
+
+        classification = CandidateClassification(
+            findings=[],
+            cwe_adjudications=[
+                CweAdjudication(
+                    hypothesis_label="H1",
+                    selected_cwe_id="CWE-416",
+                    rationale="The lifetime evidence matches this record exactly.",
+                )
+            ],
+        )
+        recorded = [self._hypothesis()]
+
+        _resolve_classification_labels(self._candidate(), classification, recorded)
+        assert classification.cwe_adjudications[0].hypothesis_label == ""
+
+        restored = CandidateClassification.model_validate(
+            classification.model_dump(mode="json")
+        )
+        assert restored.cwe_adjudications[0].selected_cwe_id == "CWE-416"
+
+    def test_the_response_schema_still_demands_an_adjudication_label(self):
+        """Accepting the cleared value must not make the field optional to emit."""
+        from vdentify.schemas.models import CweAdjudication
+
+        schema = CweAdjudication.model_json_schema()
+
+        assert "hypothesis_label" in schema["required"]
 
 
 class TestMergeableFindingGroups:

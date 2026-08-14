@@ -8,11 +8,13 @@ import logging
 import re
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, Protocol, cast
+
+from pydantic import ValidationError
 
 from vdentify.agents.analysis_loop import recompute_finding_scores
 from vdentify.agents.evidence_binding import (
@@ -21,6 +23,7 @@ from vdentify.agents.evidence_binding import (
 )
 from vdentify.schemas.models import (
     CAUSAL_CHAIN_MIN_STEPS,
+    AnalysisSkillProvenance,
     CandidateAssessment,
     CandidateInvestigation,
     CandidateRunMetrics,
@@ -29,6 +32,7 @@ from vdentify.schemas.models import (
     CweAdjudication,
     EvidenceRequest,
     FunctionEvidencePair,
+    FunctionSideEvidence,
     HypothesisRevision,
     TargetedEvidence,
     VulnerabilityFinding,
@@ -122,6 +126,121 @@ def _evidence_attempt_settled(payload: dict[str, Any]) -> bool:
     )
 
 
+
+
+_DIFF_LINE_ADDRESS = re.compile(r"^(both|before|after):\s*(0x[0-9A-Fa-f]+)")
+
+
+def _changed_instruction_addresses(state: CandidateWorkState) -> set[str]:
+    """Return the instruction addresses a retained assembly diff marks as changed.
+
+    A diff line carries its side and its address, and a line present on one side only
+    is an instruction the patch added or removed. Those addresses are where the
+    weakness lives, so they are the only generic way to tell a call that matters from
+    one that does not without naming callees.
+    """
+    changed: set[str] = set()
+    for evidence in state.targeted_evidence:
+        if evidence.request.kind != "assembly_diff":
+            continue
+        payload = evidence.payload
+        if not isinstance(payload, dict):
+            continue
+        for hunk in payload.get("hunks") or []:
+            if not isinstance(hunk, dict):
+                continue
+            for line in hunk.get("lines") or []:
+                if not isinstance(line, str):
+                    continue
+                match = _DIFF_LINE_ADDRESS.match(line.strip())
+                if match is not None and match.group(1) != "both":
+                    changed.add(match.group(2).lower().lstrip("0x").lstrip("0") or "0")
+    return changed
+
+
+def _call_index_targets(payload: object) -> list[tuple[str, str]]:
+    """Return each callee a retained call index names, with its call address.
+
+    The index is an untyped tool payload, so the target is read out of each call's
+    text the way ``_caller_edges`` reads a caller out of an edge listing. A bare
+    ``call $".memcpy"`` and a lowered ``call !intrinsic <...>`` both name their target
+    in the same position, and an indirect call names none, which is why a missing
+    target is skipped rather than guessed.
+    """
+    if not isinstance(payload, dict):
+        return []
+    sites = payload.get("call_sites")
+    if not isinstance(sites, list):
+        return []
+    targets: list[tuple[str, str]] = []
+    for site in sites:
+        if not isinstance(site, dict):
+            continue
+        text = site.get("call")
+        if not isinstance(text, str):
+            continue
+        match = re.search(r'[$!]"?([A-Za-z_.][\w.]*)"?', text)
+        if match is None:
+            continue
+        target = match.group(1).strip(".")
+        address = site.get("call_address")
+        if target and target not in {name for name, _ in targets}:
+            targets.append((target, address if isinstance(address, str) else ""))
+    return targets
+
+
+
+def _failed_selector_roles(state: CandidateWorkState) -> dict[str, set[str]]:
+    """Map each selector to the sides where a request for it already failed.
+
+    A selector that names no function on a side is settled: asking again on that
+    side returns the same answer and spends a round. One measured candidate ordered
+    a body, a call path, a call index and a def-use map for one after-side name
+    against the before side, all four failed identically, and the claim then
+    recorded the function it never read as the gap keeping it unresolved.
+    """
+    failures: dict[str, set[str]] = {}
+    for evidence in state.targeted_evidence:
+        payload = evidence.payload
+        if not isinstance(payload, dict):
+            continue
+        if payload.get("status") in {None, "success"}:
+            continue
+        selector = evidence.request.function_name_or_address.lower()
+        failures.setdefault(selector, set()).add(evidence.request.role)
+    return failures
+
+
+def _prune_dead_selectors(
+    requests: list[EvidenceRequest],
+    state: CandidateWorkState,
+) -> list[EvidenceRequest]:
+    """Drop orders whose selector already failed, redirecting to the untried side.
+
+    A selector that failed on one side is retried on the other, because a name the
+    patch introduced exists only after and a name it removed only before. One that
+    has failed on both names nothing this run can read, so it is dropped rather than
+    reordered every round for the rest of the candidate.
+    """
+    failures = _failed_selector_roles(state)
+    if not failures:
+        return requests
+    kept: list[EvidenceRequest] = []
+    for request in requests:
+        failed = failures.get(request.function_name_or_address.lower())
+        if not failed:
+            kept.append(request)
+            continue
+        if len(failed) >= 2 or request.role not in failed:
+            if request.role in failed:
+                continue
+            kept.append(request)
+            continue
+        other = "after" if request.role == "before" else "before"
+        kept.append(request.model_copy(update={"role": other}))
+    return kept
+
+
 def _names_taxonomy_pillar(cwe_id: str) -> bool:
     """Whether a CWE is a Pillar, which organizes the catalog rather than naming a flaw.
 
@@ -132,9 +251,25 @@ def _names_taxonomy_pillar(cwe_id: str) -> bool:
     genuinely cannot always narrow past a Class, and refusing those would trade a real
     finding for none.
     """
-    from vdentify.knowledge_loader import get_cwe_taxonomy
+    from vdentify.knowledge_loader import is_taxonomy_pillar
 
-    return get_cwe_taxonomy().is_pillar(cwe_id)
+    return is_taxonomy_pillar(cwe_id)
+
+
+def _names_discouraged_mapping(cwe_id: str) -> bool:
+    """Whether MITRE states this record must not be used to classify a weakness.
+
+    Every record carries a mapping usage, and Discouraged or Prohibited means the
+    record exists to organize the catalog or is too broad to act on. This is a
+    different judgement from abstraction and is published separately: CWE-119 is a
+    Class -- which the Pillar rule deliberately allows, because evidence cannot
+    always narrow past a Class -- and MITRE still marks it Discouraged. Measured
+    runs settled on exactly those records, reporting CWE-20 and CWE-119 for changes
+    whose evidence supported a mappable descendant.
+    """
+    from vdentify.knowledge_loader import is_discouraged_taxonomy_mapping
+
+    return is_discouraged_taxonomy_mapping(cwe_id)
 
 
 def _prose_addresses(text: str) -> frozenset[int]:
@@ -158,6 +293,29 @@ def _prose_function_selectors(text: str) -> list[str]:
         if match not in seen:
             seen.append(match)
     return seen
+
+
+def _caller_edges(payload: object) -> list[tuple[str, str]]:
+    """Read (name, address) pairs from a retained caller listing.
+
+    ``TargetedEvidence.payload`` is an untyped MCP result, so this is the external
+    boundary where a shape check is unavoidable. Only edges carrying a caller name
+    or address are returned; anything else is skipped rather than guessed at.
+    """
+    if not isinstance(payload, dict):
+        return []
+    edges = payload.get("edges")
+    if not isinstance(edges, list):
+        return []
+    pairs: list[tuple[str, str]] = []
+    for edge in edges:
+        if not isinstance(edge, dict):
+            continue
+        name = str(edge.get("caller") or "")
+        address = str(edge.get("caller_address") or "")
+        if name or address:
+            pairs.append((name, address))
+    return pairs
 
 
 def _instruction_rows(payload: object) -> list[dict[str, Any]]:
@@ -220,6 +378,16 @@ class CandidateAnalysisCall:
     round_number: int
     pipeline_group: str
     frontier_round: int | None
+    selected_skills: tuple[AnalysisSkillProvenance, ...] = ()
+    gate_rejections: tuple[str, ...] = ()
+    """Why the finding gate dropped the previous round's findings, if it did.
+
+    A dropped finding costs a round, and the retry used to be handed the same
+    inputs: one measured candidate produced a byte-identical classification prompt
+    in rounds one and three and the same rejected answer both times. The gate's
+    verdict is a fact about the model's own last output, so stating it is what
+    makes the retry a correction rather than another draw.
+    """
     prior_hypotheses: tuple[HypothesisRevision, ...] = ()
     established_hypotheses: tuple[HypothesisRevision, ...] = ()
     """Every reading the run has established, whatever this round is shown.
@@ -380,7 +548,9 @@ how the deterministic evidence bundle is built.
 """
 
 
-def candidate_analysis_contract_digest() -> str:
+def candidate_analysis_contract_digest(
+    selected_skill_ids: Iterable[str] = (),
+) -> str:
     """Fingerprint what a cached investigation actually depends on.
 
     A cached ``CandidateInvestigation`` is only invalid when something the analyst
@@ -393,6 +563,7 @@ def candidate_analysis_contract_digest() -> str:
     catalog in particular has no bearing here: the investigation completes before
     taxonomy retrieval and never consults it.
     """
+    from vdentify.agents.analysis_skill_selection import selector_contract
     from vdentify.agents.candidate_analyst import (
         analysis_skill_contract,
         candidate_analyst_prompt_contract,
@@ -410,8 +581,10 @@ def candidate_analysis_contract_digest() -> str:
         # FUNCTION_BODY_EVIDENCE_RULE, which is appended to the analyst's backstory.
         "task_template": INVESTIGATION_TASK_TEMPLATE,
         "agent_prompt": candidate_analyst_prompt_contract(),
-        # The per-family proof procedures it can disclose to itself on demand.
-        "analysis_skills": analysis_skill_contract(),
+        # Selection policy affects every candidate. Skill content is candidate-local:
+        # an unrelated procedure cannot invalidate an investigation that never saw it.
+        "skill_selector": selector_contract(),
+        "analysis_skills": analysis_skill_contract(selected_skill_ids),
         # The evidence it can acquire for itself.
         "tools": sorted(DEEP_ANALYSIS_TOOLS),
     }
@@ -434,8 +607,10 @@ class CandidateInvestigationCache:
     def _key(
         candidate: FunctionEvidencePair,
         prior_hypotheses: tuple[HypothesisRevision, ...] = (),
+        selected_skill_ids: Iterable[str] = (),
     ) -> str:
         payload = {
+            "contract_digest": candidate_analysis_contract_digest(selected_skill_ids),
             "candidate": candidate.model_dump(mode="json"),
             "prior_hypotheses": [
                 hypothesis.model_dump(mode="json")
@@ -450,9 +625,12 @@ class CandidateInvestigationCache:
         self,
         candidate: FunctionEvidencePair,
         prior_hypotheses: tuple[HypothesisRevision, ...] = (),
+        selected_skill_ids: Iterable[str] = (),
     ) -> CandidateInvestigation | None:
         with self._lock:
-            payload = self._entries.get(self._key(candidate, prior_hypotheses))
+            payload = self._entries.get(
+                self._key(candidate, prior_hypotheses, selected_skill_ids)
+            )
             if payload is None:
                 return None
             investigation = CandidateInvestigation.model_validate(payload)
@@ -465,12 +643,13 @@ class CandidateInvestigationCache:
         candidate: FunctionEvidencePair,
         investigation: CandidateInvestigation,
         prior_hypotheses: tuple[HypothesisRevision, ...] = (),
+        selected_skill_ids: Iterable[str] = (),
     ) -> None:
         if investigation.candidate_id != candidate.candidate_id:
             raise ValueError("Investigation ID does not match candidate ID")
         with self._lock:
             self._entries[
-                self._key(candidate, prior_hypotheses)
+                self._key(candidate, prior_hypotheses, selected_skill_ids)
             ] = investigation.model_dump(mode="json")
             self._write_unlocked()
 
@@ -673,6 +852,13 @@ class CandidatePipeline:
             requests = tuple(self._dedupe_requests(state.evidence_requests, candidate))
             state.evidence_requests = list(requests)
             self._checkpoint_unlocked()
+        # The orders whose results this round is being shown. Orders are executed
+        # before the analyst is called and the pending tuple is emptied there, so
+        # passing that tuple stated "no work orders" in every prompt of every run:
+        # the analyst received each payload without the question it answers, and a
+        # precisely worded order reason never reached the stage that had to act on
+        # it. Reasons are deterministic text this pipeline wrote, not a hint.
+        executed_orders: tuple[EvidenceRequest, ...] = ()
         for round_index in range(self.max_evidence_rounds):
             round_number = round_index + 1
             self.observer.candidate_started(candidate, state, round_number)
@@ -743,11 +929,36 @@ class CandidatePipeline:
                         )
                         state.metrics.evidence_records = len(state.evidence_ids)
                         state.evidence_requests = []
+                        executed_orders = requests
                         requests = ()
                         self._checkpoint_unlocked()
                 if state.state is CandidateState.INSUFFICIENT:
                     break
             with self._state_lock:
+                from vdentify.agents.analysis_skill_selection import (
+                    select_analysis_skill_ids,
+                    selected_skill_provenance,
+                )
+
+                selection_orders = tuple(
+                    evidence.request for evidence in candidate.targeted_evidence
+                ) + requests
+                selected_skill_ids = select_analysis_skill_ids(
+                    candidate,
+                    selection_orders,
+                )
+                selected_skills = selected_skill_provenance(selected_skill_ids)
+                recorded_skills = {
+                    skill.skill_id: skill
+                    for skill in state.selected_analysis_skills
+                }
+                recorded_skills.update({
+                    skill.skill_id: skill for skill in selected_skills
+                })
+                state.selected_analysis_skills = [
+                    recorded_skills[skill_id]
+                    for skill_id in sorted(recorded_skills)
+                ]
                 self._set_state(candidate, state, CandidateState.INVESTIGATING)
                 self._checkpoint_unlocked()
             from vdentify.agents.llm_hooks import capture_tool_trace
@@ -761,10 +972,12 @@ class CandidatePipeline:
                     assessment, token_metrics = analyzer(
                         CandidateAnalysisCall(
                             candidate=candidate,
-                            work_orders=requests,
+                            work_orders=executed_orders,
                             round_number=round_number,
                             pipeline_group=self.pipeline_group,
                             frontier_round=self.frontier_round,
+                            selected_skills=selected_skills,
+                            gate_rejections=tuple(state.gate_rejections),
                             prior_hypotheses=self._priors_for_round(
                                 state, round_index, self.max_evidence_rounds
                             ),
@@ -859,6 +1072,10 @@ class CandidatePipeline:
                 # suppress a sibling that the evidence does support.
                 kept, unsupported = self._gate_findings(assessment, state)
                 had_findings = bool(assessment.findings)
+                # The gate's verdict is a fact about this round's own output, so it
+                # is carried forward whether or not anything survived. Clearing it
+                # on a clean round keeps a stale complaint out of a later prompt.
+                state.gate_rejections = list(unsupported)
                 if unsupported:
                     assessment = assessment.model_copy(update={"findings": kept})
                     state.failure_category = "agent_error"
@@ -874,6 +1091,20 @@ class CandidatePipeline:
                     # change is benign, so this must not reach the no-findings
                     # disposition below, which can conclude "rejected".
                     if round_index + 1 < self.max_evidence_rounds:
+                        # Retrying on the same inputs is another draw, not a
+                        # correction: one measured candidate rebuilt a
+                        # byte-identical classification prompt in rounds one and
+                        # three and was dropped for the same reason both times.
+                        # The round is spent either way, so it carries whatever
+                        # deterministic evidence the claim still owes.
+                        retry_orders = self._dedupe_requests(
+                            self._unread_function_orders(candidate, assessment, state)
+                            + self._derive_work_orders(candidate, assessment),
+                            candidate,
+                        )
+                        if retry_orders:
+                            state.evidence_requests = retry_orders
+                            requests = tuple(retry_orders)
                         self._set_state(
                             candidate, state, CandidateState.CONTEXT_READY
                         )
@@ -884,10 +1115,24 @@ class CandidatePipeline:
                     break
 
                 if not assessment.findings:
+                    # A round that classified nothing still made claims, and those
+                    # claims owe the same body and reachability evidence a round with
+                    # a finding owes. Deriving these only on the finding path left the
+                    # obligations unenforced on exactly the rounds that were furthest
+                    # from a conclusion: one measured candidate read a non-adjacent
+                    # runtime helper's body and then spent three findingless rounds
+                    # never asking whether that helper runs inside the changed span.
                     pending = self._dedupe_requests(
-                        assessment.evidence_requests,
+                        list(assessment.evidence_requests)
+                        + self._unread_function_orders(candidate, assessment, state)
+                        + self._unverified_reachability_orders(
+                            candidate, assessment, state
+                        )
+                        + self._unsettled_extent_orders(candidate, assessment, state)
+                        + self._unexamined_call_orders(candidate, assessment, state),
                         candidate,
                     )
+                    pending = _prune_dead_selectors(pending, state)
                     if pending:
                         state.evidence_requests = pending
                         requests = tuple(pending)
@@ -896,9 +1141,17 @@ class CandidatePipeline:
                     state.evidence_requests = []
                     disposition = self._candidate_disposition(assessment)
                     if disposition == "non_security":
-                        negative_review = self._derive_negative_review_work_orders(
+                        negative_review = self._dedupe_requests(
+                            self._derive_negative_review_work_orders(
+                                candidate,
+                                state,
+                            )
+                            + self._unread_rejection_callee_orders(
+                                candidate,
+                                assessment,
+                                state,
+                            ),
                             candidate,
-                            state,
                         )
                         if negative_review:
                             state.evidence_requests = negative_review
@@ -994,17 +1247,29 @@ class CandidatePipeline:
                     self._checkpoint_unlocked()
                     break
 
+                # The body-evidence rule is an obligation on the claim, so it holds
+                # whatever else the round asked for. It used to sit in the fallback
+                # below, which made it conditional on the investigator asking for
+                # nothing: a round that named an unread function in its uncertainty
+                # and also emitted one request of its own kept the request and
+                # silently dropped the obligation, and the function it assigned
+                # behaviour to stayed unread for the rest of the run.
                 pending = self._dedupe_requests(
                     list(assessment.evidence_requests)
-                    + provenance_requests,
+                    + provenance_requests
+                    + self._unread_function_orders(candidate, assessment, state)
+                    + self._unverified_reachability_orders(
+                        candidate, assessment, state
+                    )
+                    + self._unsettled_caller_orders(candidate, assessment, state)
+                    + self._unsettled_extent_orders(candidate, assessment, state)
+                    + self._unexamined_call_orders(candidate, assessment, state),
                     candidate,
                 )
+                pending = _prune_dead_selectors(pending, state)
                 if not pending:
                     pending = self._dedupe_requests(
-                        self._derive_work_orders(candidate, assessment)
-                        + self._unread_function_orders(
-                            candidate, assessment, state
-                        ),
+                        self._derive_work_orders(candidate, assessment),
                         candidate,
                     )
                 state.evidence_requests = pending
@@ -1390,8 +1655,44 @@ class CandidatePipeline:
         )
 
     @staticmethod
+    def _finding_sink_key(finding: VulnerabilityFinding) -> tuple[str, ...] | None:
+        """Return the report identity for findings at one concrete sink.
+
+        Distinct hypotheses remain separate ledger entries, but two classifications
+        of the same function, CWE, and instruction describe one reportable weakness.
+        Findings without an instruction anchor are left separate because prose alone
+        is not a deterministic semantic identity.
+        """
+        if not finding.sink_instruction_address:
+            return None
+        return (
+            finding.function_name,
+            _canonical_address(finding.function_address),
+            finding.cwe_id,
+            _canonical_address(finding.sink_instruction_address),
+        )
+
+    @staticmethod
     def _finding_rank(finding: VulnerabilityFinding) -> tuple[int, int, int, int, float]:
-        """Order competing readings of one change by their static locality first."""
+        """Order competing readings of one change by how well each is established.
+
+        Locality used to lead this tuple, which made it lexicographically decisive:
+        a claim anchored to one function's instructions outranked every claim whose
+        effect is only observable after the call returns, no matter how much better
+        established the second one was. That is a preference between *kinds of
+        weakness*, not between strengths of evidence — where a weakness manifests
+        says nothing about whether the run established it — and it falls entirely on
+        one side, because a use-after-free, a double-free seen by the caller, and any
+        post-return consequence are cross-function by nature while their local rivals
+        are not. One measured candidate produced both readings of one change and the
+        locally anchored one took it.
+
+        The evidence terms lead instead: whether the run verified the claimed edges,
+        whether it named an exploitation primitive, and how much evidence it carries.
+        Locality stays as a tie-breaker ahead of self-reported confidence, since an
+        objective structural property settles a tie better than the model's own
+        number.
+        """
         local_instruction_anchor = (
             len(finding.call_chain) <= 1
             and bool(
@@ -1399,10 +1700,10 @@ class CandidatePipeline:
             )
         )
         return (
-            int(local_instruction_anchor),
             int(finding.verified),
             int(bool(finding.exploitation_primitive)),
             len(finding.ordered_evidence) + len(finding.edge_evidence),
+            int(local_instruction_anchor),
             finding.confidence,
         )
 
@@ -1422,9 +1723,6 @@ class CandidatePipeline:
         independent refinement round can turn one established weakness into a nearby
         taxonomy record without any evidence contradicting the first reading.
         """
-        if previous is None:
-            return current
-
         latest_actions = CandidatePipeline._latest_hypothesis_actions(state)
         refuted = {
             hypothesis_id
@@ -1434,7 +1732,8 @@ class CandidatePipeline:
         findings: dict[
             tuple[str, ...], tuple[VulnerabilityFinding, CweAdjudication | None]
         ] = {}
-        for assessment in (previous, current):
+        assessments = (current,) if previous is None else (previous, current)
+        for assessment in assessments:
             adjudications = {
                 adjudication.hypothesis_id: adjudication
                 for adjudication in assessment.cwe_adjudications
@@ -1465,16 +1764,35 @@ class CandidatePipeline:
                         adjudications.get(finding.hypothesis_id),
                     )
 
-        merged_findings = [finding for finding, _adjudication in findings.values()]
+        reportable: list[tuple[VulnerabilityFinding, CweAdjudication | None]] = []
+        sink_positions: dict[tuple[str, ...], int] = {}
+        for finding, adjudication in findings.values():
+            sink_key = CandidatePipeline._finding_sink_key(finding)
+            if sink_key is None or sink_key not in sink_positions:
+                if sink_key is not None:
+                    sink_positions[sink_key] = len(reportable)
+                reportable.append((finding, adjudication))
+                continue
+            position = sink_positions[sink_key]
+            sink_selected, _selected_adjudication = reportable[position]
+            if CandidatePipeline._finding_rank(finding) > CandidatePipeline._finding_rank(
+                sink_selected
+            ):
+                reportable[position] = (finding, adjudication)
+
+        merged_findings = [finding for finding, _adjudication in reportable]
         merged_adjudications = [
             adjudication
-            for _finding, adjudication in findings.values()
+            for _finding, adjudication in reportable
             if adjudication is not None
         ]
 
         return CandidateAssessment(
             candidate_id=current.candidate_id,
-            analyses=current.analyses or previous.analyses,
+            analyses=(
+                current.analyses
+                or (previous.analyses if previous is not None else [])
+            ),
             findings=merged_findings,
             evidence_requests=current.evidence_requests,
             weakness_hypotheses=current.weakness_hypotheses,
@@ -1630,6 +1948,12 @@ class CandidatePipeline:
                     f"{_label(finding)}: names a Pillar abstraction, which groups the "
                     f"taxonomy rather than describing a weakness"
                 )
+            elif _names_discouraged_mapping(finding.cwe_id):
+                dropped.append(
+                    f"{_label(finding)}: MITRE marks this record as not to be used "
+                    f"for mapping a weakness, so a specific record the evidence "
+                    f"supports has to be named instead"
+                )
             elif revision is None or revision.action != "support":
                 dropped.append(f"{_label(finding)}: no hypothesis the latest round supports")
             elif not revision.evidence_ids:
@@ -1656,21 +1980,85 @@ class CandidatePipeline:
         # takes the change and the rest are dropped. Resolving by _finding_rank rather
         # than by position keeps this from turning on the order the model happened to
         # emit; the original index only breaks exact ties, so the result is stable.
-        claimed_changes: set[str] = set()
-        survivors: set[int] = set()
+        #
+        # Two readings of one change that stand in an ancestor relationship are not
+        # competing at all: the ancestor states less about the same weakness, so
+        # keeping it discards a distinction the run established. Rank alone cannot
+        # see that. One measured candidate classified the same change as CWE-825 in
+        # an early round and as CWE-416 — its descendant — in the last round, after
+        # acquiring six evidence records the early round never had. Every ranking
+        # term but self-reported confidence tied, the earlier round had declared a
+        # higher number, and the gate discarded the more specific reading.
+        claimed_changes: dict[str, int] = {}
+        survivors: dict[int, VulnerabilityFinding] = {}
         for index, finding, revision in sorted(
             eligible,
             key=lambda item: (CandidatePipeline._finding_rank(item[1]), -item[0]),
             reverse=True,
         ):
-            if claimed_changes.intersection(revision.change_ids):
+            incumbents = {
+                claimed_changes[change_id]
+                for change_id in revision.change_ids
+                if change_id in claimed_changes
+            }
+            # Rival readings explain one operation; two findings naming different
+            # access instructions describe two operations, and one change can
+            # introduce both. Reading past an extent and writing past the same extent
+            # are different weaknesses with different records, as are releasing a
+            # resource again and using one already released — collapsing them reports
+            # whichever the causal chain reached first and leaves the other
+            # unclassified. Three measured candidates lost the operation their patch
+            # guarded exactly that way. The address is the test, not the record: it
+            # comes from the evidence rather than from a judgement about which
+            # weakness sounds more severe.
+            def access_sites(item: VulnerabilityFinding) -> set[str]:
+                return {
+                    address
+                    for address in (
+                        item.source_instruction_address,
+                        item.sink_instruction_address,
+                    )
+                    if address
+                }
+
+            def names_distinct_access(
+                one: VulnerabilityFinding, other: VulnerabilityFinding
+            ) -> bool:
+                here = access_sites(one)
+                there = access_sites(other)
+                return bool(here) and bool(there) and here.isdisjoint(there)
+
+            if incumbents and all(
+                CandidatePipeline._is_chain_linked_cwe(
+                    finding.cwe_id, survivors[incumbent].cwe_id
+                )
+                or names_distinct_access(finding, survivors[incumbent])
+                for incumbent in incumbents
+            ):
+                survivors[index] = finding
+                continue
+            if incumbents and not all(
+                CandidatePipeline._is_more_specific_cwe(
+                    finding.cwe_id, survivors[incumbent].cwe_id
+                )
+                for incumbent in incumbents
+            ):
                 dropped.append(
                     f"{_label(finding)}: its semantic change already backs a "
                     f"better-supported finding"
                 )
                 continue
-            claimed_changes.update(revision.change_ids)
-            survivors.add(index)
+            for incumbent in incumbents:
+                dropped.append(
+                    f"{_label(survivors.pop(incumbent))}: its semantic change backs a "
+                    f"more specific reading the evidence establishes"
+                )
+                for change_id, owner in list(claimed_changes.items()):
+                    if owner == incumbent:
+                        del claimed_changes[change_id]
+            survivors[index] = finding
+            for change_id in revision.change_ids:
+                claimed_changes[change_id] = index
 
         kept = [
             finding
@@ -1678,6 +2066,60 @@ class CandidatePipeline:
             if index in survivors
         ]
         return kept, tuple(dropped)
+
+    @staticmethod
+    def _is_more_specific_cwe(candidate_cwe: str, incumbent_cwe: str) -> bool:
+        """Whether one record is a strict descendant of another in the taxonomy.
+
+        The same rule the classification stage is given: abstraction orders a record
+        only against its own ancestors and descendants, and two records on different
+        chains are not ordered by it at all.
+        """
+        from vdentify.knowledge_loader import most_specific_cwe_ids
+
+        if not candidate_cwe or not incumbent_cwe or candidate_cwe == incumbent_cwe:
+            return False
+        return most_specific_cwe_ids([candidate_cwe, incumbent_cwe]) == [candidate_cwe]
+
+    @staticmethod
+    def _is_chain_linked_cwe(candidate_cwe: str, incumbent_cwe: str) -> bool:
+        """Whether MITRE records one of these weaknesses as leading to the other.
+
+        Two readings of one change compete only when they are rival explanations of
+        it. A chain is not that: MITRE publishes ``CanPrecede`` precisely because the
+        mechanism and the consequence it leads to are both real and both reportable,
+        so a change that introduces the first and enables the second supports two
+        findings rather than one.
+
+        Distinguishing the two cases needs published data, not a judgement about
+        which record sounds broader. One measured candidate classified a length
+        inconsistency as CWE-130 and, in another round, the buffer access it leads to
+        as CWE-805 — a pair MITRE lists as a chain — and the gate discarded the
+        second as a competing interpretation, then restated that rejection to the
+        model, which stopped proposing it. Records with no chain relation, such as
+        CWE-415 and CWE-416 under their shared parent, stay rivals and still compete.
+
+        Only the edge MITRE states between these two records counts, not
+        :meth:`~vdentify.cwe_taxonomy.CweTaxonomy.consequences`, which also spans a
+        successor's specializations. That breadth is right where it is used — the
+        classifier should see the whole subtree a record can lead to — and wrong
+        here: it makes any weakness reachable from a Class-level record like CWE-20,
+        whose stated successors cover most of the memory subtree, so two rival
+        readings of one change would both survive by naming the vague parent.
+        """
+        from vdentify.cwe_taxonomy import get_cwe_taxonomy
+
+        if not candidate_cwe or not incumbent_cwe or candidate_cwe == incumbent_cwe:
+            return False
+        taxonomy = get_cwe_taxonomy()
+
+        def precedes(first: str, second: str) -> bool:
+            record = taxonomy.record(first)
+            return record is not None and second in record.can_precede
+
+        return precedes(candidate_cwe, incumbent_cwe) or precedes(
+            incumbent_cwe, candidate_cwe
+        )
 
     def require_complete(self) -> None:
         """Reject finalization while a candidate was never scheduled to an outcome.
@@ -1878,6 +2320,10 @@ class CandidatePipeline:
         per_candidate = {
             candidate_id: {
                 "state": state.state.value,
+                "selected_analysis_skills": [
+                    skill.model_dump(mode="json")
+                    for skill in state.selected_analysis_skills
+                ],
                 **state.metrics.model_dump(mode="json"),
             }
             for candidate_id, state in sorted(self.states.items())
@@ -1903,7 +2349,16 @@ class CandidatePipeline:
         return {"aggregate": aggregate, "candidates": per_candidate}
 
     def _restore_checkpoint(self) -> None:
-        """Restore matching candidate state without importing stale candidates."""
+        """Restore matching candidate state without importing stale candidates.
+
+        Every way a checkpoint can be unusable is handled the same way: the entry
+        is dropped and the candidate is analysed again. That includes an entry the
+        current schema no longer accepts, which is what a checkpoint written before
+        a field gained a constraint looks like. Letting that one case escape as a
+        ``ValidationError`` ended the whole run at startup over a cache the run
+        never needed, so a resumed analysis was strictly worse than no resume at
+        all.
+        """
         if not self.checkpoint_path.is_file():
             return
         try:
@@ -1932,12 +2387,45 @@ class CandidatePipeline:
         for candidate_id in self.states:
             saved_state = saved_states.get(candidate_id)
             if saved_state is not None:
-                self.states[candidate_id] = CandidateWorkState.model_validate(saved_state)
+                try:
+                    restored_state = CandidateWorkState.model_validate(saved_state)
+                except ValidationError as error:
+                    logger.warning(
+                        "Ignoring unreadable checkpoint state for %s: %s",
+                        candidate_id,
+                        error,
+                    )
+                    continue
+                from vdentify.agents.analysis_skill_selection import (
+                    selected_skill_provenance,
+                )
+
+                skill_ids = [
+                    skill.skill_id
+                    for skill in restored_state.selected_analysis_skills
+                ]
+                if tuple(restored_state.selected_analysis_skills) != (
+                    selected_skill_provenance(skill_ids)
+                ):
+                    logger.info(
+                        "Ignoring candidate checkpoint with changed selected skill: %s",
+                        candidate_id,
+                    )
+                    continue
+                self.states[candidate_id] = restored_state
             saved_assessment = saved_assessments.get(candidate_id)
             if saved_assessment is not None:
-                assessment = CandidateAssessment.model_validate(
-                    saved_assessment
-                )
+                try:
+                    assessment = CandidateAssessment.model_validate(
+                        saved_assessment
+                    )
+                except ValidationError as error:
+                    logger.warning(
+                        "Ignoring unreadable checkpoint assessment for %s: %s",
+                        candidate_id,
+                        error,
+                    )
+                    continue
                 scope_error = self._assessment_scope_error(
                     candidates_by_id[candidate_id], assessment
                 )
@@ -2284,6 +2772,131 @@ class CandidatePipeline:
         )
 
     @staticmethod
+    def _selector_role(
+        candidate: FunctionEvidencePair,
+        selector: str,
+    ) -> Literal["before", "after"]:
+        """Return the side a cited function is known to exist on.
+
+        A body order names a function the claim mentioned, and the claim mentions
+        both sides: a patch that introduces a helper is described by naming that
+        helper, which exists only after. Ordering every body against ``before``
+        spent half of one measured round on ``selector 'sub_X' names no function
+        in the before binary``, and the analyst then recorded the function it never
+        read as an evidence gap that kept its hypothesis unresolved.
+
+        The candidate's own callee lists settle this deterministically. A function
+        both sides call is requested on the before side, which is the side a
+        weakness claim is about.
+        """
+        lowered = selector.lower()
+
+        def names(side: FunctionSideEvidence | None) -> set[str]:
+            return {name.lower() for name in side.callees} if side is not None else set()
+
+        before = names(candidate.before) | {
+            name.lower() for name in candidate.removed_callees
+        }
+        after = names(candidate.after) | {
+            name.lower() for name in candidate.added_callees
+        }
+        if lowered in after and lowered not in before:
+            return "after"
+        return "before"
+
+    @staticmethod
+    def _unverified_reachability_orders(
+        candidate: FunctionEvidencePair,
+        assessment: CandidateAssessment,
+        state: CandidateWorkState,
+    ) -> list[EvidenceRequest]:
+        """Ask whether a function the claim leans on can run during the candidate.
+
+        A claim about what happens *during* a function's execution is a reachability
+        claim about everything that function can reach, and a non-adjacent function
+        carries no adjacency evidence at all. Three measured rounds of one candidate
+        each ended unresolved on the same sentence — that the evidence did not
+        establish whether an intervening operation could run within the changed span
+        — while the run had already read that operation's body and never asked
+        whether it was reachable. No round used a reachability tool.
+
+        Two signals mark a function the claim leans on: the claim names it, or the
+        run spent a work order fetching its body. Direct callees are excluded
+        because the candidate's own callee list already answers adjacency, so only
+        the distances no listing settles are asked about. Nothing here reads which
+        family the hypothesis belongs to.
+
+        A path is provenance for reachability and nothing more: it does not
+        establish that the path executes for a given input, and the tool's own
+        result says so.
+        """
+        adjacent: set[str] = set()
+        for side in (candidate.before, candidate.after):
+            if side is None:
+                continue
+            adjacent.add(side.function_name.lower())
+            adjacent.add(side.function_address.lower())
+            adjacent.update(name.lower() for name in side.callees)
+        adjacent.update(name.lower() for name in candidate.added_callees)
+        adjacent.update(name.lower() for name in candidate.removed_callees)
+
+        asked = {
+            related.lower()
+            for evidence in state.targeted_evidence
+            if evidence.request.kind == "call_path"
+            for related in evidence.request.related_functions
+        }
+
+        candidates: list[str] = []
+        for evidence in state.targeted_evidence:
+            if evidence.request.kind != "pseudocode":
+                continue
+            candidates.append(evidence.request.function_name_or_address)
+        for hypothesis in assessment.weakness_hypotheses:
+            candidates.extend(
+                _prose_function_selectors(
+                    " ".join([
+                        hypothesis.invariant,
+                        hypothesis.causal_operation,
+                        hypothesis.exploitation_primitive,
+                        hypothesis.demonstrated_effect,
+                        hypothesis.uncertainty,
+                        *hypothesis.causal_chain,
+                    ])
+                )
+            )
+        candidates.extend(_prose_function_selectors(assessment.conclusion_reason))
+
+        origin = (
+            candidate.before.function_address
+            if candidate.before is not None
+            else (candidate.after.function_address if candidate.after is not None else "")
+        )
+        if not origin:
+            return []
+
+        ordered: list[str] = []
+        for selector in candidates:
+            lowered = selector.lower()
+            if lowered in adjacent or lowered in asked or selector in ordered:
+                continue
+            ordered.append(selector)
+
+        return [
+            EvidenceRequest(
+                kind="call_path",
+                role=CandidatePipeline._selector_role(candidate, selector),
+                function_name_or_address=origin,
+                related_functions=[selector],
+                reason=(
+                    f"The claim depends on what happens while this function runs, and "
+                    f"{selector} is not one of its direct callees, so whether "
+                    f"{selector} can run within that span is unestablished."
+                ),
+            )
+            for selector in ordered[:UNREAD_FUNCTION_ORDER_LIMIT]
+        ]
+
     @staticmethod
     def _unread_function_orders(
         candidate: FunctionEvidencePair,
@@ -2328,7 +2941,7 @@ class CandidatePipeline:
         return [
             EvidenceRequest(
                 kind="pseudocode",
-                role="before",
+                role=CandidatePipeline._selector_role(candidate, selector),
                 function_name_or_address=selector,
                 reason=(
                     f"The claim assigns behaviour to {selector} without body evidence "
@@ -2339,13 +2952,463 @@ class CandidatePipeline:
         ]
 
     @staticmethod
+    def _unsettled_extent_orders(
+        candidate: FunctionEvidencePair,
+        assessment: CandidateAssessment,
+        state: CandidateWorkState,
+    ) -> list[EvidenceRequest]:
+        """Ask what a value reaches when a claim's open question is a local one.
+
+        Body evidence says what a function computes. It does not say which local
+        definition reaches which use, and that is the question a stalled claim is
+        usually asking: measured wording across candidates is "does not establish
+        that a later operation uses the value to index, size, copy, or offset a
+        buffer", and local def-use edges are what answer it.
+
+        The run could already order them, but only through
+        :meth:`_derive_provenance_work_orders`, which fires on a finding that has
+        already named a source or sink function. That makes def-use evidence
+        provenance for a claim already made and never the means of settling whether
+        one can be made, which is circular exactly when it matters: a hypothesis
+        stalls because it cannot name the sink, so the order that would name it never
+        runs. Four measured candidates spent every round on call-graph and body
+        orders — the only kinds a stalled claim can derive — and each ended by
+        recording that the consequence was not established. The one comparable
+        candidate that reached its exact record got there because the analyst reached
+        for the def-use tools unprompted, which is chance rather than design.
+
+        One order per function, over functions whose bodies the run has read, and
+        only while a hypothesis still records an open question, so a claim the
+        evidence has settled costs no further rounds.
+        """
+        if not any(
+            hypothesis.uncertainty.strip()
+            for hypothesis in assessment.weakness_hypotheses
+        ):
+            return []
+
+        def canonical(selector: str) -> str:
+            # The candidate's two sides are addressed by name or by address
+            # interchangeably; collapsing them keeps one function from being asked
+            # about twice under two spellings.
+            for side in (candidate.before, candidate.after):
+                if side is not None and selector.lower() in {
+                    side.function_name.lower(),
+                    side.function_address.lower(),
+                }:
+                    return side.function_address.lower()
+            return selector.lower()
+
+        read: list[str] = []
+        settled: set[str] = set()
+        crossed: set[str] = set()
+        for evidence in state.targeted_evidence:
+            request = evidence.request
+            if request.kind == "pseudocode":
+                read.append(request.function_name_or_address)
+            elif request.kind in {"def_use_summary", "def_use_edges", "value_flow"}:
+                settled.add(canonical(request.function_name_or_address))
+            elif request.kind == "call_arguments":
+                crossed.add(canonical(request.function_name_or_address))
+
+        # The candidate's own before side arrives in the evidence bundle rather than
+        # through an order, so it is absent from the pseudocode requests and would
+        # otherwise be the one function this never asks about — while being the
+        # function every hypothesis is about.
+        if candidate.before is not None:
+            read.insert(0, candidate.before.function_address)
+
+        # The cap counts functions, not orders. Counting orders truncated a function
+        # midway and asked what its values reach without asking what it passes on,
+        # which is the half the open question usually turns on.
+        orders: list[EvidenceRequest] = []
+        asked = 0
+        for selector in read:
+            if asked >= UNREAD_FUNCTION_ORDER_LIMIT:
+                break
+            key = canonical(selector)
+            if key in settled:
+                continue
+            settled.add(key)
+            asked += 1
+            if key not in crossed:
+                crossed.add(key)
+                orders.append(
+                    EvidenceRequest(
+                        kind="call_arguments",
+                        role=CandidatePipeline._selector_role(candidate, selector),
+                        function_name_or_address=selector,
+                        reason=(
+                            f"The open question is whether a value in {selector} "
+                            "reaches an operation elsewhere, and the local relations "
+                            "stop at the function edge. This is the index of every "
+                            "call it makes; call list_call_arguments again with "
+                            "callee_name_contains set to the one the claim depends "
+                            "on to see what that call receives."
+                        ),
+                    )
+                )
+            orders.append(
+                EvidenceRequest(
+                    kind="def_use_summary",
+                    role=CandidatePipeline._selector_role(candidate, selector),
+                    function_name_or_address=selector,
+                    reason=(
+                        f"The claim leaves an open question about what a value in "
+                        f"{selector} reaches, which the body text does not answer. "
+                        "This names every storage location the function's def-use "
+                        "relation covers; read the edges for one of them with "
+                        "list_local_def_use_edges to identify or rule out the "
+                        "operation the claim depends on."
+                    ),
+                )
+            )
+        return orders
+
+    @staticmethod
+    def _unexamined_call_orders(
+        candidate: FunctionEvidencePair,
+        assessment: CandidateAssessment,
+        state: CandidateWorkState,
+    ) -> list[EvidenceRequest]:
+        """Walk the calls a retained index names while a claim stays open.
+
+        The index says which calls a function makes; nothing walked it. Everything
+        else the run derives is about functions -- their bodies, their callers, their
+        local relations -- so a call the claim depends on was examined only if the
+        analyst happened to ask. One measured candidate held three calls that write
+        memory and two that compute a length, asked about the length, never asked
+        about the writes, and closed with the memory question untouched while its
+        own uncertainty had drifted onto attacker control.
+
+        Several callees per round, over targets no argument detail covers, so the walk
+        terminates and a settled claim buys no rounds. One per round was too slow to
+        matter: a measured function called a length helper, an allocator, a canary
+        intrinsic and three writes, and five rounds ran out before the walk reached a
+        write, while the claim's own uncertainty was by then asking for exactly that
+        call's argument data. Nothing here reads
+        prose or names a callee: the frontier is the targets the retained index
+        already listed.
+        """
+        if not any(
+            hypothesis.uncertainty.strip()
+            for hypothesis in assessment.weakness_hypotheses
+        ):
+            return []
+
+        indexed: list[tuple[str, str, str, str]] = []
+        examined: set[tuple[str, str]] = set()
+        for evidence in state.targeted_evidence:
+            request = evidence.request
+            if request.kind != "call_arguments":
+                continue
+            holder = request.function_name_or_address
+            if request.related_functions:
+                examined.add((holder.lower(), request.related_functions[0].lower()))
+                continue
+            for target, address in _call_index_targets(evidence.payload):
+                entry = (holder, request.role, target, address)
+                if entry not in indexed:
+                    indexed.append(entry)
+
+        # Address order puts the prologue's canary read and the epilogue's assert
+        # logging ahead of the calls the patch touched. One measured candidate spent
+        # its rounds on __readfsqword, free and log_assert_failed and reached the
+        # write it depended on only at the last record. The patch's own changed
+        # instructions are the generic way to rank these: a call the diff marks as
+        # changed is where the weakness lives, and no callee is named to say so.
+        changed = _changed_instruction_addresses(state)
+        if changed:
+            def touched(entry: tuple[str, str, str, str]) -> int:
+                address = entry[3].lower().lstrip("0x").lstrip("0") or "0"
+                return 0 if address in changed else 1
+
+            indexed.sort(key=touched)
+
+        bodies = {
+            evidence.request.function_name_or_address.lower()
+            for evidence in state.targeted_evidence
+            if evidence.request.kind == "pseudocode"
+        }
+        for side in (candidate.before, candidate.after):
+            if side is not None:
+                bodies.add(side.function_name.lower())
+                bodies.add(side.function_address.lower())
+
+        orders: list[EvidenceRequest] = []
+        for holder, role, target, _ in indexed:
+            if len(orders) >= UNREAD_FUNCTION_ORDER_LIMIT:
+                break
+            if (holder.lower(), target.lower()) in examined:
+                continue
+            examined.add((holder.lower(), target.lower()))
+            orders.append(
+                EvidenceRequest(
+                    kind="call_arguments",
+                    role=cast(Literal["before", "after"], role),
+                    function_name_or_address=holder,
+                    related_functions=[target],
+                    reason=(
+                        f"The claim is still open and {holder} calls {target}, whose "
+                        "arguments no evidence covers. What that call receives is "
+                        "what decides whether the value the claim names reaches the "
+                        "operation it performs."
+                    ),
+                )
+            )
+        if orders:
+            return orders
+
+        # Arguments say what a call receives; they do not say what it does with it.
+        # A claim that stays open after every call's arguments are covered is asking
+        # about a callee's own behaviour -- one measured hypothesis carried the whole
+        # mechanism and named the return contract of a helper as its only gap, and no
+        # rule could order that body because the prose selector matches only
+        # decompiler-generated names while the index carries the real symbol. One
+        # body per round, because a body is the expensive payload.
+        for _, role, target, _address in indexed:
+            if target.lower() in bodies:
+                continue
+            return [
+                EvidenceRequest(
+                    kind="pseudocode",
+                    role=cast(Literal["before", "after"], role),
+                    function_name_or_address=target,
+                    reason=(
+                        f"Every call's arguments are covered and the claim is still "
+                        f"open, so what {target} itself does with what it receives is "
+                        "the remaining question."
+                    ),
+                )
+            ]
+        return []
+
+    @staticmethod
+    def _unsettled_caller_orders(
+        candidate: FunctionEvidencePair,
+        assessment: CandidateAssessment,
+        state: CandidateWorkState,
+    ) -> list[EvidenceRequest]:
+        """Walk one step further out when a claim's open question is post-return.
+
+        State a function leaves behind when it returns is only observable in what
+        runs after it, so a hypothesis that records such state and still carries an
+        open question depends on its callers. The run already asks for the
+        candidate's callers, but nothing walked past the first ring: one measured
+        candidate read its single direct caller, recorded that the caller does not
+        reuse the slot, and wrote that whether an *outer* caller does so remains
+        unestablished — with no rule able to ask.
+
+        This is the caller-side twin of
+        :meth:`_unread_rejection_callee_orders`. Each round takes one step: a caller
+        named by a retained caller listing gets its body ordered, and a caller whose
+        body was already read gets its own callers listed. Nothing here reads prose;
+        the frontier comes from the tool payloads the run retained.
+
+        It fires only while a hypothesis still records an open question, so a claim
+        the evidence has settled costs no further rounds.
+        """
+        if not any(
+            hypothesis.uncertainty.strip()
+            for hypothesis in assessment.weakness_hypotheses
+        ):
+            return []
+
+        bodies: set[str] = set()
+        listed: set[str] = set()
+        frontier: list[tuple[str, str]] = []
+        for evidence in state.targeted_evidence:
+            kind = evidence.request.kind
+            if kind == "pseudocode":
+                bodies.add(evidence.request.function_name_or_address.lower())
+            elif kind == "callers":
+                listed.add(evidence.request.function_name_or_address.lower())
+                frontier.extend(_caller_edges(evidence.payload))
+        for side in (candidate.before, candidate.after):
+            if side is not None:
+                bodies.add(side.function_name.lower())
+                bodies.add(side.function_address.lower())
+
+        # The walk starts from a callers payload, and every order kind that produces
+        # one is derived from a claim the model happened to make, so a candidate whose
+        # claims never asked for one had no ring to walk. One measured candidate closed
+        # after two rounds while its own hypothesis recorded that whether the caller
+        # still holds the released object was unestablished — the one question its
+        # callers would have answered, and the one order nothing placed. Who calls a
+        # function is a precondition for reasoning about anything it leaves behind, so
+        # an open question owes it once.
+        if candidate.before is not None and not listed:
+            return [
+                EvidenceRequest(
+                    kind="callers",
+                    role="before",
+                    function_name_or_address=candidate.before.function_address,
+                    reason=(
+                        "The claim records an open question about what happens around "
+                        "this function, which its own body cannot answer, and no "
+                        "caller of it has been listed."
+                    ),
+                )
+            ]
+
+        orders: list[EvidenceRequest] = []
+        seen: set[tuple[str, str]] = set()
+        for name, address in frontier:
+            selector = name or address
+            if not selector or (name.lower(), "body") in seen:
+                continue
+            if selector.lower() not in bodies and name.lower() not in bodies:
+                seen.add((name.lower(), "body"))
+                orders.append(
+                    EvidenceRequest(
+                        kind="pseudocode",
+                        role=CandidatePipeline._selector_role(candidate, selector),
+                        function_name_or_address=selector,
+                        reason=(
+                            f"The claim records state that outlives the return, and "
+                            f"{selector} calls this function, so what it does after "
+                            "the call is where that state is observed."
+                        ),
+                    )
+                )
+                continue
+            if selector.lower() in listed or (name.lower(), "callers") in seen:
+                continue
+            seen.add((name.lower(), "callers"))
+            orders.append(
+                EvidenceRequest(
+                    kind="callers",
+                    role=CandidatePipeline._selector_role(candidate, selector),
+                    function_name_or_address=selector,
+                    reason=(
+                        f"{selector} was read and does not settle the open question, "
+                        "so the claim rests on what calls it in turn."
+                    ),
+                )
+            )
+        return orders[:UNREAD_FUNCTION_ORDER_LIMIT]
+
+    @staticmethod
+    def _unread_rejection_callee_orders(
+        candidate: FunctionEvidencePair,
+        assessment: CandidateAssessment,
+        state: CandidateWorkState,
+    ) -> list[EvidenceRequest]:
+        """Request bodies a rejection cites a function for, and the callees it hides.
+
+        A rejection is a negative existential: it says the span it examined contains
+        no operation of the kind the refuted hypothesis needed. That claim closes
+        over callees — a span is only free of an operation if everything reachable in
+        it is. :meth:`_unread_function_orders` already holds an asserting claim to
+        the body-evidence rule the analyst is given, but a denying claim was held to
+        nothing, so a rejection could rest on "this callee only allocates" while that
+        callee's own callee, the one that reaches the operation, was never read. One
+        measured candidate refuted a correct hypothesis exactly there, naming the
+        unread function in its reasoning and then guessing its behaviour.
+
+        The closure is bounded by the claim's own citations: only functions the
+        rejection names are expanded, only through bodies this run already retained,
+        and only one level out. Nothing here reads the refuted hypothesis, so a
+        rejection that cites no function produces no order.
+
+        A rejection that names no function at all is still not free. The patch itself
+        changed which helpers the function calls, and a claim that the change is
+        benign rests on what those helpers do, so the callees the diff added or
+        removed are ordered whether or not the prose spells them out. One measured
+        candidate rejected a real weakness while writing that "the changed helper
+        calls cannot be assigned semantics, ownership, extent, or downstream memory
+        effects from call references alone" — it said exactly what it lacked, named
+        none of them, and the run held a callee listing it had never read a body
+        from.
+
+        These orders delay a rejection while rounds remain; they never block one.
+        :meth:`_negative_review_is_blocked` still decides that from
+        :meth:`_negative_review_requirements` alone, so a body the tools cannot
+        produce settles its request and stops costing rounds rather than turning a
+        legitimately non-security candidate into a lost one.
+        """
+        if assessment.conclusion != "rejected":
+            return []
+
+        bodies: dict[str, str] = {}
+        already: set[str] = set()
+        for evidence in state.targeted_evidence:
+            if evidence.request.kind != "pseudocode":
+                continue
+            code = evidence.payload.get("code")
+            for key in (
+                evidence.request.function_name_or_address,
+                str(evidence.payload.get("function_name") or ""),
+                str(evidence.payload.get("function_address") or ""),
+            ):
+                if not key:
+                    continue
+                already.add(key.lower())
+                if isinstance(code, str):
+                    bodies[key.lower()] = code
+        for side in (candidate.before, candidate.after):
+            if side is not None:
+                already.add(side.function_name.lower())
+                already.add(side.function_address.lower())
+
+        text = " ".join(
+            [assessment.conclusion_reason]
+            + [refutation.reason for refutation in assessment.hypothesis_refutations]
+        )
+        ordered: list[tuple[str, str]] = []
+        seen: set[str] = set()
+
+        def remember(selector: str, reason: str) -> None:
+            if selector.lower() in already or selector in seen:
+                return
+            seen.add(selector)
+            ordered.append((selector, reason))
+
+        for cited in _prose_function_selectors(text):
+            remember(
+                cited,
+                f"The rejection assigns behaviour to {cited} without body evidence "
+                "for that function.",
+            )
+            body = bodies.get(cited.lower())
+            if body is None:
+                continue
+            for callee in _prose_function_selectors(body):
+                if callee.lower() == cited.lower():
+                    continue
+                remember(
+                    callee,
+                    f"The rejection rests on what {cited} can reach, and {cited} "
+                    f"calls {callee}, whose body this run never read.",
+                )
+
+        for changed in list(candidate.added_callees) + list(candidate.removed_callees):
+            remember(
+                changed,
+                f"The patch changed the call to {changed}, so a rejection rests on "
+                "what that helper does, which no body evidence establishes.",
+            )
+
+        return [
+            EvidenceRequest(
+                kind="pseudocode",
+                role=CandidatePipeline._selector_role(candidate, selector),
+                function_name_or_address=selector,
+                reason=reason,
+            )
+            for selector, reason in ordered[:UNREAD_FUNCTION_ORDER_LIMIT]
+        ]
+
+    @staticmethod
     def _derive_work_orders(
         candidate: FunctionEvidencePair,
         assessment: CandidateAssessment,
     ) -> list[EvidenceRequest]:
         before_selector = candidate.before.function_address if candidate.before is not None else ""
         requests: list[EvidenceRequest] = []
-        truncated_hunks = [hunk for hunk in candidate.diff_hunks if hunk.truncated]
+        truncated_hunks = [
+            hunk for hunk in candidate.structured_diff_hunks if hunk.truncated
+        ]
         if before_selector and truncated_hunks:
             requests.append(
                 EvidenceRequest(
@@ -2397,7 +3460,7 @@ class CandidatePipeline:
                 else:
                     requests.append(
                         EvidenceRequest(
-                            kind="microcode_slice",
+                            kind="def_use_edges",
                             role="before",
                             function_name_or_address=before_selector,
                             reason=(
@@ -2534,10 +3597,20 @@ class CandidatePipeline:
             "type_context": 3,
             "memory": 4,
             "address_references": 5,
-            "value_flow": 6,
-            "call_chain": 7,
-            "callers": 8,
-            "callees": 8,
+            # Naming the storage locations a function's def-use relation covers
+            # precedes enumerating one location's edges, which precedes confirming
+            # one pair from them.
+            "def_use_summary": 6,
+            "def_use_edges": 6,
+            # What a call passes is read alongside the local relation, because the
+            # question a stalled claim asks usually crosses that boundary.
+            "call_arguments": 6,
+            "value_flow": 7,
+            "call_chain": 8,
+            # Whether a path exists at all precedes verifying a guessed one.
+            "call_path": 8,
+            "callers": 9,
+            "callees": 9,
         }
         return sorted(
             unique.values(),

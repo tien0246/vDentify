@@ -24,7 +24,7 @@ ENV/
 !.env.example
 
 # Analysis outputs (large generated files)
-output/
+output*/
 data/
 .signature-work/
 

@@ -74,7 +74,7 @@ boundary.
 | `confidence` | `float` | required, `0.0 ≤ x ≤ 1.0` | BinDiff confidence |
 | `before` | `FunctionSideEvidence \| None` | `None` | Vulnerable-side metadata |
 | `after` | `FunctionSideEvidence \| None` | `None` | Patched-side metadata |
-| `diff_hunks` | `list[CodeDiffHunk]` | `[]` | Bounded changed regions of paired pseudocode |
+| `structured_diff_hunks` | `list[CodeDiffHunk]` | `[]` | Bounded changed regions of the paired CTree root-operation diff, with local-variable spelling normalized across the pair |
 | `changed_evidence` | `list[Literal[...]]` | `[]` | Which representations differ: `function`, `pseudocode`, `assembly`, `call_graph`, `strings`, `analysis_status` |
 | `added_callers` | `list[str]` | `[]` | Callers present only in the patched binary |
 | `removed_callers` | `list[str]` | `[]` | Callers present only in the vulnerable binary |
@@ -82,7 +82,7 @@ boundary.
 | `removed_callees` | `list[str]` | `[]` | Callees present only in the vulnerable binary |
 | `added_strings` | `list[str]` | `[]` | String references added by the patch |
 | `removed_strings` | `list[str]` | `[]` | String references removed by the patch |
-| `has_more_diff_hunks` | `bool` | `False` | Whether hunks were truncated |
+| `has_more_structured_diff_hunks` | `bool` | `False` | Whether hunks were truncated |
 | `targeted_evidence` | `list[TargetedEvidence]` | `[]` | Work-order results merged into the candidate |
 | `change_units` | `list[SemanticChangeUnit]` | `[]` | Semantic operations attributed to this candidate |
 
@@ -106,12 +106,24 @@ payload and parsed into `FunctionSideEvidence.code_reference`; the analyst cites
 A bounded changed region: `before_start`/`before_end`, `after_start`/`after_end`, the
 `lines` themselves, and `truncated`. All bounds are `ge=0`.
 
+Two further fields are deterministic derivations the orchestrator consumes and
+`_labelled_evidence_context` strips before the hunk reaches an agent, so neither is ever
+part of what the analyst is shown:
+
+- `semantic_fingerprint`: opaque hash of the changed canonical CTree operations, with
+  local indices abstracted, used to group identical changes across candidates.
+- `selection_signals`: `list[StructuredSignalProfile]`, one per side that changed. Each
+  carries `side`, the extractor-emitted `signals` (`arithmetic`, `call`, `comparison`,
+  `control`, `conversion`, `loop`, `memory_access`, `memory_write`, `return`, `update`),
+  and an `operation_count` (`ge=1`). Read only by
+  `vdentify.agents.analysis_skill_selection` to pick candidate-local analysis procedures.
+
 ### `SemanticChangeUnit` / `SemanticChangeInstance`
 
-`_attach_semantic_changes` normalizes the pseudocode delta so that repeated identical
+`_attach_semantic_changes` groups the CTree operation delta so that repeated identical
 patch operations collapse into one content-addressed unit. A `SemanticChangeUnit` carries
 `change_id`, `fingerprint`, at least one `SemanticChangeInstance`, an `occurrence_count`
-(`ge=1`), and a `provenance` of `normalized_pseudocode` or `representation_delta`. Each
+(`ge=1`), and a `provenance` of `normalized_ctree` or `representation_delta`. Each
 instance names the `candidate_id`, the affected line ranges, and which representations
 show the change. The `change_id` is what a hypothesis' `change_ids` and the negative-review scoping in
 `CandidatePipeline._negative_review_requirements` refer to.
@@ -146,7 +158,7 @@ way an agent obtains additional evidence.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `kind` | `Literal[...]` | required | One of `pseudocode`, `type_context`, `value_flow`, `callers`, `callees`, `call_chain`, `assembly_diff`, `microcode_slice`, `memory`, `address_references` |
+| `kind` | `Literal[...]` | required | One of `pseudocode`, `type_context`, `value_flow`, `def_use_edges`, `callers`, `callees`, `call_chain`, `assembly_diff`, `microcode_slice`, `memory`, `address_references` |
 | `role` | `Literal["before", "after"]` | required | Which binary side to query |
 | `function_name_or_address` | `str` | required | Target selector |
 | `paired_function_name_or_address` | `str` | `""` | Counterpart selector for paired queries |

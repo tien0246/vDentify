@@ -102,7 +102,7 @@ def _semantic_candidate(candidate_id: str = "candidate-1") -> FunctionEvidencePa
                 )
             ],
             occurrence_count=1,
-            provenance="normalized_pseudocode",
+            provenance="normalized_ctree",
         )
     ]
     return candidate
@@ -337,7 +337,7 @@ def test_negative_review_uses_assembly_when_microcode_is_unavailable(tmp_path):
 
 def _change_unit(
     representations: list[str],
-    provenance: str = "normalized_pseudocode",
+    provenance: str = "normalized_ctree",
     change_id: str = "change-1",
 ) -> SemanticChangeUnit:
     return SemanticChangeUnit(
@@ -648,23 +648,53 @@ class TestContractDigest:
 
         assert candidate_analysis_contract_digest() != baseline
 
-    def test_edited_analysis_skill_invalidates_the_cache(self, monkeypatch):
-        # A skill's proof obligations are part of what the analyst was asked, so
-        # rewording one has to discard cached investigations exactly as rewording
-        # the task template does — even though CrewAI discloses skills lazily.
+    def test_edited_selected_analysis_skill_invalidates_the_cache(self, monkeypatch):
         from vdentify.agents import candidate_analyst
         from vdentify.agents.candidate_pipeline import (
             candidate_analysis_contract_digest,
         )
 
-        baseline = candidate_analysis_contract_digest()
+        baseline = candidate_analysis_contract_digest(["bounds-capacity-guard"])
         monkeypatch.setattr(
             candidate_analyst,
             "analysis_skill_contract",
-            lambda: {"bounds-capacity-guard": "A reworded proof obligation."},
+            lambda skill_ids=(): {
+                "bounds-capacity-guard": "A reworded proof obligation."
+            },
         )
 
-        assert candidate_analysis_contract_digest() != baseline
+        assert (
+            candidate_analysis_contract_digest(["bounds-capacity-guard"])
+            != baseline
+        )
+
+    def test_unselected_analysis_skill_does_not_invalidate_the_contract(
+        self, monkeypatch
+    ):
+        from vdentify.agents import candidate_analyst
+        from vdentify.agents.candidate_pipeline import (
+            candidate_analysis_contract_digest,
+        )
+
+        original = candidate_analyst.analysis_skill_contract
+        baseline = candidate_analysis_contract_digest(["bounds-capacity-guard"])
+
+        def changed_unselected(skill_ids=()):
+            contract = original(skill_ids)
+            if "object-lifetime-reclamation" in contract:
+                contract["object-lifetime-reclamation"] += "\nChanged elsewhere."
+            return contract
+
+        monkeypatch.setattr(
+            candidate_analyst,
+            "analysis_skill_contract",
+            changed_unselected,
+        )
+
+        assert (
+            candidate_analysis_contract_digest(["bounds-capacity-guard"])
+            == baseline
+        )
 
     def test_changed_tool_set_invalidates_the_cache(self, monkeypatch):
         from vdentify.agents import crew
@@ -886,7 +916,7 @@ def test_source_sink_claim_requests_its_exact_local_instruction_pair():
 
 def test_truncated_hunk_requests_complete_pseudocode():
     candidate = _scoped_candidate()
-    candidate.diff_hunks = [
+    candidate.structured_diff_hunks = [
         CodeDiffHunk(
             before_start=300,
             before_end=340,
@@ -1332,7 +1362,10 @@ def test_resume_passes_saved_targeted_work_orders(tmp_path):
 
     def analyze(call):
         candidate, requests = call.candidate, call.work_orders
-        assert requests == ()
+        # The order is what the evidence answers, so both reach the analyst. This
+        # asserted `requests == ()` and so agreed with the defect it was named for:
+        # every prompt of every run stated that no work order had been placed.
+        assert requests == (request,)
         assert candidate.targeted_evidence[0].request == request
         return _rejected(candidate.candidate_id), CandidateRunMetrics(total_tokens=10)
 
@@ -1383,6 +1416,39 @@ def test_resume_ignores_unreadable_checkpoint(tmp_path):
 
     assert resumed.states["candidate-1"].state is CandidateState.CONTEXT_READY
     assert resumed.assessments == {}
+
+
+def test_resume_ignores_a_checkpoint_entry_the_current_schema_rejects(tmp_path):
+    """A checkpoint the schema has outgrown costs its candidate, not the run.
+
+    Every other unusable checkpoint is dropped and the candidate is analysed again.
+    An entry that no longer validates is the same situation — it is a cache written
+    before a field gained a constraint — but it escaped as a ValidationError and
+    ended the run at startup, before any candidate had been looked at.
+    """
+    checkpoint = tmp_path / "state.json"
+    CandidatePipeline([_candidate()], checkpoint)._checkpoint()
+    payload = json.loads(checkpoint.read_text(encoding="utf-8"))
+    payload["assessments"]["candidate-1"] = {"candidate_id": "candidate-1"}
+    checkpoint.write_text(json.dumps(payload), encoding="utf-8")
+
+    resumed = CandidatePipeline([_candidate()], checkpoint)
+
+    assert resumed.states["candidate-1"].state is CandidateState.CONTEXT_READY
+    assert resumed.assessments == {}
+
+
+def test_resume_ignores_a_checkpoint_state_the_current_schema_rejects(tmp_path):
+    """The saved work state is dropped on the same terms as the saved assessment."""
+    checkpoint = tmp_path / "state.json"
+    CandidatePipeline([_candidate()], checkpoint)._checkpoint()
+    payload = json.loads(checkpoint.read_text(encoding="utf-8"))
+    payload["states"]["candidate-1"]["metrics"] = "not-a-metrics-object"
+    checkpoint.write_text(json.dumps(payload), encoding="utf-8")
+
+    resumed = CandidatePipeline([_candidate()], checkpoint)
+
+    assert resumed.states["candidate-1"].state is CandidateState.CONTEXT_READY
 
 
 def test_resume_migrates_checkpoint_matching_unfiltered_frontier(tmp_path):
@@ -1594,6 +1660,126 @@ def test_prose_that_names_no_generated_function_derives_nothing():
     assert CandidatePipeline._unread_function_orders(candidate, assessment, state) == []
 
 
+def _candidate_with_callees(
+    before: tuple[str, ...] = (), after: tuple[str, ...] = ()
+) -> FunctionEvidencePair:
+    candidate = _candidate("candidate-1")
+    assert candidate.before is not None
+    candidate.after = candidate.before.model_copy(update={"role": "after"})
+    candidate.before.callees = list(before)
+    candidate.after.callees = list(after)
+    candidate.removed_callees = [name for name in before if name not in after]
+    candidate.added_callees = [name for name in after if name not in before]
+    return candidate
+
+
+def test_a_body_order_names_the_side_the_function_exists_on():
+    """A patch that introduces a helper is described by naming that helper.
+
+    Ordering every cited body against the before side spent half of one measured
+    round on ``selector 'sub_X' names no function in the before binary``, and the
+    analyst then recorded the function it never read as an evidence gap that kept
+    its hypothesis unresolved.
+    """
+    candidate = _candidate_with_callees(
+        before=("sub_AA1000", "sub_AA3000"), after=("sub_AA2000", "sub_AA3000")
+    )
+
+    assert CandidatePipeline._selector_role(candidate, "sub_AA2000") == "after"
+    assert CandidatePipeline._selector_role(candidate, "sub_AA1000") == "before"
+    # Present on both sides: the weakness claim is about the before side.
+    assert CandidatePipeline._selector_role(candidate, "sub_AA3000") == "before"
+    # Unknown to either listing: nothing justifies preferring the patched side.
+    assert CandidatePipeline._selector_role(candidate, "sub_AA9000") == "before"
+
+
+def test_a_claim_leaning_on_a_distant_function_asks_whether_it_can_run():
+    candidate = _candidate_with_callees(before=("sub_AA1000",), after=("sub_AA1000",))
+    assessment = _claim_naming(
+        "It is not established whether sub_BB2000 can run during this span."
+    )
+    state = CandidateWorkState(candidate_id="candidate-1")
+
+    orders = CandidatePipeline._unverified_reachability_orders(
+        candidate, assessment, state
+    )
+
+    assert [
+        (order.kind, order.function_name_or_address, tuple(order.related_functions))
+        for order in orders
+    ] == [("call_path", candidate.before.function_address, ("sub_BB2000",))]
+
+
+def test_a_direct_callee_is_not_asked_about_because_adjacency_is_already_known():
+    candidate = _candidate_with_callees(before=("sub_AA1000",), after=("sub_AA1000",))
+    assessment = _claim_naming("The claim rests on what sub_AA1000 does.")
+    state = CandidateWorkState(candidate_id="candidate-1")
+
+    assert (
+        CandidatePipeline._unverified_reachability_orders(candidate, assessment, state)
+        == []
+    )
+
+
+def test_a_read_body_is_asked_about_even_when_the_claim_stopped_naming_it():
+    """Spending a work order on a body is itself the signal the claim leans on it.
+
+    One measured round read a runtime operation's body, then wrote that it could
+    not establish whether that operation ran within the changed span.
+    """
+    candidate = _candidate_with_callees(before=("sub_AA1000",), after=("sub_AA1000",))
+    assessment = _claim_naming("The reachability of the runtime path is unestablished.")
+    state = CandidateWorkState(
+        candidate_id="candidate-1",
+        targeted_evidence=[_read_body("sub_BB2000", "void sub_BB2000() { }")],
+    )
+
+    orders = CandidatePipeline._unverified_reachability_orders(
+        candidate, assessment, state
+    )
+
+    assert [tuple(order.related_functions) for order in orders] == [("sub_BB2000",)]
+
+
+def test_a_reachability_question_is_asked_only_once():
+    candidate = _candidate_with_callees(before=("sub_AA1000",), after=("sub_AA1000",))
+    assessment = _claim_naming("Whether sub_BB2000 runs here is unestablished.")
+    state = CandidateWorkState(
+        candidate_id="candidate-1",
+        targeted_evidence=[
+            TargetedEvidence(
+                request=EvidenceRequest(
+                    kind="call_path",
+                    role="before",
+                    function_name_or_address=candidate.before.function_address,
+                    related_functions=["sub_BB2000"],
+                    reason="Whether that operation can run within the span.",
+                ),
+                payload={"status": "success", "reachable": False},
+            )
+        ],
+    )
+
+    assert (
+        CandidatePipeline._unverified_reachability_orders(candidate, assessment, state)
+        == []
+    )
+
+
+def test_reachability_requests_are_capped_per_round():
+    candidate = _candidate_with_callees(before=("sub_AA1000",), after=("sub_AA1000",))
+    assessment = _claim_naming(
+        " ".join(f"sub_{index:05X}" for index in range(0x22222, 0x22232))
+    )
+    state = CandidateWorkState(candidate_id="candidate-1")
+
+    orders = CandidatePipeline._unverified_reachability_orders(
+        candidate, assessment, state
+    )
+
+    assert len(orders) == UNREAD_FUNCTION_ORDER_LIMIT
+
+
 def test_body_requests_are_capped_per_round():
     candidate = _candidate("candidate-1")
     assessment = _claim_naming(
@@ -1602,6 +1788,270 @@ def test_body_requests_are_capped_per_round():
     state = CandidateWorkState(candidate_id="candidate-1")
 
     orders = CandidatePipeline._unread_function_orders(candidate, assessment, state)
+
+    assert len(orders) == UNREAD_FUNCTION_ORDER_LIMIT
+
+
+def test_a_round_that_asks_for_something_still_owes_its_unread_bodies(tmp_path):
+    """The body-evidence obligation is not waived by the round asking for anything.
+
+    Deriving the body orders only when the round asked for nothing made the rule
+    conditional on the investigator's own request list. A measured candidate named
+    an unread function in its uncertainty and emitted one request of its own; the
+    request survived, the obligation was dropped, and that function stayed unread
+    for every remaining round.
+    """
+    from vdentify.agents.llm_hooks import reset_tool_call_counter
+
+    reset_tool_call_counter()
+    candidate = _candidate()
+
+    own_request = EvidenceRequest(
+        kind="value_flow",
+        role="before",
+        function_name_or_address="copy_field",
+        reason="Determine whether the copy length reaches the destination write.",
+    )
+
+    def analyze(call):
+        supported = _verified_with_flow_claim()
+        hypothesis = supported.weakness_hypotheses[0].model_copy(
+            update={
+                "uncertainty": (
+                    "It is not established that sub_AAB40 writes exactly the "
+                    "requested number of bytes."
+                )
+            }
+        )
+        return (
+            supported.model_copy(
+                update={
+                    "weakness_hypotheses": [hypothesis],
+                    "findings": [
+                        supported.findings[0].model_copy(update={"verified": False})
+                    ],
+                    "evidence_requests": [own_request],
+                }
+            ),
+            CandidateRunMetrics(total_tokens=10),
+        )
+
+    pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
+    pipeline.run(analyze)
+
+    pending = pipeline.states[candidate.candidate_id].evidence_requests
+    # Both survive: the investigator keeps the kind of evidence it asked for, and
+    # the claim still owes a body for the function it assigned behaviour to.
+    assert any(order.kind == own_request.kind for order in pending)
+    assert any(
+        order.kind == "pseudocode"
+        and order.function_name_or_address == "sub_AAB40"
+        for order in pending
+    )
+
+
+def test_a_gated_finding_retries_with_the_verdict_and_fresh_orders(tmp_path):
+    """A retry after the gate drops everything is a correction, not another draw.
+
+    The round used to be re-run on the inputs that produced the dropped answer and
+    with no new work order at all: one measured candidate rebuilt a byte-identical
+    classification prompt in rounds one and three and lost both to the same
+    rejection.
+    """
+    from vdentify.agents.llm_hooks import reset_tool_call_counter
+
+    reset_tool_call_counter()
+    candidate = _candidate()
+    calls: list[tuple[tuple[str, ...], tuple[str, ...]]] = []
+
+    def analyze(call):
+        # Orders are executed before the call is built, so what the retry actually
+        # receives is the evidence they produced.
+        calls.append((
+            call.gate_rejections,
+            tuple(
+                evidence.request.function_name_or_address
+                for evidence in call.candidate.targeted_evidence
+            ),
+        ))
+        supported = _verified_with_flow_claim()
+        hypothesis = supported.weakness_hypotheses[0].model_copy(
+            update={
+                "uncertainty": (
+                    "It is not established that sub_AAB40 writes exactly the "
+                    "requested number of bytes."
+                )
+            }
+        )
+        # A Pillar is a property of the answer, so the gate drops every finding.
+        return (
+            supported.model_copy(
+                update={
+                    "weakness_hypotheses": [hypothesis],
+                    "findings": [
+                        supported.findings[0].model_copy(
+                            update={"cwe_id": "CWE-664"}
+                        )
+                    ],
+                    "cwe_adjudications": [
+                        supported.cwe_adjudications[0].model_copy(
+                            update={
+                                "selected_cwe_id": "CWE-664",
+                                "rejected_cwe_ids": ["CWE-120"],
+                            }
+                        )
+                    ],
+                    "evidence_requests": [],
+                }
+            ),
+            CandidateRunMetrics(total_tokens=10),
+        )
+
+    pipeline = CandidatePipeline(
+        [candidate],
+        tmp_path / "state.json",
+        work_order_executor=lambda requests: [
+            TargetedEvidence(request=request, payload={"status": "success"})
+            for request in requests
+        ],
+    )
+    pipeline.run(analyze)
+
+    assert len(calls) > 1, "a dropped finding should still buy a retry"
+    first_rejections, first_evidence = calls[0]
+    retry_rejections, retry_evidence = calls[1]
+    # The verdict is on an answer, so the first attempt is never told about one.
+    assert first_rejections == ()
+    assert any("Pillar" in reason for reason in retry_rejections)
+    # The retry is not the same question again: it also carries the body the claim
+    # owed, which the round that produced the rejected finding never read.
+    assert retry_evidence != first_evidence
+    assert "sub_AAB40" in retry_evidence
+
+
+def _rejection(reason: str, conclusion: str = "rejected") -> CandidateAssessment:
+    return CandidateAssessment(
+        candidate_id="candidate-1",
+        analyses=[],
+        findings=[],
+        weakness_hypotheses=[],
+        hypothesis_refutations=[
+            HypothesisRefutation(
+                hypothesis_label="H1",
+                hypothesis_id="hypothesis-1",
+                reason=reason,
+            )
+        ],
+        conclusion=conclusion,
+        conclusion_reason="The before side upholds the invariant H1 claimed.",
+    )
+
+
+def _read_body(selector: str, code: str) -> TargetedEvidence:
+    return TargetedEvidence(
+        request=EvidenceRequest(
+            kind="pseudocode",
+            role="before",
+            function_name_or_address=selector,
+            reason="Read the body before assigning it a behaviour.",
+        ),
+        payload={"status": "success", "function_name": selector, "code": code},
+    )
+
+
+def test_a_rejection_naming_an_unread_function_derives_a_body_request():
+    """The body-evidence rule bound asserting claims and left denying ones free."""
+    candidate = _candidate("candidate-1")
+    assessment = _rejection(
+        "No collection can run in that span: sub_BB100 only forwards to the allocator."
+    )
+    state = CandidateWorkState(candidate_id="candidate-1")
+
+    orders = CandidatePipeline._unread_rejection_callee_orders(
+        candidate, assessment, state
+    )
+
+    assert [order.function_name_or_address for order in orders] == ["sub_BB100"]
+    assert all(order.kind == "pseudocode" for order in orders)
+
+
+def test_a_rejection_reaches_the_callee_its_cited_body_hides():
+    """A span is only free of an operation if everything reachable in it is.
+
+    A measured candidate refuted a correct hypothesis by claiming the span it
+    examined contained no collection point, having read the span's callee but not
+    that callee's own callee, which reached the collection through an indirect call.
+    """
+    candidate = _candidate("candidate-1")
+    assessment = _rejection(
+        "The span is clean because sub_BB100 allocates only through sub_BB200."
+    )
+    state = CandidateWorkState(
+        candidate_id="candidate-1",
+        targeted_evidence=[
+            _read_body(
+                "sub_BB100",
+                "1\tvoid sub_BB100() { sub_BB200(); return sub_BB300(); }",
+            ),
+            _read_body("sub_BB200", "1\tvoid sub_BB200() { return; }"),
+        ],
+    )
+
+    orders = CandidatePipeline._unread_rejection_callee_orders(
+        candidate, assessment, state
+    )
+
+    assert [order.function_name_or_address for order in orders] == ["sub_BB300"]
+    assert "sub_BB100" in orders[0].reason
+
+
+def test_a_supported_conclusion_derives_no_rejection_closure():
+    """The closure answers a negative existential; an asserting claim is not one."""
+    candidate = _candidate("candidate-1")
+    assessment = _rejection(
+        "The span is clean because sub_BB100 allocates only through sub_BB200.",
+        conclusion="supported",
+    )
+    state = CandidateWorkState(
+        candidate_id="candidate-1",
+        targeted_evidence=[
+            _read_body("sub_BB100", "1\tvoid sub_BB100() { sub_BB300(); }")
+        ],
+    )
+
+    assert (
+        CandidatePipeline._unread_rejection_callee_orders(
+            candidate, assessment, state
+        )
+        == []
+    )
+
+
+def test_a_rejection_that_cites_no_function_derives_nothing():
+    candidate = _candidate("candidate-1")
+    assessment = _rejection("The changed operation preserves the bound invariant.")
+    state = CandidateWorkState(candidate_id="candidate-1")
+
+    assert (
+        CandidatePipeline._unread_rejection_callee_orders(
+            candidate, assessment, state
+        )
+        == []
+    )
+
+
+def test_rejection_closure_requests_are_capped_per_round():
+    candidate = _candidate("candidate-1")
+    callees = " ".join(f"sub_{index:05X}();" for index in range(0x22221, 0x22231))
+    assessment = _rejection("The span is clean because sub_BB100 does nothing else.")
+    state = CandidateWorkState(
+        candidate_id="candidate-1",
+        targeted_evidence=[_read_body("sub_BB100", f"1\tvoid sub_BB100() {{{callees}}}")],
+    )
+
+    orders = CandidatePipeline._unread_rejection_callee_orders(
+        candidate, assessment, state
+    )
 
     assert len(orders) == UNREAD_FUNCTION_ORDER_LIMIT
 
@@ -2466,8 +2916,65 @@ def test_shared_semantic_change_keeps_the_stronger_finding_not_the_first():
     assert any("better-supported finding" in reason for reason in dropped)
 
 
-def test_shared_semantic_change_prefers_local_instruction_over_downstream_effect():
-    """A direct changed operation is stronger than a verified downstream call effect."""
+def test_a_descendant_reading_of_one_change_outranks_its_own_ancestor():
+    """Two readings in an ancestor relationship are not competing interpretations.
+
+    The ancestor states less about the same weakness, so keeping it discards the
+    distinction the run established. One measured candidate classified a change as
+    CWE-825 in an early round and as its descendant CWE-416 in the last round, after
+    acquiring six evidence records the early round never had. Every ranking term but
+    self-reported confidence tied, the earlier round had declared a higher number,
+    and the gate discarded the more specific reading.
+    """
+    assessment = _two_finding_assessment()
+    ancestor, descendant = assessment.findings
+    ancestor.cwe_id = "CWE-825"
+    descendant.cwe_id = "CWE-416"
+    # The ancestor is the higher-ranked finding on every other term.
+    ancestor.confidence = 0.76
+    descendant.confidence = 0.62
+    ancestor.verified = True
+    descendant.verified = False
+    assessment.cwe_adjudications[0].selected_cwe_id = "CWE-416"
+    assessment.cwe_adjudications[1].selected_cwe_id = "CWE-825"
+    state = _ledger_state(shared_change=True)
+
+    kept, dropped = CandidatePipeline._gate_findings(assessment, state)
+
+    assert [finding.cwe_id for finding in kept] == ["CWE-416"]
+    assert any("more specific reading" in reason for reason in dropped)
+
+
+def test_two_readings_on_different_taxonomy_chains_still_compete_on_strength():
+    """Abstraction orders a record against its ancestors and descendants only."""
+    assessment = _two_finding_assessment()
+    weak, strong = assessment.findings
+    weak.cwe_id = "CWE-190"
+    strong.cwe_id = "CWE-416"
+    assessment.cwe_adjudications[0].selected_cwe_id = "CWE-416"
+    assessment.cwe_adjudications[1].selected_cwe_id = "CWE-190"
+    state = _ledger_state(shared_change=True)
+
+    kept, dropped = CandidatePipeline._gate_findings(assessment, state)
+
+    assert [finding.cwe_id for finding in kept] == ["CWE-416"]
+    assert any("better-supported finding" in reason for reason in dropped)
+
+
+def test_shared_semantic_change_does_not_let_locality_override_verification():
+    """Locality is not evidence, so it must not outrank the run's own verification.
+
+    This reverses an earlier rule that ranked static locality first. Ranking it
+    first was lexicographically decisive: an unverified claim anchored to one
+    function beat a verified claim whose effect is observable only after the call
+    returns. That is a preference between kinds of weakness rather than between
+    strengths of evidence, and it falls on one side — a use-after-free, a
+    double-free observed by the caller, and every post-return consequence are
+    cross-function by nature, while their rivals are local by nature. One measured
+    candidate established both readings of one change and the local one took it.
+
+    Locality still decides when the evidence terms tie; see the companion test.
+    """
     assessment = _two_finding_assessment()
     remote, local = assessment.findings
     remote.verified = True
@@ -2495,8 +3002,36 @@ def test_shared_semantic_change_prefers_local_instruction_over_downstream_effect
 
     kept, dropped = CandidatePipeline._gate_findings(assessment, state)
 
-    assert [finding.cwe_id for finding in kept] == ["CWE-120"]
+    # CWE-120 is the local, unverified reading; CWE-121 is the verified
+    # cross-function one the run actually confirmed edges for.
+    assert [finding.cwe_id for finding in kept] == ["CWE-121"]
     assert any("better-supported finding" in reason for reason in dropped)
+
+
+def test_shared_semantic_change_still_breaks_an_evidence_tie_on_locality():
+    """When the evidence terms tie, the locally anchored reading takes the change.
+
+    Locality remains a real signal about a claim — it just cannot overrule whether
+    the run verified the claim, named a primitive, or gathered more evidence.
+    """
+    assessment = _two_finding_assessment()
+    remote, local = assessment.findings
+    for finding in (remote, local):
+        finding.verified = True
+        finding.edge_evidence = []
+        finding.ordered_evidence = []
+        finding.confidence = 0.7
+    remote.call_chain = ["copy_field", "validator"]
+    remote.source_instruction_address = None
+    remote.sink_instruction_address = None
+    local.call_chain = ["copy_field"]
+    local.source_instruction_address = None
+    local.sink_instruction_address = "0x1018"
+    state = _ledger_state(shared_change=True)
+
+    kept, _ = CandidatePipeline._gate_findings(assessment, state)
+
+    assert [finding.cwe_id for finding in kept] == ["CWE-120"]
 
 
 def test_distinct_semantic_changes_keep_both_findings():
@@ -3133,6 +3668,31 @@ def test_later_taxonomy_redraw_cannot_reclassify_an_unrefuted_hypothesis():
     ]
 
 
+def test_same_cwe_at_same_sink_is_one_reportable_finding():
+    assessment = _verified_with_flow_claim()
+    first = assessment.findings[0]
+    first.verified = False
+    first.sink_instruction_address = "0x0000000000401020"
+    second = first.model_copy(deep=True)
+    second.hypothesis_id = "alternative-wording"
+    second.sink_instruction_address = "0x401020"
+    assessment.findings.append(second)
+    assessment.cwe_adjudications.append(
+        assessment.cwe_adjudications[0].model_copy(
+            update={"hypothesis_id": second.hypothesis_id}
+        )
+    )
+
+    merged = CandidatePipeline._merge_assessments(
+        None,
+        assessment,
+        CandidateWorkState(candidate_id="candidate-1"),
+    )
+
+    assert len(merged.findings) == 1
+    assert len(merged.cwe_adjudications) == 1
+
+
 def test_supported_local_finding_does_not_force_type_context():
     assessment = _verified_with_flow_claim()
     finding = assessment.findings[0]
@@ -3145,6 +3705,55 @@ def test_supported_local_finding_does_not_force_type_context():
     finding.edge_evidence = []
 
     assert CandidatePipeline._derive_work_orders(_candidate(), assessment) == []
+
+
+def test_partial_endpoint_claim_requests_the_def_use_edges_that_name_the_pair():
+    """One named endpoint has to lead to the tool that supplies the missing one.
+
+    ``check_local_microcode_def_use`` is the only source of value-flow corroboration
+    and it requires both instruction addresses, so a finding naming a sink without a
+    source can never derive a ``value_flow`` request and its claim is downgraded
+    unproven. Runs showed the consequence: ``list_local_def_use_edges`` was never
+    requested while the claim was dropped on nearly every finding. Enumerating the
+    edges is what the def-use tool itself directs a caller to do first.
+    """
+    assessment = _verified_with_flow_claim()
+    finding = assessment.findings[0]
+    finding.verified = False
+    finding.source_function = None
+    finding.source_instruction_address = None
+    finding.sink_function = "sink"
+    finding.sink_instruction_address = "0x401020"
+    finding.call_chain = []
+    finding.edge_evidence = []
+
+    requests = CandidatePipeline._derive_work_orders(_candidate(), assessment)
+
+    kinds = [request.kind for request in requests]
+    assert "def_use_edges" in kinds
+    # The pair is still unknown, so nothing may claim confirmation yet.
+    assert "value_flow" not in kinds
+
+
+def test_complete_endpoint_pair_still_requests_value_flow_confirmation():
+    """A finding carrying both addresses must go straight to the confirming tool."""
+    assessment = _verified_with_flow_claim()
+    finding = assessment.findings[0]
+    finding.verified = False
+    finding.source_function = "source"
+    finding.source_instruction_address = "0x401000"
+    finding.sink_function = "sink"
+    finding.sink_instruction_address = "0x401020"
+    finding.call_chain = []
+    finding.edge_evidence = []
+
+    kinds = [
+        request.kind
+        for request in CandidatePipeline._derive_work_orders(_candidate(), assessment)
+    ]
+
+    assert "value_flow" in kinds
+    assert "def_use_edges" not in kinds
 
 
 def test_explicit_evidence_backed_refutation_removes_prior_finding():
@@ -3611,6 +4220,10 @@ def test_evidence_builder_groups_repeated_inline_change_instances():
 
     def run(**kwargs):
         evidence = []
+        # The two candidates render the same changed operation with different local
+        # names. The server has already canonicalized that away, so both hunks carry
+        # one semantic fingerprint and grouping must follow the fingerprint rather
+        # than the rendered text.
         variable_pairs = (("length", "capacity"), ("size", "limit"))
         for request, (value_name, bound_name) in zip(
             kwargs["candidates"],
@@ -3623,16 +4236,17 @@ def test_evidence_builder_groups_repeated_inline_change_instances():
                     "similarity": request["similarity"],
                     "confidence": request["confidence"],
                     "changed_evidence": ["pseudocode"],
-                    "diff_hunks": [
+                    "structured_diff_hunks": [
                         {
                             "before_start": 10,
                             "before_end": 11,
                             "after_start": 10,
                             "after_end": 12,
                             "lines": [
-                                f"-if ({value_name} > {bound_name})",
-                                f"+if ({value_name} >= {bound_name})",
+                                f"before: @0x1000 [if/ugt] {value_name} > {bound_name}",
+                                f"after: @0x1000 [if/uge] {value_name} >= {bound_name}",
                             ],
+                            "semantic_fingerprint": "canonical-relaxed-bound",
                         }
                     ],
                 }
@@ -3656,6 +4270,9 @@ def test_evidence_builder_groups_repeated_inline_change_instances():
 
     assert len(bundle.semantic_changes) == 1
     assert bundle.semantic_changes[0].occurrence_count == 2
+    # Grouping has to come from the changed operation, not from the fallback that
+    # fires when a candidate carries no structured hunk at all.
+    assert bundle.semantic_changes[0].provenance == "normalized_ctree"
     assert {
         candidate.change_units[0].change_id for candidate in bundle.candidates
     } == {bundle.semantic_changes[0].change_id}
@@ -3680,6 +4297,24 @@ def test_semantic_change_fingerprint_preserves_called_operation():
     )
 
     assert _hunk_fingerprint(copy_change) != _hunk_fingerprint(release_change)
+
+
+def test_semantic_change_fingerprint_prefers_canonical_ctree_identity():
+    from vdentify.tools.codeql_builder import _hunk_fingerprint
+
+    first = CodeDiffHunk(
+        before_start=4,
+        before_end=4,
+        after_start=4,
+        after_end=4,
+        lines=["before: rendered one", "after: rendered two"],
+        semantic_fingerprint="canonical-change",
+    )
+    second = first.model_copy(
+        update={"lines": ["before: unstable text", "after: different spelling"]}
+    )
+
+    assert _hunk_fingerprint(first) == _hunk_fingerprint(second)
 
 
 def test_evidence_builder_skips_unmatched_symbols_without_internal_functions():
@@ -3799,3 +4434,422 @@ def test_evidence_builder_isolates_matched_pairs_without_codeql_identity():
     assert len(bundle.unresolved_identities) == 1
     assert bundle.unresolved_identities[0].role == "before"
     assert bundle.unresolved_identities[0].selector == "0x2000"
+
+
+def _callers_evidence(selector: str, callers: tuple[tuple[str, str], ...]) -> TargetedEvidence:
+    return TargetedEvidence(
+        request=EvidenceRequest(
+            kind="callers",
+            role="before",
+            function_name_or_address=selector,
+            reason="Establish the incoming context for the recorded state.",
+        ),
+        payload={
+            "status": "success",
+            "edges": [
+                {"caller": name, "caller_address": address} for name, address in callers
+            ],
+        },
+    )
+
+
+def test_state_outliving_the_return_walks_one_caller_ring_per_round():
+    """A claim about state left behind is only observable in what runs after.
+
+    One measured candidate read its single direct caller, recorded that the caller
+    does not reuse the released slot, and wrote that whether an outer caller does so
+    remains unestablished — with no rule able to ask.
+    """
+    candidate = _candidate_with_callees()
+    assessment = _claim_naming("Whether an outer caller reuses the slot is unestablished.")
+    state = CandidateWorkState(
+        candidate_id="candidate-1",
+        targeted_evidence=[
+            _callers_evidence(
+                candidate.before.function_address, (("sub_CC1000", "0xcc1000"),)
+            )
+        ],
+    )
+
+    first = CandidatePipeline._unsettled_caller_orders(candidate, assessment, state)
+
+    # Ring one: the caller is named but unread, so its body is what to read.
+    assert [(o.kind, o.function_name_or_address) for o in first] == [
+        ("pseudocode", "sub_CC1000")
+    ]
+
+    # Once read and still unsettled, the frontier moves outward rather than stopping.
+    state.targeted_evidence.append(_read_body("sub_CC1000", "void sub_CC1000() { }"))
+    second = CandidatePipeline._unsettled_caller_orders(candidate, assessment, state)
+
+    assert [(o.kind, o.function_name_or_address) for o in second] == [
+        ("callers", "sub_CC1000")
+    ]
+
+
+def test_an_open_question_seeds_the_caller_ring_when_none_was_ever_listed():
+    """The outward walk needs a first ring, and nothing guaranteed one existed.
+
+    Every order kind that lists callers is derived from a claim the model happened
+    to make. One measured candidate closed after two rounds while its own hypothesis
+    recorded that whether the caller still holds the released object was
+    unestablished — the question its callers would have answered, and the order
+    nothing placed.
+    """
+    candidate = _candidate_with_callees()
+    assessment = _claim_naming("Whether the caller still holds the object is unestablished.")
+    state = CandidateWorkState(candidate_id="candidate-1", targeted_evidence=[])
+
+    orders = CandidatePipeline._unsettled_caller_orders(candidate, assessment, state)
+
+    assert [(o.kind, o.function_name_or_address) for o in orders] == [
+        ("callers", candidate.before.function_address)
+    ]
+
+
+def test_a_claim_with_no_open_question_does_not_seed_the_caller_ring():
+    """Seeding is owed to an open question, not to every candidate."""
+    candidate = _candidate_with_callees()
+    state = CandidateWorkState(candidate_id="candidate-1", targeted_evidence=[])
+
+    assert (
+        CandidatePipeline._unsettled_caller_orders(candidate, _claim_naming(""), state)
+        == []
+    )
+
+
+def test_a_claim_with_no_open_question_does_not_walk_callers():
+    """A settled claim must not keep buying rounds."""
+    candidate = _candidate_with_callees()
+    assessment = _claim_naming("")
+    state = CandidateWorkState(
+        candidate_id="candidate-1",
+        targeted_evidence=[
+            _callers_evidence(
+                candidate.before.function_address, (("sub_CC1000", "0xcc1000"),)
+            )
+        ],
+    )
+
+    assert CandidatePipeline._unsettled_caller_orders(candidate, assessment, state) == []
+
+
+def test_an_open_question_orders_local_def_use_for_the_read_functions():
+    """A stalled claim must be able to ask what a value reaches, not only who calls.
+
+    Def-use evidence was ordered only as provenance for a finding that had already
+    named a source or a sink, which is circular exactly when it matters: a claim
+    stalls because it cannot name the sink. Four measured candidates spent every
+    round on call-graph and body orders and each ended by recording that the
+    consequence was not established.
+    """
+    candidate = _candidate_with_callees()
+    assessment = _claim_naming(
+        "It does not establish that a later operation uses the value to index a buffer."
+    )
+    state = CandidateWorkState(
+        candidate_id="candidate-1",
+        targeted_evidence=[_read_body("sub_CC1000", "void sub_CC1000() { }")],
+    )
+
+    orders = CandidatePipeline._unsettled_extent_orders(candidate, assessment, state)
+
+    # Each read function owes both halves of the question: what its local values
+    # reach, and what it passes across a call boundary.
+    assert [(o.kind, o.function_name_or_address) for o in orders] == [
+        ("call_arguments", candidate.before.function_address),
+        ("def_use_summary", candidate.before.function_address),
+        ("call_arguments", "sub_CC1000"),
+        ("def_use_summary", "sub_CC1000"),
+    ]
+
+    # Once asked, the same function is not asked about again.
+    state.targeted_evidence.extend(
+        TargetedEvidence(request=order, payload={"status": "success", "edges": []})
+        for order in orders
+    )
+    assert CandidatePipeline._unsettled_extent_orders(candidate, assessment, state) == []
+
+
+def test_a_claim_with_no_open_question_orders_no_def_use():
+    """A settled claim must not keep buying rounds."""
+    candidate = _candidate_with_callees()
+    state = CandidateWorkState(
+        candidate_id="candidate-1",
+        targeted_evidence=[_read_body("sub_CC1000", "void sub_CC1000() { }")],
+    )
+
+    assert (
+        CandidatePipeline._unsettled_extent_orders(candidate, _claim_naming(""), state)
+        == []
+    )
+
+
+def test_a_published_chain_keeps_both_links_of_one_change():
+    """MITRE states CWE-130 can precede CWE-805, so they are not rival readings."""
+    assert CandidatePipeline._is_chain_linked_cwe("CWE-130", "CWE-805")
+    assert CandidatePipeline._is_chain_linked_cwe("CWE-805", "CWE-130")
+
+
+def test_records_with_no_stated_chain_edge_still_compete():
+    """Siblings under one parent are alternatives, and a Class-level successor is not
+    a chain edge to that successor's every specialization."""
+    # CWE-415 and CWE-416 share the parent CWE-825 and MITRE states no edge between
+    # them, so one change cannot support both.
+    assert not CandidatePipeline._is_chain_linked_cwe("CWE-415", "CWE-416")
+    # CWE-20 states CWE-119 as a successor, which must not make every record under
+    # CWE-119 a chain partner of CWE-20.
+    assert not CandidatePipeline._is_chain_linked_cwe("CWE-20", "CWE-787")
+
+
+def test_a_rejection_naming_no_function_still_owes_the_changed_helpers():
+    """The patch changed which helpers are called; a benign verdict rests on them.
+
+    One measured candidate rejected a real weakness while writing that "the changed
+    helper calls cannot be assigned semantics, ownership, extent, or downstream
+    memory effects from call references alone" — it said exactly what it lacked,
+    named none of them, and the run held a callee listing it never read a body from.
+    """
+    candidate = _candidate_with_callees(
+        before=("sub_DD1000",), after=("sub_DD2000",)
+    )
+    assessment = _rejection("The changed helper calls cannot be assigned semantics.")
+    state = CandidateWorkState(candidate_id="candidate-1")
+
+    orders = CandidatePipeline._unread_rejection_callee_orders(
+        candidate, assessment, state
+    )
+
+    assert [(o.role, o.function_name_or_address) for o in orders] == [
+        ("after", "sub_DD2000"),
+        ("before", "sub_DD1000"),
+    ]
+
+
+def test_a_changed_helper_already_read_is_not_re_requested():
+    candidate = _candidate_with_callees(before=(), after=("sub_DD2000",))
+    assessment = _rejection("The changed helper calls cannot be assigned semantics.")
+    state = CandidateWorkState(
+        candidate_id="candidate-1",
+        targeted_evidence=[_read_body("sub_DD2000", "void sub_DD2000() { }")],
+    )
+
+    assert (
+        CandidatePipeline._unread_rejection_callee_orders(candidate, assessment, state)
+        == []
+    )
+
+
+def _call_index_evidence(holder: str, calls: tuple[str, ...]) -> TargetedEvidence:
+    return TargetedEvidence(
+        request=EvidenceRequest(
+            kind="call_arguments",
+            role="before",
+            function_name_or_address=holder,
+            reason="Index the calls this function makes.",
+        ),
+        payload={
+            "status": "success",
+            "call_sites": [{"call_address": f"0x{i:x}", "call": text}
+                           for i, text in enumerate(calls)],
+        },
+    )
+
+
+def test_an_open_question_walks_the_calls_the_index_named():
+    """The index says which calls exist; nothing walked it.
+
+    One measured candidate held three calls that write memory and two that compute a
+    length, asked about the length, never asked about the writes, and closed with the
+    memory question untouched.
+    """
+    candidate = _candidate_with_callees()
+    assessment = _claim_naming("Whether the value reaches the write is unestablished.")
+    state = CandidateWorkState(
+        candidate_id="candidate-1",
+        targeted_evidence=[
+            _call_index_evidence(
+                candidate.before.function_address,
+                ('call   $".memcpy"', 'call   $".helper"', "icall  seg.2, roff.8"),
+            )
+        ],
+    )
+
+    # Every named target is asked about in one round, up to the per-round bound: one
+    # per round ran the rounds out before reaching the call the claim depended on.
+    # An indirect call names no target, so it is never ordered.
+    first = CandidatePipeline._unexamined_call_orders(candidate, assessment, state)
+    assert [(o.kind, o.related_functions) for o in first] == [
+        ("call_arguments", ["memcpy"]),
+        ("call_arguments", ["helper"]),
+    ]
+
+    for order in first:
+        state.targeted_evidence.append(
+            TargetedEvidence(
+                request=order, payload={"status": "success", "call_sites": []}
+            )
+        )
+
+    # Arguments say what a call receives, not what the callee does with it. Once every
+    # call's arguments are covered and the claim is still open, the walk reads a body —
+    # one per round, and by the real symbol the index carries rather than a
+    # decompiler-generated name the prose matcher would have required.
+    second = CandidatePipeline._unexamined_call_orders(candidate, assessment, state)
+    assert [(o.kind, o.function_name_or_address) for o in second] == [
+        ("pseudocode", "memcpy")
+    ]
+
+    state.targeted_evidence.append(
+        TargetedEvidence(request=second[0], payload={"status": "success", "code": "x"})
+    )
+    third = CandidatePipeline._unexamined_call_orders(candidate, assessment, state)
+    assert [o.function_name_or_address for o in third] == ["helper"]
+
+
+def test_a_settled_claim_does_not_walk_the_call_index():
+    """A claim with no open question buys no rounds."""
+    candidate = _candidate_with_callees()
+    state = CandidateWorkState(
+        candidate_id="candidate-1",
+        targeted_evidence=[
+            _call_index_evidence(candidate.before.function_address, ('call   $".memcpy"',))
+        ],
+    )
+
+    assert CandidatePipeline._unexamined_call_orders(
+        candidate, _claim_naming(""), state
+    ) == []
+
+
+def _failed_evidence(kind: str, role: str, selector: str) -> TargetedEvidence:
+    return TargetedEvidence(
+        request=EvidenceRequest(
+            kind=kind, role=role, function_name_or_address=selector,
+            reason="Read the body this claim names.",
+        ),
+        payload={
+            "status": "failure",
+            "reason": f"selector '{selector}' names no function in the {role} binary",
+        },
+    )
+
+
+def test_a_selector_that_failed_on_one_side_is_retried_on_the_other():
+    """A name the patch introduced exists only after, and the reverse for a removal."""
+    from vdentify.agents.candidate_pipeline import _prune_dead_selectors
+
+    state = CandidateWorkState(
+        candidate_id="candidate-1",
+        targeted_evidence=[_failed_evidence("pseudocode", "before", "sub_NEW")],
+    )
+    requests = [
+        EvidenceRequest(
+            kind="pseudocode", role="before", function_name_or_address="sub_NEW",
+            reason="The claim assigns behaviour to this function.",
+        )
+    ]
+
+    assert [(r.role, r.function_name_or_address)
+            for r in _prune_dead_selectors(requests, state)] == [("after", "sub_NEW")]
+
+
+def test_a_selector_that_failed_on_both_sides_is_dropped():
+    """Reordering a name nothing can read spends every remaining round on it.
+
+    One measured candidate ordered a body, a call path, a call index and a def-use
+    map for one selector against the side it does not exist on, all four failed
+    identically, and the claim recorded the unread function as its blocking gap.
+    """
+    from vdentify.agents.candidate_pipeline import _prune_dead_selectors
+
+    state = CandidateWorkState(
+        candidate_id="candidate-1",
+        targeted_evidence=[
+            _failed_evidence("pseudocode", "before", "sub_GONE"),
+            _failed_evidence("pseudocode", "after", "sub_GONE"),
+        ],
+    )
+    requests = [
+        EvidenceRequest(
+            kind="def_use_summary", role="before", function_name_or_address="sub_GONE",
+            reason="The claim leaves an open question about this function.",
+        ),
+        EvidenceRequest(
+            kind="pseudocode", role="before", function_name_or_address="sub_LIVE",
+            reason="The claim assigns behaviour to this function.",
+        ),
+    ]
+
+    assert [r.function_name_or_address
+            for r in _prune_dead_selectors(requests, state)] == ["sub_LIVE"]
+
+
+def _assembly_diff_evidence(selector: str, lines: tuple[str, ...]) -> TargetedEvidence:
+    return TargetedEvidence(
+        request=EvidenceRequest(
+            kind="assembly_diff", role="before", function_name_or_address=selector,
+            reason="Instruction-level evidence for the changed span.",
+        ),
+        payload={"status": "success", "hunks": [{"lines": list(lines)}]},
+    )
+
+
+def test_the_call_walk_reaches_the_changed_region_first():
+    """Address order spends rounds on the prologue before the patch.
+
+    One measured candidate walked __readfsqword, free and log_assert_failed before
+    the write its claim depended on, which arrived in the last record of the run. The
+    diff's own changed instructions rank these without naming any callee.
+    """
+    candidate = _candidate_with_callees()
+    assessment = _claim_naming("Whether the value reaches the write is unestablished.")
+    state = CandidateWorkState(
+        candidate_id="candidate-1",
+        targeted_evidence=[
+            _call_index_evidence(
+                candidate.before.function_address,
+                ('call   $".canary"', 'call   $".memcpy"'),
+            ),
+            _assembly_diff_evidence(
+                candidate.before.function_address,
+                ("both: 0x0: push rbx", "before: 0x1: mov rdi, rax"),
+            ),
+        ],
+    )
+    # The index reports canary at 0x0 and memcpy at 0x1; only 0x1 is changed.
+    sites = state.targeted_evidence[0].payload["call_sites"]
+    sites[0]["call_address"] = "0x0"
+    sites[1]["call_address"] = "0x1"
+
+    orders = CandidatePipeline._unexamined_call_orders(candidate, assessment, state)
+
+    assert orders[0].related_functions == ["memcpy"]
+
+
+def test_two_findings_at_distinct_access_sites_both_survive(tmp_path):
+    """Rival readings explain one operation; two accesses are two weaknesses.
+
+    Reading past an extent and writing past the same extent carry different records,
+    and one change introduces both. Collapsing them reported whichever the causal
+    chain reached first and left the other unclassified — three measured candidates
+    lost the operation their patch guarded that way.
+    """
+    candidate = _semantic_candidate()
+    pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
+    assessment = _two_finding_assessment()
+    read, write = assessment.findings
+    for finding, address in ((read, "0x1010"), (write, "0x2020")):
+        finding.verified = True
+        finding.source_function = None
+        finding.sink_function = "copy_field"
+        finding.source_instruction_address = None
+        finding.sink_instruction_address = address
+        finding.call_chain = ["copy_field"]
+        finding.edge_evidence = []
+    state = _ledger_state(shared_change=True)
+
+    kept, _ = CandidatePipeline._gate_findings(assessment, state)
+
+    assert sorted(finding.cwe_id for finding in kept) == ["CWE-120", "CWE-121"]
+    assert pipeline is not None

@@ -17,12 +17,30 @@ For a hypothesis using this procedure, establish every proof obligation separate
    hypothesis on an access whose extent and operation the evidence reaches. An access behind
    an unresolved indirect call or an unavailable body cannot discharge these obligations, and
    settling on one abandons a claim another access on the same value would have established.
+   Where the value reaches more than one such access, do not pick one. Carry a separate
+   hypothesis for each, because accesses differ in the weakness they realise: reading past an
+   extent and writing past the same extent are different records, as are releasing a resource
+   a second time and using one already released. Choosing among them reports whichever the
+   chain reached first rather than whichever the evidence establishes, and the unchosen access
+   is then never classified at all. Where the after side's new constraint checks the value one
+   of these accesses uses to index itself, that access is the one the change identifies as
+   unsafe, and it is stated first.
 3. Show a before-side path to the access on which no constraint relates that value to the
    object's extent. A constraint on another path, on a different value, or on one of several
    accesses does not cover this one.
 4. Establish a before-side value or value range for which the accessed region falls outside
    the object's extent. An absent constraint does not by itself establish that the access
    leaves the extent.
+   Where obligation 1 could not state the extent — a caller-supplied buffer names no
+   allocation the changed function reaches — discharge this obligation on the relative
+   extent instead: state the quantity the region the object is guaranteed to cover was
+   derived from, state the quantity the access is indexed by, show they are different
+   derivations, and show a before-side path on which they diverge. An access indexed by a
+   value the guaranteed region was never derived from is not bounded by that region,
+   whatever its absolute size, so this establishes that the access leaves it. Naming two
+   variables is not this: the two derivations and the condition under which they differ
+   both have to come from the evidence. An absolute extent, where the evidence shows one,
+   remains the stronger form and is preferred.
 
 Reachability in obligations 3 and 4 is control flow inside the changed function: a path its
 own branches admit and a value its own operations can produce. Whether an external input can
@@ -50,6 +68,17 @@ owns it only while the access stays inside the object and the defect is the valu
 both procedures only for two genuinely separate primitives, and never to split one
 cause-and-access claim into a pair — one semantic change backs one finding, so the pair competes
 and only one survives.
+
+That competition is between two descriptions of one access. It does not apply to the distinct
+accesses obligation 2 requires a hypothesis for: those are separated by the instruction each
+occurs at, and a read past an extent and a write past the same extent stay separate findings
+however they were reached.
+
+Separate changed constraints can nevertheless establish separate bounds primitives at the same
+access. Keep them separate only when each before-side relation independently admits a distinct
+out-of-extent value range and each corresponding after-side change excludes its own range. Cite
+the change and range for each hypothesis. If removing either change leaves exactly the same
+cause-and-access claim, they are jointly fixing one primitive and must remain one hypothesis.
 
 Two further boundaries: repeated consumption of a finite pool, rather than one access beyond one
 object's extent, is resource-consumption-limit; and an inconsistency between input fields, rather

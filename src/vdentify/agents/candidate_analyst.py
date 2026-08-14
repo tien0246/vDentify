@@ -1,41 +1,63 @@
-"""Evidence-first analyst for one isolated binary-diff candidate."""
+"""Evidence-first analyst for one isolated binary-diff candidate.
+
+Per-family proof procedures are selected before one candidate is investigated.
+The generic task stays independent of those procedures, and only selected skill
+bodies reach the candidate's agent context. Skills live inside the package so their
+paths resolve from an installed wheel as well as from a source checkout.
+"""
 
 from __future__ import annotations
 
-from pathlib import Path
+from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from crewai import Agent
 
+from vdentify.agents.analysis_skill_selection import (
+    ANALYSIS_SKILLS_ROOT,
+    analysis_skill_catalog,
+)
 from vdentify.config.llm_config import get_llm
 
-ANALYSIS_SKILLS_ROOT = Path(__file__).resolve().parent.parent / "analysis_skills"
-"""Per-family proof procedures, disclosed only when the analyst reaches for one.
 
-The task template names the invariant families worth testing but not the proof
-obligations each one carries. Stating all of them inline would put every family's
-procedure in every candidate's prompt, so they are CrewAI skills instead: at agent
-setup CrewAI lists each ``SKILL.md``'s name and description and offers a loader
-tool, and only the procedure the analyst actually loads enters the prompt.
+def analysis_skill_contract(skill_ids: Iterable[str] | None = None) -> dict[str, str]:
+    """Return exact selected skill contents for cache fingerprinting.
 
-Lives inside the package so the path resolves from an installed wheel as well as
-from a source checkout.
-"""
-
-
-def analysis_skill_contract() -> dict[str, str]:
-    """Map each analysis skill's directory name to its verbatim ``SKILL.md``.
-
-    Read by :func:`vdentify.agents.candidate_pipeline.candidate_analysis_contract_digest`.
-    A skill's instructions are part of what the analyst was asked, so editing one
-    has to invalidate cached investigations exactly as editing the task template
-    does.
+    ``None`` is catalog inspection for tests and diagnostics. An iterable, including
+    an empty one, is candidate-local and contains no unrelated skill content.
     """
-    return {
-        path.parent.name: path.read_text(encoding="utf-8")
-        for path in sorted(ANALYSIS_SKILLS_ROOT.glob("*/SKILL.md"))
+    catalog = analysis_skill_catalog()
+    selected = sorted(catalog) if skill_ids is None else sorted(set(skill_ids))
+    return {skill_id: catalog[skill_id].source_text for skill_id in selected}
+
+
+def _crewai_skills(skill_ids: Iterable[str]) -> list:
+    """Offer only selected procedures, each still at metadata disclosure.
+
+    CrewAI skills are progressive. ``discover_skills`` returns them at METADATA
+    level — name and description only — and ``Agent.set_skills`` preserves that
+    level for pre-loaded skills, then attaches a loader tool so the procedure the
+    analyst actually reaches for is the only one that enters the prompt. Calling
+    ``activate_skill`` here instead promoted every selected procedure to
+    INSTRUCTIONS, which CrewAI renders into the prompt on every execution: the
+    contract that a procedure is disclosed when it is chosen was replaced by four
+    full procedures in every round's context.
+
+    Selection narrows which procedures are offered. It is not a decision that one
+    of them applies, so it must not disclose one either.
+    """
+    from crewai.skills import discover_skills
+
+    selected = set(skill_ids)
+    discovered = {
+        skill.frontmatter.name: skill
+        for skill in discover_skills(ANALYSIS_SKILLS_ROOT)
     }
+    unknown = sorted(selected - set(discovered))
+    if unknown:
+        raise ValueError(f"Unknown analysis skills: {', '.join(unknown)}")
+    return [discovered[skill_id] for skill_id in sorted(selected)]
 
 
 FUNCTION_BODY_EVIDENCE_RULE = (
@@ -103,7 +125,23 @@ def candidate_analyst_prompt_contract() -> dict[str, str]:
     }
 
 
-def create_candidate_analyst(tools: list, max_iter: int, verbose: bool) -> Agent:
+def _analyst_planning_config():
+    from crewai.agent.planning_config import PlanningConfig
+
+    return PlanningConfig(
+        max_steps=8,
+        max_step_iterations=4,
+        max_replans=1,
+        max_attempts=2,
+    )
+
+
+def create_candidate_analyst(
+    tools: list,
+    max_iter: int,
+    verbose: bool,
+    selected_skill_ids: Iterable[str] = (),
+) -> Agent:
     """Create an analyst whose context is limited to one candidate."""
     from crewai import Agent
     from crewai.tools.tool_failure import ToolFailurePolicy
@@ -114,12 +152,10 @@ def create_candidate_analyst(tools: list, max_iter: int, verbose: bool) -> Agent
         backstory=CANDIDATE_ANALYST_BACKSTORY,
         llm=get_llm("candidate_analyst"),
         tools=list(tools),
-        skills=[ANALYSIS_SKILLS_ROOT],
-        # Stated rather than inherited, because the alternative is wrong here: an
-        # unavailable tool result is an evidence limitation the analyst has to
-        # reason about and record in uncertainty, not a reason to abort the
-        # candidate. WARN records the typed failure and lets it continue.
+        skills=_crewai_skills(selected_skill_ids) or None,
         tool_failure_policy=ToolFailurePolicy.WARN,
+        planning=True,
+        planning_config=_analyst_planning_config(),
         max_iter=max_iter,
         verbose=verbose,
         allow_delegation=False,

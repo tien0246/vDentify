@@ -858,6 +858,8 @@ def _log_call_completed(call_key: str | None, response: Any = None,
         _record_llm_usage(usage)
         start = _call_starts.pop(call_key, None) if call_key else None
         elapsed = time.time() - start if start else 0.0
+        from vdentify.config.compatible_llm import take_last_reasoning
+
         _write_audit(
             "llm-calls.jsonl",
             "llm_response",
@@ -866,6 +868,7 @@ def _log_call_completed(call_key: str | None, response: Any = None,
             call_type=call_type,
             usage=usage,
             response=response,
+            reasoning=take_last_reasoning(),
         )
         usage_dict = usage or {}
         in_tok = usage_dict.get("prompt_tokens", 0) or usage_dict.get("input_tokens", 0) or 0

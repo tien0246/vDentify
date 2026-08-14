@@ -27,6 +27,21 @@ class CweRecord(BaseModel):
     description: str
     extended_description: str
     parents: tuple[str, ...]
+    can_precede: tuple[str, ...] = ()
+    """Records MITRE states this weakness can lead to.
+
+    A chain relationship, not an abstraction one: the successor is a different
+    weakness this one enables, so it is what a claim about the consequence has to
+    name."""
+
+    mapping_usage: str = ""
+    """MITRE's own answer to whether this record may classify a real weakness.
+
+    One of Allowed, Allowed-with-Review, Discouraged, or Prohibited. A Discouraged
+    or Prohibited record exists to organize the catalog or to name something too
+    broad to act on, so naming one as a finding reports less than the run
+    established. It is published only in MITRE's XML, so an empty string means the
+    vendored catalog predates the field rather than that the record is mappable."""
 
 
 class _CweCatalog(BaseModel):
@@ -34,6 +49,7 @@ class _CweCatalog(BaseModel):
 
     source: str
     view: str
+    mapping_usage_source: str = ""
     entries: dict[str, CweRecord]
 
 
@@ -91,6 +107,50 @@ class CweTaxonomy:
         record = self.record(cwe_id)
         return record is not None and record.abstraction == "Pillar"
 
+    def is_discouraged_mapping(self, cwe_id: str) -> bool:
+        """Return whether MITRE states this record must not classify a weakness.
+
+        Abstraction and mapping usage are different judgements and both are
+        published: CWE-119 is a Class that MITRE marks Discouraged, so a rule that
+        looks only at abstraction accepts it. An unset usage is treated as
+        mappable, because a vendored catalog built before the field existed would
+        otherwise refuse every record.
+        """
+        record = self.record(cwe_id)
+        if record is None:
+            return False
+        return record.mapping_usage.strip().lower() in {"discouraged", "prohibited"}
+
+    def mappable_descendants(self, cwe_id: str, max_depth: int = 3) -> frozenset[str]:
+        """Return the nearest descendants MITRE allows a weakness to be mapped to.
+
+        A record marked Discouraged cannot be the reported weakness, so proposing
+        one offers the next stage nothing it may select. Measured across six
+        archived attempts on one candidate, the proposals were ``['CWE-20']``
+        five times and ``['CWE-119', 'CWE-20']`` once; CWE-119 is Discouraged, so
+        the one attempt that reached the right family still left the stage with
+        no record it could choose, and the expected CWE-787 never entered scope.
+
+        Descent stops at the first mappable record on each branch. Going deeper
+        would replace one record with a whole subtree and re-introduce the
+        abstraction spread the scope is meant to remove, while the depth bound
+        stops a Pillar from expanding into most of the catalog.
+        """
+        found: set[str] = set()
+        frontier = [(canonical_cwe_id(cwe_id), 0)]
+        seen: set[str] = set()
+        while frontier:
+            current, depth = frontier.pop()
+            if current in seen or depth >= max_depth:
+                continue
+            seen.add(current)
+            for child in self.children(current):
+                if self.is_discouraged_mapping(child) or self.is_pillar(child):
+                    frontier.append((child, depth + 1))
+                else:
+                    found.add(child)
+        return frozenset(found)
+
     def parents(self, cwe_id: str) -> frozenset[str]:
         """Return direct parents from MITRE's Comprehensive View."""
         record = self.record(cwe_id)
@@ -110,6 +170,26 @@ class CweTaxonomy:
                 continue
             result.add(current)
             frontier.extend(self.parents(current))
+        return frozenset(result)
+
+    def consequences(self, cwe_id: str) -> frozenset[str]:
+        """Return the chain successors of a CWE and their direct children.
+
+        The classification stage is told that a record naming a mechanism is not
+        the finding when a supplied record names the violated invariant itself.
+        Until these were rendered, the reference listed only ancestors and
+        same-parent alternatives, so the consequence it was told to prefer was
+        never among the records it could see. Children are included because the
+        published successor is often a Class whose reportable form is one level
+        down.
+        """
+        record = self.record(cwe_id)
+        if record is None:
+            return frozenset()
+        result: set[str] = set()
+        for successor in record.can_precede:
+            result.add(successor)
+            result.update(self.children(successor))
         return frozenset(result)
 
     def related(self, cwe_id: str) -> frozenset[str]:

@@ -128,6 +128,7 @@ class PseudocodeNode extends @pseudocode_node {
   }
   string getChildRole() { pseudocode_parent_edges(_, this, _, result) }
   int getLabel() { pseudocode_node_labels(this, result) }
+  string getTrait() { pseudocode_node_traits(this, result) }
   string toString() { result = this.getIndex().toString() }
 }
 

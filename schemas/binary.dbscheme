@@ -308,6 +308,12 @@ pseudocode_expressions(
   int type_id: @type ref
 );
 
+#keyset[node, trait]
+pseudocode_node_traits(
+  int node: @pseudocode_node ref,
+  string trait: string ref
+);
+
 case @pseudocode_expression.opcode of
     0 = @pseudo_empty_expression
 |   1 = @pseudo_comma_expression

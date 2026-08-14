@@ -40,3 +40,7 @@ Use both procedures only for two genuinely separate primitives — a computation
 consumer, and an access unconstrained for inputs the computation handles correctly. One semantic
 change backs one finding, so two hypotheses over one edit are competing readings and only one
 survives; do not split a single cause-and-access claim into a pair.
+
+That competition is between two descriptions of one access. It does not apply to distinct accesses
+the same value reaches: those are separated by the instruction each occurs at, and a read past an
+extent and a write past the same extent stay separate findings however they were reached.

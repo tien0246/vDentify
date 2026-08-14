@@ -56,9 +56,12 @@ DEEP_ANALYSIS_TOOLS = {
     "get_function_types",
     "get_microcode_slice",
     "list_local_def_use_edges",
+    "summarize_local_def_use_edges",
+    "list_call_arguments",
     "read_memory",
     "check_local_microcode_def_use",
     "verify_call_chain",
+    "find_call_path",
 }
 
 
@@ -83,8 +86,10 @@ candidate contains a weakness.
 
 When structured_diff_hunks are present, start with them. They are deterministic
 CTree statement and condition roots, with the generating instruction address on each
-line. They identify the local operations that actually changed; use their paired raw
-pseudocode hunk only to resolve syntax the projection does not retain. Do not inspect a
+line. They identify the local operations that actually changed. Their operand spelling
+is normalized across the pair, so a local named differently on each side is the same
+local; call get_pseudocode only to resolve syntax the projection does not retain, and
+read the retrieved body for meaning rather than for its variable names. Do not inspect a
 callee's complete body merely because it appears in a changed statement. Request a
 callee only for a specific missing semantic fact, such as the extent it accesses or the
 meaning of a returned value.
@@ -96,11 +101,10 @@ established. Do not assume that an after-only operation is remediation, that the
 side violates an invariant, or that the root cause is an unconstrained operand.
 
 Use broad invariant families only to generate alternatives to test. The analysis procedures
-offered to you are that list: each one names the family it covers and the shape of change
-that puts it in play. Read their names and descriptions to enumerate the alternatives worth
-testing, and load a procedure before asserting that its family's hypothesis is established.
-No family is more likely than another because its procedure is easier to reach for, and a
-change may fit none of them.
+are selected before this task from deterministic structural evidence. Unselected procedures
+are unavailable and must not be reconstructed from familiarity. Selection says only that a
+procedure may be relevant; it is not evidence that its invariant is violated.
+{selected_skill_line}
 
 For each plausible family, identify the relevant object, value, state, ordering, or
 operation and test the semantic relationships required by that hypothesis. When a
@@ -135,14 +139,33 @@ Use tools only to answer a named evidence gap. get_pseudocode returns the comple
 pseudocode body. Use type and microcode evidence when pseudocode does not establish the
 required object, memory, state, ownership, or value semantics.
 Use assembly only when pseudocode is absent or ambiguous. Call adjacency proves
-reachability, not value flow. The def-use tools establish one local relation each:
-list_local_def_use_edges shows which instruction pairs a storage location connects
-inside one block, and check_local_microcode_def_use confirms one such pair. Neither
-joins edges across blocks, resolves a memory alias, or relates an argument to a callee
-parameter, so a claim spanning those has to be established another way. An unavailable
-tool result is not negative evidence.
+reachability, not value flow. When a hypothesis turns on whether some operation can run
+during another — whether a state change, a release, a reclamation, or a callback is
+reachable from the changed function — decide it with find_call_path rather than
+assuming it either way; get_callees answers one hop and verify_call_chain only checks a
+chain you already guessed. A path it does not find is bounded by resolved edges and by
+max_depth, so record that as an open question, not as an established negative. The
+def-use tools establish one local relation each:
+summarize_local_def_use_edges names every storage location a function's relation
+covers, which is how to choose one instead of paging an arbitrary slice of thousands
+of edges; list_local_def_use_edges then shows which instruction pairs one storage
+location connects inside a block, and check_local_microcode_def_use confirms one such
+pair. None of them joins edges across blocks or resolves a memory alias. list_call_arguments lists every call a
+function makes and, for those the decompiler lowered with a typed signature, what each
+one passes by position and which local definitions reach it; the argument position
+there is the parameter position in the callee. A work order supplies the index alone, with argument_detail
+"not_requested"; call it yourself with callee_name_contains set to the callee the
+claim depends on to see what that call receives. Read its argument_detail field
+first:
+an ordinary call to a library or local function is reported as "absent" with no
+arguments, which means the representation lacks them, never that the call passes
+nothing. An argument with no reaching definition listed is one defined outside the
+block, not one that is unconstrained. Where arguments are absent, what a call receives
+has to be established from the body or the microcode instead. An unavailable tool result is not negative evidence.
 
-Targeted work orders from the deterministic gate:
+Targeted work orders the deterministic gate placed to produce this round's
+targeted_evidence. Each reason states the question its result was fetched to answer;
+answer it or record why the result cannot:
 {work_order_json}
 
 Hypothesis history from earlier rounds, including terminal refutations. Each entry
@@ -153,9 +176,13 @@ An entry whose action is refute is terminal history. Do not retain or reintroduc
 claim. A materially different causal claim is a new hypothesis, not a refinement.
 
 First complete the DeepAnalysisEntry without assigning a final CWE, CVSS score, or
-VulnerabilityFinding. Emit zero or more WeaknessHypothesis records. Emit none when no
-causal security weakness satisfies the evidence threshold. When hypotheses are emitted,
-use one record per distinct causal primitive.
+VulnerabilityFinding. Emit zero or more WeaknessHypothesis records, using one record per
+distinct causal primitive. Retain a hypothesis as unresolved when evidence establishes a
+concrete operation and a candidate invariant relationship but stops short of a required
+causal edge. In that record, keep only the steps reached, name the missing edge in
+uncertainty, and request the smallest evidence item that could resolve it. Emit no
+hypothesis only when the evidence establishes neither a causal weakness nor that minimum
+operation-and-invariant relationship.
 
 A hypothesis is read as established only while it carries exploitation_primitive and a
 causal_chain of two or more ordered steps, so a round holding only hypotheses without
@@ -297,6 +324,8 @@ Every finding must include CVSS31Metrics; application code computes the score. S
 verified only when the static root cause and every claimed direct edge or value-flow
 step have evidence. Use ordered_evidence for local temporal or state sequences instead
 of inventing a source-to-sink chain.
+
+{gate_rejection_line}
 """
 """Static classification instructions.
 
@@ -361,10 +390,67 @@ def _task_completion_callback(output: Any) -> None:
     )
 
 
+STRUCTURING_INSTRUCTION = (
+    "You transcribe one finished analysis into a single JSON object matching the "
+    "supplied schema. The analysis is final. Copy every claim, conclusion, "
+    "hypothesis, refutation, and evidence request it already states, and add, drop, "
+    "weaken, or reverse none of them. You have no tools and no access to the "
+    "binary, so a field the analysis does not answer takes the schema's empty "
+    "value rather than a judgement of your own."
+)
+
+
+def _structure_raw_answer(raw: str, model: type[Any], agent: Any) -> Any | None:
+    """Transcribe a finished prose answer into the typed artifact, without tools.
+
+    A guardrail rejection does not reformat an answer: CrewAI re-runs the whole task
+    on the same tool-capable agent, with the full evidence prompt and the failed
+    answer appended. The retry therefore investigates again and may decide
+    differently. One measured candidate concluded ``supported`` with a complete
+    causal chain and a named dereference site, emitted it as Markdown instead of
+    JSON, and the retry spent twenty further tool calls to conclude ``rejected`` —
+    a formatting failure silently inverting an evidence decision.
+
+    Structuring the answer here keeps the decision the evidence already produced.
+    The call carries no tools, so it cannot acquire evidence and cannot reach a
+    conclusion of its own. Re-prompting remains the fallback for an answer no
+    transcription can rescue.
+    """
+    if not raw.strip():
+        return None
+    try:
+        result = agent.llm.call(
+            [
+                {"role": "system", "content": STRUCTURING_INSTRUCTION},
+                {"role": "user", "content": raw},
+            ],
+            response_model=model,
+        )
+    except Exception as error:
+        # Any transport, status, or validation failure leaves the caller exactly
+        # where it would have been without this attempt — re-prompting — so the
+        # class of failure changes nothing here and none of them may end the run.
+        logger.warning(
+            "Could not structure a %s answer without re-prompting: %s",
+            model.__name__,
+            error,
+        )
+        return None
+    # CrewAI's LLM boundary returns the validated model when the endpoint accepted a
+    # response schema and a JSON string when it only accepted an object mode, so both
+    # arms are the documented contract rather than a defensive chain.
+    if isinstance(result, model):
+        return result
+    if isinstance(result, str):
+        return _parse_typed_output(result, model)
+    return None
+
+
 def _typed_output_guardrail(
     artifact: str,
     *label_checks,
     model: type[Any] | None = None,
+    agent: Any = None,
 ):
     """Reject an answer that is untyped or names a label the prompt did not offer.
 
@@ -376,6 +462,10 @@ def _typed_output_guardrail(
     label is checkable against a closed set the moment the answer parses; downstream
     an unresolved reference costs either a whole round or a silently dropped finding,
     neither recoverable once the round's tokens are spent.
+
+    When ``agent`` is supplied, an answer that carries no JSON at all is transcribed
+    by :func:`_structure_raw_answer` before the re-prompt is considered, because that
+    re-prompt re-decides the candidate rather than reformatting it.
 
     Each ``label_checks`` entry is a callable taking the typed output and returning
     a rejection message, or ``""`` when it is satisfied.
@@ -392,6 +482,8 @@ def _typed_output_guardrail(
             raw = getattr(output, "raw", None)
             if isinstance(raw, str):
                 typed = _parse_typed_output(raw, model)
+                if typed is None and agent is not None:
+                    typed = _structure_raw_answer(raw, model, agent)
                 if typed is not None:
                     output.pydantic = typed
         if typed is None:
@@ -441,10 +533,36 @@ def _parse_typed_output(raw: str, model: type[Any]) -> Any | None:
 def _investigation_label_check(
     hypothesis_labels: dict[str, str],
     change_labels: dict[str, str],
+    refuted_labels: dict[str, str] | None = None,
 ):
     """Check every hypothesis label and semantic change label the analyst named."""
 
     def check(typed: Any) -> str:
+        # Reintroducing a refuted claim is a round-level failure downstream, and the
+        # round is where the budget is: the check that catches it runs after the
+        # round is spent, so on the last round the candidate ends in agent_error and
+        # a valid assessment built over every earlier round is discarded. Two of ten
+        # measured attempts were lost that way, each having already paid for five
+        # rounds. Caught here it costs one retry that names the claim instead.
+        if refuted_labels:
+            reintroduced = sorted(
+                label
+                for label, digest in refuted_labels.items()
+                if any(
+                    getattr(hypothesis, "hypothesis_id", "") == digest
+                    for hypothesis in typed.weakness_hypotheses
+                )
+            )
+            if reintroduced:
+                return (
+                    f"These hypotheses were refuted in an earlier round and cannot "
+                    f"be proposed again with the same identity: "
+                    f"{', '.join(reintroduced)}. A claim the evidence has moved on "
+                    "from is either left refuted or restated as a different claim — "
+                    "change the invariant, causal operation, or demonstrated effect "
+                    "so it is a new record, and set refines to the label it revises."
+                )
+
         named_hypotheses = [
             hypothesis.refines
             for hypothesis in typed.weakness_hypotheses
@@ -488,12 +606,37 @@ def _investigation_label_check(
                     f"{len(unnamed)} hypothesis(es) named none, starting with: "
                     f"{unnamed[0][:120]}"
                 )
+        # A chain that reaches an operation and a scope that does not cover it is
+        # the failure this catches. One measured round wrote a chain ending
+        # "reaches memcpy followed by terminator and, in pattern mode, marker
+        # writes" and proposed only an input-validation record, so the stage that
+        # selects the classification could report only the parser; across six
+        # archived attempts on that candidate the write record never once entered
+        # scope. The answer is added to candidate_cwe_ids by the record itself, so
+        # what this costs when it fires is one retry, not a round.
+        unanswered = [
+            hypothesis.causal_chain[-1]
+            for hypothesis in typed.weakness_hypotheses
+            if getattr(hypothesis, "causal_chain", None)
+            and not getattr(hypothesis, "chain_terminal_cwe_id", "")
+        ]
+        if unanswered:
+            return (
+                "Every hypothesis whose causal_chain has steps must set "
+                "chain_terminal_cwe_id to the CWE for the operation its LAST step "
+                f"performs. {len(unanswered)} did not, starting with the step: "
+                f"{unanswered[0][:160]} — name the record for that operation "
+                "itself, not for the change that led to it."
+            )
         return ""
 
     return check
 
 
-def _classification_label_check(hypothesis_labels: dict[str, str]):
+def _classification_label_check(
+    hypothesis_labels: dict[str, str],
+    supported_labels: dict[str, tuple[str, ...]] | None = None,
+):
     """Check that every finding and adjudication names a recorded hypothesis."""
 
     def check(typed: Any) -> str:
@@ -511,17 +654,90 @@ def _classification_label_check(hypothesis_labels: dict[str, str]):
                 f"investigation recorded exactly: "
                 f"{format_label_set(hypothesis_labels)}."
             )
+        # An adjudication is checked here for the same reason a finding is: the
+        # response schema requires the field but accepts the empty string, because
+        # that is the value the pipeline writes back once it has resolved the label.
+        # Nothing the classifier produces may arrive already in that state.
+        # A retained hypothesis owes a finding or an explicit taxonomy gap; the task
+        # says so, and nothing checked the direction. One measured candidate carried a
+        # supported hypothesis proposing CWE-787 and CWE-119, emitted no finding for
+        # it, and reported only the parser record from a sibling hypothesis — while
+        # both proposed records were in the supplied reference, so "no record matches"
+        # was not available as the reason.
+        if supported_labels:
+            answered = {finding.hypothesis_label for finding in typed.findings} | {
+                adjudication.hypothesis_label
+                for adjudication in typed.cwe_adjudications
+            }
+            silent = sorted(
+                f"{label} (proposed {', '.join(records)})"
+                for label, records in supported_labels.items()
+                if label not in answered and records
+            )
+            if silent:
+                return (
+                    "These hypotheses are retained and supported but no finding or "
+                    f"adjudication answers them: {'; '.join(silent)}. Emit one for "
+                    "each, or state in an answering finding's uncertainty why no "
+                    "supplied record matches the recorded semantics — an evidence "
+                    "gap is not that reason, and the records named are in the "
+                    "supplied reference."
+                )
+
         unlabelled = [
             finding.cwe_id
             for finding in typed.findings
             if not finding.hypothesis_label
+        ] + [
+            adjudication.selected_cwe_id
+            for adjudication in typed.cwe_adjudications
+            if not adjudication.hypothesis_label
         ]
         if unlabelled:
             return (
-                "Every finding must name the hypothesis it classifies in "
-                f"hypothesis_label, chosen from "
-                f"{format_label_set(hypothesis_labels)}. Findings without one: "
+                "Every finding and adjudication must name the hypothesis it "
+                f"classifies in hypothesis_label, chosen from "
+                f"{format_label_set(hypothesis_labels)}. Records without one: "
                 f"{', '.join(unlabelled)}"
+            )
+        # The deterministic gate already discards a Pillar, so accepting one here
+        # spends a whole evidence round to reach the same rejection. One measured
+        # candidate lost two of five rounds that way, each to a Pillar the supplied
+        # reference never listed. Rejecting it in the guardrail costs one call on
+        # the same stage instead, with the record it named stated back to it.
+        from vdentify.knowledge_loader import (
+            is_discouraged_taxonomy_mapping,
+            is_taxonomy_pillar,
+        )
+
+        pillars = sorted({
+            finding.cwe_id
+            for finding in typed.findings
+            if is_taxonomy_pillar(finding.cwe_id)
+        })
+        if pillars:
+            return (
+                f"These records are Pillar abstractions: {', '.join(pillars)}. A "
+                "Pillar groups weaknesses and is never a reportable classification, "
+                "so a finding naming one is discarded. Select the record in the "
+                "supplied reference whose invariant and causal operation the "
+                "recorded hypothesis establishes, or emit no finding for that "
+                "hypothesis and say which recorded fact no listed record matches."
+            )
+
+        unmappable = sorted({
+            finding.cwe_id
+            for finding in typed.findings
+            if is_discouraged_taxonomy_mapping(finding.cwe_id)
+        })
+        if unmappable:
+            return (
+                f"MITRE marks these records as not to be used when mapping a real "
+                f"weakness: {', '.join(unmappable)}. The catalog publishes that "
+                "judgement per record, and it is separate from abstraction, so a "
+                "Class can still be usable while these are not. Name the record the "
+                "evidence supports instead, or state in the finding's uncertainty "
+                "why no mappable record matches the recorded semantics."
             )
         return ""
 
@@ -533,6 +749,7 @@ def create_candidate_investigation_crew(
     work_orders: tuple[Any, ...],
     binql_mcp_tools: list,
     prior_hypotheses: tuple[Any, ...] = (),
+    selected_skill_ids: tuple[str, ...] = (),
 ) -> tuple[Crew, Task]:
     """Investigate one candidate and propose taxonomy hypotheses without findings.
 
@@ -547,12 +764,22 @@ def create_candidate_investigation_crew(
         tools,
         max_iter=_agent_max_iterations(),
         verbose=_agent_verbose(),
+        selected_skill_ids=selected_skill_ids,
     )
     work_order_json = json.dumps(
         [order.model_dump(mode="json") for order in work_orders],
         sort_keys=True,
     )
     prior_labels = hypothesis_labels(prior_hypotheses)
+    # The ledger is append-only, so a claim's standing is its latest revision.
+    latest_action = {
+        hypothesis.hypothesis_id: hypothesis.action for hypothesis in prior_hypotheses
+    }
+    refuted_labels = {
+        label: digest
+        for label, digest in prior_labels.items()
+        if latest_action.get(digest) == "refute"
+    }
     change_labels = change_label_map(evidence.change_units)
     prior_hypothesis_json = json.dumps(
         [
@@ -589,6 +816,18 @@ def create_candidate_investigation_crew(
                 if change_labels
                 else "This candidate carries no semantic change units."
             ),
+            selected_skill_line=(
+                "Deterministic structural evidence selected these candidate-local "
+                f"analysis procedures: {', '.join(selected_skill_ids)}. Each is "
+                "offered by name and description only; load one through the skill "
+                "loader to read it, and load it before supporting a hypothesis in "
+                "the family it covers."
+                if selected_skill_ids
+                else (
+                    "No specialized procedure satisfied its deterministic activation "
+                    "predicate. Use the generic investigation contract only."
+                )
+            ),
         ),
         expected_output=(
             "CandidateInvestigation with analyses, zero or more causal hypotheses, "
@@ -598,8 +837,11 @@ def create_candidate_investigation_crew(
         output_pydantic=CandidateInvestigation,
         guardrail=_typed_output_guardrail(
             "CandidateInvestigation",
-            _investigation_label_check(prior_labels, change_labels),
+            _investigation_label_check(
+                prior_labels, change_labels, refuted_labels
+            ),
             model=CandidateInvestigation,
+            agent=analyst,
         ),
     )
     crew = Crew(
@@ -616,8 +858,15 @@ def create_candidate_classification_crew(
     evidence: Any,
     investigation: Any,
     cwe_reference: str,
+    gate_rejections: tuple[str, ...] = (),
 ) -> tuple[Crew, Task]:
-    """Classify an investigated candidate using only scoped taxonomy context."""
+    """Classify an investigated candidate using only scoped taxonomy context.
+
+    ``gate_rejections`` states why the deterministic finding gate dropped the
+    previous round's classification of this candidate. It is a verdict on the
+    model's own last answer, not a hint about the right one, and without it the
+    retry receives the inputs that produced the rejected answer and reproduces it.
+    """
     from crewai import Crew, Process, Task
 
     from vdentify.agents.candidate_analyst import create_candidate_classifier
@@ -633,6 +882,16 @@ def create_candidate_classification_crew(
         if classifiable(hypothesis)
     ])
     change_labels = change_label_map(evidence.change_units)
+    # What each retained hypothesis proposed, keyed by the label the task enumerates,
+    # so the guardrail can tell a hypothesis nothing answered from one the classifier
+    # deliberately declined.
+    supported_records = {
+        label: tuple(hypothesis.candidate_cwe_ids)
+        for hypothesis in investigation.weakness_hypotheses
+        if classifiable(hypothesis)
+        for label, digest in recorded_labels.items()
+        if digest == hypothesis.hypothesis_id
+    }
     classification_task = Task(
         description=CLASSIFICATION_TASK_TEMPLATE.format(
             cwe_reference=cwe_reference,
@@ -648,6 +907,19 @@ def create_candidate_classification_crew(
                 sort_keys=True,
             ),
             hypothesis_label_line=format_label_set(recorded_labels),
+            gate_rejection_line=(
+                "A previous round already classified this candidate and the "
+                "deterministic finding gate dropped every finding it produced, for "
+                "these reasons: "
+                + "; ".join(gate_rejections)
+                + ". Each reason names a property of that answer, not of the "
+                "evidence. Emitting an answer with the same property spends this "
+                "round on the same rejection. Return no finding rather than repeat "
+                "it, and say in the reasoning which recorded fact the rejected "
+                "answer lacked."
+                if gate_rejections
+                else "No previous classification of this candidate was rejected."
+            ),
         ),
         expected_output=(
             "CandidateClassification grounded in the investigation and CWE reference."
@@ -656,8 +928,9 @@ def create_candidate_classification_crew(
         output_pydantic=CandidateClassification,
         guardrail=_typed_output_guardrail(
             "CandidateClassification",
-            _classification_label_check(recorded_labels),
+            _classification_label_check(recorded_labels, supported_records),
             model=CandidateClassification,
+            agent=classifier,
         ),
     )
     crew = Crew(
@@ -687,6 +960,9 @@ def _labelled_evidence_context(
     for unit in context.get("change_units", []):
         unit["label"] = labels_by_change_id.get(unit.pop("change_id", ""), "")
         unit.pop("fingerprint", None)
+    for hunk in context.get("structured_diff_hunks", []):
+        hunk.pop("selection_signals", None)
+        hunk.pop("semantic_fingerprint", None)
     return context
 
 

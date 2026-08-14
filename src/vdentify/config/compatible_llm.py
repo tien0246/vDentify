@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
+import json
 import logging
 import time
 from collections.abc import Iterator
@@ -34,6 +36,149 @@ _JSON_OBJECT_REQUEST: ContextVar[bool] = ContextVar(
     "vdentify_json_object_request",
     default=False,
 )
+_LAST_REASONING: ContextVar[str | None] = ContextVar(
+    "vdentify_last_reasoning",
+    default=None,
+)
+_REASONING_CAPTURE_FLAG = "_vdentify_reasoning_capture"
+
+#: Estimate recorded for the request currently in flight, so the reply's own
+#: usage figure can be compared against it.
+_PENDING_ESTIMATE: ContextVar[int] = ContextVar(
+    "vdentify_pending_estimate",
+    default=0,
+)
+
+_CALIBRATION_LOCK = Lock()
+_CALIBRATION = {"scale": 1.0, "samples": 0}
+
+#: Weight given to each new observation. Low enough that one unusual request
+#: cannot move the factor far, high enough that a genuine shift is followed
+#: within a handful of calls.
+_CALIBRATION_WEIGHT = 0.25
+
+#: Bounds on the correction. A factor outside these is not a miscalibration but
+#: a broken measurement, and applying it would be worse than applying none.
+#:
+#: The lower bound is deliberately far from 1. A first attempt at 0.1 rejected
+#: every observation this endpoint offered and so learned nothing: a request the
+#: local count put at 247,779 tokens was billed as 69,612, and one it put at
+#: 194,043 was billed as 60,202. Whatever the local count is measuring, it is not
+#: what the meter charges for, and a bound tight enough to call those readings
+#: broken is a bound that discards the only ground truth available.
+_CALIBRATION_BOUNDS = (0.02, 2.0)
+
+
+def record_prompt_usage(reported_prompt_tokens: int) -> None:
+    """Teach the estimator what the endpoint actually billed for a request.
+
+    Counting tokens locally answers a different question than the endpoint does.
+    Measured against this gateway, a request estimated at 194,043 tokens was
+    billed as 60,202, and one estimated at 180,870 was billed as 48,228 — over
+    three times out. An estimate that wrong does not merely mispredict: it fires
+    compaction on histories that were never close to the window, and compaction
+    discards evidence.
+
+    Nothing here models why the two counts differ. The endpoint reports what it
+    charged, that number is the ground truth the threshold cares about, and the
+    ratio between it and the local estimate is carried forward.
+    """
+    pending = _PENDING_ESTIMATE.get()
+    _PENDING_ESTIMATE.set(0)
+    if pending <= 0 or reported_prompt_tokens <= 0:
+        return
+    observed = reported_prompt_tokens / pending
+    low, high = _CALIBRATION_BOUNDS
+    if not low <= observed <= high:
+        return
+    with _CALIBRATION_LOCK:
+        samples = _CALIBRATION["samples"]
+        if samples:
+            scale = _CALIBRATION["scale"]
+            _CALIBRATION["scale"] = (
+                scale * (1 - _CALIBRATION_WEIGHT) + observed * _CALIBRATION_WEIGHT
+            )
+        else:
+            _CALIBRATION["scale"] = observed
+        _CALIBRATION["samples"] = samples + 1
+
+
+def calibration_state() -> tuple[float, int]:
+    """Return the current correction factor and how many replies informed it."""
+    with _CALIBRATION_LOCK:
+        return _CALIBRATION["scale"], int(_CALIBRATION["samples"])
+
+
+def reset_calibration() -> None:
+    """Forget observed usage. For tests, which must not inherit each other's."""
+    with _CALIBRATION_LOCK:
+        _CALIBRATION["scale"] = 1.0
+        _CALIBRATION["samples"] = 0
+    _PENDING_ESTIMATE.set(0)
+
+
+def take_last_reasoning() -> str | None:
+    """Return the reasoning text of the call just completed, and forget it.
+
+    Reading clears the slot so a later call whose endpoint returned no reasoning
+    cannot inherit the previous one's trace and record it as its own.
+    """
+    value = _LAST_REASONING.get()
+    _LAST_REASONING.set(None)
+    return value
+
+
+def attach_reasoning_capture(client: Any) -> None:
+    """Record the reasoning text a chat completion carries, when it carries one.
+
+    Endpoints differ on whether reasoning is observable: some bill reasoning
+    tokens and return only the answer, while others return the text beside it.
+    CrewAI reads the answer alone, so on an endpoint of the second kind the audit
+    still held no trace of the work that produced most of the response. Capturing
+    here keeps that difference a property of the endpoint rather than a gap in
+    the record.
+    """
+    completions = client.chat.completions
+    # Compare against True rather than testing truthiness: a stand-in client
+    # answers every attribute with a truthy object, which reads as "already
+    # attached" and silently leaves the capture off.
+    if getattr(completions.create, _REASONING_CAPTURE_FLAG, False) is True:
+        return
+    inner = completions.create
+
+    def record(response: Any) -> Any:
+        # Observation must never be able to fail the request it observes.
+        try:
+            choices = getattr(response, "choices", None) or []
+            message = getattr(choices[0], "message", None) if choices else None
+            reasoning = getattr(message, "reasoning_content", None)
+            _LAST_REASONING.set(str(reasoning) if reasoning else None)
+        except Exception:
+            logger.debug("Could not capture reasoning content", exc_info=True)
+            _LAST_REASONING.set(None)
+        try:
+            usage = getattr(response, "usage", None)
+            reported = getattr(usage, "prompt_tokens", None)
+            if isinstance(reported, int):
+                record_prompt_usage(reported)
+        except Exception:
+            logger.debug("Could not capture prompt usage", exc_info=True)
+        return response
+
+    def create(*args: Any, **kwargs: Any) -> Any:
+        result = inner(*args, **kwargs)
+        # An async client returns an awaitable, and reading it as a response
+        # would capture nothing while still reporting success.
+        if inspect.isawaitable(result):
+
+            async def awaited() -> Any:
+                return record(await result)
+
+            return awaited()
+        return record(result)
+
+    setattr(create, _REASONING_CAPTURE_FLAG, True)
+    completions.create = create
 
 
 _CONTEXT_OVERFLOW_CODES = frozenset({
@@ -94,6 +239,155 @@ def _as_context_length_error(error: APIStatusError) -> Exception | None:
         code,
     )
     return LLMContextLengthExceededError(str(error))
+
+
+#: Set while CrewAI's summarizer is running. Summarization issues its own model
+#: calls through this adapter, and measuring those against the window again would
+#: compact the compaction — at best a wasted pass, at worst unbounded recursion.
+_SUMMARIZING: ContextVar[bool] = ContextVar(
+    "vdentify_summarizing",
+    default=False,
+)
+
+#: Recent turns kept verbatim, never handed to the summarizer.
+#:
+#: CrewAI's summarizer replaces every non-system message with one prose summary.
+#: For a stage whose evidence is instruction addresses, microcode operands and
+#: def-use pairs, that is the wrong thing to lose: a summary reading "examined
+#: sub_11CE0" does not carry ``0x00012145``. A measured run compacted 326,119
+#: tokens down to 7,743 thirteen times, and the agent answered each erasure by
+#: fetching the same evidence again — 895 tool calls over 25 distinct
+#: signatures, ``get_microcode_slice(before, sub_11CE0)`` alone 227 times, and
+#: 168 step executions that never produced a hypothesis. Prose is an adequate
+#: record of what was already concluded and a poor one of what is still being
+#: worked on, so the recent turns are exempt from it.
+COMPACTION_PRESERVED_TAIL = 8
+
+#: Fraction of the window the summarizer may fill with one chunk.
+#:
+#: ``_split_messages_into_chunks`` sizes chunks by the full window and then wraps
+#: each one in a system prompt and an instruction, so a full chunk exceeds the
+#: window it was measured against. Three compaction calls in one run were refused
+#: for ``context_too_large`` that way — the compaction meant to prevent an
+#: overflow overflowing itself. Leaving half the window for the wrapper and the
+#: reply keeps the summarization request inside the same bound as any other.
+SUMMARIZATION_WINDOW_RATIO = 0.5
+
+#: Characters per token when no tokenizer is available. CrewAI's own summarizer
+#: uses this ratio for the same purpose, so an estimate made here is measured on
+#: the same scale as the chunking that acts on it.
+_CHARS_PER_TOKEN = 4
+
+
+def _estimated_request_tokens(
+    messages: Any,
+    tools: list[dict[str, Any]] | None,
+    model: str,
+) -> int:
+    """Estimate what the endpoint will bill this request as prompt tokens.
+
+    Tools are counted with the messages because their schemas are serialized into
+    the same prompt; on this stage they are a large fixed cost that an estimate
+    over messages alone would omit.
+
+    A tokenizer is preferred and a character ratio is the fallback. Neither is
+    exact, and the decision this feeds is a threshold comparison rather than a
+    budget, so an approximate count is sufficient: the case being caught is a
+    prompt well past the window, not one a few tokens over.
+    """
+    payload: list[Any] = [messages] if isinstance(messages, str) else list(messages or [])
+    if tools:
+        payload.extend(tools)
+    try:
+        text = json.dumps(payload, default=str)
+    except (TypeError, ValueError):
+        text = str(payload)
+    try:
+        from litellm import token_counter
+
+        return int(token_counter(model=model, text=text))
+    except Exception:
+        # Any tokenizer failure — unknown gateway alias, missing encoding, an
+        # import that is not present — leaves the character ratio, which is the
+        # same approximation CrewAI falls back to.
+        return len(text) // _CHARS_PER_TOKEN
+
+
+def _split_at_preserved_tail(messages: list[Any]) -> tuple[list[Any], list[Any]]:
+    """Split a history into the part that may be summarized and the part kept.
+
+    System messages stay with the summarizable part because that is where
+    CrewAI's summarizer expects them and it preserves them itself; splitting
+    them off would drop the role, the task contract and the selected proof
+    procedure from the compacted result.
+
+    The split is taken over non-system turns only. CrewAI's summarizer skips
+    system messages entirely and returns untouched when it is handed nothing
+    else, so counting them toward the tail can put the only summarizable turn on
+    the protected side: a two-message history split into a system message to
+    compact and a 190,000-token user turn to keep, which summarized nothing and
+    left the request exactly as large as it was. The system messages travel with
+    the older half because that is where the summarizer expects to find and
+    preserve them.
+
+    The tail never takes more than half the non-system turns. Protecting the
+    working set must not become a reason to compact nothing: a short history
+    whose few turns are individually enormous is exactly the case that has to be
+    reduced, and a fixed tail longer than the history would exempt it.
+    """
+    system = [message for message in messages if _role_of(message) == "system"]
+    body = [message for message in messages if _role_of(message) != "system"]
+    tail = min(COMPACTION_PRESERVED_TAIL, len(body) // 2)
+    cut = len(body) - tail
+    if cut <= 0:
+        return [], list(messages)
+    return system + list(body[:cut]), list(body[cut:])
+
+
+def _role_of(message: Any) -> str:
+    """Return a message's role, or ``""`` for a shape that carries none."""
+    if isinstance(message, dict):
+        role = message.get("role")
+        return role if isinstance(role, str) else ""
+    return ""
+
+
+def _is_transient_status(error: APIStatusError) -> bool:
+    """Return whether the endpoint reported a condition that retrying can clear.
+
+    ``APIConnectionError`` and ``APITimeoutError`` cover a transport that never
+    delivered a response. They do not cover a response that arrived carrying a
+    server-side failure, which the SDK raises as ``APIStatusError`` and this
+    adapter re-raised — so one gateway timeout ended a candidate that had rounds
+    and budget left. A single benchmark run lost six of ten cases that way, to
+    221 read timeouts and 45 bad-gateway and gateway-timeout responses.
+
+    The test is the HTTP status class, not a provider's error vocabulary: 5xx is
+    defined as a server-side condition the client may retry, and 429 asks the
+    client to retry later. Client errors stay fatal — repeating a request the
+    endpoint already rejected as malformed, unauthorized, or unaffordable only
+    spends the retry budget on the same answer. Context overflow is a 400 and is
+    translated before this is consulted.
+    """
+    status = getattr(error, "status_code", None)
+    if not isinstance(status, int):
+        return False
+    if status >= 500 or status in {408, 429}:
+        return True
+
+    # Some compatible gateways deliver an upstream availability failure with a
+    # 4xx status even though their structured error contract explicitly marks it
+    # unavailable. Read that machine field rather than localized prose. Other
+    # client errors remain fatal, including malformed requests and quota errors.
+    body = getattr(error, "body", None)
+    detail = body.get("error") if isinstance(body, dict) else None
+    if not isinstance(detail, dict):
+        return False
+    return any(
+        isinstance(detail.get(field), str)
+        and detail[field].endswith("_unavailable")
+        for field in ("code", "type")
+    )
 
 
 def _is_unparseable_json(error: ValidationError) -> bool:
@@ -209,6 +503,117 @@ class CompatibleCompletion(OpenAICompletion):
     truncated_response_retries: int = 2
     context_window_tokens: int = 0
 
+    def _compact_if_oversized(
+        self,
+        messages: Any,
+        tools: list[dict[str, Any]] | None,
+    ) -> None:
+        """Run CrewAI's compaction before sending a request past the window.
+
+        CrewAI already implements this — ``summarize_messages`` preserves system
+        messages, splits the rest at message boundaries and replaces them with a
+        structured summary. What it lacks is a trigger: the executor invokes it
+        only after a call raises a context-length error, and this adapter raises
+        one only after the endpoint refuses. An endpoint that accepts whatever it
+        is sent therefore disables the mechanism rather than firing it. Measured
+        on one candidate, 22 of 214 calls carried prompts above the configured
+        window — the largest 332,691 tokens against a 222,822 threshold — every
+        one was accepted and billed, and the run recorded zero compaction events
+        while spending 13.4M tokens.
+
+        Calling it here rather than raising also removes a dependency on which
+        executor is active, which is not this adapter's decision to make: with
+        planning enabled CrewAI swaps in an executor that classifies the same
+        exception as a failed step, and a measured run turned one oversized
+        request into ``Step 6 failed (90.5s, 11 tool calls)`` and a replan, so
+        the step's work was discarded and the prompt was never reduced.
+
+        Only the older turns are handed over. CrewAI summarizes everything that
+        is not a system message, which for this stage discards the evidence the
+        current step is reasoning from and leaves the agent re-fetching it; the
+        recent turns are held back and re-attached so compaction bounds the
+        request without erasing the working set.
+
+        The list is summarized in place because that is the contract of the
+        function and of the reactive path it mirrors: a request that had to be
+        compacted to be sent must not leave the executor holding a history that
+        will overflow again on the next turn.
+
+        Nothing is compacted until the endpoint has priced at least one request.
+        A local token count answers a different question than the endpoint's
+        meter — measured here, estimates of 194,043 and 180,870 were billed as
+        60,202 and 48,228 — so acting on an uncalibrated estimate discards
+        evidence to stay under a limit the request was never near.
+        """
+        if _SUMMARIZING.get():
+            return
+        limit = self.get_context_window_size()
+        if limit <= 0 or isinstance(messages, str) or not messages:
+            return
+        raw = _estimated_request_tokens(messages, tools, self.model)
+        _PENDING_ESTIMATE.set(raw)
+        scale, samples = calibration_state()
+        if not samples:
+            return
+        estimated = int(raw * scale)
+        if estimated <= limit:
+            return
+
+        from crewai.utilities.agent_utils import summarize_messages
+
+        older, preserved = _split_at_preserved_tail(messages)
+        if not older:
+            logger.warning(
+                "Request estimated at %d tokens exceeds the %d-token window but "
+                "carries only %d recent turns; sending it uncompacted",
+                estimated,
+                limit,
+                len(preserved),
+            )
+            return
+        logger.warning(
+            "Request estimated at %d tokens (raw %d x %.3f from %d replies) "
+            "exceeds the %d-token window; compacting %d earlier turns and "
+            "keeping %d",
+            estimated,
+            raw,
+            scale,
+            samples,
+            limit,
+            len(older),
+            len(preserved),
+        )
+        token = _SUMMARIZING.set(True)
+        try:
+            summarize_messages(
+                messages=older,
+                llm=self,
+                callbacks=[],
+                verbose=False,
+            )
+            messages[:] = older + preserved
+        except Exception:
+            # Compaction is an optimization on the way to a call that can still
+            # be attempted. Losing the request because the summarizer failed
+            # would be a worse outcome than sending the prompt it could not
+            # shrink, so the failure is recorded and the call proceeds.
+            logger.warning("Compaction failed; sending the request as-is", exc_info=True)
+            return
+        finally:
+            _SUMMARIZING.reset(token)
+
+        remaining_raw = _estimated_request_tokens(messages, tools, self.model)
+        _PENDING_ESTIMATE.set(remaining_raw)
+        remaining = int(remaining_raw * scale)
+        if remaining > limit:
+            logger.warning(
+                "History still estimated at %d tokens after compaction; sending "
+                "it rather than compacting again",
+                remaining,
+            )
+        else:
+            logger.info("Compacted request from %d to %d tokens", estimated, remaining)
+
     def get_context_window_size(self) -> int:
         """Return the stated window, falling back to CrewAI's inference.
 
@@ -220,12 +625,23 @@ class CompatibleCompletion(OpenAICompletion):
 
         The usage ratio is applied to a stated window for the same reason CrewAI
         applies it to an inferred one: the reply has to fit alongside the prompt.
+
+        While summarization is running the answer is deliberately smaller. This
+        is the number ``_split_messages_into_chunks`` sizes a chunk by, and each
+        chunk is then wrapped in a system prompt and an instruction — so a chunk
+        measured against the whole window produces a request larger than it.
+        Three compaction calls in one run were refused for ``context_too_large``
+        on exactly that arithmetic.
         """
         if not self.context_window_tokens:
-            return super().get_context_window_size()
-        from crewai.llm import CONTEXT_WINDOW_USAGE_RATIO
+            window = super().get_context_window_size()
+        else:
+            from crewai.llm import CONTEXT_WINDOW_USAGE_RATIO
 
-        return int(self.context_window_tokens * CONTEXT_WINDOW_USAGE_RATIO)
+            window = int(self.context_window_tokens * CONTEXT_WINDOW_USAGE_RATIO)
+        if _SUMMARIZING.get():
+            return int(window * SUMMARIZATION_WINDOW_RATIO)
+        return window
 
     def call(
         self,
@@ -237,6 +653,7 @@ class CompatibleCompletion(OpenAICompletion):
         from_agent: Any = None,
         response_model: type[Any] | None = None,
     ) -> str | Any:
+        self._compact_if_oversized(messages, tools)
         mode = self._mode_for_call(tools, response_model)
         for attempt in range(self.truncated_response_retries + 1):
             try:
@@ -273,9 +690,21 @@ class CompatibleCompletion(OpenAICompletion):
                 time.sleep(min(2**attempt, 4))
             except APIStatusError as error:
                 translated = _as_context_length_error(error)
-                if translated is None:
+                if translated is not None:
+                    raise translated from error
+                if (
+                    not _is_transient_status(error)
+                    or attempt >= self.truncated_response_retries
+                ):
                     raise
-                raise translated from error
+                logger.warning(
+                    "Endpoint returned a retryable status %s; retrying identical "
+                    "request (attempt %d/%d)",
+                    getattr(error, "status_code", "unknown"),
+                    attempt + 1,
+                    self.truncated_response_retries,
+                )
+                time.sleep(min(2**attempt, 4))
             except ValidationError as error:
                 salvaged = _salvage_structured_output(error, response_model)
                 if salvaged is not None:
@@ -379,9 +808,21 @@ class CompatibleCompletion(OpenAICompletion):
                 await asyncio.sleep(min(2**attempt, 4))
             except APIStatusError as error:
                 translated = _as_context_length_error(error)
-                if translated is None:
+                if translated is not None:
+                    raise translated from error
+                if (
+                    not _is_transient_status(error)
+                    or attempt >= self.truncated_response_retries
+                ):
                     raise
-                raise translated from error
+                logger.warning(
+                    "Endpoint returned a retryable status %s; retrying identical "
+                    "request (attempt %d/%d)",
+                    getattr(error, "status_code", "unknown"),
+                    attempt + 1,
+                    self.truncated_response_retries,
+                )
+                await asyncio.sleep(min(2**attempt, 4))
             except ValidationError as error:
                 salvaged = _salvage_structured_output(error, response_model)
                 if salvaged is not None:
@@ -438,6 +879,18 @@ class CompatibleCompletion(OpenAICompletion):
             from_agent=from_agent,
             response_model=schema_model,
         )
+
+    def _get_sync_client(self) -> Any:
+        """Return the shared client with reasoning capture attached."""
+        client = super()._get_sync_client()
+        attach_reasoning_capture(client)
+        return client
+
+    def _get_async_client(self) -> Any:
+        """Return the shared async client with reasoning capture attached."""
+        client = super()._get_async_client()
+        attach_reasoning_capture(client)
+        return client
 
     def _caller_for(self, response_model: type[Any] | None) -> CompatibleCompletion:
         """Return the view of this LLM that may carry a schema safely.

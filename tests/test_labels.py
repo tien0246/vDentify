@@ -54,7 +54,7 @@ def _change_unit(change_id: str) -> SemanticChangeUnit:
         fingerprint=f"fingerprint-{change_id}",
         instances=[SemanticChangeInstance(candidate_id="candidate-1")],
         occurrence_count=1,
-        provenance="normalized_pseudocode",
+        provenance="normalized_ctree",
     )
 
 

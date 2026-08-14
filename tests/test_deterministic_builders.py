@@ -7,6 +7,7 @@ import inspect
 import json
 import sys
 from types import ModuleType, SimpleNamespace
+from typing import ClassVar
 from unittest.mock import patch
 
 import pytest
@@ -113,6 +114,7 @@ _PAGINATED_TOOLS = {
     "get_microcode_slice": "function_name_or_address",
     "get_function_types": "function_name_or_address",
     "list_local_def_use_edges": "function_name_or_address",
+    "list_call_arguments": "function_name_or_address",
 }
 
 
@@ -335,7 +337,12 @@ class TestCompactEvidenceBatch:
 
         assert calls == 1
         assert result["status"] == "success"
-        assert result["candidates"][0]["diff_hunks"][0]["truncated"] is True
+        # The rendered-pseudocode diff is no longer produced. It restated the same
+        # delta as the CTree diff in twice the lines while carrying the decompiler's
+        # unstable variable spelling, which a structural comparison can normalize
+        # and a text comparison cannot.
+        assert "diff_hunks" not in result["candidates"][0]
+        assert "has_more_diff_hunks" not in result["candidates"][0]
         assert "decompiled_code" not in result["candidates"][0]["before"]
         assert result["candidates"][1]["changed_evidence"] == []
 
@@ -410,6 +417,7 @@ class TestCompactEvidenceBatch:
                             '"value":{"object":"read","op":"OBJ"}},{"role":"argument",'
                             '"value":{"local":"1","op":"VAR"}}],"op":"CALL"}}],"op":"ASG"}'
                         ),
+                        "signals": ["call"],
                     }
                 ],
                 ("after", "parse", "0x1100"): [
@@ -425,6 +433,7 @@ class TestCompactEvidenceBatch:
                             '{"children":[{"role":"left","value":{"local":"0","op":"VAR"}},'
                             '{"role":"right","value":{"number":"0:0","op":"NUM"}}],"op":"NE"}'
                         ),
+                        "signals": ["comparison", "control"],
                     },
                     {
                         "instruction_index": "2",
@@ -440,6 +449,7 @@ class TestCompactEvidenceBatch:
                             '"value":{"object":"read","op":"OBJ"}},{"role":"argument",'
                             '"value":{"local":"1","op":"VAR"}}],"op":"CALL"}}],"op":"ASG"}'
                         ),
+                        "signals": ["call"],
                     },
                 ],
             },
@@ -464,10 +474,59 @@ class TestCompactEvidenceBatch:
         assert candidate["structured_diff_hunks"][0]["lines"] == [
             "after: @0x1110 [if/ne] size != 0",
         ]
+        assert len(
+            candidate["structured_diff_hunks"][0]["semantic_fingerprint"]
+        ) == 64
+        assert candidate["structured_diff_hunks"][0]["selection_signals"] == [
+            {
+                "side": "after",
+                "signals": ["comparison", "control"],
+                "operation_count": 1,
+            }
+        ]
+
+    def test_structured_signal_profile_uses_extractor_traits_without_rendered_text(
+        self, binql_server
+    ):
+        operation = binql_server._StructuredOperation(
+            instruction_index=3,
+            instruction_address="0x1010",
+            instruction_op="EXPR",
+            root_index=10,
+            root_address="0x1010",
+            root_op="ASG",
+            text="an intentionally misleading rendering",
+        )
+        nodes = {
+            10: binql_server._StructuredExpressionNode(
+                10, 3, 0, "expression", "ASG", "", "", ""
+            ),
+            11: binql_server._StructuredExpressionNode(
+                11, 10, 0, "target", "PTR", "", "", ""
+            ),
+            12: binql_server._StructuredExpressionNode(
+                12, 10, 1, "value", "ADD", "", "", ""
+            ),
+        }
+
+        assert binql_server._structured_operation_traits(
+            operation,
+            nodes,
+            {
+                10: {"memory_write"},
+                11: {"memory_access"},
+                12: {"arithmetic"},
+            },
+        ) == [
+            "arithmetic",
+            "memory_access",
+            "memory_write",
+        ]
 
     def test_structured_operations_use_ctree_metadata_not_rendered_text(
         self, binql_server, monkeypatch, _stub_structured_operations
     ):
+        monkeypatch.setattr(binql_server, "_database_has_relation", lambda relation: True)
         results = iter(
             [
                 [
@@ -490,6 +549,10 @@ class TestCompactEvidenceBatch:
                     ["before", "parse", "0x1000", 12, 10, 1, "value", "CALL", "", "", ""],
                     ["before", "parse", "0x1000", 13, 12, 0, "callee", "OBJ", "", "object", "parse"],
                     ["before", "parse", "0x1000", 14, 12, 1, "argument", "NUM", "", "number", "4:4"],
+                ],
+                [
+                    ["before", "parse", "0x1000", 3, "control"],
+                    ["before", "parse", "0x1000", 12, "call"],
                 ],
             ]
         )
@@ -528,8 +591,37 @@ class TestCompactEvidenceBatch:
         }
         assert "root.getText()" in queries[0]
         assert "expression.getText()" not in queries[1]
+        # Traits are read through the PseudocodeNode class, like every other
+        # pseudocode_node_* relation, rather than by naming the raw relation here.
+        assert "node.getTrait()" in queries[2]
         assert "getParent+()" not in queries[0]
         assert "getVariable().getIndex()" in queries[1]
+        assert operation["signals"] == ["call", "control"]
+
+    def test_structured_operations_omit_traits_for_older_database(
+        self, binql_server, monkeypatch, _stub_structured_operations
+    ):
+        results = iter(
+            [
+                [["before", "parse", "0x1000", 3, "0x1010", "EXPR", 10,
+                  "0x1010", "CALL", "parse()"]],
+                [["before", "parse", "0x1000", 10, 3, 0, "expression",
+                  "CALL", "", "", ""]],
+            ]
+        )
+        queries: list[str] = []
+
+        def run_query(query: str):
+            queries.append(query)
+            return next(results)
+
+        monkeypatch.setattr(binql_server, "_run_json_query", run_query)
+        monkeypatch.setattr(binql_server, "_database_has_relation", lambda relation: False)
+
+        operations = _stub_structured_operations({"before": ["parse"], "after": []})
+
+        assert len(queries) == 2
+        assert operations[("before", "parse", "0x1000")][0]["signals"] == []
 
     def test_missing_internal_function_returns_typed_selector_error(
         self, binql_server, monkeypatch
@@ -1576,6 +1668,8 @@ class TestPreflightCheck:
                 SimpleNamespace(name="get_callees"),
                 SimpleNamespace(name="get_function_types"),
                 SimpleNamespace(name="list_local_def_use_edges"),
+                SimpleNamespace(name="summarize_local_def_use_edges"),
+                SimpleNamespace(name="list_call_arguments"),
                 SimpleNamespace(name="check_local_microcode_def_use"),
                 SimpleNamespace(name="verify_call_chain"),
             ],
@@ -1678,15 +1772,15 @@ class TestDeterministicCandidateOrdering:
             )
 
         assert [item["primary_address"] for item in via_mcp] == [
-            "0x30",
             "0x40",
             "0x10",
+            "0x20",
         ]
         assert json.loads(mcp_payload)["matched_functions"][0]["primary_address"] == "0x40"
         assert call_tool.call_args.kwargs["count"] is None
         assert call_tool.call_args.kwargs["max_similarity"] == 1.0
 
-    def test_stable_pair_identity_precedes_inferred_correspondence(self):
+    def test_similarity_precedes_display_identity(self):
         from vdentify.tools.diff_builder import candidate_order_key
 
         candidates = [
@@ -1836,3 +1930,264 @@ class TestAssemblyDiffRequestBound:
         )
 
         assert result["status"] == "success"
+
+
+class TestStructuredDiffLocalRenaming:
+    """The CTree diff must survive the decompiler renumbering its locals."""
+
+    @staticmethod
+    def _operation(index: int, address: str, locals_: list[str], shape: str) -> dict:
+        """Build one operation whose canonical form carries the given local indices."""
+        encoded = ",".join(f'{{"op":"VAR","local":"{item}"}}' for item in locals_)
+        return {
+            "instruction_index": str(index),
+            "instruction_address": address,
+            "instruction_op": "EXPR",
+            "expression_index": str(index),
+            "expression_address": address,
+            "expression_op": "ASG",
+            "text": shape,
+            "canonical": f'{{"children":[{encoded}],"op":"ASG"}}',
+            "signals": [],
+        }
+
+    def test_consistent_renumbering_is_not_reported_as_a_change(self, binql_server):
+        """Recompilation shifts every local index; the operations are unchanged.
+
+        Adding one store makes the decompiler allocate an extra local, which
+        renumbers the ones after it. Comparing raw indices reported each renumbered
+        operation as changed, so a function that did the same work read as if it
+        had been rewritten.
+        """
+        before = [
+            self._operation(0, "0x1000", ["110", "126"], "v110 = v126 + 4"),
+            self._operation(1, "0x1004", ["119", "126"], "v119 = v126 + 12"),
+            self._operation(2, "0x1008", ["112", "126"], "v112 = v126 + 16"),
+        ]
+        after = [
+            self._operation(0, "0x1000", ["120", "135"], "v120 = v135 + 4"),
+            self._operation(1, "0x1004", ["130", "135"], "v130 = v135 + 12"),
+            self._operation(2, "0x1008", ["122", "135"], "v122 = v135 + 16"),
+        ]
+
+        hunks, _ = binql_server._diff_structured_operations(
+            before,
+            after,
+            context_lines=3,
+            hunk_offset=0,
+            hunk_limit=10,
+            hunk_line_limit=120,
+        )
+
+        assert hunks == []
+
+    def test_a_different_operand_still_reports_a_change(self, binql_server):
+        """Renaming tolerance must not absorb a genuinely different operand."""
+        before = [
+            self._operation(0, "0x1000", ["110", "126"], "v110 = v126 + 4"),
+            self._operation(1, "0x1004", ["119", "126"], "v119 = v126 + 12"),
+            self._operation(2, "0x1008", ["112", "126"], "v112 = v126 + 16"),
+        ]
+        after = [
+            self._operation(0, "0x1000", ["120", "135"], "v120 = v135 + 4"),
+            self._operation(1, "0x1004", ["130", "135"], "v130 = v135 + 12"),
+            # The third operation now reads a local that is not the one the first
+            # two established as the mapped base, which is a real operand change.
+            self._operation(2, "0x1008", ["122", "199"], "v122 = v199 + 16"),
+        ]
+
+        hunks, _ = binql_server._diff_structured_operations(
+            before,
+            after,
+            context_lines=0,
+            hunk_offset=0,
+            hunk_limit=10,
+            hunk_line_limit=120,
+        )
+
+        assert hunks, "a changed operand must still surface as a hunk"
+        lines = [line for hunk in hunks for line in hunk["lines"]]
+        assert any(line.startswith("before:") for line in lines)
+        assert any(line.startswith("after:") for line in lines)
+
+    def test_hunk_fingerprint_uses_ctree_not_rendered_text_or_local_ids(
+        self, binql_server
+    ):
+        first_hunks, _ = binql_server._diff_structured_operations(
+            [self._operation(0, "0x1000", ["10"], "first rendering")],
+            [self._operation(0, "0x1010", ["20", "21"], "second rendering")],
+            context_lines=0,
+            hunk_offset=0,
+            hunk_limit=10,
+            hunk_line_limit=120,
+        )
+        second_hunks, _ = binql_server._diff_structured_operations(
+            [self._operation(0, "0x2000", ["80"], "unrelated text")],
+            [self._operation(0, "0x2010", ["90", "91"], "more unrelated text")],
+            context_lines=0,
+            hunk_offset=0,
+            hunk_limit=10,
+            hunk_line_limit=120,
+        )
+
+        assert first_hunks[0]["semantic_fingerprint"] == (
+            second_hunks[0]["semantic_fingerprint"]
+        )
+
+    def test_votes_come_only_from_aligned_operations(self, binql_server):
+        """Correspondence is read inside matched blocks, not past their end.
+
+        Scanning beyond an equal block pairs operations that do not correspond, and
+        those pairs outvoted the real ones: the derived mapping then aligned nothing
+        and every renumbered operation was still reported as changed.
+        """
+        # One aligned operation, then a region whose operations differ in shape, so
+        # a scan running past the block would keep pairing unrelated operands.
+        before = [
+            self._operation(0, "0x1000", ["10", "20"], "v10 = v20 + 4"),
+            self._operation(1, "0x1004", ["30"], "v30 = 1"),
+            self._operation(2, "0x1008", ["40"], "v40 = 2"),
+            self._operation(3, "0x100c", ["50", "20"], "v50 = v20 + 8"),
+        ]
+        after = [
+            self._operation(0, "0x1000", ["11", "21"], "v11 = v21 + 4"),
+            self._operation(1, "0x1004", ["31"], "v31 = 1"),
+            self._operation(2, "0x1008", ["41"], "v41 = 2"),
+            self._operation(3, "0x100c", ["51", "21"], "v51 = v21 + 8"),
+        ]
+
+        hunks, _ = binql_server._diff_structured_operations(
+            before,
+            after,
+            context_lines=3,
+            hunk_offset=0,
+            hunk_limit=10,
+            hunk_line_limit=120,
+        )
+
+        assert hunks == []
+
+
+class TestFindCallPath:
+    """Reachability across the call graph, which no other tool decides."""
+
+    @staticmethod
+    def _stub_queries(binql_server, monkeypatch, edges, resolvable):
+        def run_query(query: str):
+            if "select callerAddress" in query:
+                return [list(edge) for edge in edges]
+            for selector, resolved in resolvable.items():
+                if selector in query:
+                    return [list(resolved)] if resolved else []
+            return []
+
+        monkeypatch.setattr(binql_server, "_run_json_query", run_query)
+
+    _EDGES: ClassVar[list[tuple[str, ...]]] = [
+        ("0x1000", "parser", "0x2000", "cleanup", "assembly_direct_xref"),
+        ("0x2000", "cleanup", "0x3000", "intern", "assembly_direct_xref"),
+        ("0x3000", "intern", "0x4000", "collect", "assembly_direct_xref"),
+        ("0x1000", "parser", "0x5000", "unrelated", "hexrays_pseudocode"),
+    ]
+    _RESOLVABLE: ClassVar[dict[str, tuple[str, str] | None]] = {
+        '"parser"': ("0x1000", "parser"),
+        '"collect"': ("0x4000", "collect"),
+        '"island"': ("0x9000", "island"),
+    }
+
+    def test_a_shortest_path_reports_every_hop_with_its_provenance(
+        self, binql_server, monkeypatch
+    ):
+        """The claim under test is that one operation can run during another.
+
+        Three measured rounds of one candidate ended unresolved on exactly that
+        sentence while the run had already read the operation's body, because no
+        tool answered anything but adjacency.
+        """
+        self._stub_queries(binql_server, monkeypatch, self._EDGES, self._RESOLVABLE)
+
+        result = json.loads(
+            binql_server.find_call_path(
+                role="before",
+                from_function="parser",
+                to_function="collect",
+                max_depth=6,
+            )
+        )
+
+        assert result["status"] == "success"
+        assert result["reachable"] is True
+        assert result["depth"] == 3
+        assert [(hop["caller"], hop["callee"]) for hop in result["path"]] == [
+            ("parser", "cleanup"),
+            ("cleanup", "intern"),
+            ("intern", "collect"),
+        ]
+        assert all(
+            hop["provenance"] == "assembly_direct_xref" for hop in result["path"]
+        )
+
+    def test_a_depth_bound_stops_the_search_without_claiming_unreachability(
+        self, binql_server, monkeypatch
+    ):
+        """A bounded negative that reads as a proof would refute a real hypothesis.
+
+        Resolved edges omit calls through function pointers, and the search stops
+        at max_depth, so the absence of a path is an open question.
+        """
+        self._stub_queries(binql_server, monkeypatch, self._EDGES, self._RESOLVABLE)
+
+        result = json.loads(
+            binql_server.find_call_path(
+                role="before",
+                from_function="parser",
+                to_function="collect",
+                max_depth=2,
+            )
+        )
+
+        assert result["status"] == "success"
+        assert result["reachable"] is False
+        assert result["path"] == []
+        assert "does not establish" in result["bound"]
+
+    def test_an_unresolvable_endpoint_fails_rather_than_reporting_no_path(
+        self, binql_server, monkeypatch
+    ):
+        # Reporting "not reachable" for a name that does not exist would hand the
+        # analyst a negative about the wrong question.
+        self._stub_queries(
+            binql_server,
+            monkeypatch,
+            self._EDGES,
+            {**self._RESOLVABLE, '"missing"': None},
+        )
+
+        result = json.loads(
+            binql_server.find_call_path(
+                role="before",
+                from_function="parser",
+                to_function="missing",
+                max_depth=6,
+            )
+        )
+
+        assert result["status"] == "failure"
+        assert "missing" in result["error"]
+
+    def test_a_function_with_no_incoming_path_is_reported_unreachable(
+        self, binql_server, monkeypatch
+    ):
+        self._stub_queries(binql_server, monkeypatch, self._EDGES, self._RESOLVABLE)
+
+        result = json.loads(
+            binql_server.find_call_path(
+                role="before",
+                from_function="parser",
+                to_function="island",
+                max_depth=6,
+            )
+        )
+
+        assert result["status"] == "success"
+        assert result["reachable"] is False

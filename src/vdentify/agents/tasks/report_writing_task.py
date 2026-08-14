@@ -62,12 +62,14 @@ REPORT STRUCTURE:
    Copy every field through verbatim. Do not reword, summarize, improve, extend, or
    reconcile any of them.
 
-   Only these four are yours to get right. Every other field on a standalone finding \
+   Only these three are yours to get right. Every other field on a standalone finding \
 is re-pinned from its source candidate after you answer, and severity and \
 cvss_estimate are recomputed from cvss_metrics, so rewording them changes nothing \
 except whether this entry can still be matched to its source at all:
-   • function_name: exact name from the finding — this is the match key
-   • function_address: exact hex address from the finding — this is the match key
+   • function_address: exact hex address from the finding — this is the match key. \
+The function's name is re-pinned from the source, so the address is what has to be \
+exact; a name you retype cannot repair a wrong address and a wrong name cannot spoil \
+a right one.
    • patch_description: the one field you author. Create a PatchDescription with:
      - what_changed: describe the code modification (from DeepAnalysisResult).
        Match to the DeepAnalysisEntry with the same function_name. If multiple

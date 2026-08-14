@@ -43,6 +43,13 @@ OPTIONAL_HYPOTHESIS_LABEL_PATTERN = r"^(H[1-9][0-9]*)?$"
 
 ``WeaknessHypothesis.refines`` is empty for a claim this round proposes for the
 first time, so the empty string has to validate.
+
+The empty string also has to validate for a label the pipeline has already
+resolved into a ``hypothesis_id`` and cleared. A label numbers one round's
+enumeration, so keeping it past resolution would let a later stage read a
+number that no longer addresses anything; clearing it is what stops that. A
+cleared field is still written to the checkpoint, so a pattern that refused the
+empty string refused the pipeline's own record on the way back in.
 """
 
 CHANGE_LABEL_PATTERN = r"^C[1-9][0-9]*$"

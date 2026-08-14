@@ -36,6 +36,26 @@ class DecompiledCodeExtractor(BaseExtractor):
         ALOC_STATIC: "static",
         ALOC_CUSTOM: "custom",
     }
+    CONTROL_INSTRUCTIONS: ClassVar[frozenset[PseudocodeInstructionOp]] = frozenset({
+        PseudocodeInstructionOp.IF,
+        PseudocodeInstructionOp.FOR,
+        PseudocodeInstructionOp.WHILE,
+        PseudocodeInstructionOp.DO,
+        PseudocodeInstructionOp.SWITCH,
+    })
+    LOOP_INSTRUCTIONS: ClassVar[frozenset[PseudocodeInstructionOp]] = frozenset({
+        PseudocodeInstructionOp.FOR,
+        PseudocodeInstructionOp.WHILE,
+        PseudocodeInstructionOp.DO,
+    })
+    MEMORY_ACCESS_EXPRESSIONS: ClassVar[
+        frozenset[PseudocodeExpressionOp]
+    ] = frozenset({
+        PseudocodeExpressionOp.IDX,
+        PseudocodeExpressionOp.MEMREF,
+        PseudocodeExpressionOp.MEMPTR,
+        PseudocodeExpressionOp.PTR,
+    })
 
     def extract(self):
         logger.info(f"Extracting decompiled code from {self.source_file}")
@@ -104,6 +124,7 @@ class DecompiledCodeExtractor(BaseExtractor):
                     instruction.op.value,
                     instruction.op.name,
                 )
+                self._write_instruction_traits(node_id, instruction.op)
 
             for expression in expressions:
                 node_id = self._write_node(
@@ -120,6 +141,7 @@ class DecompiledCodeExtractor(BaseExtractor):
                     expression.to_text(),
                     self.type_id(expression.type_info),
                 )
+                self._write_expression_traits(node_id, expression)
 
             self.trap.write_tuple(
                 "function_pseudocode_entries", func_id,
@@ -167,6 +189,36 @@ class DecompiledCodeExtractor(BaseExtractor):
                 total_functions,
                 next_progress_milestone,
             )
+
+    def _write_instruction_traits(self, node_id, operation):
+        if operation in self.CONTROL_INSTRUCTIONS:
+            self.trap.write_tuple("pseudocode_node_traits", node_id, "control")
+        if operation in self.LOOP_INSTRUCTIONS:
+            self.trap.write_tuple("pseudocode_node_traits", node_id, "loop")
+        if operation == PseudocodeInstructionOp.RETURN:
+            self.trap.write_tuple("pseudocode_node_traits", node_id, "return")
+
+    def _write_expression_traits(self, node_id, expression):
+        operation = expression.op
+        if operation.is_relational:
+            self.trap.write_tuple("pseudocode_node_traits", node_id, "comparison")
+        if operation.is_arithmetic:
+            self.trap.write_tuple("pseudocode_node_traits", node_id, "arithmetic")
+        if operation.is_call:
+            self.trap.write_tuple("pseudocode_node_traits", node_id, "call")
+        if operation.is_prepost:
+            self.trap.write_tuple("pseudocode_node_traits", node_id, "update")
+        if operation == PseudocodeExpressionOp.CAST:
+            self.trap.write_tuple("pseudocode_node_traits", node_id, "conversion")
+
+        if operation in self.MEMORY_ACCESS_EXPRESSIONS:
+            self.trap.write_tuple("pseudocode_node_traits", node_id, "memory_access")
+
+        if not (operation.is_assignment or operation.is_prepost):
+            return
+        target = expression.x
+        if target is not None and target.op in self.MEMORY_ACCESS_EXPRESSIONS:
+            self.trap.write_tuple("pseudocode_node_traits", node_id, "memory_write")
 
     def _log_progress(self, completed, total, next_milestone):
         if total == 0:

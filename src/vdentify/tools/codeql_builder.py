@@ -27,50 +27,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger("vdentify")
 
 _COMPACT_EVIDENCE_BATCH_SIZE = 100
-_PSEUDOCODE_TOKEN = re.compile(
-    r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|'
-    r"0x[0-9A-Fa-f]+|\d+|[A-Za-z_][A-Za-z0-9_]*|"
-    r"==|!=|<=|>=|&&|\|\||<<|>>|->|[-+*/%&|^~!<>=?:;,()[\]{}.]"
-)
-_C_CONTROL_TOKENS = {
-    "break",
-    "case",
-    "continue",
-    "default",
-    "do",
-    "else",
-    "for",
-    "goto",
-    "if",
-    "return",
-    "sizeof",
-    "switch",
-    "while",
-}
-_C_TYPE_TOKENS = {
-    "_Bool",
-    "bool",
-    "char",
-    "const",
-    "double",
-    "enum",
-    "extern",
-    "float",
-    "inline",
-    "int",
-    "long",
-    "register",
-    "restrict",
-    "short",
-    "signed",
-    "static",
-    "struct",
-    "typedef",
-    "union",
-    "unsigned",
-    "void",
-    "volatile",
-}
 
 
 def _candidate_id(before_address: str, after_address: str) -> str:
@@ -106,47 +62,14 @@ def _is_changed_hunk_line(line: str) -> bool:
     return _split_hunk_line(line)[0] in _CHANGED_HUNK_LABELS
 
 
-def _normalize_changed_line(
-    line: str,
-    normalized_identifiers: dict[str, str],
-) -> str:
-    """Normalize one pseudocode edit while retaining its operation structure."""
-    prefix, code = _split_hunk_line(line)
-    tokens: list[str] = []
-    source_tokens = _PSEUDOCODE_TOKEN.findall(code)
-    for index, token in enumerate(source_tokens):
-        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", token):
-            previous_token = source_tokens[index - 1] if index else ""
-            next_token = (
-                source_tokens[index + 1] if index + 1 < len(source_tokens) else ""
-            )
-            if (
-                token in _C_CONTROL_TOKENS
-                or token in _C_TYPE_TOKENS
-                or token.isupper()
-                or next_token == "("
-                or previous_token in {".", "->"}
-            ):
-                tokens.append(token)
-            else:
-                tokens.append(
-                    normalized_identifiers.setdefault(
-                        token,
-                        f"<identifier:{len(normalized_identifiers)}>",
-                    )
-                )
-        else:
-            tokens.append(token)
-    return prefix + " ".join(tokens)
-
-
 def _hunk_fingerprint(hunk) -> str:
-    normalized_identifiers: dict[str, str] = {}
-    changed_lines = [
-        _normalize_changed_line(line, normalized_identifiers)
-        for line in hunk.lines
-        if _is_changed_hunk_line(line)
-    ]
+    if hunk.semantic_fingerprint:
+        return str(hunk.semantic_fingerprint)
+    # Old evidence may not carry the canonical CTree fingerprint. Hash its
+    # changed text verbatim rather than guessing C syntax and grouping unrelated
+    # operations. This conservative fallback may under-group, but cannot hide a
+    # distinct change through an ad-hoc normalization rule.
+    changed_lines = [line for line in hunk.lines if _is_changed_hunk_line(line)]
     encoded = json.dumps(changed_lines, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
 
@@ -181,8 +104,8 @@ def _attach_semantic_changes(
     ] = defaultdict(list)
     for candidate in candidates:
         representations = sorted(set(candidate.changed_evidence))
-        for hunk in candidate.diff_hunks:
-            grouped[("normalized_pseudocode", _hunk_fingerprint(hunk))].append(
+        for hunk in candidate.structured_diff_hunks:
+            grouped[("normalized_ctree", _hunk_fingerprint(hunk))].append(
                 SemanticChangeInstance(
                     candidate_id=candidate.candidate_id,
                     before_start=hunk.before_start,
@@ -192,9 +115,12 @@ def _attach_semantic_changes(
                     representations=representations,
                 )
             )
-        if not candidate.diff_hunks or candidate.has_more_diff_hunks:
+        if (
+            not candidate.structured_diff_hunks
+            or candidate.has_more_structured_diff_hunks
+        ):
             fingerprint = _representation_fingerprint(candidate)
-            if candidate.has_more_diff_hunks:
+            if candidate.has_more_structured_diff_hunks:
                 fingerprint = hashlib.sha256(
                     f"{fingerprint}\0omitted-hunks\0{candidate.candidate_id}".encode()
                 ).hexdigest()
@@ -217,7 +143,7 @@ def _attach_semantic_changes(
             instances=instances,
             occurrence_count=len(instances),
             provenance=cast(
-                Literal["normalized_pseudocode", "representation_delta"],
+                Literal["normalized_ctree", "representation_delta"],
                 provenance,
             ),
         )
@@ -383,7 +309,7 @@ def build_deterministic_evidence_bundle(
         unresolved_identities.extend(unmatched_unresolved)
 
     for payload in collected_candidates:
-        for hunk in payload.get("diff_hunks") or []:
+        for hunk in payload.get("structured_diff_hunks") or []:
             hunk["lines"] = [
                 _label_hunk_line(line) for line in hunk.get("lines") or []
             ]

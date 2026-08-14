@@ -22,6 +22,13 @@ For a hypothesis using this procedure, establish every proof obligation separate
    returns to its balanced value.
 6. Show how the after side changes the accounting, the transfer, or which paths cleanup covers.
 
+A release that leaves an alias non-null establishes a stale alias, not by itself a second
+release or a use after release. To establish a repeated-release primitive, show a later release
+of the same resource identity on the same reachable path with no intervening reassignment,
+ownership transfer, or nulling operation. To establish a use-after-release primitive, show the
+later operation that consumes that same identity. An after-only nulling store is evidence about
+the alias state the patch changes; its remediation shape does not supply either missing event.
+
 Mark an obligation unresolved when the instance cannot be distinguished from another, when
 release responsibility cannot be established, when a path's releases cannot be enumerated, or
 when the accounting update is not visible. Do not infer a defect from a release-like or

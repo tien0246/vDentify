@@ -199,6 +199,7 @@ def _runtime_scope(
 # Deterministic builder functions live in vdentify.tools.{diff_builder,codeql_builder}.
 
 from vdentify.tools.codeql_builder import (
+    _canonical_address,
     call_tool,
     parse_json_payload,
 )
@@ -225,11 +226,9 @@ def _to_mcp_path(host_path: Path, artifacts_dir: Path) -> str:
     return str(Path("/data/output") / rel)
 
 
-def _finding_identity(finding: Any) -> tuple[str, str, str, str, bool]:
-    """Return provenance identity that classification/report stages must preserve."""
+def _finding_identity(finding: Any) -> tuple[str, str, str, bool]:
     return (
-        finding.function_name,
-        finding.function_address,
+        _canonical_address(finding.function_address),
         finding.vulnerability_type,
         finding.cwe_id,
         finding.verified,
@@ -466,13 +465,7 @@ def _validate_report_provenance(
             )
             continue
         for component in components:
-            identity = (
-                component.function_name,
-                component.function_address,
-                component.vulnerability_type,
-                component.cwe_id,
-                component.verified,
-            )
+            identity = _finding_identity(component)
             if not consume(identity):
                 problems.append(
                     f"correlated component {component.function_name}@"
@@ -491,6 +484,37 @@ def _validate_report_provenance(
                 f"correlated finding {finding.function_name!r} uses "
                 f"({finding.vulnerability_type!r}, {finding.cwe_id}) which is not a "
                 "(type, CWE) pair of any subsumed component"
+            )
+        # Correlation combines evidence about one weakness; it does not choose between
+        # classifications. Carrying one component's CWE while subsuming another's is
+        # exactly that choice, and it is made by the report writer under no rule: one
+        # measured candidate produced a CWE-1288 finding and a CWE-119 finding at one
+        # address, both accepted by the gate, and the report merged them and kept
+        # CWE-1288, so the memory record the run had just established was reported as
+        # nothing. Records the taxonomy does not order are separate findings.
+        from vdentify.knowledge_loader import is_taxonomy_ancestor
+
+        unordered = sorted(
+            {
+                component.cwe_id
+                for component in components
+                if component.cwe_id != finding.cwe_id
+                and not is_taxonomy_ancestor(component.cwe_id, finding.cwe_id)
+            }
+        )
+        if unordered:
+            # Not fatal. The subsumed components are still carried in
+            # ``correlated_from``, so nothing the run established is lost from the
+            # report; what is wrong is the headline classification the writer chose.
+            # Raising here cost a complete analysis over a presentation choice --
+            # one measured run died at the report stage after five evidence rounds --
+            # and the finding set is still checked for completeness below.
+            logger.warning(
+                "Correlated finding %r classified %s subsumes %s, which the taxonomy "
+                "does not place above it; these are better reported separately",
+                finding.function_name,
+                finding.cwe_id,
+                ", ".join(unordered),
             )
         # Components must be genuinely linked by this run's evidence: their functions
         # must be connected via verified direct call edges. Local value-flow evidence
@@ -670,6 +694,7 @@ def _build_report_without_findings(diff_result: Any) -> Any:
 # candidate finding. Excludes severity/cvss_estimate (set deterministically in
 # finalize_cvss), patch_description (report-only narrative), and correlated_from.
 _PRESERVED_STANDALONE_FIELDS = (
+    "function_name",
     "vulnerability_type",
     "cwe_id",
     "root_cause",
@@ -906,6 +931,7 @@ def run_analysis(
         from vdentify.knowledge_loader import (
             get_cwe_classification_reference,
             get_cwe_classification_scope,
+            mappable_cwe_ids,
             most_specific_cwe_ids,
             shares_cwe_family,
         )
@@ -1086,6 +1112,41 @@ def run_analysis(
                         source_instruction_address=work_order.source_instruction_address,
                         sink_instruction_address=work_order.sink_instruction_address,
                     )
+                elif work_order.kind == "call_arguments":
+                    raw = call_tool(
+                        binql_tools_by_name["list_call_arguments"],
+                        role=work_order.role,
+                        function_name_or_address=selector,
+                        # The index only. Argument detail for every call in a
+                        # function is a dump, not a map: one measured function
+                        # produced 38k characters of it, retained and re-rendered
+                        # every later round. The analyst narrows by callee itself,
+                        # and its own call is transient.
+                        # A bare order asks for the index; an order naming a callee
+                        # in related_functions asks what that one call receives.
+                        callee_name_contains=(
+                            work_order.related_functions[0]
+                            if work_order.related_functions
+                            else ""
+                        ),
+                        include_arguments=bool(work_order.related_functions),
+                        offset=0,
+                        limit=60 if not work_order.related_functions else 20,
+                    )
+                elif work_order.kind == "def_use_summary":
+                    raw = call_tool(
+                        binql_tools_by_name["summarize_local_def_use_edges"],
+                        role=work_order.role,
+                        function_name_or_address=selector,
+                    )
+                elif work_order.kind == "def_use_edges":
+                    raw = call_tool(
+                        binql_tools_by_name["list_local_def_use_edges"],
+                        role=work_order.role,
+                        function_name_or_address=selector,
+                        offset=0,
+                        limit=200,
+                    )
                 elif work_order.kind == "callers":
                     raw = call_tool(
                         binql_tools_by_name["get_callers"],
@@ -1103,6 +1164,19 @@ def run_analysis(
                         binql_tools_by_name["verify_call_chain"],
                         role=work_order.role,
                         function_names=work_order.related_functions,
+                    )
+                elif work_order.kind == "call_path":
+                    # The order names the destination in related_functions; the
+                    # candidate selector is the origin, so one entry is enough.
+                    raw = call_tool(
+                        binql_tools_by_name["find_call_path"],
+                        role=work_order.role,
+                        from_function=selector,
+                        to_function=(
+                            work_order.related_functions[0]
+                            if work_order.related_functions
+                            else ""
+                        ),
                     )
                 elif work_order.kind == "assembly_diff":
                     paired_selector = work_order.paired_function_name_or_address.strip()
@@ -1190,6 +1264,9 @@ def run_analysis(
         def analyze_candidate(call: CandidateAnalysisCall):
             candidate = call.candidate
             work_orders = call.work_orders
+            selected_skill_ids = tuple(
+                skill.skill_id for skill in call.selected_skills
+            )
             observer = initial_observer
             if call.frontier_round is not None and runtime_context.run_id is not None:
                 from vdentify.runtime.candidate_observer import EventCandidatePipelineObserver
@@ -1208,6 +1285,7 @@ def run_analysis(
             investigation = investigation_cache.get(
                 candidate,
                 call.prior_hypotheses,
+                selected_skill_ids,
             )
             investigation_metrics = CandidateRunMetrics()
             if investigation is None:
@@ -1216,6 +1294,7 @@ def run_analysis(
                     work_orders,
                     worker_binql_tools(),
                     call.prior_hypotheses,
+                    selected_skill_ids,
                 )
                 event_context = (
                     event_scope(
@@ -1262,6 +1341,7 @@ def run_analysis(
                     candidate,
                     investigation,
                     call.prior_hypotheses,
+                    selected_skill_ids,
                 )
                 investigation_usage = investigation_result.token_usage
                 investigation_metrics = CandidateRunMetrics(
@@ -1374,7 +1454,8 @@ def run_analysis(
             candidate_cwe_ids = most_specific_cwe_ids(
                 cwe_id
                 for hypothesis in classifiable_hypotheses
-                for cwe_id in hypothesis.candidate_cwe_ids
+                for proposal in [hypothesis.candidate_cwe_ids]
+                for cwe_id in mappable_cwe_ids(proposal)
             )
             cwe_reference = get_cwe_classification_reference(candidate_cwe_ids)
             cwe_scope = get_cwe_classification_scope(candidate_cwe_ids)
@@ -1383,6 +1464,7 @@ def run_analysis(
                     candidate,
                     investigation,
                     cwe_reference,
+                    call.gate_rejections,
                 )
             )
             classification_scope_id = (
@@ -1988,6 +2070,8 @@ def _preflight_check(mcp: "MCPConnection") -> None:
         "get_callees",
         "get_function_types",
         "list_local_def_use_edges",
+        "summarize_local_def_use_edges",
+        "list_call_arguments",
         "check_local_microcode_def_use",
         "verify_call_chain",
     }

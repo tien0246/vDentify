@@ -101,9 +101,12 @@ def test_deep_analysis_tool_set_matches_surviving_binql_tools():
         "get_function_types",
         "get_microcode_slice",
         "list_local_def_use_edges",
+        "summarize_local_def_use_edges",
+        "list_call_arguments",
         "read_memory",
         "check_local_microcode_def_use",
         "verify_call_chain",
+        "find_call_path",
     }
     assert DEEP_ANALYSIS_TOOLS == focused_tools
 
@@ -256,8 +259,8 @@ def test_the_skill_catalog_is_the_only_enumeration_of_invariant_families():
 
     template = " ".join(INVESTIGATION_TASK_TEMPLATE.lower().split())
 
-    assert "the analysis procedures offered to you are that list" in template
-    assert "a change may fit none of them" in template
+    assert "selected before this task from deterministic structural evidence" in template
+    assert "selection says only that a procedure may be relevant" in template
     # Naming any single family in the task would make it the one the analyst reads
     # first, whether or not its procedure fits the evidence.
     for name in ANALYSIS_SKILL_NAMES:
@@ -266,10 +269,7 @@ def test_the_skill_catalog_is_the_only_enumeration_of_invariant_families():
         assert family not in template
 
 
-def test_analysis_skills_parse_and_stay_undisclosed_until_loaded():
-    # Only the procedure the analyst reaches for enters the prompt; discovery alone
-    # announces name and description. Pin that CrewAI can parse each skill and that
-    # discovery does not inline the bodies.
+def test_analysis_skills_parse_as_repository_owned_procedures():
     from crewai.skills import discover_skills
     from crewai.skills.models import INSTRUCTIONS
 
@@ -283,14 +283,10 @@ def test_analysis_skills_parse_and_stay_undisclosed_until_loaded():
     assert sorted(skill.frontmatter.name for skill in skills) == ANALYSIS_SKILL_NAMES
     for skill in skills:
         assert skill.disclosure_level < INSTRUCTIONS
-        # A description that defers to a selection step the pipeline does not
-        # perform would stop the analyst ever loading the procedure.
-        assert "deterministic structural evidence selected" not in (
-            skill.frontmatter.description
-        )
+        assert skill.frontmatter.description
 
 
-def test_analysis_skills_reach_the_analyst_but_not_the_classifier(monkeypatch):
+def test_only_selected_analysis_skills_reach_the_candidate_analyst(monkeypatch):
     # The classifier must not reopen a semantic question the investigation
     # resolved, so investigation procedures belong to the analyst alone.
     from vdentify.agents import candidate_analyst
@@ -298,15 +294,26 @@ def test_analysis_skills_reach_the_analyst_but_not_the_classifier(monkeypatch):
     monkeypatch.setattr(candidate_analyst, "get_llm", lambda _name: None)
 
     analyst = candidate_analyst.create_candidate_analyst(
-        [], max_iter=5, verbose=False
+        [],
+        max_iter=5,
+        verbose=False,
+        selected_skill_ids=("bounds-capacity-guard",),
     )
     classifier = candidate_analyst.create_candidate_classifier(
         max_iter=5, verbose=False
     )
 
-    assert sorted(skill.frontmatter.name for skill in analyst.skills) == (
-        ANALYSIS_SKILL_NAMES
-    )
+    assert [skill.frontmatter.name for skill in analyst.skills] == [
+        "bounds-capacity-guard"
+    ]
+    # Selection narrows what is offered; it does not disclose one. CrewAI renders
+    # an INSTRUCTIONS-level skill into the prompt on every execution, so a selected
+    # procedure has to stay at METADATA and reach the prompt only when the analyst
+    # loads it. This asserted ``.instructions`` and so required the opposite.
+    from crewai.skills.models import INSTRUCTIONS
+
+    assert analyst.skills[0].disclosure_level < INSTRUCTIONS
+    assert analyst.skills[0].frontmatter.description
     assert not classifier.skills
 
 
@@ -355,11 +362,42 @@ def _labelled_candidate():
                 fingerprint=f"FINGERPRINT-DIGEST-{index}",
                 instances=[SemanticChangeInstance(candidate_id="CANDIDATE-DIGEST")],
                 occurrence_count=1,
-                provenance="normalized_pseudocode",
+                provenance="normalized_ctree",
             )
             for index in (1, 2)
         ],
     )
+
+
+def test_llm_evidence_context_omits_internal_skill_selection_signals():
+    from vdentify.agents.crew import _labelled_evidence_context
+    from vdentify.schemas.labels import change_labels
+    from vdentify.schemas.models import CodeDiffHunk, StructuredSignalProfile
+
+    candidate = _labelled_candidate()
+    candidate.structured_diff_hunks = [
+        CodeDiffHunk(
+            before_start=1,
+            before_end=1,
+            after_start=1,
+            after_end=1,
+            lines=["after: changed operation"],
+            selection_signals=[
+                StructuredSignalProfile(
+                    side="after",
+                    signals=["control", "memory_access"],
+                    operation_count=1,
+                )
+            ],
+        )
+    ]
+
+    context = _labelled_evidence_context(
+        candidate,
+        change_labels(candidate.change_units),
+    )
+
+    assert "selection_signals" not in context["structured_diff_hunks"][0]
 
 
 def test_investigation_prompt_carries_labels_and_leaks_no_digest(monkeypatch):
@@ -487,6 +525,130 @@ def test_classification_prompt_carries_labels_and_leaks_no_digest(monkeypatch):
     assert "The valid labels are exactly: H1" in task.description
 
 
+def test_a_rejected_classification_is_restated_to_the_round_that_retries_it(monkeypatch):
+    """The retry is told what its own last answer failed on.
+
+    A dropped finding costs a round, and the retry used to receive exactly the
+    inputs that produced the dropped answer: one measured candidate rebuilt a
+    byte-identical classification prompt in rounds one and three and was dropped
+    for naming a Pillar both times.
+    """
+    from vdentify.agents.crew import create_candidate_classification_crew
+    from vdentify.schemas.models import CandidateInvestigation, WeaknessHypothesis
+
+    _stub_agent_construction(monkeypatch)
+    candidate = _labelled_candidate()
+    investigation = CandidateInvestigation(
+        candidate_id=candidate.candidate_id,
+        analyses=[],
+        weakness_hypotheses=[
+            WeaknessHypothesis(
+                invariant="The destination must stay inside its allocated object.",
+                causal_operation="copies a caller-supplied length",
+                demonstrated_effect="writes past the destination object",
+                exploitation_primitive="Write beyond the destination object boundary.",
+                causal_chain=[
+                    "The caller controls the copy length.",
+                    "The copy writes beyond the destination object.",
+                ],
+                candidate_cwe_ids=["CWE-787"],
+                evidence_ids=["before-code-evidence"],
+            )
+        ],
+    )
+    rejection = "copy_field CWE-664 (hypothesis h1): names a Pillar abstraction"
+
+    _crew, retried = create_candidate_classification_crew(
+        candidate,
+        investigation,
+        "CWE-787: Out-of-bounds Write",
+        (rejection,),
+    )
+    _crew, first = create_candidate_classification_crew(
+        candidate, investigation, "CWE-787: Out-of-bounds Write"
+    )
+
+    assert rejection in retried.description
+    # The verdict is on the answer, so the first attempt is never told about one.
+    assert rejection not in first.description
+    assert retried.description != first.description
+
+
+class TestChainTerminalScope:
+    """A chain that reaches an operation must put that operation in scope.
+
+    ``candidate_cwe_ids`` decides what the classification stage may select. A
+    measured round wrote a chain ending "reaches memcpy followed by terminator
+    and, in pattern mode, marker writes through the selected in-place region"
+    and proposed ``['CWE-20']`` — input validation — so the stage could report
+    only the parser. Across six archived attempts on that candidate the expected
+    write record never entered scope at all.
+    """
+
+    @staticmethod
+    def _hypothesis(**overrides):
+        from vdentify.schemas.models import WeaknessHypothesis
+
+        fields = {
+            "invariant": "The destination must stay inside its allocated object.",
+            "causal_operation": "copies a length derived from a divergent cursor",
+            "demonstrated_effect": "writes past the destination object",
+            "causal_chain": [
+                "The guard compares the decoded length against a derived span.",
+                "The before side reaches memcpy and the terminator writes.",
+            ],
+            "candidate_cwe_ids": ["CWE-20"],
+            "chain_terminal_cwe_id": "CWE-787",
+        }
+        fields.update(overrides)
+        return WeaknessHypothesis(**fields)
+
+    def test_the_terminal_record_joins_the_scope_it_was_left_out_of(self):
+        hypothesis = self._hypothesis()
+
+        assert hypothesis.candidate_cwe_ids == ["CWE-20", "CWE-787"]
+
+    def test_a_terminal_already_proposed_is_not_repeated(self):
+        hypothesis = self._hypothesis(candidate_cwe_ids=["CWE-787", "CWE-20"])
+
+        assert hypothesis.candidate_cwe_ids == ["CWE-787", "CWE-20"]
+
+    def test_the_answer_is_canonicalized_like_every_other_record(self):
+        hypothesis = self._hypothesis(chain_terminal_cwe_id="cwe-0787")
+
+        assert hypothesis.chain_terminal_cwe_id == "CWE-787"
+        assert hypothesis.candidate_cwe_ids == ["CWE-20", "CWE-787"]
+
+    def test_a_chain_without_a_terminal_record_is_sent_back(self):
+        from vdentify.agents.crew import _investigation_label_check
+
+        check = _investigation_label_check({}, {})
+        typed = SimpleNamespace(
+            weakness_hypotheses=[self._hypothesis(chain_terminal_cwe_id="")],
+            hypothesis_refutations=[],
+        )
+
+        message = check(typed)
+
+        assert "chain_terminal_cwe_id" in message
+        assert "memcpy" in message
+
+    def test_a_hypothesis_with_no_chain_yet_is_not_asked(self):
+        from vdentify.agents.crew import _investigation_label_check
+
+        check = _investigation_label_check({}, {})
+        typed = SimpleNamespace(
+            weakness_hypotheses=[
+                self._hypothesis(causal_chain=[], chain_terminal_cwe_id="")
+            ],
+            hypothesis_refutations=[],
+        )
+
+        # A record still gathering evidence cannot answer where its chain ends,
+        # and spending a retry on that question would buy nothing.
+        assert check(typed) == ""
+
+
 def test_an_incomplete_hypothesis_is_offered_no_classification_label(monkeypatch):
     """A finding named from it would be discarded by the gate after the rounds end.
 
@@ -537,7 +699,7 @@ def test_labelled_evidence_context_names_change_units_by_label_not_digest():
                 fingerprint="fingerprint-digest",
                 instances=[SemanticChangeInstance(candidate_id="candidate-digest")],
                 occurrence_count=1,
-                provenance="normalized_pseudocode",
+                provenance="normalized_ctree",
             )
         ],
     )
@@ -611,6 +773,7 @@ def test_task_templates_declare_exactly_the_values_their_builders_substitute():
         "work_order_json",
         "prior_hypothesis_json",
         "change_label_line",
+        "selected_skill_line",
     }
     assert placeholders(CLASSIFICATION_TASK_TEMPLATE) == {
         "scope_block",
@@ -618,6 +781,7 @@ def test_task_templates_declare_exactly_the_values_their_builders_substitute():
         "investigation_json",
         "cwe_reference",
         "hypothesis_label_line",
+        "gate_rejection_line",
     }
 
 
@@ -733,6 +897,135 @@ def test_typed_output_guardrail_accepts_a_valid_object_after_prose():
     assert output.pydantic == investigation
 
 
+def test_a_prose_answer_is_structured_instead_of_re_investigated():
+    """A rejected answer is not reformatted — CrewAI re-runs the whole task.
+
+    A measured candidate concluded ``supported`` with a complete causal chain,
+    emitted it as Markdown, and the tool-capable retry spent twenty further tool
+    calls to conclude ``rejected``. Transcribing the answer keeps the decision the
+    evidence already produced.
+    """
+    from vdentify.agents.crew import _typed_output_guardrail
+    from vdentify.schemas.models import CandidateInvestigation
+
+    investigation = CandidateInvestigation(
+        analyses=[],
+        conclusion="supported",
+        conclusion_reason="The before side leaves the object reachable by nothing.",
+    )
+    calls = []
+
+    class _Llm:
+        def call(self, messages, tools=None, response_model=None):
+            calls.append((messages, tools, response_model))
+            return investigation
+
+    output = SimpleNamespace(
+        pydantic=None,
+        raw="## Candidate Investigation\n\n**conclusion:** supported\n",
+    )
+    guardrail = _typed_output_guardrail(
+        "CandidateInvestigation",
+        model=CandidateInvestigation,
+        agent=SimpleNamespace(llm=_Llm()),
+    )
+
+    assert guardrail(output) == (True, output)
+    assert output.pydantic == investigation
+    messages, tools, response_model = calls[0]
+    # The schema has to bind at the endpoint, not in the prompt: a response model
+    # with no tools is the shape CompatibleCompletion answers with a native JSON
+    # Schema or JSON object response format, and tools would force it back to a
+    # prompt-constrained call — the same unenforced shape that emitted Markdown.
+    assert response_model is CandidateInvestigation
+    assert tools is None
+    assert [message["role"] for message in messages] == ["system", "user"]
+    assert messages[1]["content"] == output.raw
+
+
+def test_a_structured_answer_still_has_to_satisfy_the_label_checks():
+    from vdentify.agents.crew import (
+        _investigation_label_check,
+        _typed_output_guardrail,
+    )
+    from vdentify.schemas.models import CandidateInvestigation, HypothesisRefutation
+
+    class _Llm:
+        def call(self, messages, response_model=None):
+            return CandidateInvestigation(
+                analyses=[],
+                hypothesis_refutations=[
+                    HypothesisRefutation(
+                        hypothesis_label="H7",
+                        hypothesis_id="hypothesis-7",
+                        reason="The cited body contradicts the claimed step.",
+                    )
+                ],
+                conclusion="rejected",
+                conclusion_reason="The before side upholds the invariant.",
+            )
+
+    guardrail = _typed_output_guardrail(
+        "CandidateInvestigation",
+        _investigation_label_check({"H1": "digest-a"}, {"C1": "change-a"}),
+        model=CandidateInvestigation,
+        agent=SimpleNamespace(llm=_Llm()),
+    )
+
+    accepted, feedback = guardrail(
+        SimpleNamespace(pydantic=None, raw="**H7 is refuted.**")
+    )
+
+    assert accepted is False
+    assert "H7" in feedback
+
+
+def test_a_failed_transcription_falls_back_to_re_prompting():
+    """The fallback has to be the behaviour that existed before transcribing."""
+    from vdentify.agents.crew import _typed_output_guardrail
+    from vdentify.schemas.models import CandidateInvestigation
+
+    class _Llm:
+        def call(self, messages, response_model=None):
+            raise RuntimeError("endpoint refused the response schema")
+
+    guardrail = _typed_output_guardrail(
+        "CandidateInvestigation",
+        model=CandidateInvestigation,
+        agent=SimpleNamespace(llm=_Llm()),
+    )
+
+    accepted, feedback = guardrail(
+        SimpleNamespace(pydantic=None, raw="## Candidate Investigation")
+    )
+
+    assert accepted is False
+    assert "CandidateInvestigation" in feedback
+
+
+def test_an_answer_that_already_parses_is_never_sent_for_transcription():
+    from vdentify.agents.crew import _typed_output_guardrail
+    from vdentify.schemas.models import CandidateInvestigation
+
+    class _Llm:
+        def call(self, messages, response_model=None):
+            raise AssertionError("a parseable answer must not cost a call")
+
+    investigation = CandidateInvestigation(
+        analyses=[],
+        conclusion="rejected",
+        conclusion_reason="The changed operations establish no security effect.",
+    )
+    output = SimpleNamespace(pydantic=None, raw=investigation.model_dump_json())
+    guardrail = _typed_output_guardrail(
+        "CandidateInvestigation",
+        model=CandidateInvestigation,
+        agent=SimpleNamespace(llm=_Llm()),
+    )
+
+    assert guardrail(output) == (True, output)
+
+
 def test_typed_output_guardrail_rejects_an_unknown_semantic_change_label():
     from vdentify.agents.crew import (
         _investigation_label_check,
@@ -804,6 +1097,38 @@ def test_classification_guardrail_rejects_a_finding_with_no_hypothesis_label():
     accepted, feedback = guardrail(output)
     assert accepted is False
     assert "CWE-787" in feedback
+    assert "H1" in feedback
+
+
+def test_classification_guardrail_rejects_an_adjudication_with_no_hypothesis_label():
+    """The schema accepts the empty label only because the pipeline writes it back.
+
+    Resolution clears a consumed label, and the checkpoint has to be able to read
+    that record again, so the field's pattern admits the empty string. Nothing the
+    classifier itself produces may already be in that state, which is what this
+    guardrail keeps true.
+    """
+    from vdentify.agents.crew import (
+        _classification_label_check,
+        _typed_output_guardrail,
+    )
+
+    guardrail = _typed_output_guardrail(
+        "CandidateClassification",
+        _classification_label_check({"H1": "digest-a"}),
+    )
+    output = SimpleNamespace(
+        pydantic=SimpleNamespace(
+            findings=[],
+            cwe_adjudications=[
+                SimpleNamespace(hypothesis_label="", selected_cwe_id="CWE-125")
+            ],
+        )
+    )
+
+    accepted, feedback = guardrail(output)
+    assert accepted is False
+    assert "CWE-125" in feedback
     assert "H1" in feedback
 
 
@@ -1205,9 +1530,11 @@ def test_report_task_does_not_ask_for_fields_the_pipeline_overwrites():
     instructed = sorted(field for field in overwritten if f"• {field}:" in DESCRIPTION)
 
     assert instructed == []
-    # The four it does own are still spelled out.
-    for field in ("function_name", "function_address", "patch_description",
-                  "correlated_from"):
+    # The three it does own are still spelled out. function_name is not among them:
+    # it is re-pinned from the source candidate, because a name the writer retypes is
+    # an opaque token whose transcription slip cannot be normalized the way a
+    # differently spelled address can, and one measured run aborted on exactly that.
+    for field in ("function_address", "patch_description", "correlated_from"):
         assert f"• {field}:" in DESCRIPTION
 
 
@@ -1242,7 +1569,8 @@ def test_investigation_task_permits_an_empty_hypothesis_list():
     template = " ".join(INVESTIGATION_TASK_TEMPLATE.lower().split())
 
     assert "emit zero or more weaknesshypothesis records" in template
-    assert "emit none when no causal security weakness satisfies" in template
+    assert "emit no hypothesis only when the evidence establishes neither" in template
+    assert "retain a hypothesis as unresolved" in template
     assert "emit one weaknesshypothesis per plausible causal primitive" not in template
 
 
@@ -1591,3 +1919,168 @@ class TestAddedFamilyObligations:
         body = _skill_bodies()["managed-reachability-root"]
 
         assert "not a side missing the record" in body
+
+
+def test_a_pillar_classification_is_rejected_before_it_costs_an_evidence_round():
+    """The finding gate already discards a Pillar, so accepting one wastes a round.
+
+    One measured candidate lost two of five rounds to a Pillar the supplied
+    reference never listed: the classifier named it, the round completed, and the
+    gate dropped every finding it produced.
+    """
+    from vdentify.agents.crew import _classification_label_check
+
+    check = _classification_label_check({"H1": "hypothesis-1"})
+    pillar = SimpleNamespace(
+        findings=[
+            SimpleNamespace(hypothesis_label="H1", cwe_id="CWE-664"),
+        ],
+        cwe_adjudications=[SimpleNamespace(hypothesis_label="H1")],
+    )
+    reportable = SimpleNamespace(
+        findings=[
+            SimpleNamespace(hypothesis_label="H1", cwe_id="CWE-416"),
+        ],
+        cwe_adjudications=[SimpleNamespace(hypothesis_label="H1")],
+    )
+
+    message = check(pillar)
+
+    assert "CWE-664" in message
+    assert "Pillar" in message
+    # A Class is deliberately still allowed: evidence cannot always narrow further.
+    assert check(reportable) == ""
+
+
+def test_a_discouraged_mapping_is_rejected_before_it_costs_an_evidence_round():
+    """MITRE states per record whether it may classify a real weakness.
+
+    Measured runs settled on CWE-20 and CWE-119, which MITRE marks Discouraged, for
+    changes whose evidence supported a mappable descendant. Abstraction alone does
+    not catch either: CWE-119 is a Class, and the Pillar rule deliberately allows a
+    Class because evidence cannot always narrow past one.
+    """
+    from vdentify.agents.crew import (
+        _classification_label_check,
+        _typed_output_guardrail,
+    )
+
+    guardrail = _typed_output_guardrail(
+        "CandidateClassification",
+        _classification_label_check({"H1": "digest-a"}),
+    )
+    output = SimpleNamespace(
+        pydantic=SimpleNamespace(
+            findings=[SimpleNamespace(hypothesis_label="H1", cwe_id="CWE-119")],
+            cwe_adjudications=[
+                SimpleNamespace(hypothesis_label="H1", selected_cwe_id="CWE-119")
+            ],
+        )
+    )
+
+    accepted, feedback = guardrail(output)
+    assert accepted is False
+    assert "CWE-119" in feedback
+
+
+def test_a_mappable_class_is_not_rejected_by_the_mapping_usage_rule():
+    """A broad-but-usable record stays selectable; only MITRE's refusal blocks one."""
+    from vdentify.knowledge_loader import is_discouraged_taxonomy_mapping
+
+    # CWE-672 is a Class MITRE marks Allowed; CWE-119 is a Class it marks Discouraged.
+    assert not is_discouraged_taxonomy_mapping("CWE-672")
+    assert is_discouraged_taxonomy_mapping("CWE-119")
+    assert not is_discouraged_taxonomy_mapping("CWE-787")
+
+
+def test_a_supported_hypothesis_with_no_finding_is_refused():
+    """The task says a retained hypothesis owes a finding or a taxonomy gap.
+
+    Nothing checked that direction. One measured candidate carried a supported
+    hypothesis proposing CWE-787 and CWE-119, emitted no finding or adjudication for
+    it, and reported only a parser record from a sibling hypothesis — while both
+    proposed records were present in the supplied reference.
+    """
+    from vdentify.agents.crew import (
+        _classification_label_check,
+        _typed_output_guardrail,
+    )
+
+    guardrail = _typed_output_guardrail(
+        "CandidateClassification",
+        _classification_label_check(
+            {"H1": "digest-a", "H2": "digest-b"},
+            {"H2": ("CWE-787", "CWE-119")},
+        ),
+    )
+    output = SimpleNamespace(
+        pydantic=SimpleNamespace(
+            findings=[SimpleNamespace(hypothesis_label="H1", cwe_id="CWE-1288")],
+            cwe_adjudications=[
+                SimpleNamespace(hypothesis_label="H1", selected_cwe_id="CWE-1288")
+            ],
+        )
+    )
+
+    accepted, feedback = guardrail(output)
+    assert accepted is False
+    assert "H2" in feedback
+    assert "CWE-787" in feedback
+
+
+def test_an_answered_hypothesis_passes_the_same_check():
+    """Declining is allowed; going silent is not."""
+    from vdentify.agents.crew import (
+        _classification_label_check,
+        _typed_output_guardrail,
+    )
+
+    guardrail = _typed_output_guardrail(
+        "CandidateClassification",
+        _classification_label_check({"H1": "digest-a"}, {"H1": ("CWE-787",)}),
+    )
+    output = SimpleNamespace(
+        pydantic=SimpleNamespace(
+            findings=[SimpleNamespace(hypothesis_label="H1", cwe_id="CWE-787")],
+            cwe_adjudications=[
+                SimpleNamespace(hypothesis_label="H1", selected_cwe_id="CWE-787")
+            ],
+        )
+    )
+
+    accepted, _ = guardrail(output)
+    assert accepted is True
+
+
+def test_reintroducing_a_refuted_hypothesis_is_caught_by_the_guardrail():
+    """The round-level check runs after the round is already paid for.
+
+    Reintroducing a refuted claim fails the round downstream, so on the last round
+    the candidate ends in agent_error and an assessment built over every earlier
+    round is discarded. Two of ten measured attempts were lost that way. Caught in
+    the guardrail it costs one retry that names the claim.
+    """
+    from vdentify.agents.crew import (
+        _investigation_label_check,
+        _typed_output_guardrail,
+    )
+
+    guardrail = _typed_output_guardrail(
+        "CandidateInvestigation",
+        _investigation_label_check({"H1": "digest-a"}, {}, {"H1": "digest-a"}),
+    )
+    output = SimpleNamespace(
+        pydantic=SimpleNamespace(
+            weakness_hypotheses=[
+                SimpleNamespace(
+                    hypothesis_id="digest-a", refines="", change_labels=[]
+                )
+            ],
+            hypothesis_refutations=[],
+        )
+    )
+
+    accepted, feedback = guardrail(output)
+    assert accepted is False
+    assert "H1" in feedback
+    assert "refines" in feedback

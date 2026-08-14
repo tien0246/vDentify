@@ -17,7 +17,7 @@ import threading
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal, Protocol, cast
+from typing import Literal, Protocol, TypedDict, cast
 
 from fastmcp import FastMCP
 from starlette.requests import Request
@@ -155,6 +155,20 @@ def _configured_database_path() -> str:
     return _validate_database_path(str(output_root / "codeql-db"))
 
 
+def _database_has_relation(relation: str) -> bool:
+    """Whether the mounted database was extracted with one optional relation.
+
+    A database retains the dbscheme used when it was built. Analysis-only reruns
+    may therefore use a database older than the current query pack. Optional
+    evidence must be gated on that stored contract instead of making every query
+    import a relation the database cannot resolve.
+    """
+    database = Path(_configured_database_path())
+    dbscheme = database / "db-binary" / "binary.dbscheme"
+    declaration = re.compile(rf"(?m)^{re.escape(relation)}\s*\(")
+    return declaration.search(dbscheme.read_text(encoding="utf-8")) is not None
+
+
 def _readiness_error() -> str | None:
     """Return why the BinQL service is not ready, or ``None`` when ready."""
     try:
@@ -206,60 +220,6 @@ def _evidence_reference(role: InputRole, context: dict) -> dict:
         "line_count": len(code.splitlines()),
         "content_digest": digest,
     }
-
-
-def _diff_hunks(
-    before_code: str,
-    after_code: str,
-    *,
-    context_lines: int,
-    hunk_offset: int,
-    hunk_limit: int,
-    hunk_line_limit: int,
-) -> tuple[list[dict], bool]:
-    diff = list(
-        difflib.unified_diff(
-            before_code.splitlines(),
-            after_code.splitlines(),
-            fromfile="before",
-            tofile="after",
-            n=context_lines,
-            lineterm="",
-        )
-    )
-    header = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
-    raw_hunks: list[dict] = []
-    current: dict | None = None
-    for line in diff[2:]:
-        match = header.match(line)
-        if match:
-            if current is not None:
-                raw_hunks.append(current)
-            before_start = int(match.group(1))
-            before_count = int(match.group(2) or "1")
-            after_start = int(match.group(3))
-            after_count = int(match.group(4) or "1")
-            current = {
-                "before_start": before_start,
-                "before_end": before_start + before_count,
-                "after_start": after_start,
-                "after_end": after_start + after_count,
-                "lines": [],
-                "truncated": False,
-            }
-            continue
-        if current is not None:
-            current["lines"].append(line)
-    if current is not None:
-        raw_hunks.append(current)
-
-    selected = raw_hunks[hunk_offset : hunk_offset + hunk_limit]
-    for hunk in selected:
-        lines = hunk["lines"]
-        if len(lines) > hunk_line_limit:
-            hunk["lines"] = lines[:hunk_line_limit]
-            hunk["truncated"] = True
-    return selected, hunk_offset + len(selected) < len(raw_hunks)
 
 
 def _compact_side(
@@ -380,6 +340,20 @@ class _StructuredOperation:
     text: str
 
 
+class _StructuredOperationRecord(TypedDict):
+    """Serialized operation plus extractor-derived semantic traits."""
+
+    instruction_index: str
+    instruction_address: str
+    instruction_op: str
+    expression_index: str
+    expression_address: str
+    expression_op: str
+    text: str
+    canonical: str
+    signals: list[str]
+
+
 def _canonical_structured_operation(
     operation: _StructuredOperation,
     nodes: dict[int, _StructuredExpressionNode],
@@ -424,9 +398,34 @@ def _canonical_structured_operation(
     return json.dumps(encode(operation.root_index), sort_keys=True, separators=(",", ":"))
 
 
+def _structured_operation_traits(
+    operation: _StructuredOperation,
+    nodes: dict[int, _StructuredExpressionNode],
+    node_traits: dict[int, set[str]],
+) -> list[str]:
+    """Collect traits emitted by ida-domain for one instruction/root subtree."""
+    children: dict[int, list[int]] = {}
+    for node in nodes.values():
+        children.setdefault(node.parent_index, []).append(node.index)
+
+    indexes = {operation.instruction_index}
+    pending = [operation.root_index]
+    while pending:
+        index = pending.pop()
+        if index in indexes:
+            continue
+        indexes.add(index)
+        pending.extend(children.get(index, ()))
+    return sorted({
+        trait
+        for index in indexes
+        for trait in node_traits.get(index, ())
+    })
+
+
 def _query_structured_operations(
     selectors: dict[InputRole, list[str]],
-) -> dict[tuple[str, str, str], list[dict[str, str]]]:
+) -> dict[tuple[str, str, str], list[_StructuredOperationRecord]]:
     """Return CTree statement roots for each requested function.
 
     A root expression is the direct child of a CTree instruction. It keeps a
@@ -561,6 +560,28 @@ def _query_structured_operations(
             value=str(value),
         )
 
+    traits: dict[tuple[str, str, str], dict[int, set[str]]] = {}
+    if _database_has_relation("pseudocode_node_traits"):
+        trait_query = f"""
+            import Binary
+            from Binary::BinaryInput input, Binary::Function f,
+              Binary::PseudocodeNode node, string inputRole,
+              string functionAddress, int nodeIndex, string trait
+            where input.getFile() = f.getFile() and inputRole = input.getRole() and
+              functionAddress = f.getAddressStart() and nodeIndex = node.getIndex() and
+              ({" or ".join(filters)}) and node.getFunction() = f and
+              trait = node.getTrait()
+            select inputRole, f.getName(), functionAddress, nodeIndex, trait
+            order by inputRole, functionAddress, nodeIndex, trait
+        """
+        for role, name, function_address, node_index, trait in _run_json_query(
+            trait_query
+        ):
+            key = (str(role), str(name), str(function_address))
+            traits.setdefault(key, {}).setdefault(int(node_index), set()).add(
+                str(trait)
+            )
+
     return {
         key: [
             {
@@ -574,6 +595,11 @@ def _query_structured_operations(
                 "canonical": _canonical_structured_operation(
                     operation, nodes.get(key, {})
                 ),
+                "signals": _structured_operation_traits(
+                    operation,
+                    nodes.get(key, {}),
+                    traits.get(key, {}),
+                ),
             }
             for operation in sorted(
                 by_root.values(),
@@ -584,7 +610,7 @@ def _query_structured_operations(
     }
 
 
-def _format_structured_operation(operation: dict[str, str]) -> str:
+def _format_structured_operation(operation: _StructuredOperationRecord) -> str:
     return (
         f"@{operation['instruction_address']} "
         f"[{operation['instruction_op']}/{operation['expression_op']}] "
@@ -592,9 +618,164 @@ def _format_structured_operation(operation: dict[str, str]) -> str:
     )
 
 
+_STRUCTURED_LOCAL_FIELD = re.compile(r'"local":"(\d+)"')
+
+
+def _structured_operation_key(
+    operation: _StructuredOperationRecord, canonical: str
+) -> str:
+    return f"{operation['instruction_op']}\0{operation['expression_op']}\0{canonical}"
+
+
+def _local_index_bijection(
+    before_operations: list[_StructuredOperationRecord],
+    after_operations: list[_StructuredOperationRecord],
+) -> dict[str, str]:
+    """Map before-side local indices onto the after-side ones they correspond to.
+
+    A recompiled function keeps its operations but the decompiler renumbers the
+    locals around any it had to add, so comparing the raw indices reports an
+    operation that did not change as changed. Aligning first on operation shape
+    alone yields pairs whose locals must correspond; the mapping read off those
+    pairs is what lets the real comparison ignore renumbering without ignoring a
+    genuinely different operand. Deriving the mapping instead of renumbering each
+    side independently matters: independent renumbering diverges whenever the two
+    sides introduce locals in a different order, which reported more changes than
+    the raw indices did.
+    """
+    def erase(canonical: str) -> str:
+        return _STRUCTURED_LOCAL_FIELD.sub('"local":"?"', canonical)
+
+    shape_matcher = difflib.SequenceMatcher(
+        None,
+        [
+            _structured_operation_key(operation, erase(operation["canonical"]))
+            for operation in before_operations
+        ],
+        [
+            _structured_operation_key(operation, erase(operation["canonical"]))
+            for operation in after_operations
+        ],
+        autojunk=False,
+    )
+    votes: dict[str, dict[str, int]] = {}
+    for tag, before_start, before_end, after_start, _ in shape_matcher.get_opcodes():
+        if tag != "equal":
+            continue
+        # Only operations inside the equal block correspond. Reading past its end
+        # pairs unrelated operations and lets their locals outvote the real
+        # correspondence, which produced a mapping that aligned nothing.
+        for offset in range(before_end - before_start):
+            before_index = before_start + offset
+            after_index = after_start + offset
+            if after_index >= len(after_operations):
+                break
+            before_locals = _STRUCTURED_LOCAL_FIELD.findall(
+                before_operations[before_index]["canonical"]
+            )
+            after_locals = _STRUCTURED_LOCAL_FIELD.findall(
+                after_operations[after_index]["canonical"]
+            )
+            if len(before_locals) != len(after_locals):
+                continue
+            for before_local, after_local in zip(before_locals, after_locals):
+                votes.setdefault(before_local, {})
+                votes[before_local][after_local] = (
+                    votes[before_local].get(after_local, 0) + 1
+                )
+
+    # Resolve to a one-to-one mapping. Two before-side locals claiming the same
+    # after-side local would merge distinct operands, so the weaker claim keeps
+    # its own index and stays comparable as itself.
+    mapping: dict[str, str] = {}
+    claimed: set[str] = set()
+    for before_local, counts in sorted(
+        votes.items(), key=lambda item: (-sum(item[1].values()), item[0])
+    ):
+        for after_local, _ in sorted(
+            counts.items(), key=lambda item: (-item[1], item[0])
+        ):
+            if after_local not in claimed:
+                mapping[before_local] = after_local
+                claimed.add(after_local)
+                break
+    return mapping
+
+
+def _canonical_tree_with_abstract_locals(
+    canonical: str,
+    *,
+    side: Literal["before", "after"],
+    before_to_after: dict[str, str],
+    local_identities: dict[str, int],
+) -> object:
+    """Return a canonical tree whose local IDs are stable across functions."""
+    if not canonical:
+        return {}
+    tree = json.loads(canonical)
+    mapped_after = set(before_to_after.values())
+
+    def visit(value: object) -> object:
+        if isinstance(value, list):
+            return [visit(item) for item in value]
+        if not isinstance(value, dict):
+            return value
+        normalized: dict[str, object] = {}
+        for key, item in value.items():
+            if key != "local":
+                normalized[key] = visit(item)
+                continue
+            raw_local = str(item)
+            if side == "before" and raw_local in before_to_after:
+                identity = f"shared:{before_to_after[raw_local]}"
+            elif side == "after" and raw_local in mapped_after:
+                identity = f"shared:{raw_local}"
+            else:
+                identity = f"{side}:{raw_local}"
+            normalized[key] = local_identities.setdefault(
+                identity, len(local_identities)
+            )
+        return normalized
+
+    return visit(tree)
+
+
+def _semantic_hunk_fingerprint(
+    group: list[tuple[str, int, int, int, int]],
+    before_operations: list[_StructuredOperationRecord],
+    after_operations: list[_StructuredOperationRecord],
+    before_to_after: dict[str, str],
+) -> str:
+    """Fingerprint changed canonical CTree operations without rendered text."""
+    local_identities: dict[str, int] = {}
+    payload: list[dict[str, object]] = []
+    for tag, before_start, before_end, after_start, after_end in group:
+        if tag == "equal":
+            continue
+        for side, operations, start, end in (
+            ("before", before_operations, before_start, before_end),
+            ("after", after_operations, after_start, after_end),
+        ):
+            for index in range(start, end):
+                operation = operations[index]
+                payload.append({
+                    "side": side,
+                    "instruction_op": operation["instruction_op"],
+                    "expression_op": operation["expression_op"],
+                    "tree": _canonical_tree_with_abstract_locals(
+                        operation["canonical"],
+                        side=cast(Literal["before", "after"], side),
+                        before_to_after=before_to_after,
+                        local_identities=local_identities,
+                    ),
+                })
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+
 def _diff_structured_operations(
-    before_operations: list[dict[str, str]],
-    after_operations: list[dict[str, str]],
+    before_operations: list[_StructuredOperationRecord],
+    after_operations: list[_StructuredOperationRecord],
     *,
     context_lines: int,
     hunk_offset: int,
@@ -602,14 +783,19 @@ def _diff_structured_operations(
     hunk_line_limit: int,
 ) -> tuple[list[dict], bool]:
     """Diff CTree operation roots while retaining source-side instruction addresses."""
+    mapping = _local_index_bijection(before_operations, after_operations)
     before_keys = [
-        f"{operation['instruction_op']}\0{operation['expression_op']}\0"
-        f"{operation['canonical']}"
+        _structured_operation_key(
+            operation,
+            _STRUCTURED_LOCAL_FIELD.sub(
+                lambda match: f'"local":"{mapping.get(match.group(1), match.group(1))}"',
+                operation["canonical"],
+            ),
+        )
         for operation in before_operations
     ]
     after_keys = [
-        f"{operation['instruction_op']}\0{operation['expression_op']}\0"
-        f"{operation['canonical']}"
+        _structured_operation_key(operation, operation["canonical"])
         for operation in after_operations
     ]
     matcher = difflib.SequenceMatcher(None, before_keys, after_keys, autojunk=False)
@@ -618,6 +804,8 @@ def _diff_structured_operations(
     hunks: list[dict] = []
     for group in selected_groups:
         lines: list[str] = []
+        side_signals: dict[str, set[str]] = {"before": set(), "after": set()}
+        side_operation_counts: dict[str, int] = {"before": 0, "after": 0}
         for tag, before_start, before_end, after_start, after_end in group:
             if tag == "equal":
                 lines.extend(
@@ -633,6 +821,13 @@ def _diff_structured_operations(
                 f"after: {_format_structured_operation(after_operations[index])}"
                 for index in range(after_start, after_end)
             )
+            for side, operations, start, end in (
+                ("before", before_operations, before_start, before_end),
+                ("after", after_operations, after_start, after_end),
+            ):
+                side_operation_counts[side] += end - start
+                for index in range(start, end):
+                    side_signals[side].update(operations[index]["signals"])
         truncated = len(lines) > hunk_line_limit
         hunks.append(
             {
@@ -642,6 +837,21 @@ def _diff_structured_operations(
                 "after_end": group[-1][4] + 1,
                 "lines": lines[:hunk_line_limit],
                 "truncated": truncated,
+                "semantic_fingerprint": _semantic_hunk_fingerprint(
+                    group,
+                    before_operations,
+                    after_operations,
+                    mapping,
+                ),
+                "selection_signals": [
+                    {
+                        "side": side,
+                        "signals": sorted(side_signals[side]),
+                        "operation_count": side_operation_counts[side],
+                    }
+                    for side in ("before", "after")
+                    if side_operation_counts[side]
+                ],
             }
         )
     return hunks, hunk_offset + len(selected_groups) < len(groups)
@@ -658,7 +868,7 @@ def compare_function_evidence_batch(
     """Build compact paired evidence for a candidate batch.
 
     This deterministic collection tool retains full pseudocode in CodeQL and
-    returns paired raw and CTree-root hunks, graph/string deltas, analysis status,
+    returns CTree-root hunks, graph/string deltas, analysis status,
     and stable references. It is intended for the orchestrator, not for LLM
     exploration.
     """
@@ -751,14 +961,6 @@ def compare_function_evidence_batch(
         after_side = _compact_side("after", after_context, after_digest)
         before_code = before_context["decompiled_code"] if before_context else ""
         after_code = after_context["decompiled_code"] if after_context else ""
-        hunks, has_more = _diff_hunks(
-            before_code,
-            after_code,
-            context_lines=context_lines,
-            hunk_offset=hunk_offset,
-            hunk_limit=hunk_limit,
-            hunk_line_limit=hunk_line_limit,
-        )
         before_structured_operations = (
             structured_operations.get(
                 ("before", before_context["name"], before_context["address"]), []
@@ -822,7 +1024,6 @@ def compare_function_evidence_batch(
                 "confidence": float(candidate.get("confidence", 0.0)),
                 "before": before_side,
                 "after": after_side,
-                "diff_hunks": hunks,
                 "structured_diff_hunks": structured_hunks,
                 "changed_evidence": changed,
                 "added_callers": sorted(after_callers - before_callers)[:MAX_CONTEXT_ITEMS],
@@ -831,7 +1032,6 @@ def compare_function_evidence_batch(
                 "removed_callees": sorted(before_callees - after_callees)[:MAX_CONTEXT_ITEMS],
                 "added_strings": sorted(after_strings - before_strings)[:MAX_CONTEXT_ITEMS],
                 "removed_strings": sorted(before_strings - after_strings)[:MAX_CONTEXT_ITEMS],
-                "has_more_diff_hunks": has_more,
                 "has_more_structured_diff_hunks": has_more_structured_hunks,
             }
         )
@@ -2190,34 +2390,360 @@ def check_local_microcode_def_use(
         return json.dumps({"status": "failure", "error": str(error)})
 
 
+ARGUMENT_PROVENANCE_DEPTH = 3
+"""How far back an inferred argument's producers are followed."""
+
+
+SYSV_ARGUMENT_REGISTERS: tuple[tuple[str, ...], ...] = (
+    ("rdi", "edi", "di", "dil"),
+    ("rsi", "esi", "si", "sil"),
+    ("rdx", "edx", "dx", "dl"),
+    ("rcx", "ecx", "cx", "cl"),
+    ("r8", "r8d", "r8w", "r8b"),
+    ("r9", "r9d", "r9w", "r9b"),
+)
+"""Integer argument registers in order, for the platform ABI these binaries use.
+
+A call that the decompiler did not lower with a typed signature carries no argument
+operands at all, which is the ordinary case for a call to a library or local
+function. What it does carry is the architectural fact that the arguments were placed
+in these registers before the branch, which is what a person reads off the
+disassembly. Aliases are listed with each position because a narrower write to the
+same register is the same argument.
+"""
+
+
 @mcp.tool()
-def list_local_def_use_edges(
+def list_call_arguments(
     role: InputRole,
     function_name_or_address: str,
-    storage_key: str = "",
+    callee_name_contains: str = "",
+    include_arguments: bool = True,
     offset: int | None = None,
     limit: int | None = None,
 ) -> str:
-    """List the direct same-block microcode def-use edges inside one function.
+    """List what each call in a function passes, and which local value defines it.
 
-    Every returned edge is an endpoint pair check_local_microcode_def_use will
-    confirm, so this is how to find a pair that exists instead of guessing one.
-    Pass storage_key to keep only edges carrying one storage location, which is how
-    to follow a single register or stack slot.
+    Pass ``include_arguments=False`` for the index alone -- one line per call, no
+    argument detail. That is the cheap form to read first on a function with many
+    calls; then call again with ``callee_name_contains`` set to the one that matters.
 
-    The listing is the extracted local def-use relation and nothing more. It does not
-    order edges into a path, join edges across blocks, resolve memory aliases, or
-    relate an argument to a callee parameter. An absent edge is not evidence that no
-    flow exists.
+    This is the one step across a call boundary that the local relations cannot
+    take. ``list_local_def_use_edges`` stops at the edge of a function and says so —
+    it does not relate an argument to a callee parameter — so a claim of the form
+    "this value reaches an operation inside the callee" had no evidence available to
+    it at all, however many rounds were spent on bodies and call graphs.
+
+    Each call site is reported with its callee, every argument by position, and the
+    local definitions that reach that argument. Follow it by reading the callee with
+    ``get_pseudocode`` or ``summarize_local_def_use_edges``: the argument position
+    here is the parameter position there, which is what connects a value produced in
+    one function to an operation performed in another.
+
+    Read ``argument_detail`` first, because the two kinds of answer differ in
+    strength. "lowered" means the decompiler gave the call a typed signature -- in
+    practice a compiler intrinsic or a known prototype -- and the positions and
+    reaching definitions are its own. "abi_inferred" means the call was emitted as a
+    bare target, which is the ordinary case: one measured function held twenty-four
+    calls, of which three were to memcpy and two computed a length, and every one of
+    those five was bare while the only typed pair were stack-canary reads. For those,
+    each position reports the last write to that argument register before the branch.
+
+    Each inferred position carries a short provenance chain rather than one step:
+    the move into the argument register names a microcode temporary and says nothing
+    about what was computed, so the producers of that temporary are followed back
+    through the same-block relation. The chain ends where that block does.
+
+    The ABI fixes six integer positions; the callee's real arity does not. A position
+    beyond what the callee takes reports whatever last wrote that register, which may
+    belong to unrelated earlier code, so read the provenance rather than the position
+    count. An abi_inferred position is a reading of the disassembly, not a proof. It is
+    ordered by address rather than by control flow, so a write on a path not taken
+    can be reported; a register left untouched shows whatever last wrote it, which
+    may belong to an earlier call; and the callee's real arity is unknown, so a
+    trailing position may name a register the callee never reads. Confirm one before
+    resting a claim on it -- ``get_microcode_slice`` around the two addresses shows
+    what actually runs between them.
+
+    Where arguments are "lowered", their reaching definitions come from the
+    same-block direct def-use relation, so an argument defined in an earlier block
+    has no definition listed and an empty ``defined_by`` is not evidence that the
+    argument is unconstrained. An indirect call names no callee, and nothing here
+    resolves memory aliases or proves the callee uses the parameter.
     """
     page = _resolve_pagination(offset, limit)
     if page is None:
         return _INVALID_PAGINATION
     offset, limit = page
+    callee_filter = (
+        f'and callText.matches("%" + {json.dumps(callee_name_contains)} + "%")'
+        if callee_name_contains
+        else ""
+    )
+    query = f"""
+        import Binary
+        from Binary::BinaryInput input, Binary::Function f,
+          Binary::MicrocodeInstruction call, Binary::MicrocodeOperand arg,
+          string callAddress, string callText, int argIndex, string argOperand,
+          string argType
+        where input.getFile() = f.getFile() and
+          input.getRole() = {json.dumps(role)} and
+          {_function_filter(function_name_or_address)} and
+          call.getBlock().getFunction() = f and
+          arg.getInstruction() = call and arg.getRole() = "argument" and
+          callAddress = call.getAddress() and callText = call.getText() and
+          argIndex = arg.getIndex() and argOperand = arg.getOperand() and
+          argType = arg.getType()
+          {callee_filter}
+        select callAddress, callText, argIndex, argOperand, argType
+        order by callAddress, argIndex
+    """
+    site_query = f"""
+        import Binary
+        from Binary::BinaryInput input, Binary::Function f,
+          Binary::MicrocodeInstruction call, string callAddress, string callText
+        where input.getFile() = f.getFile() and
+          input.getRole() = {json.dumps(role)} and
+          {_function_filter(function_name_or_address)} and
+          call.getBlock().getFunction() = f and call.isCall() and
+          callAddress = call.getAddress() and callText = call.getText()
+          {callee_filter}
+        select callAddress, callText
+        order by callAddress
+    """
+    definition_query = f"""
+        import Binary
+        from Binary::BinaryInput input, Binary::Function f,
+          Binary::MicrocodeDefUseEdge edge, Binary::MicrocodeOperand arg,
+          string callAddress, int argIndex, string defAddress, string defText,
+          string storageKey
+        where input.getFile() = f.getFile() and
+          input.getRole() = {json.dumps(role)} and
+          {_function_filter(function_name_or_address)} and
+          edge.getFunction() = f and
+          arg = edge.getUse() and arg.getRole() = "argument" and
+          callAddress = arg.getInstruction().getAddress() and
+          argIndex = arg.getIndex() and
+          defAddress = edge.getDefinition().getInstruction().getAddress() and
+          defText = edge.getDefinition().getInstruction().getText() and
+          storageKey = edge.getStorageKey()
+        select callAddress, argIndex, defAddress, defText, storageKey
+        order by callAddress, argIndex
+    """
+    try:
+        detail = _microcode_operand_detail(role, function_name_or_address)
+        if detail.level != "full":
+            return json.dumps({
+                "status": _MICROCODE_DETAIL_STATUS[detail.level],
+                "role": role,
+                "function_name": detail.function_name,
+                "function_address": detail.function_address,
+                "reason": detail.reason,
+                "call_sites": [],
+            })
+        definitions: dict[tuple[str, int], list[dict[str, str]]] = {}
+        for row in _run_json_query(definition_query):
+            definitions.setdefault((row[0], row[1]), []).append({
+                "instruction_address": row[2],
+                "instruction": row[3],
+                "storage_key": row[4],
+            })
+
+        # Every call is listed, not only the ones carrying a lowered argument list.
+        # Reporting just the latter made a function with three memcpy calls answer
+        # "two call sites", both of them stack-canary intrinsics, which reads as
+        # "there is no memcpy here" rather than "its arguments are not represented".
+        # Where no typed argument list exists, fall back to the ABI: report the last
+        # write to each argument register before the branch. This is what a person
+        # reads off the disassembly, and without it the calls that matter -- the
+        # ordinary ones -- carry no argument evidence at all.
+        alias_position = {
+            alias: position
+            for position, aliases in enumerate(SYSV_ARGUMENT_REGISTERS)
+            for alias in aliases
+        }
+        register_query = f"""
+            import Binary
+            from Binary::BinaryInput input, Binary::Function f,
+              Binary::MicrocodeOperand op, string regName, string defAddress,
+              string defText
+            where input.getFile() = f.getFile() and
+              input.getRole() = {json.dumps(role)} and
+              {_function_filter(function_name_or_address)} and
+              op.getInstruction().getBlock().getFunction() = f and
+              op.getRole() = "dest" and
+              microcode_operand_registers(op, _, regName) and
+              defAddress = op.getInstruction().getAddress() and
+              defText = op.getInstruction().getText()
+            select defAddress, regName, defText
+            order by defAddress
+        """
+        writes: list[tuple[str, int, str]] = []
+        for row in (_run_json_query(register_query) if include_arguments else []):
+            position = alias_position.get(row[1])
+            if position is not None:
+                writes.append((row[0], position, row[2]))
+
+        # One hop names the move into the argument register, whose source is a
+        # microcode temporary -- "mov rt1.8, rdi.8" says nothing about what was
+        # computed. The instruction that produced the temporary is the one carrying
+        # the arithmetic a bounds claim turns on, so the chain is followed back
+        # through the same-block relation until it leaves that block.
+        producers: dict[str, list[tuple[str, str]]] = {}
+        if include_arguments:
+            producer_query = f"""
+                import Binary
+                from Binary::BinaryInput input, Binary::Function f,
+                  Binary::MicrocodeDefUseEdge edge, string useAddress,
+                  string defAddress, string defText
+                where input.getFile() = f.getFile() and
+                  input.getRole() = {json.dumps(role)} and
+                  {_function_filter(function_name_or_address)} and
+                  edge.getFunction() = f and
+                  useAddress = edge.getUse().getInstruction().getAddress() and
+                  defAddress = edge.getDefinition().getInstruction().getAddress() and
+                  defText = edge.getDefinition().getInstruction().getText()
+                select useAddress, defAddress, defText
+            """
+            for row in _run_json_query(producer_query):
+                if row[0] != row[1]:
+                    producers.setdefault(row[0], []).append((row[1], row[2]))
+
+        # The same-block relation ends at the block, and the arithmetic a bounds
+        # claim turns on is routinely computed in an earlier one, so a chain that
+        # stops there names a temporary and nothing else. Where it stops, continue on
+        # the last write to a register this instruction reads, ordered by address --
+        # the same reading of the disassembly the argument positions themselves are,
+        # and carrying the same caveat that it does not follow control flow.
+        reads: dict[str, list[str]] = {}
+        writes_by_register: dict[str, list[tuple[str, str]]] = {}
+        if include_arguments:
+            operand_query = f"""
+                import Binary
+                from Binary::BinaryInput input, Binary::Function f,
+                  Binary::MicrocodeOperand op, string regName, string addr,
+                  string role, string text
+                where input.getFile() = f.getFile() and
+                  input.getRole() = {json.dumps(role)} and
+                  {_function_filter(function_name_or_address)} and
+                  op.getInstruction().getBlock().getFunction() = f and
+                  microcode_operand_registers(op, _, regName) and
+                  role = op.getRole() and
+                  addr = op.getInstruction().getAddress() and
+                  text = op.getInstruction().getText()
+                select addr, role, regName, text
+                order by addr
+            """
+            for row in _run_json_query(operand_query):
+                if row[1] == "dest":
+                    writes_by_register.setdefault(row[2], []).append((row[0], row[3]))
+                else:
+                    reads.setdefault(row[0], []).append(row[2])
+
+        def preceding_write(address: str, text: str) -> tuple[str, str] | None:
+            best: tuple[str, str] | None = None
+            for register in reads.get(address, []):
+                for write_address, write_text in writes_by_register.get(register, []):
+                    if write_address < address and (
+                        best is None or write_address > best[0]
+                    ):
+                        best = (write_address, write_text)
+            return best
+
+        def provenance(address: str, text: str) -> list[dict[str, str]]:
+            chain = [{"instruction_address": address, "instruction": text}]
+            seen = {address}
+            for _ in range(ARGUMENT_PROVENANCE_DEPTH):
+                current = chain[-1]["instruction_address"]
+                nxt = producers.get(current, [])
+                step = next((item for item in nxt if item[0] not in seen), None)
+                if step is None:
+                    fallback = preceding_write(current, chain[-1]["instruction"])
+                    step = fallback if fallback and fallback[0] not in seen else None
+                if step is None:
+                    break
+                seen.add(step[0])
+                chain.append({"instruction_address": step[0], "instruction": step[1]})
+            return chain
+
+        def abi_arguments(call_address: str) -> list[dict[str, object]]:
+            latest: dict[int, tuple[str, str]] = {}
+            for def_address, position, def_text in writes:
+                if def_address < call_address:
+                    latest[position] = (def_address, def_text)
+            return [
+                {
+                    "position": position,
+                    "register": SYSV_ARGUMENT_REGISTERS[position][0],
+                    "defined_by": provenance(*latest[position]),
+                }
+                for position in sorted(latest)
+            ]
+
+        sites: dict[str, dict[str, object]] = {}
+        for row in _run_json_query(site_query):
+            sites[row[0]] = {
+                "call_address": row[0],
+                "call": row[1],
+                "argument_detail": (
+                    "abi_inferred" if include_arguments else "not_requested"
+                ),
+                "arguments": abi_arguments(row[0]) if include_arguments else [],
+            }
+        for row in _run_json_query(query):
+            site = sites.setdefault(row[0], {
+                "call_address": row[0],
+                "call": row[1],
+                "argument_detail": "lowered",
+                "arguments": [],
+            })
+            if site["argument_detail"] != "lowered":
+                # A lowered list is the decompiler's own answer; inferred positions
+                # are a reading of the ABI. Mixing them labelled one site "lowered"
+                # while carrying six inferred registers beside its single real
+                # argument.
+                site["argument_detail"] = "lowered"
+                site["arguments"] = []
+            arguments = site["arguments"]
+            assert isinstance(arguments, list)
+            arguments.append({
+                "position": row[2],
+                "operand": row[3],
+                "operand_type": row[4],
+                "defined_by": definitions.get((row[0], row[2]), []),
+            })
+        ordered = sorted(sites.values(), key=lambda site: str(site["call_address"]))
+        page_sites = ordered[offset : offset + limit]
+        return json.dumps({
+            "status": "success",
+            "role": role,
+            "function_name": detail.function_name,
+            "function_address": detail.function_address,
+            "scope": "call_arguments_with_same_block_reaching_definitions",
+            "offset": offset,
+            "total": len(ordered),
+            "has_more": offset + len(page_sites) < len(ordered),
+            "call_sites": page_sites,
+        })
+    except Exception as error:
+        logger.error("list_call_arguments failed: %s", error)
+        return json.dumps({"status": "failure", "error": str(error)})
+
+
+def _def_use_edge_query(
+    role: InputRole,
+    function_name_or_address: str,
+    storage_key: str,
+) -> str:
+    """Build the local def-use edge relation query shared by both readers.
+
+    The summary and the listing must describe the same relation, or a storage key
+    the summary reports would page to nothing in the listing.
+    """
     storage_filter = (
         f"and storageKey = {json.dumps(storage_key)}" if storage_key else ""
     )
-    edge_query = f"""
+    return f"""
         import Binary
         from Binary::BinaryInput input, Binary::Function f,
           Binary::MicrocodeDefUseEdge edge,
@@ -2246,6 +2772,107 @@ def list_local_def_use_edges(
           sink.getRole()
         order by edgeIndex
     """
+
+
+@mcp.tool()
+def summarize_local_def_use_edges(
+    role: InputRole,
+    function_name_or_address: str,
+) -> str:
+    """Report which storage locations a function's def-use relation covers.
+
+    ``list_local_def_use_edges`` returns edges in index order, so on any real
+    function a page is an arbitrary slice of the relation: one measured function
+    held 3463 edges, of which a 200-edge page is 5.8% selected by nothing. That page
+    is both too large to carry and too narrow to answer "does this value reach a
+    memory operation", because the edge that matters is unlikely to sit in it.
+
+    This is the map for that territory. One row per storage location — a register or
+    a stack slot — with how many edges carry it and the instruction-address span it
+    covers, so the whole relation is represented in a bounded result. Pick a row and
+    call ``list_local_def_use_edges`` with its ``storage_key`` to read only the edges
+    that carry it, then ``check_local_microcode_def_use`` to confirm one pair.
+
+    The scope limits of the underlying relation are unchanged: these are same-block
+    direct edges, not ordered paths, not joined across blocks, and no memory aliases
+    are resolved. A storage location absent here is not evidence that no flow exists.
+    """
+    try:
+        detail = _microcode_operand_detail(role, function_name_or_address)
+        if detail.level != "full":
+            return json.dumps({
+                "status": _MICROCODE_DETAIL_STATUS[detail.level],
+                "role": role,
+                "function_name": detail.function_name,
+                "function_address": detail.function_address,
+                "reason": detail.reason,
+                "storage_locations": [],
+            })
+        rows = _run_json_query(_def_use_edge_query(role, function_name_or_address, ""))
+        grouped: dict[tuple[str, str], dict[str, object]] = {}
+        for row in rows:
+            key = (row[1], row[2])
+            addresses = (row[4], row[10])
+            entry = grouped.get(key)
+            if entry is None:
+                grouped[key] = {
+                    "storage_kind": row[1],
+                    "storage_key": row[2],
+                    "edges": 1,
+                    "first_instruction_address": min(addresses),
+                    "last_instruction_address": max(addresses),
+                }
+                continue
+            entry["edges"] = int(entry["edges"]) + 1
+            entry["first_instruction_address"] = min(
+                str(entry["first_instruction_address"]), *addresses
+            )
+            entry["last_instruction_address"] = max(
+                str(entry["last_instruction_address"]), *addresses
+            )
+        locations = sorted(
+            grouped.values(),
+            key=lambda entry: (-int(entry["edges"]), str(entry["storage_key"])),
+        )
+        return json.dumps({
+            "status": "success",
+            "role": role,
+            "function_name": detail.function_name,
+            "function_address": detail.function_address,
+            "scope": "same_block_direct_def_use",
+            "total_edges": len(rows),
+            "storage_locations": locations,
+        })
+    except Exception as error:
+        logger.error("summarize_local_def_use_edges failed: %s", error)
+        return json.dumps({"status": "failure", "error": str(error)})
+
+
+@mcp.tool()
+def list_local_def_use_edges(
+    role: InputRole,
+    function_name_or_address: str,
+    storage_key: str = "",
+    offset: int | None = None,
+    limit: int | None = None,
+) -> str:
+    """List the direct same-block microcode def-use edges inside one function.
+
+    Every returned edge is an endpoint pair check_local_microcode_def_use will
+    confirm, so this is how to find a pair that exists instead of guessing one.
+    Pass storage_key to keep only edges carrying one storage location, which is how
+    to follow a single register or stack slot.
+
+    The listing is the extracted local def-use relation and nothing more. It does not
+    order edges into a path, join edges across blocks, resolve memory aliases, or
+    relate an argument to a callee parameter. An absent edge is not evidence that no
+    flow exists.
+    """
+    page = _resolve_pagination(offset, limit)
+    if page is None:
+        return _INVALID_PAGINATION
+    offset, limit = page
+    edge_query = _def_use_edge_query(role, function_name_or_address, storage_key)
     try:
         detail = _microcode_operand_detail(role, function_name_or_address)
         if detail.level != "full":
@@ -2435,6 +3062,203 @@ def get_callers(role: InputRole, function_name_or_address: str) -> str:
 def get_callees(role: InputRole, function_name_or_address: str) -> str:
     """Return every resolved one-hop callee with source-specific provenance."""
     return _get_call_neighbors(role, function_name_or_address, "callees")
+
+
+CALL_PATH_MAX_DEPTH = 12
+"""Ceiling on how far :func:`find_call_path` will search."""
+
+
+def _resolved_call_edges(role: InputRole) -> list[list]:
+    """Return every resolved call edge on one side, as caller/callee addresses.
+
+    One query rather than one per hop: a breadth-first search issues a query per
+    frontier, and a frontier a few hops out of a common helper is thousands of
+    functions wide. The whole relation is a join over the same three sources a
+    one-hop neighbour query already reads, and the query cache retains it, so the
+    cost is paid once per side per process.
+    """
+    return _run_json_query(f"""
+        import Binary
+        from Binary::BinaryInput input, Binary::Function caller,
+          Binary::Function callee, string provenance, string callerAddress,
+          string calleeAddress, string callerName, string calleeName
+        where input.getFile() = caller.getFile() and
+          input.getRole() = {json.dumps(role)} and
+          caller.getFile() = callee.getFile() and
+          callerAddress = caller.getAddressStart() and
+          calleeAddress = callee.getAddressStart() and
+          callerName = caller.getName() and calleeName = callee.getName() and (
+            exists(Binary::Call call |
+              call.getCaller() = caller and call.getCallee() = callee and
+              call.isDirect() and provenance = "assembly_direct_xref"
+            )
+            or
+            exists(Binary::Call call |
+              call.getCaller() = caller and call.getCallee() = callee and
+              call.isIndirect() and provenance = "assembly_indirect_xref"
+            )
+            or
+            exists(Binary::CallExpression call |
+              call.getFunction() = caller and call.getCallee() = callee and
+              provenance = "hexrays_pseudocode"
+            )
+            or
+            exists(Binary::MicrocodeKeyInstruction instruction |
+              instruction.getFunction() = caller and
+              instruction.getCallee() = callee and
+              provenance = "hexrays_microcode"
+            )
+          )
+        select callerAddress, callerName, calleeAddress, calleeName, provenance
+        order by callerAddress, calleeAddress, provenance
+    """)
+
+
+def _resolve_one_function(role: InputRole, selector: str) -> tuple[str, str] | None:
+    rows = _run_json_query(f"""
+        import Binary
+        from Binary::BinaryInput input, Binary::Function f
+        where input.getFile() = f.getFile() and
+          input.getRole() = {json.dumps(role)} and
+          {_function_filter(selector)}
+        select f.getAddressStart(), f.getName()
+    """)
+    if len(rows) != 1:
+        return None
+    return str(rows[0][0]), str(rows[0][1])
+
+
+@mcp.tool()
+def find_call_path(
+    role: InputRole,
+    from_function: str,
+    to_function: str,
+    max_depth: int = 6,
+) -> str:
+    """Return a shortest resolved call path between two functions on one side.
+
+    Answers whether an operation can occur during the execution of another, which
+    ``get_callees`` answers only one hop at a time and ``verify_call_chain``
+    answers only for a chain already guessed correctly. A claim that some
+    intervening operation is or is not reachable from a changed function is a
+    reachability question, and this is the only tool that decides one.
+
+    A negative result is bounded, never a proof of unreachability: it covers
+    resolved edges only, so a call through a function pointer or a jump table is
+    invisible to it, and it stops at ``max_depth``. The result says so explicitly
+    so the absence of a path cannot be read as evidence of absence.
+    """
+    depth_limit = max(1, min(int(max_depth), CALL_PATH_MAX_DEPTH))
+    try:
+        source = _resolve_one_function(role, from_function)
+        target = _resolve_one_function(role, to_function)
+        unresolved = [
+            selector
+            for selector, resolved in (
+                (from_function, source),
+                (to_function, target),
+            )
+            if resolved is None
+        ]
+        if unresolved or source is None or target is None:
+            return json.dumps({
+                "status": "failure",
+                "error": (
+                    "selector "
+                    + ", ".join(repr(selector) for selector in unresolved)
+                    + f" names no single function in the {role} binary"
+                ),
+                "remediation": [
+                    (
+                        "Check the role: a function present on one side may be "
+                        "absent or renamed on the other."
+                    ),
+                    (
+                        "Use an identity from the candidate scope or from a caller "
+                        "or callee listing."
+                    ),
+                ],
+            })
+
+        successors: dict[str, list[tuple[str, str]]] = {}
+        names: dict[str, str] = {}
+        for caller_address, caller_name, callee_address, callee_name, provenance in (
+            _resolved_call_edges(role)
+        ):
+            successors.setdefault(str(caller_address), []).append(
+                (str(callee_address), str(provenance))
+            )
+            names.setdefault(str(caller_address), str(caller_name))
+            names.setdefault(str(callee_address), str(callee_name))
+
+        source_address, source_name = source
+        target_address, target_name = target
+        names[source_address] = source_name
+        names[target_address] = target_name
+        # Breadth-first, so the first arrival at the target is a shortest path and
+        # the reported hop count is the real distance rather than one walk's length.
+        previous: dict[str, tuple[str, str]] = {}
+        frontier = [source_address]
+        seen = {source_address}
+        depth = 0
+        while frontier and target_address not in seen and depth < depth_limit:
+            depth += 1
+            following: list[str] = []
+            for address in frontier:
+                for callee_address, provenance in successors.get(address, []):
+                    if callee_address in seen:
+                        continue
+                    seen.add(callee_address)
+                    previous[callee_address] = (address, provenance)
+                    following.append(callee_address)
+            frontier = following
+
+        if target_address not in seen:
+            return json.dumps({
+                "status": "success",
+                "role": role,
+                "from": {"name": source_name, "address": source_address},
+                "to": {"name": target_name, "address": target_address},
+                "max_depth": depth_limit,
+                "reachable": False,
+                "path": [],
+                "bound": (
+                    "No path of resolved call edges within max_depth. Unresolved "
+                    "indirect calls are not edges here, so this does not establish "
+                    "that the target cannot execute."
+                ),
+            })
+
+        path: list[dict[str, str]] = []
+        cursor = target_address
+        while cursor != source_address:
+            caller_address, provenance = previous[cursor]
+            path.append({
+                "caller": names.get(caller_address, ""),
+                "caller_address": caller_address,
+                "callee": names.get(cursor, ""),
+                "callee_address": cursor,
+                "provenance": provenance,
+            })
+            cursor = caller_address
+        path.reverse()
+        return json.dumps({
+            "status": "success",
+            "role": role,
+            "from": {"name": source_name, "address": source_address},
+            "to": {"name": target_name, "address": target_address},
+            "max_depth": depth_limit,
+            "reachable": True,
+            "depth": len(path),
+            "path": path,
+            "bound": (
+                "A shortest path of resolved call edges. Reachability in the call "
+                "graph is not proof that this path executes for a given input."
+            ),
+        })
+    except Exception as error:
+        logger.error("find_call_path failed: %s", error)
+        return json.dumps({"status": "failure", "error": str(error)})
 
 
 @mcp.tool()

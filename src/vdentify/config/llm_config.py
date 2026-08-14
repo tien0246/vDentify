@@ -6,6 +6,7 @@ agents can use different model identifiers on the same configured endpoint.
 
 import json
 import logging
+import time
 from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -19,6 +20,28 @@ if TYPE_CHECKING:
     from crewai.llms.base_llm import BaseLLM
 
 logger = logging.getLogger(__name__)
+
+_TOOL_CALL_PROBE_ATTEMPTS = 3
+_TOOL_CALL_PROBE_RETRY_DELAY_SECONDS = 2.0
+
+
+def _is_retryable_probe_failure(error: Exception) -> bool:
+    """Whether a failed probe reflects the endpoint rather than the model.
+
+    The probe decides whether analysis starts at all, so treating every failure as
+    a verdict on the model let one transient gateway response discard a run whose
+    endpoint answered normally moments later. A refused or malformed request is a
+    real answer about capability and is not retried; a server-side or rate-limit
+    condition says nothing about tool support and is.
+    """
+    from openai import APIConnectionError, APIStatusError, APITimeoutError
+
+    if isinstance(error, APIConnectionError | APITimeoutError):
+        return True
+    if isinstance(error, APIStatusError):
+        status = getattr(error, "status_code", None)
+        return isinstance(status, int) and (status >= 500 or status == 429)
+    return False
 
 
 _REQUIRED_LLM_KEYS = (
@@ -116,29 +139,45 @@ def probe_model_tool_calling(
             "parameters": {"type": "object", "properties": {}, "required": []},
         },
     }
-    try:
-        resp = openai_client.chat.completions.create(
-            model=model,
-            messages=messages,
-            tools=[dummy_tool],
-            tool_choice="auto",
-            max_tokens=32,
-        )
-        choice = resp.choices[0] if resp.choices else None
-        called_tool = bool(choice and getattr(choice.message, "tool_calls", None))
-        logger.info(
-            "Tool-call probe: model '%s' accepted tools (called ping=%s)",
-            model,
-            called_tool,
-        )
-        return ToolCallProbeStatus.SUPPORTED
-    except Exception as exc:
-        logger.warning(
-            "Tool-call probe unavailable for '%s': %s",
-            model,
-            exc,
-        )
-        return ToolCallProbeStatus.UNAVAILABLE
+    for attempt in range(_TOOL_CALL_PROBE_ATTEMPTS):
+        try:
+            resp = openai_client.chat.completions.create(
+                model=model,
+                messages=messages,
+                tools=[dummy_tool],
+                tool_choice="auto",
+                max_tokens=32,
+            )
+            choice = resp.choices[0] if resp.choices else None
+            called_tool = bool(choice and getattr(choice.message, "tool_calls", None))
+            logger.info(
+                "Tool-call probe: model '%s' accepted tools (called ping=%s)",
+                model,
+                called_tool,
+            )
+            return ToolCallProbeStatus.SUPPORTED
+        except Exception as exc:
+            if (
+                attempt + 1 < _TOOL_CALL_PROBE_ATTEMPTS
+                and _is_retryable_probe_failure(exc)
+            ):
+                logger.warning(
+                    "Tool-call probe for '%s' hit a retryable endpoint condition "
+                    "(%s); retrying (attempt %d/%d)",
+                    model,
+                    exc,
+                    attempt + 1,
+                    _TOOL_CALL_PROBE_ATTEMPTS,
+                )
+                time.sleep(_TOOL_CALL_PROBE_RETRY_DELAY_SECONDS)
+                continue
+            logger.warning(
+                "Tool-call probe unavailable for '%s': %s",
+                model,
+                exc,
+            )
+            return ToolCallProbeStatus.UNAVAILABLE
+    return ToolCallProbeStatus.UNAVAILABLE
 
 
 class LLMConfig(BaseModel):

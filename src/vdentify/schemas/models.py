@@ -110,6 +110,28 @@ class EvidenceReference(BaseModel):
     content_digest: str = ""
 
 
+StructuredOperationSignal = Literal[
+    "arithmetic",
+    "call",
+    "comparison",
+    "control",
+    "conversion",
+    "loop",
+    "memory_access",
+    "memory_write",
+    "return",
+    "update",
+]
+
+
+class StructuredSignalProfile(BaseModel):
+    """Side-specific semantic facts derived from changed CTree operations."""
+
+    side: Literal["before", "after"]
+    signals: list[StructuredOperationSignal]
+    operation_count: int = Field(ge=1)
+
+
 class CodeDiffHunk(BaseModel):
     """Bounded changed region from paired pseudocode."""
 
@@ -119,6 +141,20 @@ class CodeDiffHunk(BaseModel):
     after_end: int = Field(ge=0)
     lines: list[str]
     truncated: bool = False
+    semantic_fingerprint: str = Field(
+        default="",
+        description=(
+            "Opaque fingerprint derived from canonical CTree operations; used "
+            "for deterministic grouping and omitted from the LLM context"
+        ),
+    )
+    selection_signals: list[StructuredSignalProfile] = Field(
+        default_factory=list,
+        description=(
+            "Deterministic CTree semantics used only to select candidate-local "
+            "analysis procedures; omitted from the LLM evidence context"
+        ),
+    )
 
 
 class SemanticChangeInstance(BaseModel):
@@ -148,7 +184,7 @@ class SemanticChangeUnit(BaseModel):
     fingerprint: str
     instances: list[SemanticChangeInstance] = Field(min_length=1)
     occurrence_count: int = Field(ge=1)
-    provenance: Literal["normalized_pseudocode", "representation_delta"]
+    provenance: Literal["normalized_ctree", "representation_delta"]
 
 
 class FunctionSideEvidence(BaseModel):
@@ -177,12 +213,12 @@ class FunctionEvidencePair(BaseModel):
     confidence: float = Field(ge=0.0, le=1.0)
     before: FunctionSideEvidence | None = None
     after: FunctionSideEvidence | None = None
-    diff_hunks: list[CodeDiffHunk] = Field(default_factory=list)
     structured_diff_hunks: list[CodeDiffHunk] = Field(
         default_factory=list,
         description=(
             "Paired CTree root-operation diff. Lines include the side and instruction "
-            "address, and are a compact structural view of the pseudocode delta."
+            "address, and are the structural view of the delta. Local-variable spelling "
+            "is normalized across the pair, so differing names denote the same local."
         ),
     )
     changed_evidence: list[
@@ -201,7 +237,6 @@ class FunctionEvidencePair(BaseModel):
     removed_callees: list[str] = Field(default_factory=list)
     added_strings: list[str] = Field(default_factory=list)
     removed_strings: list[str] = Field(default_factory=list)
-    has_more_diff_hunks: bool = False
     has_more_structured_diff_hunks: bool = False
     targeted_evidence: list[TargetedEvidence] = Field(default_factory=list)
     change_units: list[SemanticChangeUnit] = Field(default_factory=list)
@@ -253,9 +288,13 @@ class EvidenceRequest(BaseModel):
         "pseudocode",
         "type_context",
         "value_flow",
+        "def_use_edges",
+        "def_use_summary",
+        "call_arguments",
         "callers",
         "callees",
         "call_chain",
+        "call_path",
         "assembly_diff",
         "microcode_slice",
         "memory",
@@ -351,7 +390,11 @@ class HypothesisRevision(BaseModel):
     exploitation_primitive: str = Field(default="")
     demonstrated_effect: str = Field(min_length=5)
     causal_chain: list[str] = Field(default_factory=list)
-    candidate_cwe_ids: list[str] = Field(min_length=1, max_length=5)
+    # Six, not five: a hypothesis carries its own five proposals plus the record
+    # for the operation its chain ends at, which the subclass adds when the model
+    # left it out. A ledger entry that could not hold the sixth would reject the
+    # revision that made the scope cover the chain.
+    candidate_cwe_ids: list[str] = Field(min_length=1, max_length=6)
     change_ids: list[str] = Field(default_factory=list)
     evidence_refs: list[HypothesisEvidenceRef] = Field(default_factory=list)
     evidence_ids: SkipJsonSchema[list[str]] = Field(default_factory=list)
@@ -382,6 +425,13 @@ class CandidateRunMetrics(BaseModel):
     hypothesis_revisions: int = Field(default=0, ge=0)
 
 
+class AnalysisSkillProvenance(BaseModel):
+    """One deterministically selected analysis procedure and its exact content."""
+
+    skill_id: str = Field(pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+    content_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
 class CandidateWorkState(BaseModel):
     """Checkpointable state for one deterministic candidate."""
 
@@ -401,6 +451,17 @@ class CandidateWorkState(BaseModel):
     failure_category: Literal["", "agent_error", "pipeline_limitation"] = ""
     hypothesis_ledger: list[HypothesisRevision] = Field(default_factory=list)
     evidence_ids: list[str] = Field(default_factory=list)
+    selected_analysis_skills: list[AnalysisSkillProvenance] = Field(
+        default_factory=list
+    )
+    gate_rejections: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Why the deterministic finding gate dropped each finding of the previous "
+            "round. Carried into the next classification so a retry is told what its "
+            "own last answer failed on instead of being asked the same question again"
+        ),
+    )
     progress_digest: str = ""
     negative_review_rounds: int = Field(
         default=0,
@@ -558,19 +619,39 @@ class WeaknessHypothesis(HypothesisRevision):
             "Ordered steps the evidence establishes, from the invariant violation "
             "toward the effect. Record the steps reached even when a later step is "
             "unproven; name the unreached step in uncertainty rather than leaving "
-            "this empty"
+            "this empty. Every step describes the side that holds the weakness. A "
+            "step saying the other side rejects the input, checks the condition, or "
+            "returns an error describes the change, not the effect, and ending the "
+            "chain there stops it at the fix: the last step has to be the operation "
+            "this side performs once the invariant is already broken"
+        ),
+    )
+    chain_terminal_cwe_id: str = Field(
+        default="",
+        description=(
+            "The CWE identifier for the operation the LAST step of causal_chain "
+            "performs — that step alone, not the hypothesis as a whole and not the "
+            "change that led to it. A step performing a copy or store names an "
+            "out-of-bounds write record, a step reading past an extent names an "
+            "out-of-bounds read record, a step releasing or reusing a resource names "
+            "the corresponding lifetime record. Answer for the operation the step "
+            "describes even when an earlier step is the more interesting defect"
         ),
     )
     candidate_cwe_ids: list[str] = Field(
         min_length=1,
-        max_length=5,
+        max_length=6,
         description=(
             "Plausible CWE identifiers to compare after evidence analysis; these are "
             "hypotheses, not final classifications. They scope the taxonomy the next "
             "stage may choose from, so they must cover the invariant this record states "
             "was violated: an invariant about an object's extent needs an extent record "
             "here even when the mechanism is arithmetic, or the extent can never be the "
-            "reported weakness"
+            "reported weakness. They must also cover the operation this record's own "
+            "causal chain ends at, not only the change that introduced it: a chain "
+            "that terminates at a memory access needs a record for that access "
+            "alongside any record for the input handling that produced it, because a "
+            "stage given only the second can report only the second"
         ),
     )
     change_labels: list[str] = Field(
@@ -624,6 +705,44 @@ class WeaknessHypothesis(HypothesisRevision):
             if canonical not in normalized:
                 normalized.append(canonical)
         return normalized
+
+    @model_validator(mode="after")
+    def scope_covers_the_chain_terminal(self) -> WeaknessHypothesis:
+        """Keep the record for the chain's last operation inside the scope.
+
+        ``candidate_cwe_ids`` decides what the classification stage may select,
+        and its description already requires covering the operation the chain
+        ends at. Nothing enforced it. A measured run wrote a chain ending
+        "reaches memcpy followed by terminator and, in pattern mode, marker
+        writes through the selected in-place region" and proposed ``['CWE-20']``
+        — input validation — twice, so the stage could report only the parser
+        while the chain the same record wrote described the write. Six archived
+        attempts on that candidate never once put the expected write record in
+        scope.
+
+        Naming the terminal record is a narrower question than choosing the
+        hypothesis's classification, which is why it is asked separately: it is
+        answered about one step whose text is already fixed. Adding it here
+        rather than rejecting the record keeps the cost at zero rounds — the
+        stage still has to justify what it selects, and now it can reach the
+        operation the evidence ended at.
+        """
+        terminal = self.chain_terminal_cwe_id.strip()
+        if not terminal:
+            # Absence is not refused here. This model is also how a checkpoint is
+            # restored and how internal records are rebuilt, where the field can
+            # be legitimately missing; demanding it at that boundary would reject
+            # sound state rather than an unsound answer. The guardrail asks the
+            # model for it, which is the boundary the omission actually occurs at.
+            return self
+        match = re.fullmatch(r"CWE-0*([0-9]+)", terminal, flags=re.IGNORECASE)
+        if match is None:
+            raise ValueError(f"Invalid chain terminal CWE: {terminal!r}")
+        canonical = f"CWE-{int(match.group(1))}"
+        self.chain_terminal_cwe_id = canonical
+        if canonical not in self.candidate_cwe_ids:
+            self.candidate_cwe_ids = [*self.candidate_cwe_ids, canonical]
+        return self
 
     @model_validator(mode="after")
     def assign_hypothesis_id(self) -> WeaknessHypothesis:
@@ -922,12 +1041,19 @@ class CweAdjudication(BaseModel):
     """Taxonomy decision anchored to an evidence-supported causal hypothesis."""
 
     hypothesis_label: str = Field(
-        pattern=HYPOTHESIS_LABEL_PATTERN,
+        pattern=OPTIONAL_HYPOTHESIS_LABEL_PATTERN,
         description=(
             "Label of the hypothesis this decision classifies, copied from the "
             "investigation's hypothesis list"
         ),
     )
+    # The field carries no default, so the response schema still requires the
+    # classifier to emit it; only the value the pipeline itself writes back once the
+    # label has been resolved into ``hypothesis_id`` is additionally accepted.
+    # Requiring a live label here as well meant a checkpointed assessment could not
+    # be read back, because reloading it re-validated a field the pipeline had
+    # already consumed. An adjudication that arrives without a label is refused by
+    # the classification guardrail, where the retry can name the valid labels.
     hypothesis_id: SkipJsonSchema[str] = ""
     selected_cwe_id: str
     rejected_cwe_ids: list[str] = Field(default_factory=list)

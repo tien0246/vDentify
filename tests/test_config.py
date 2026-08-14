@@ -96,6 +96,58 @@ class TestToolCallingProbe:
             ToolCallProbeStatus.SUPPORTED
         )
 
+    @patch("openai.OpenAI")
+    def test_transient_gateway_failure_is_retried(self, mock_openai):
+        """A probe is a pre-flight check, so one bad gateway must not end the run.
+
+        The probe issued a single request, and any failure marked the model
+        unsupported, which aborts before analysis starts. A gateway returning one
+        504 therefore discarded a run whose endpoint was healthy seconds later, in
+        the one request the adapter's own transient-status retry does not cover.
+        """
+        import httpx
+        from openai import APIStatusError
+
+        response = MagicMock()
+        response.choices = [MagicMock()]
+        response.choices[0].message.tool_calls = None
+        create = mock_openai.return_value.chat.completions.create
+        create.side_effect = [
+            APIStatusError(
+                "gateway timeout",
+                response=httpx.Response(
+                    504, request=httpx.Request("POST", "https://endpoint.invalid")
+                ),
+                body=None,
+            ),
+            response,
+        ]
+
+        assert probe_model_tool_calling("opencode/deepseek-v4-pro") is (
+            ToolCallProbeStatus.SUPPORTED
+        )
+        assert create.call_count == 2
+
+    @patch("openai.OpenAI")
+    def test_rejection_by_the_model_is_not_retried(self, mock_openai):
+        """A refusal is an answer about capability; repeating it changes nothing."""
+        import httpx
+        from openai import APIStatusError
+
+        create = mock_openai.return_value.chat.completions.create
+        create.side_effect = APIStatusError(
+            "tools are not supported",
+            response=httpx.Response(
+                400, request=httpx.Request("POST", "https://endpoint.invalid")
+            ),
+            body=None,
+        )
+
+        assert probe_model_tool_calling("opencode/deepseek-v4-pro") is (
+            ToolCallProbeStatus.UNAVAILABLE
+        )
+        assert create.call_count == 1
+
 
 class TestLLMConfig:
     def test_non_model_defaults(self):
@@ -622,6 +674,30 @@ class TestCompatibleCompletion:
         assert result == "ok"
         assert call.call_args.kwargs["response_model"] is self.Result
 
+    def test_the_structuring_shape_binds_the_schema_at_the_endpoint(self):
+        """The guardrail's transcription must not fall back to prompt constraint.
+
+        The tool loop is deliberately prompt-constrained, which is how a finished
+        answer reached the guardrail as Markdown. Transcribing it is only worth a
+        call if the schema is enforced by the endpoint, so assert the exact call
+        shape the guardrail issues resolves to a negotiated structured mode.
+        """
+        from vdentify.config.compatible_llm import CompatibleCompletion
+
+        completion = CompatibleCompletion(
+            model="deepseek-v4-flash",
+            api_key="sk-test",
+            base_url="https://opencode.ai/zen/go/v1",
+        )
+        with patch.object(
+            CompatibleCompletion,
+            "_probe_structured_output",
+            side_effect=lambda mode: mode == StructuredOutputMode.JSON_SCHEMA,
+        ):
+            mode = completion._mode_for_call(None, self.Result)
+
+        assert mode == StructuredOutputMode.JSON_SCHEMA
+
     def test_json_object_response_is_validated_locally(self):
         from crewai.llms.providers.openai.completion import OpenAICompletion
 
@@ -951,6 +1027,97 @@ class TestContextOverflowTranslation:
         assert _as_context_length_error(quota) is None
 
 
+class TestTransientStatusRetry:
+    """A delivered server-side failure must be retried like a failed transport.
+
+    ``APIConnectionError`` and ``APITimeoutError`` only cover a response that never
+    arrived. A gateway that answers with a read timeout or a bad gateway raises
+    ``APIStatusError``, which was re-raised and ended a candidate outright: one run
+    lost six of ten cases to 221 read timeouts and 45 bad-gateway responses. The
+    class of the HTTP status decides, not a provider's error vocabulary.
+    """
+
+    @staticmethod
+    def _status(code: int):
+        import httpx
+        from openai import APIStatusError
+
+        request = httpx.Request("POST", "https://gateway.invalid/v1/chat/completions")
+        return APIStatusError(
+            "boom", response=httpx.Response(code, request=request), body=None
+        )
+
+    def test_server_errors_and_rate_limits_are_retryable(self):
+        from vdentify.config.compatible_llm import _is_transient_status
+
+        # 524 and 520 are the gateway-specific server errors observed in practice.
+        for code in (500, 502, 503, 504, 520, 524, 429):
+            assert _is_transient_status(self._status(code)) is True, code
+
+    def test_client_errors_stay_fatal(self):
+        from vdentify.config.compatible_llm import _is_transient_status
+
+        # Repeating these spends the retry budget on the same rejection.
+        for code in (400, 401, 403, 404, 422):
+            assert _is_transient_status(self._status(code)) is False, code
+
+    def test_structured_unavailable_client_response_is_retryable(self):
+        import httpx
+        from openai import APIStatusError
+
+        from vdentify.config.compatible_llm import _is_transient_status
+
+        request = httpx.Request("POST", "https://gateway.invalid/v1/chat/completions")
+        error = APIStatusError(
+            "boom",
+            response=httpx.Response(400, request=request),
+            body={
+                "error": {
+                    "message": "localized prose",
+                    "type": "upstream_unavailable",
+                    "code": "upstream_unavailable",
+                }
+            },
+        )
+
+        assert _is_transient_status(error) is True
+
+    def test_other_structured_client_errors_remain_fatal(self):
+        import httpx
+        from openai import APIStatusError
+
+        from vdentify.config.compatible_llm import _is_transient_status
+
+        request = httpx.Request("POST", "https://gateway.invalid/v1/chat/completions")
+        error = APIStatusError(
+            "boom",
+            response=httpx.Response(400, request=request),
+            body={"error": {"type": "invalid_request", "code": "invalid_request"}},
+        )
+
+        assert _is_transient_status(error) is False
+
+    def test_context_overflow_is_still_translated_before_the_status_test(self):
+        """A 400 overflow must reach CrewAI, not be judged by status class."""
+        import httpx
+        from openai import APIStatusError
+
+        from vdentify.config.compatible_llm import (
+            _as_context_length_error,
+            _is_transient_status,
+        )
+
+        request = httpx.Request("POST", "https://gateway.invalid/v1/chat/completions")
+        overflow = APIStatusError(
+            "boom",
+            response=httpx.Response(400, request=request),
+            body={"error": {"code": "context_too_large"}},
+        )
+
+        assert _as_context_length_error(overflow) is not None
+        assert _is_transient_status(overflow) is False
+
+
 class TestStatedContextWindow:
     """Summarization sizes its chunks by the reported window.
 
@@ -987,6 +1154,376 @@ class TestStatedContextWindow:
         assert stated.get_context_window_size() > 0
 
 
+class TestProactiveCompaction:
+    """Compaction has to be reachable without the endpoint refusing first.
+
+    CrewAI implements the compaction; what it lacks is a trigger. The executor
+    summarizes only after a call raises, and this adapter raises only after the
+    endpoint refuses, so an endpoint that accepts an oversized prompt disables
+    the mechanism. One measured candidate sent 22 of 214 calls above the window
+    — the largest 332,691 tokens against a 222,822 threshold — and recorded no
+    compaction event while spending 13.4M tokens.
+
+    Raising instead of compacting is not a substitute: with planning enabled
+    CrewAI runs an executor that reads the same exception as a failed step, and
+    a measured run turned one oversized request into a discarded step and a
+    replan without ever shrinking the prompt.
+    """
+
+    @staticmethod
+    def _llm(**overrides):
+        from vdentify.config.compatible_llm import CompatibleCompletion
+
+        return CompatibleCompletion(
+            model="gateway-alias",
+            api_key="k",
+            base_url="https://gateway.invalid/v1",
+            context_window_tokens=1_000,
+            **overrides,
+        )
+
+    @staticmethod
+    def _summarizes_to(text: str):
+        """Stand in for CrewAI's summarizer with its in-place contract."""
+
+        def summarize(*, messages, llm, callbacks, verbose):
+            messages.clear()
+            messages.append({"role": "assistant", "content": text})
+
+        return summarize
+
+    @pytest.fixture(autouse=True)
+    def calibrated(self):
+        """Give the estimator one reply agreeing with it, then take it away.
+
+        Compaction is inert until the endpoint has priced a request, so a test
+        about compaction has to establish that condition; a test about the
+        condition itself resets and asserts its own.
+        """
+        from vdentify.config.compatible_llm import (
+            _PENDING_ESTIMATE,
+            record_prompt_usage,
+            reset_calibration,
+        )
+
+        reset_calibration()
+        _PENDING_ESTIMATE.set(1_000)
+        record_prompt_usage(1_000)
+        yield
+        reset_calibration()
+
+    def test_a_prompt_past_the_window_is_compacted_before_it_is_sent(self, monkeypatch):
+        from crewai.utilities import agent_utils
+
+        monkeypatch.setattr(
+            agent_utils, "summarize_messages", self._summarizes_to("summary")
+        )
+        llm = self._llm()
+        messages = [{"role": "user", "content": "word " * 20_000}]
+
+        llm._compact_if_oversized(messages, None)
+
+        assert messages == [{"role": "assistant", "content": "summary"}]
+
+    def test_a_prompt_within_the_window_is_left_alone(self, monkeypatch):
+        from crewai.utilities import agent_utils
+
+        def fail(**_kwargs):
+            raise AssertionError("compaction ran on a request that already fits")
+
+        monkeypatch.setattr(agent_utils, "summarize_messages", fail)
+        llm = self._llm()
+        messages = [{"role": "user", "content": "hi"}]
+
+        llm._compact_if_oversized(messages, None)
+
+        assert messages == [{"role": "user", "content": "hi"}]
+
+    def test_tool_schemas_count_toward_the_estimate(self, monkeypatch):
+        from crewai.utilities import agent_utils
+
+        monkeypatch.setattr(
+            agent_utils, "summarize_messages", self._summarizes_to("summary")
+        )
+        llm = self._llm()
+        messages = [{"role": "user", "content": "hi"}]
+        tools = [
+            {"type": "function", "function": {"name": f"t{index}", "description": "d " * 400}}
+            for index in range(20)
+        ]
+
+        llm._compact_if_oversized(messages, tools)
+
+        assert messages == [{"role": "assistant", "content": "summary"}]
+
+    def test_the_summarizers_own_calls_are_not_measured_again(self, monkeypatch):
+        from crewai.utilities import agent_utils
+
+        seen: list[int] = []
+
+        def summarize(*, messages, llm, callbacks, verbose):
+            # The summarizer issues its own model calls through this adapter.
+            # Measuring those against the window would compact the compaction.
+            llm._compact_if_oversized([{"role": "user", "content": "word " * 20_000}], None)
+            seen.append(len(messages))
+            messages.clear()
+            messages.append({"role": "assistant", "content": "summary"})
+
+        monkeypatch.setattr(agent_utils, "summarize_messages", summarize)
+        llm = self._llm()
+        messages = [{"role": "user", "content": "word " * 20_000}]
+
+        llm._compact_if_oversized(messages, None)
+
+        assert seen == [1]
+        assert messages == [{"role": "assistant", "content": "summary"}]
+
+    def test_a_history_compaction_cannot_shrink_is_still_sent(self, monkeypatch):
+        from crewai.utilities import agent_utils
+
+        calls: list[int] = []
+
+        def summarize(*, messages, llm, callbacks, verbose):
+            calls.append(1)
+
+        monkeypatch.setattr(agent_utils, "summarize_messages", summarize)
+        llm = self._llm()
+        messages = [{"role": "user", "content": "word " * 20_000}]
+
+        llm._compact_if_oversized(messages, None)
+
+        # One attempt, then the request proceeds: compacting again on a history
+        # the summarizer already declined to reduce would spin.
+        assert calls == [1]
+
+    def test_a_failed_compaction_does_not_lose_the_request(self, monkeypatch):
+        from crewai.utilities import agent_utils
+
+        def explode(**_kwargs):
+            raise RuntimeError("summarizer unavailable")
+
+        monkeypatch.setattr(agent_utils, "summarize_messages", explode)
+        llm = self._llm()
+        messages = [{"role": "user", "content": "word " * 20_000}]
+
+        llm._compact_if_oversized(messages, None)
+
+        assert messages[0]["role"] == "user"
+
+    def test_an_inferred_window_still_gates_the_request(self, monkeypatch):
+        from crewai.utilities import agent_utils
+
+        from vdentify.config.compatible_llm import CompatibleCompletion
+
+        monkeypatch.setattr(
+            agent_utils, "summarize_messages", self._summarizes_to("summary")
+        )
+        inferred = CompatibleCompletion(
+            model="gpt-4o", api_key="k", base_url="https://gateway.invalid/v1"
+        )
+        assert inferred.context_window_tokens == 0
+        messages = [{"role": "user", "content": "word " * 400_000}]
+
+        inferred._compact_if_oversized(messages, None)
+
+        assert messages == [{"role": "assistant", "content": "summary"}]
+
+    def test_recent_turns_survive_compaction_verbatim(self, monkeypatch):
+        """The evidence the current step is working from must not be summarized.
+
+        Handing the whole history to the summarizer replaced 326,119 tokens with
+        7,743 of prose thirteen times in one run, and the agent answered every
+        erasure by re-fetching what it had lost: 895 tool calls over 25 distinct
+        signatures, ``get_microcode_slice(before, sub_11CE0)`` 227 times, and 168
+        step executions that produced no hypothesis at all.
+        """
+        from crewai.utilities import agent_utils
+
+        from vdentify.config.compatible_llm import COMPACTION_PRESERVED_TAIL
+
+        monkeypatch.setattr(
+            agent_utils, "summarize_messages", self._summarizes_to("summary")
+        )
+        llm = self._llm()
+        older = [{"role": "user", "content": f"old {index} " + "word " * 4_000} for index in range(12)]
+        recent = [
+            {"role": "assistant", "content": f"microcode at 0x0001214{index}"}
+            for index in range(COMPACTION_PRESERVED_TAIL)
+        ]
+        messages = older + recent
+
+        llm._compact_if_oversized(messages, None)
+
+        assert messages[-COMPACTION_PRESERVED_TAIL:] == recent
+        assert messages[: -COMPACTION_PRESERVED_TAIL] == [
+            {"role": "assistant", "content": "summary"}
+        ]
+
+    def test_the_tail_never_exempts_the_whole_history(self, monkeypatch):
+        """A short history of enormous turns is the case that must be reduced."""
+        from crewai.utilities import agent_utils
+
+        summarized: list[int] = []
+
+        def summarize(*, messages, llm, callbacks, verbose):
+            summarized.append(len(messages))
+            messages.clear()
+            messages.append({"role": "assistant", "content": "summary"})
+
+        monkeypatch.setattr(agent_utils, "summarize_messages", summarize)
+        llm = self._llm()
+        messages = [{"role": "user", "content": "word " * 20_000} for _ in range(2)]
+
+        llm._compact_if_oversized(messages, None)
+
+        assert summarized == [1]
+        assert len(messages) == 2
+
+    def test_the_summarizer_gets_a_smaller_window_than_the_request(self):
+        """Chunks are sized by this number and then wrapped in an instruction.
+
+        Sizing a chunk by the whole window produces a summarization request
+        larger than the window it was measured against; three compaction calls
+        in one run were refused for ``context_too_large`` that way.
+        """
+        from vdentify.config.compatible_llm import (
+            _SUMMARIZING,
+            SUMMARIZATION_WINDOW_RATIO,
+        )
+
+        llm = self._llm()
+        outer = llm.get_context_window_size()
+
+        token = _SUMMARIZING.set(True)
+        try:
+            assert llm.get_context_window_size() == int(outer * SUMMARIZATION_WINDOW_RATIO)
+        finally:
+            _SUMMARIZING.reset(token)
+
+        assert llm.get_context_window_size() == outer
+
+
+class TestUsageCalibration:
+    """The endpoint's meter, not a local count, decides what is too large.
+
+    Counting tokens locally answers a different question than the endpoint does.
+    Against this gateway, requests estimated at 194,043 and 180,870 tokens were
+    billed as 60,202 and 48,228 — over three times out — so compaction fired on
+    histories that were never near the window, and compaction discards evidence.
+    """
+
+    @pytest.fixture(autouse=True)
+    def uncalibrated(self):
+        from vdentify.config.compatible_llm import reset_calibration
+
+        reset_calibration()
+        yield
+        reset_calibration()
+
+    @staticmethod
+    def _observe(estimate: int, billed: int) -> None:
+        from vdentify.config.compatible_llm import (
+            _PENDING_ESTIMATE,
+            record_prompt_usage,
+        )
+
+        _PENDING_ESTIMATE.set(estimate)
+        record_prompt_usage(billed)
+
+    def test_the_first_reply_sets_the_correction(self):
+        from vdentify.config.compatible_llm import calibration_state
+
+        self._observe(200_000, 60_000)
+
+        scale, samples = calibration_state()
+        assert samples == 1
+        assert scale == pytest.approx(0.3)
+
+    def test_later_replies_move_it_without_replacing_it(self):
+        from vdentify.config.compatible_llm import calibration_state
+
+        self._observe(200_000, 60_000)
+        self._observe(200_000, 100_000)
+
+        scale, samples = calibration_state()
+        assert samples == 2
+        # One unusual request must not be able to move the factor to itself.
+        assert 0.3 < scale < 0.5
+
+    def test_an_impossible_ratio_is_discarded_rather_than_learned(self):
+        from vdentify.config.compatible_llm import calibration_state
+
+        self._observe(1_000, 500_000)
+
+        # A reply that prices a request at 500x the estimate is a broken
+        # measurement, and following it would be worse than following none.
+        assert calibration_state() == (1.0, 0)
+
+    def test_a_reply_nothing_asked_for_teaches_nothing(self):
+        from vdentify.config.compatible_llm import calibration_state, record_prompt_usage
+
+        record_prompt_usage(50_000)
+
+        assert calibration_state() == (1.0, 0)
+
+    def test_each_estimate_is_priced_at_most_once(self):
+        from vdentify.config.compatible_llm import calibration_state, record_prompt_usage
+
+        self._observe(200_000, 60_000)
+        record_prompt_usage(60_000)
+
+        # The pending estimate is consumed, so a second reply cannot be paired
+        # with a request that was already accounted for.
+        assert calibration_state()[1] == 1
+
+    def test_nothing_is_compacted_before_the_endpoint_has_priced_a_request(
+        self, monkeypatch
+    ):
+        from crewai.utilities import agent_utils
+
+        from vdentify.config.compatible_llm import CompatibleCompletion
+
+        def fail(**_kwargs):
+            raise AssertionError("compacted on an uncalibrated estimate")
+
+        monkeypatch.setattr(agent_utils, "summarize_messages", fail)
+        llm = CompatibleCompletion(
+            model="gateway-alias",
+            api_key="k",
+            base_url="https://gateway.invalid/v1",
+            context_window_tokens=1_000,
+        )
+        messages = [{"role": "user", "content": "word " * 20_000} for _ in range(4)]
+
+        llm._compact_if_oversized(messages, None)
+
+        assert len(messages) == 4
+
+    def test_a_calibrated_estimate_below_the_window_is_left_alone(self, monkeypatch):
+        from crewai.utilities import agent_utils
+
+        from vdentify.config.compatible_llm import CompatibleCompletion
+
+        def fail(**_kwargs):
+            raise AssertionError("compacted a request the endpoint prices as small")
+
+        monkeypatch.setattr(agent_utils, "summarize_messages", fail)
+        # Three times out is what was measured; the raw estimate clears the
+        # window and the priced one does not.
+        self._observe(300_000, 100_000)
+        llm = CompatibleCompletion(
+            model="gateway-alias",
+            api_key="k",
+            base_url="https://gateway.invalid/v1",
+            context_window_tokens=100_000,
+        )
+        messages = [{"role": "user", "content": "word " * 20_000} for _ in range(4)]
+
+        llm._compact_if_oversized(messages, None)
+
+        assert len(messages) == 4
+
+
 class TestUnavailableToolCallProbe:
     """A failed probe must remain unavailable rather than becoming a verdict."""
 
@@ -999,3 +1536,117 @@ class TestUnavailableToolCallProbe:
         assert probe_model_tool_calling("some-openai-model") is (
             ToolCallProbeStatus.UNAVAILABLE
         )
+
+
+class TestReasoningCapture:
+    """Reasoning text is recorded when the endpoint returns it.
+
+    Some endpoints bill reasoning tokens and return nothing, and some return the
+    text alongside the answer. The audit recorded neither, so a run whose model
+    did expose its reasoning still left the most expensive part of every response
+    unavailable for review.
+    """
+
+    @staticmethod
+    def _response(reasoning: str | None):
+        message = MagicMock()
+        message.content = "the answer"
+        if reasoning is None:
+            del message.reasoning_content
+        else:
+            message.reasoning_content = reasoning
+        choice = MagicMock()
+        choice.message = message
+        response = MagicMock()
+        response.choices = [choice]
+        return response
+
+    def test_reasoning_text_is_captured_for_the_completed_call(self):
+        from vdentify.config.compatible_llm import (
+            attach_reasoning_capture,
+            take_last_reasoning,
+        )
+
+        client = MagicMock()
+        client.chat.completions.create.return_value = self._response("weighing two readings")
+        attach_reasoning_capture(client)
+
+        client.chat.completions.create(model="m", messages=[])
+
+        assert take_last_reasoning() == "weighing two readings"
+        # Reading it clears it, so the next call cannot inherit a stale trace.
+        assert take_last_reasoning() is None
+
+    def test_absent_reasoning_records_nothing(self):
+        from vdentify.config.compatible_llm import (
+            attach_reasoning_capture,
+            take_last_reasoning,
+        )
+
+        client = MagicMock()
+        client.chat.completions.create.return_value = self._response(None)
+        attach_reasoning_capture(client)
+
+        client.chat.completions.create(model="m", messages=[])
+
+        assert take_last_reasoning() is None
+
+    def test_capture_is_attached_only_once(self):
+        from vdentify.config.compatible_llm import attach_reasoning_capture
+
+        client = MagicMock()
+        client.chat.completions.create.return_value = self._response("x")
+        original = client.chat.completions.create
+        attach_reasoning_capture(client)
+        wrapped = client.chat.completions.create
+        # Attaching must actually replace the call, not read a stand-in's truthy
+        # attribute as proof that it already had.
+        assert wrapped is not original
+        attach_reasoning_capture(client)
+
+        assert client.chat.completions.create is wrapped
+
+    def test_a_failing_capture_never_breaks_the_call(self):
+        """Auditing is observation; it must not be able to fail the request."""
+        from vdentify.config.compatible_llm import (
+            attach_reasoning_capture,
+            take_last_reasoning,
+        )
+
+        client = MagicMock()
+        broken = MagicMock()
+        type(broken).choices = property(lambda self: (_ for _ in ()).throw(RuntimeError("boom")))
+        client.chat.completions.create.return_value = broken
+        attach_reasoning_capture(client)
+
+        assert client.chat.completions.create(model="m", messages=[]) is broken
+        assert take_last_reasoning() is None
+
+    def test_an_async_client_is_captured_after_the_call_resolves(self):
+        """An async client hands back an awaitable, not a response."""
+        import asyncio
+
+        from vdentify.config.compatible_llm import (
+            attach_reasoning_capture,
+            take_last_reasoning,
+        )
+
+        response = self._response("async trace")
+
+        async def create(**_kwargs):
+            return response
+
+        client = MagicMock()
+        client.chat.completions.create = create
+        attach_reasoning_capture(client)
+
+        async def call_and_read():
+            # Read inside the same context the call ran in, which is where the
+            # audit hook runs: a value set in a task does not propagate back out.
+            returned = await client.chat.completions.create(model="m", messages=[])
+            return returned, take_last_reasoning()
+
+        returned, reasoning = asyncio.run(call_and_read())
+
+        assert returned is response
+        assert reasoning == "async trace"
