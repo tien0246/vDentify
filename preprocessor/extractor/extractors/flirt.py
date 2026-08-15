@@ -8,7 +8,7 @@ logger = logging.getLogger(__name__)
 
 
 class FlirtProvenanceExtractor(BaseExtractor):
-    def extract(self):
+    def extract(self) -> None:
         applications = self.context["flirt_applications"]
         if not applications:
             return
@@ -17,7 +17,7 @@ class FlirtProvenanceExtractor(BaseExtractor):
         for application in applications:
             candidate = application.candidate
             application_id = self.trap.define_label(
-                self.eid("flirt_application", candidate.sha256)
+                self.eid("flirt_application", candidate.sha256),
             )
             self.trap.write_tuple(
                 "flirt_signature_applications",
@@ -36,13 +36,16 @@ class FlirtProvenanceExtractor(BaseExtractor):
             )
             for match in application.function_matches:
                 if match.address not in self.context["function_addresses"]:
-                    raise RuntimeError(
+                    msg = (
                         f"FLIRT provenance references an unextracted function: "
                         f"{match.address:#x}"
                     )
+                    raise RuntimeError(
+                        msg,
+                    )
                 function_id = self.trap.define_label(self.eid("func", match.address))
                 match_id = self.trap.define_label(
-                    self.eid("flirt_match", candidate.sha256, match.address)
+                    self.eid("flirt_match", candidate.sha256, match.address),
                 )
                 self.trap.write_tuple(
                     "flirt_function_matches",

@@ -57,8 +57,8 @@ class DecompiledCodeExtractor(BaseExtractor):
         PseudocodeExpressionOp.PTR,
     })
 
-    def extract(self):
-        logger.info(f"Extracting decompiled code from {self.source_file}")
+    def extract(self) -> None:
+        logger.info("Extracting decompiled code from %s", self.source_file)
 
         total_functions = len(self.context["function_addresses"])
         completed_functions = 0
@@ -66,7 +66,7 @@ class DecompiledCodeExtractor(BaseExtractor):
 
         for func in self.iter_functions():
             func_id = self.trap.define_label(
-                self.eid('func', func.start_ea)
+                self.eid("func", func.start_ea),
             )
 
             try:
@@ -76,7 +76,7 @@ class DecompiledCodeExtractor(BaseExtractor):
                 )
             except DecompilerError as error:
                 logger.warning(
-                    f"Could not decompile function {func.start_ea:#x}: {error}"
+                    "Could not decompile function %#x: %s", func.start_ea, error,
                 )
                 self._write_analysis_status(
                     func,
@@ -96,13 +96,11 @@ class DecompiledCodeExtractor(BaseExtractor):
             function_type = pseudocode.get_func_type()
             if function_type is not None and not function_type.empty():
                 self.trap.write_tuple(
-                    "function_types", func_id, self.type_id(function_type)
+                    "function_types", func_id, self.type_id(function_type),
                 )
 
             decompiled_code_lines = pseudocode.to_text()
-            line_offset = self._write_decompiled_text(
-                func, func_id, decompiled_code_lines
-            )
+            self._write_decompiled_text(func, func_id, decompiled_code_lines)
 
             variable_ids = self._extract_variables(pseudocode, func, func_id)
             instructions = list(pseudocode.walk_instructions())
@@ -112,11 +110,7 @@ class DecompiledCodeExtractor(BaseExtractor):
             expression = None
 
             for instruction in instructions:
-                node_id = self._write_node(
-                    func, func_id, pseudocode, instruction,
-                    instruction.raw_insn, line_offset,
-                    decompiled_code_lines,
-                )
+                node_id = self._write_node(func, func_id, instruction)
                 node_ids[instruction.index] = node_id
                 self.trap.write_tuple(
                     "pseudocode_instructions",
@@ -127,11 +121,7 @@ class DecompiledCodeExtractor(BaseExtractor):
                 self._write_instruction_traits(node_id, instruction.op)
 
             for expression in expressions:
-                node_id = self._write_node(
-                    func, func_id, pseudocode, expression,
-                    expression.raw_expr, line_offset,
-                    decompiled_code_lines,
-                )
+                node_id = self._write_node(func, func_id, expression)
                 node_ids[expression.index] = node_id
                 self.trap.write_tuple(
                     "pseudocode_expressions",
@@ -150,7 +140,7 @@ class DecompiledCodeExtractor(BaseExtractor):
 
             for instruction in instructions:
                 self._write_instruction_details(
-                    instruction, node_ids
+                    instruction, node_ids,
                 )
 
             for expression in expressions:
@@ -165,11 +155,11 @@ class DecompiledCodeExtractor(BaseExtractor):
                         )
 
                 self._write_expression_details(
-                    func, expression, expression_id, node_ids
+                    func, expression, expression_id, node_ids,
                 )
 
             self._write_parent_edges(
-                pseudocode, instructions, expressions, node_ids
+                pseudocode, instructions, expressions, node_ids,
             )
             self._write_cfg(func, instructions, node_ids)
             self._write_analysis_status(
@@ -190,7 +180,7 @@ class DecompiledCodeExtractor(BaseExtractor):
                 next_progress_milestone,
             )
 
-    def _write_instruction_traits(self, node_id, operation):
+    def _write_instruction_traits(self, node_id, operation) -> None:
         if operation in self.CONTROL_INSTRUCTIONS:
             self.trap.write_tuple("pseudocode_node_traits", node_id, "control")
         if operation in self.LOOP_INSTRUCTIONS:
@@ -198,7 +188,7 @@ class DecompiledCodeExtractor(BaseExtractor):
         if operation == PseudocodeInstructionOp.RETURN:
             self.trap.write_tuple("pseudocode_node_traits", node_id, "return")
 
-    def _write_expression_traits(self, node_id, expression):
+    def _write_expression_traits(self, node_id, expression) -> None:
         operation = expression.op
         if operation.is_relational:
             self.trap.write_tuple("pseudocode_node_traits", node_id, "comparison")
@@ -237,10 +227,10 @@ class DecompiledCodeExtractor(BaseExtractor):
         return next_milestone
 
     def _write_analysis_status(
-        self, func, func_id, *, status, error_kind, message
-    ):
+        self, func, func_id, *, status, error_kind, message,
+    ) -> None:
         status_id = self.trap.define_label(
-            self.eid("analysis_status", func.start_ea, "decompile")
+            self.eid("analysis_status", func.start_ea, "decompile"),
         )
         self.trap.write_tuple(
             "function_analysis_status",
@@ -252,35 +242,21 @@ class DecompiledCodeExtractor(BaseExtractor):
             message,
         )
 
-    def _write_decompiled_text(self, func, func_id, lines):
-        line_offset = self.context['pseudocode_writer'].write_block(lines)
-
+    def _write_decompiled_text(self, func, func_id, lines) -> None:
+        """Persist the rendered body. Its coordinates in a rendered file are not
+        persisted: nothing queried them, and pinning every node to a line and
+        column meant emitting a source archive to hold the lines.
+        """
         if not lines:
-            return line_offset
+            return
+        code_id = self.trap.define_label(self.eid("decomp", func.start_ea))
+        self.trap.write_tuple(
+            "decompiled_code", code_id, func_id, "\n".join(lines),
+        )
 
-        code_id = self.trap.define_label(self.eid('decomp', func.start_ea))
-        self.trap.write_tuple(
-            "decompiled_code", code_id, func_id, "\n".join(lines)
-        )
-        location_id = self.trap.define_label(
-            self.eid('location', 'decompiled_code', func.start_ea)
-        )
-        self.trap.write_tuple(
-            "locations", location_id, self.context['pseudocode_file_id'],
-            line_offset + 1, 1, line_offset + len(lines),
-            len(lines[-1]) + 1,
-        )
-        self.trap.write_tuple(
-            "decompiled_code_locations", code_id, location_id
-        )
-        return line_offset
-
-    def _write_node(
-        self, func, func_id, pseudocode, item, raw_item,
-        line_offset, lines,
-    ):
+    def _write_node(self, func, func_id, item):
         node_id = self.trap.define_label(
-            self.eid('pseudocode_node', func.start_ea, item.index)
+            self.eid("pseudocode_node", func.start_ea, item.index),
         )
         self.trap.write_tuple(
             "pseudocode_node_info",
@@ -291,49 +267,30 @@ class DecompiledCodeExtractor(BaseExtractor):
         address_id = self.address_id(item.ea)
         if address_id != 0:
             self.trap.write_tuple(
-                "pseudocode_node_addresses", node_id, address_id
+                "pseudocode_node_addresses", node_id, address_id,
             )
         if item.label_num >= 0:
             self.trap.write_tuple(
-                "pseudocode_node_labels", node_id, item.label_num
+                "pseudocode_node_labels", node_id, item.label_num,
             )
 
-        coordinates = pseudocode.raw_cfunc.find_item_coords(raw_item)
-        if coordinates is not None:
-            column, line = coordinates
-            if column is not None and line is not None and 0 <= line < len(lines):
-                location_id = self.trap.define_label(
-                    self.eid(
-                        'location', 'pseudocode_node',
-                        func.start_ea, item.index,
-                    )
-                )
-                self.trap.write_tuple(
-                    "locations", location_id,
-                    self.context['pseudocode_file_id'],
-                    line_offset + line + 1, column + 1,
-                    line_offset + line + 1, len(lines[line]) + 1,
-                )
-                self.trap.write_tuple(
-                    "pseudocode_node_locations", node_id, location_id
-                )
         return node_id
 
-    def _write_instruction_details(self, instruction, node_ids):
+    def _write_instruction_details(self, instruction, node_ids) -> None:
         if instruction.op == PseudocodeInstructionOp.SWITCH:
             for case in instruction.switch_details.cases:
                 case_id = node_ids[case.body.index]
                 if case.is_default:
                     self.trap.write_tuple(
-                        "pseudocode_default_cases", case_id
+                        "pseudocode_default_cases", case_id,
                     )
                 else:
                     for value in case.values:
                         self.trap.write_tuple(
-                            "pseudocode_case_values", case_id, str(value)
+                            "pseudocode_case_values", case_id, str(value),
                         )
 
-    def _write_expression_details(self, func, expression, expression_id, node_ids):
+    def _write_expression_details(self, func, expression, expression_id, node_ids) -> None:
         if expression.op == PseudocodeExpressionOp.NUM:
             number = expression.number
             self.trap.write_tuple(
@@ -376,9 +333,9 @@ class DecompiledCodeExtractor(BaseExtractor):
             )
 
         if expression.op == PseudocodeExpressionOp.CALL:
-            if expression.ea in self.context['instruction_addresses']:
+            if expression.ea in self.context["instruction_addresses"]:
                 instruction_id = self.trap.define_label(
-                    self.eid("insn", expression.ea)
+                    self.eid("insn", expression.ea),
                 )
                 self.trap.write_tuple(
                     "pseudocode_call_instructions", expression_id,
@@ -407,29 +364,29 @@ class DecompiledCodeExtractor(BaseExtractor):
                 if (
                     target_function is not None and
                     target_function.start_ea
-                    in self.context['function_addresses']
+                    in self.context["function_addresses"]
                 ):
                     self.trap.write_tuple(
                         "pseudocode_call_callees", expression_id,
                         self.trap.define_label(
-                            self.eid('func', target_function.start_ea)
+                            self.eid("func", target_function.start_ea),
                         ),
                     )
 
-    def _write_parent_edges(self, pseudocode, instructions, expressions, node_ids):
+    def _write_parent_edges(self, pseudocode, instructions, expressions, node_ids) -> None:
         edges = {}
         for parent in instructions:
             for child_index, (child, role) in enumerate(
-                self._instruction_children(parent)
+                self._instruction_children(parent),
             ):
                 edges[child.index] = (parent.index, child_index, role)
         for parent in expressions:
             for child_index, (child, role) in enumerate(
-                self._expression_children(parent)
+                self._expression_children(parent),
             ):
                 edges[child.index] = (parent.index, child_index, role)
 
-        generic_counts = {}
+        generic_counts: dict = {}
         for item in instructions + expressions:
             if item.index in edges:
                 continue
@@ -460,7 +417,7 @@ class DecompiledCodeExtractor(BaseExtractor):
                         node_ids[instruction.index], node_ids[target.index],
                     )
 
-    def _write_cfg(self, func, instructions, node_ids):
+    def _write_cfg(self, func, instructions, node_ids) -> None:
         instruction_by_index = {
             instruction.index: instruction for instruction in instructions
         }
@@ -471,11 +428,11 @@ class DecompiledCodeExtractor(BaseExtractor):
         }
         edges = set()
 
-        def add_edge(predecessor, successor, kind):
+        def add_edge(predecessor, successor, kind) -> None:
             if successor is not None:
                 edges.add((predecessor.index, successor.index, kind))
 
-        def build(instruction, follow, break_target, continue_target):
+        def build(instruction, follow, break_target, continue_target) -> None:
             op = instruction.op
             if op == PseudocodeInstructionOp.BLOCK:
                 statements = list(instruction.block)
@@ -597,9 +554,9 @@ class DecompiledCodeExtractor(BaseExtractor):
         for predecessor, successor, kind in sorted(edges):
             edge_id = self.trap.define_label(
                 self.eid(
-                    'pseudocode_cfg_edge', func.start_ea,
+                    "pseudocode_cfg_edge", func.start_ea,
                     predecessor, successor, kind,
-                )
+                ),
             )
             self.trap.write_tuple(
                 "pseudocode_cfg_edges", edge_id,
@@ -640,8 +597,10 @@ class DecompiledCodeExtractor(BaseExtractor):
         if expression.z is not None:
             children.append((expression.z, "else"))
         if expression.op == PseudocodeExpressionOp.CALL:
-            for argument in expression.call_args:
-                children.append((argument.expression, "argument"))
+            children.extend(
+                (argument.expression, "argument")
+                for argument in expression.call_args
+            )
         return children
 
     @staticmethod
@@ -703,7 +662,7 @@ class DecompiledCodeExtractor(BaseExtractor):
         argument_index = 0
         for variable_index, variable in enumerate(pseudocode.local_variables):
             variable_id = self.trap.define_label(
-                self.eid('local_variable', func.start_ea, variable_index)
+                self.eid("local_variable", func.start_ea, variable_index),
             )
             variable_ids[variable_index] = variable_id
 
@@ -750,7 +709,7 @@ class DecompiledCodeExtractor(BaseExtractor):
 
         return variable_ids
 
-    def _extract_variable_location(self, variable_id, location):
+    def _extract_variable_location(self, variable_id, location) -> None:
         handlers = {
             ALOC_STACK: self._write_stack_location,
             ALOC_REG1: self._write_register_location,
@@ -762,12 +721,12 @@ class DecompiledCodeExtractor(BaseExtractor):
         if handler is not None:
             handler(variable_id, location)
 
-    def _write_stack_location(self, variable_id, location):
+    def _write_stack_location(self, variable_id, location) -> None:
         self.trap.write_tuple(
-            "local_variable_stack_locations", variable_id, location.stkoff()
+            "local_variable_stack_locations", variable_id, location.stkoff(),
         )
 
-    def _write_register_location(self, variable_id, location):
+    def _write_register_location(self, variable_id, location) -> None:
         self.trap.write_tuple(
             "local_variable_register_locations",
             variable_id,
@@ -775,7 +734,7 @@ class DecompiledCodeExtractor(BaseExtractor):
             location.regoff(),
         )
 
-    def _write_register_pair(self, variable_id, location):
+    def _write_register_pair(self, variable_id, location) -> None:
         self.trap.write_tuple(
             "local_variable_register_pairs",
             variable_id,
@@ -783,7 +742,7 @@ class DecompiledCodeExtractor(BaseExtractor):
             location.reg2(),
         )
 
-    def _write_register_relative_location(self, variable_id, location):
+    def _write_register_relative_location(self, variable_id, location) -> None:
         relative = location.get_rrel()
         self.trap.write_tuple(
             "local_variable_register_relative_locations",
@@ -792,9 +751,9 @@ class DecompiledCodeExtractor(BaseExtractor):
             relative.off,
         )
 
-    def _write_static_location(self, variable_id, location):
+    def _write_static_location(self, variable_id, location) -> None:
         address_id = self.address_id(location.get_ea())
         if address_id != 0:
             self.trap.write_tuple(
-                "local_variable_static_locations", variable_id, address_id
+                "local_variable_static_locations", variable_id, address_id,
             )

@@ -20,6 +20,7 @@ from __future__ import annotations
 import inspect
 import json
 import logging
+import os
 import re
 import textwrap
 import threading
@@ -160,7 +161,7 @@ class ToolTrace:
 
     tool_calls: int = 0
     verified_direct_edges: set[tuple[str, str, str, str, str]] = field(
-        default_factory=set
+        default_factory=set,
     )
     value_flow_paths: set[tuple[str, str, str, str, str]] = field(default_factory=set)
     diagnostics: list[tuple[str, str, str]] = field(default_factory=list)
@@ -188,10 +189,21 @@ _llm_operation_context: ContextVar[str | None] = ContextVar(
 
 
 def configure_audit(output_dir: Path) -> None:
-    """Configure append-only local API and tool audit logs for one analysis run."""
+    """Configure append-only local API and tool audit logs for one analysis run.
+
+    The audit holds whole prompts, tool arguments, tool output, responses, and
+    reasoning traces — the most sensitive material the run touches, including
+    anything the analysed binary contains. It was created with the process
+    umask, which on a normal account means world-readable, so every other user
+    on the machine could read it. The directory and the files are restricted to
+    the owner instead; redaction stays a second line of defence rather than the
+    only one.
+    """
     global _audit_dir, _audit_run_id
     _audit_dir = output_dir.resolve() / "audit"
     _audit_dir.mkdir(parents=True, exist_ok=True)
+    # An existing directory keeps whatever mode it had, so it is set either way.
+    _audit_dir.chmod(0o700)
     _audit_run_id = uuid.uuid4().hex
     reset_llm_usage_summary()
 
@@ -219,13 +231,57 @@ def capture_tool_trace():
         _tool_trace_context.reset(token)
 
 
-def _redact_audit_string(value: str) -> str:
-    value = re.sub(
-        r"(?i)(authorization[\"']?\s*[:=]\s*[\"']?bearer\s+)[^\s\"']+",
+#: Credential shapes that appear in free text rather than as their own field.
+#: A bearer header and an ``sk-`` key were covered; the rest were not, and each
+#: reaches the log by an ordinary route — a base URL with userinfo, an endpoint
+#: whose key rides in the query string, a gateway that authenticates with
+#: ``x-api-key`` instead of ``Authorization``, an OAuth exchange.
+_AUDIT_STRING_REDACTIONS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (
+        re.compile(
+            r"(?i)(authorization[\"']?\s*[:=]\s*[\"']?(?:bearer|basic)\s+)[^\s\"']+",
+        ),
         r"\1[REDACTED]",
-        value,
-    )
-    return re.sub(r"\bsk-[A-Za-z0-9_-]{20,}\b", "[REDACTED_API_KEY]", value)
+    ),
+    (
+        re.compile(
+            r"(?i)\b(x-api-key|api[-_]?key|client[-_]?secret|access[-_]?token"
+            r"|refresh[-_]?token|password)"
+            r"([\"']?\s*[:=]\s*[\"']?)[^\s\"',}&]+",
+        ),
+        r"\1\2[REDACTED]",
+    ),
+    # userinfo in a URL: scheme://user:secret@host
+    (
+        re.compile(r"\b([a-zA-Z][a-zA-Z0-9+.-]*://)[^\s/:@\"']+:[^\s/@\"']+@"),
+        r"\1[REDACTED]@",
+    ),
+    (re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b"), "[REDACTED_API_KEY]"),
+)
+
+
+def _redact_audit_string(value: str) -> str:
+    for pattern, replacement in _AUDIT_STRING_REDACTIONS:
+        value = pattern.sub(replacement, value)
+    return value
+
+
+#: Field names whose value is a credential. The suffix rule beside this covers
+#: vendor-prefixed spellings (``x_api_key``, ``openai_api_key``) without needing
+#: one entry per SDK.
+_AUDIT_SECRET_KEYS = frozenset({
+    "api_key",
+    "apikey",
+    "authorization",
+    "password",
+    "secret",
+    "access_token",
+    "refresh_token",
+    "client_secret",
+    "x_api_key",
+    "token",
+    "session_key",
+})
 
 
 def _audit_value(value: Any) -> Any:
@@ -241,14 +297,14 @@ def _audit_value(value: Any) -> Any:
         for key, item in value.items():
             key_text = str(key)
             normalized = key_text.lower().replace("-", "_")
-            if normalized in {
-                "api_key",
-                "authorization",
-                "password",
-                "secret",
-                "access_token",
-                "refresh_token",
-            }:
+            # A field is a credential by what it holds, not by which spelling a
+            # given SDK chose. ``api_key`` was redacted while ``x-api-key`` --
+            # normalized to ``x_api_key`` -- and ``client_secret`` were written
+            # to the audit verbatim, and those are the header and the OAuth field
+            # this project's own gateways actually use.
+            if normalized in _AUDIT_SECRET_KEYS or normalized.endswith(
+                ("_api_key", "_secret", "_token", "_password"),
+            ):
                 redacted[key_text] = "[REDACTED]"
             else:
                 redacted[key_text] = _audit_value(item)
@@ -261,7 +317,8 @@ def _write_audit(filename: str, event: str, **payload: Any) -> None:
         return
     safe_payload = _audit_value(payload)
     if type(safe_payload) is not dict:
-        raise TypeError("audit payload must serialize to an object")
+        msg = "audit payload must serialize to an object"
+        raise TypeError(msg)
     record = {
         "run_id": _audit_run_id,
         "timestamp": time.time(),
@@ -270,9 +327,16 @@ def _write_audit(filename: str, event: str, **payload: Any) -> None:
         **safe_payload,
     }
     encoded = json.dumps(record, ensure_ascii=True, separators=(",", ":"))
-    with _audit_lock, (_audit_dir / filename).open("a", encoding="utf-8") as stream:
-        stream.write(encoded)
-        stream.write("\n")
+    path = _audit_dir / filename
+    with _audit_lock:
+        # Created owner-only. Opening first and chmod-ing after would leave the
+        # file world-readable for the width of the first write.
+        existed = path.exists()
+        with path.open("a", encoding="utf-8") as stream:
+            if not existed:
+                os.fchmod(stream.fileno(), 0o600)
+            stream.write(encoded)
+            stream.write("\n")
 
 
 def reset_tool_call_counter() -> None:
@@ -320,10 +384,10 @@ def _record_llm_usage(usage: Any) -> None:
         _llm_usage.prompt_tokens += int(prompt_tokens)
         _llm_usage.completion_tokens += int(completion_tokens)
         _llm_usage.total_tokens += int(
-            usage.get("total_tokens", 0) or prompt_tokens + completion_tokens
+            usage.get("total_tokens", 0) or prompt_tokens + completion_tokens,
         )
         _llm_usage.cached_prompt_tokens += int(
-            usage.get("cached_prompt_tokens", 0) or 0
+            usage.get("cached_prompt_tokens", 0) or 0,
         )
         _llm_usage.reasoning_tokens += int(usage.get("reasoning_tokens", 0) or 0)
 
@@ -469,7 +533,7 @@ def _record_verified_direct_edges(tool_name: str, output: Any) -> None:
                 "verified": True,
             }:
                 _record_direct_edge(
-                    (role, caller, caller_address, callee, callee_address)
+                    (role, caller, caller_address, callee, callee_address),
                 )
 
 
@@ -503,13 +567,12 @@ def _record_value_flow_evidence(tool_name: str, output: Any) -> None:
                     function_address,
                     source_instruction_address,
                     sink_instruction_address,
-                )
+                ),
             )
 
 
 def _events_enabled() -> bool:
     """Return whether the current thread has a complete structured context."""
-
     context = current_event_context()
     return bool(context.run_id and context.scope_id and context.group)
 
@@ -551,7 +614,6 @@ def _emit_stream_progress(
 
 def _clear_stream_buffers(call_key: str | None) -> None:
     """Drop live-streaming state once a call completes or fails."""
-
     if call_key is None:
         return
     with _stream_lock:
@@ -572,14 +634,10 @@ class _EventLogger:
 
     def __init__(self) -> None:
         from crewai.events.event_bus import crewai_event_bus
-        from crewai.events.event_listener import event_listener as _crewai_listener  # noqa: F401
         from crewai.events.types.agent_events import (
             AgentExecutionStartedEvent,
         )
         from crewai.events.types.llm_events import (
-            LLMCallCompletedEvent,
-            LLMCallFailedEvent,
-            LLMCallStartedEvent,
             LLMStreamChunkEvent,
             LLMThinkingChunkEvent,
         )
@@ -601,7 +659,16 @@ class _EventLogger:
 
         def _on_agent_started(event: AgentExecutionStartedEvent) -> None:
             agent_role = getattr(event.agent, "role", None)
-            if agent_role and _events_enabled():
+            if not agent_role:
+                return
+            # Structured events reach a sink only under the TUI entrypoint, which
+            # is the one that calls configure_event_sink; a plain CLI run holds a
+            # NullEventSink, so this transition was observable in one mode and
+            # invisible in the other. Which agent a stage is running in is the
+            # coarsest thing a reader needs to follow a multi-stage pipeline, so
+            # it is logged unconditionally and emitted when a sink exists.
+            logger.info("Agent started: %s", agent_role)
+            if _events_enabled():
                 emit_event(
                     category=EventCategory.DIAGNOSTIC,
                     name="diagnostic.info",
@@ -610,30 +677,12 @@ class _EventLogger:
                     data={"agent_role": agent_role},
                 )
 
-        # ── LLM call timing ────────────────────────────────────────────
-
-        @crewai_event_bus.on(LLMCallStartedEvent)
-        def on_llm_started(_source: Any, event: LLMCallStartedEvent) -> None:
-            try:
-                _on_llm_started(event)
-            except Exception:
-                logger.debug("on_llm_started handler error", exc_info=True)
-
-        def _on_llm_started(event: LLMCallStartedEvent) -> None:
-            # Synchronous patches provide paired operation IDs and audit payloads.
-            return None
-
-        @crewai_event_bus.on(LLMCallCompletedEvent)
-        def on_llm_completed(_source: Any, event: LLMCallCompletedEvent) -> None:
-            # Handled synchronously by _patched_emit_completed — no-op here.
-            pass
-
-        # ── LLM failure handling ───────────────────────────────────────
-
-        @crewai_event_bus.on(LLMCallFailedEvent)
-        def on_llm_failed(_source: Any, event: LLMCallFailedEvent) -> None:
-            # Handled synchronously by _patched_emit_failed — no-op here.
-            pass
+        # LLM start, completion and failure are recorded by the synchronous
+        # patches, which are the only place a call's operation ID and audit
+        # payload are paired. Subscribing here as well registered three handlers
+        # that did nothing but cost a dispatch, and one of them made the bus
+        # report "Event pairing mismatch. 'llm_call_failed' closed" on every
+        # failure — an observation about the empty subscriber, not about the run.
 
         # ── LLM streaming / thinking chunks ────────────────────────────
 
@@ -1040,7 +1089,7 @@ def _patch_crewai_json_parser() -> None:
         model = output_pydantic or output_json
         if model is None or converter_cls is not None:
             return _original_convert(
-                result, output_pydantic, output_json, agent, converter_cls
+                result, output_pydantic, output_json, agent, converter_cls,
             )
 
         # Try raw_decode — handles trailing chars that json.loads rejects.
@@ -1085,7 +1134,7 @@ def _patch_crewai_json_parser() -> None:
         # ValidationError instead of falling through to convert_with_instructions.
         try:
             return _original_convert(
-                result, output_pydantic, output_json, agent, converter_cls
+                result, output_pydantic, output_json, agent, converter_cls,
             )
         except (ValidationError, _json.JSONDecodeError):
             # Last resort: ask CrewAI to re-prompt the LLM with format instructions

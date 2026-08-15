@@ -19,8 +19,9 @@ def probe_signature(
     ) as db:
         results = db.signature_files.apply(signature_path, probe_only=False)
         if len(results) != 1:
+            msg = f"FLIRT apply returned {len(results)} results for one signature"
             raise RuntimeError(
-                f"FLIRT apply returned {len(results)} results for one signature"
+                msg,
             )
         return [
             {

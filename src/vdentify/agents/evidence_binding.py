@@ -72,7 +72,7 @@ def bind_assessment_evidence(
     owned_ids = sorted(
         supporting_ids
         if evidence_ids is None
-        else supporting_ids.intersection(evidence_ids)
+        else supporting_ids.intersection(evidence_ids),
     )
     _bind_investigation_fields(candidate, assessment, owned_ids)
 
@@ -109,7 +109,7 @@ def bind_investigation_evidence(
     owned_ids = sorted(
         supporting_ids
         if evidence_ids is None
-        else supporting_ids.intersection(evidence_ids)
+        else supporting_ids.intersection(evidence_ids),
     )
     _bind_investigation_fields(candidate, investigation, owned_ids)
     return investigation
@@ -148,6 +148,7 @@ def _bind_investigation_fields(
                 reference.function_name,
                 reference.function_address,
                 owned,
+                reference.kind,
             )
         }
         hypothesis.evidence_ids = sorted(cited.union(body_ids))
@@ -171,18 +172,28 @@ def _matching_evidence_ids(
     function_name: str,
     function_address: str,
     owned_ids: set[str],
+    kind: str = "",
 ) -> list[str]:
-    """Resolve a (role, function) natural key to every owned evidence record."""
+    """Resolve a natural key to the owned evidence records it names.
+
+    ``kind`` narrows the key to one sort of record. Without it the key is only
+    (role, function), and a function usually owns several kinds at once, so one
+    citation bound the body, the declared types, and the caller listing
+    together — letting evidence that has nothing to do with the claim stand
+    behind it.
+    """
     requested_name = function_name.strip()
     requested_address = _normalize_address(function_address)
     if not requested_name and not requested_address:
         return []
     records = _evidence_records(candidate)
+    requested_kind = kind.strip()
     return sorted({
         evidence_id
-        for evidence_id, record_role, record_name, record_address in records
+        for evidence_id, record_role, record_name, record_address, record_kind in records
         if evidence_id in owned_ids
         and record_role == role
+        and (not requested_kind or record_kind == requested_kind)
         and (
             (
                 requested_name
@@ -248,7 +259,7 @@ def _backfill_evidence_refs(
         for reference in hypothesis.evidence_refs
     }
     attributed = set(hypothesis.evidence_ids)
-    for evidence_id, role, name, address in _evidence_records(candidate):
+    for evidence_id, role, name, address, _kind in _evidence_records(candidate):
         if evidence_id not in attributed:
             continue
         if key(role, name, address) in cited:
@@ -256,17 +267,24 @@ def _backfill_evidence_refs(
         cited.add(key(role, name, address))
         hypothesis.evidence_refs.append(
             HypothesisEvidenceRef(
-                role=cast(Any, role),
+                role=cast("Any", role),
                 function_name=name,
                 function_address=address,
-            )
+            ),
         )
 
 
 def _evidence_records(
     candidate: FunctionEvidencePair,
-) -> list[tuple[str, str, str, str]]:
-    records: list[tuple[str, str, str, str]] = []
+) -> list[tuple[str, str, str, str, str]]:
+    """Every owned record as (id, role, name, address, kind).
+
+    The kind travels with the record because a function has many of them. A
+    citation that named only the function matched the body, the declared types,
+    and the caller listing alike, so unrelated evidence could stand behind a
+    claim about any one of them.
+    """
+    records: list[tuple[str, str, str, str, str]] = []
     for side in (candidate.before, candidate.after):
         if side is None or side.code_reference is None:
             continue
@@ -276,6 +294,7 @@ def _evidence_records(
             reference.role,
             reference.function_name,
             _normalize_address(reference.function_address),
+            reference.kind,
         ))
     for evidence in candidate.targeted_evidence:
         if not evidence.evidence_id or evidence.payload.get("status") != "success":
@@ -287,6 +306,7 @@ def _evidence_records(
             request.role,
             str(payload.get("function_name", "")),
             _normalize_address(str(payload.get("function_address", ""))),
+            request.kind,
         ))
     return records
 
@@ -330,6 +350,6 @@ def strip_internal_identifiers(value: Any) -> Any:
 def model_context_without_identifiers(model: Any) -> dict[str, Any]:
     """Serialize a Pydantic artifact without exposing its internal identifiers."""
     return cast(
-        dict[str, Any],
+        "dict[str, Any]",
         strip_internal_identifiers(model.model_dump(mode="json")),
     )

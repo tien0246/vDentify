@@ -86,8 +86,10 @@ def _accepted_probe(
     *matches: tuple[int, str],
 ) -> ProbeResult:
     padded_matches = list(matches)
-    for index in range(len(padded_matches), 10):
-        padded_matches.append((0x100000 + index * 0x10, f"fixture_{index}"))
+    padded_matches.extend(
+        (0x100000 + index * 0x10, f"fixture_{index}")
+        for index in range(len(padded_matches), 10)
+    )
     return _probe(candidate, *padded_matches)
 
 
@@ -427,7 +429,7 @@ def test_target_compatibility_is_independent_of_library_evidence(tmp_path):
     incompatible = _candidate(tmp_path, "arm.sig", architecture="arm", bitness=32)
 
     assert target_compatible_candidates(
-        _identity("unrelated library"), (compatible, incompatible)
+        _identity("unrelated library"), (compatible, incompatible),
     ) == (compatible,)
 
 
@@ -507,7 +509,7 @@ class _SignatureFiles:
         name = "recognized" if probe_only else self.apply_name
         self.functions.names[0x1000] = name
         result = SimpleNamespace(
-            functions=[SimpleNamespace(addr=0x1000, name=name, lib="library")]
+            functions=[SimpleNamespace(addr=0x1000, name=name, lib="library")],
         )
         if probe_only and self.restore_probe:
             self.functions.names.clear()
@@ -528,8 +530,8 @@ class _PlaceholderSignatureFiles(_SignatureFiles):
                     addr=0x1000,
                     name="unknown_libname_1",
                     lib="library",
-                )
-            ]
+                ),
+            ],
         )
         if probe_only:
             self.functions.names.clear()
@@ -632,9 +634,9 @@ def test_isolated_probe_saves_one_baseline_and_uses_a_worker(
                             "address": 0x1000,
                             "name": "recognized",
                             "library_name": "library",
-                        }
-                    ]
-                }
+                        },
+                    ],
+                },
             ),
             encoding="utf-8",
         )
@@ -663,7 +665,7 @@ def test_flair_placeholder_is_not_semantic_match():
             SimpleNamespace(addr=0x0800, name=None, lib="library"),
             SimpleNamespace(addr=0x1000, name="unknown_libname_1", lib="library"),
             SimpleNamespace(addr=0x2000, name="recognized", lib="library"),
-        ]
+        ],
     )
 
     assert _matches(result) == (SignatureMatch(0x2000, "recognized", "library"),)
@@ -695,7 +697,7 @@ def test_apply_may_omit_mapping_claimed_by_prior_signature(tmp_path):
     selection = SignatureSelection(session.probe(candidate), "exact_version", 100)
     session.claimed_addresses.add(0x1000)
     database.signature_files.apply = lambda path, probe_only: [
-        SimpleNamespace(functions=[])
+        SimpleNamespace(functions=[]),
     ]
 
     application = session.apply(selection)
@@ -712,8 +714,8 @@ def test_non_function_code_match_is_valid_but_not_function_provenance(tmp_path):
             functions=[
                 SimpleNamespace(addr=0x1000, name="recognized", lib="library"),
                 SimpleNamespace(addr=0x1008, name="internal_label", lib="library"),
-            ]
-        )
+            ],
+        ),
     ]
     database.bytes.is_code_at = lambda address: address in {0x1000, 0x1008}
     session = _session(database, automatic)
@@ -721,7 +723,7 @@ def test_non_function_code_match_is_valid_but_not_function_provenance(tmp_path):
 
     database.functions.names[0x1000] = "recognized"
     database.names.get_all = lambda: iter(
-        [(0x1000, "recognized"), (0x1008, "internal_label")]
+        [(0x1000, "recognized"), (0x1008, "internal_label")],
     )
     application = session.apply(selection)
 

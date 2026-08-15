@@ -5,7 +5,7 @@
 The full analysis pipeline has two phases:
 
 1. **Preprocessing** - Docker container runs IDA + BinExport + BinDiff + CodeQL
-2. **Analysis** - CrewAI multi-agent crew analyzes the preprocessed data
+2. **Analysis** - staged CrewAI agents analyze the preprocessed data, one candidate at a time
 
 ### Single Command (Full Pipeline)
 
@@ -169,7 +169,7 @@ aggregates its rounds without mixing operations from another candidate.
 
 - Click a work unit, or focus the list with `Tab` and use the arrow keys. Press `Enter`
   to open its detail view in a narrow terminal.
-- Use **Activity**, **Evidence**, **Result**, and **Issues** to inspect multi-agent LLM/tool
+- Use **Activity**, **Evidence**, **Result**, and **Issues** to inspect each stage's LLM/tool
   operations, extracted artifacts, validated results, and actionable warnings or errors.
   Ordinary backend INFO lines are activity, not issues.
 - Scroll the focused log with the keyboard or mouse. Once you scroll away from the bottom,
@@ -217,7 +217,7 @@ docker compose down
 
 The CLI logs progress to the console with timestamps. `execute()` frames the run
 in phases (`[Phase 1] Docker Preprocessing`, the optional
-`[Phase 1.5] Starting MCP Servers`, `[Phase 2] Multi-Agent Analysis`, each
+`[Phase 1.5] Starting MCP Servers`, `[Phase 2] Staged Agent Analysis`, each
 followed by a `Complete (<seconds>s)` line and a final
 `Analysis complete in <seconds>s`).
 

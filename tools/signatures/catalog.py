@@ -51,7 +51,8 @@ def _write_catalog(root: Path, entries: list[dict[str, object]]) -> None:
 def _load_document(root: Path) -> dict[str, object]:
     document = json.loads((root / "catalog.json").read_text(encoding="utf-8"))
     if type(document) is not dict:
-        raise ValueError("Catalog root must be an object")
+        msg = "Catalog root must be an object"
+        raise ValueError(msg)
     return document
 
 
@@ -59,14 +60,17 @@ def _remove_family(root: Path, family: str) -> None:
     document = _load_document(root)
     entries = document.get("entries")
     if type(entries) is not list:
-        raise ValueError("Catalog entries must be an array")
+        msg = "Catalog entries must be an array"
+        raise ValueError(msg)
     retained: list[dict[str, object]] = []
     for entry in entries:
         if type(entry) is not dict:
-            raise ValueError("Catalog entry must be an object")
+            msg = "Catalog entry must be an object"
+            raise ValueError(msg)
         library = entry.get("library")
         if type(library) is not dict:
-            raise ValueError("Catalog library metadata must be an object")
+            msg = "Catalog library metadata must be an object"
+            raise ValueError(msg)
         if library.get("family") == family:
             path = entry.get("path")
             if type(path) is str:
@@ -83,7 +87,8 @@ def _remove_collision_patterns(pattern_file: Path, report: str) -> int:
     """Remove every FLAIR pattern identified as ambiguous by sigmake."""
     collision_patterns = set(re.findall(r"^;;; Pattern: ([0-9A-F.]+)$", report, re.MULTILINE))
     if not collision_patterns:
-        raise RuntimeError(f"Unrecognized FLAIR collision report:\n{report}")
+        msg = f"Unrecognized FLAIR collision report:\n{report}"
+        raise RuntimeError(msg)
 
     pattern_lines = pattern_file.read_text(encoding="utf-8").splitlines()
     filtered_lines = [
@@ -93,10 +98,11 @@ def _remove_collision_patterns(pattern_file: Path, report: str) -> int:
     ]
     removed_count = len(pattern_lines) - len(filtered_lines)
     if removed_count < len(collision_patterns):
-        raise RuntimeError(
+        msg = (
             "Could not remove every reviewed collision pattern: removed "
             f"{removed_count} of {len(collision_patterns)}"
         )
+        raise RuntimeError(msg)
     pattern_file.write_text("\n".join(filtered_lines) + "\n", encoding="utf-8")
     return removed_count
 
@@ -161,11 +167,12 @@ def _run_flair(
             groups = report.count(";;; Pattern:")
             names = re.findall(r"^;;;   (.+?)\s+\(collision\)$", report, re.MULTILINE)
             examples = ", ".join(names[:12])
-            raise RuntimeError(
+            msg = (
                 f"FLAIR collision review required: {groups} groups, "
                 f"{len(names)} ambiguous leaves; examples: {examples}. "
                 f"Full report: {collision_report.resolve()}."
             )
+            raise RuntimeError(msg)
         pattern_file = output_dir / "library.pat"
         _remove_collision_patterns(pattern_file, report)
         collision_file.unlink()
@@ -173,7 +180,8 @@ def _run_flair(
         subprocess.run(sigmake_command, check=True)
     produced = output_dir / "library.sig"
     if not produced.is_file():
-        raise RuntimeError("FLAIR completed without producing library.sig")
+        msg = "FLAIR completed without producing library.sig"
+        raise RuntimeError(msg)
     return produced
 
 
@@ -257,11 +265,13 @@ def _update_target_matrix(
     root: Path,
 ) -> None:
     if not args.artifact.endswith(".a") or Path(args.artifact).name != args.artifact:
-        raise ValueError("--artifact must be a static-archive filename ending in .a")
+        msg = "--artifact must be a static-archive filename ending in .a"
+        raise ValueError(msg)
     archives = {target_name: Path(getattr(args, target_name)).resolve() for target_name in targets}
     missing = [path for path in archives.values() if not path.is_file()]
     if missing:
-        raise FileNotFoundError(f"Matrix archives do not exist: {missing}")
+        msg = f"Matrix archives do not exist: {missing}"
+        raise FileNotFoundError(msg)
 
     with tempfile.TemporaryDirectory(
         prefix=".vdentify-signature-database-",
@@ -278,11 +288,11 @@ def _update_target_matrix(
         )
 
         backup = Path(temporary) / "previous"
-        os.replace(root, backup)
+        Path(root).replace(backup)
         try:
-            os.replace(staging, root)
+            Path(staging).replace(root)
         except BaseException:
-            os.replace(backup, root)
+            Path(backup).replace(root)
             raise
 
 
@@ -296,15 +306,18 @@ def _update_target_matrix_in_place(
     document = _load_document(root)
     entries = document.get("entries")
     if type(entries) is not list:
-        raise ValueError("Catalog entries must be an array")
+        msg = "Catalog entries must be an array"
+        raise ValueError(msg)
     identity = (args.family, args.version, args.artifact)
     retained: list[dict[str, object]] = []
     for entry in entries:
         if type(entry) is not dict:
-            raise ValueError("Catalog entry must be an object")
+            msg = "Catalog entry must be an object"
+            raise ValueError(msg)
         library = entry.get("library")
         if type(library) is not dict:
-            raise ValueError("Catalog library metadata must be an object")
+            msg = "Catalog library metadata must be an object"
+            raise ValueError(msg)
         current_identity = (
             library.get("family"),
             library.get("version"),
@@ -373,9 +386,8 @@ def sync_family(args: argparse.Namespace) -> None:
         ).stdout.strip()
         expected_version = recipe.toolchain.removeprefix("zig-")
         if zig_version != expected_version:
-            raise RuntimeError(
-                f"{recipe.family} requires Zig {expected_version}, found {zig_version}"
-            )
+            msg = f"{recipe.family} requires Zig {expected_version}, found {zig_version}"
+            raise RuntimeError(msg)
 
     with tempfile.TemporaryDirectory(
         prefix=".vdentify-signature-sync-",
@@ -390,6 +402,30 @@ def sync_family(args: argparse.Namespace) -> None:
 
         for release in recipe.versions:
             built = build_release(recipe, release, args.zig.resolve(), work_dir)
+            # Built once and named, because these expressions do not fit a line
+            # and an f-string cannot be split across a placeholder.
+            generation_summary = (
+                " | ".join(
+                    " ".join(item.command) for item in recipe.generation_commands
+                )
+                or "none"
+            )
+            source_replacement_summary = (
+                ",".join(
+                    item.path
+                    for item in recipe.source_replacements
+                    if release.version in item.versions
+                )
+                or "none"
+            )
+            configured_replacement_summary = (
+                ",".join(
+                    item.path
+                    for item in recipe.configured_replacements
+                    if release.version in item.versions
+                )
+                or "none"
+            )
             for artifact in recipe.artifacts:
                 namespace = argparse.Namespace(
                     **built.archives[artifact.name],
@@ -409,12 +445,9 @@ def sync_family(args: argparse.Namespace) -> None:
                         f"{recipe.build_system} static archive; "
                         f"flags={' '.join(recipe.compile_flags)}; "
                         f"generation tools={','.join(recipe.generation_tools) or 'none'}; "
-                        "generation="
-                        f"{' | '.join(' '.join(item.command) for item in recipe.generation_commands) or 'none'}; "
-                        "source replacements="
-                        f"{','.join(item.path for item in recipe.source_replacements if release.version in item.versions) or 'none'}; "
-                        "configured replacements="
-                        f"{','.join(item.path for item in recipe.configured_replacements if release.version in item.versions) or 'none'}"
+                        f"generation={generation_summary}; "
+                        f"source replacements={source_replacement_summary}; "
+                        f"configured replacements={configured_replacement_summary}"
                     ),
                 )
                 _update_target_matrix_in_place(
@@ -430,11 +463,11 @@ def sync_family(args: argparse.Namespace) -> None:
                 )
 
         backup = temporary_root / "previous"
-        os.replace(DATABASE_ROOT, backup)
+        Path(DATABASE_ROOT).replace(backup)
         try:
-            os.replace(staging, DATABASE_ROOT)
+            Path(staging).replace(DATABASE_ROOT)
         except BaseException:
-            os.replace(backup, DATABASE_ROOT)
+            Path(backup).replace(DATABASE_ROOT)
             raise
 
 
@@ -453,7 +486,7 @@ def _manifest_identities() -> set[tuple[str, str, str, str, str, int]]:
                             platform,
                             architecture,
                             64,
-                        )
+                        ),
                     )
     return expected
 
@@ -491,7 +524,8 @@ def prune() -> None:
     document = _load_document(DATABASE_ROOT)
     entries = document.get("entries")
     if type(entries) is not list:
-        raise ValueError("Catalog entries must be an array")
+        msg = "Catalog entries must be an array"
+        raise ValueError(msg)
     for candidate, entry in zip(candidates, entries, strict=True):
         identity = (
             candidate.library.family,
@@ -503,22 +537,22 @@ def prune() -> None:
         )
         if identity in expected:
             if type(entry) is not dict:
-                raise ValueError("Catalog entry must be an object")
+                msg = "Catalog entry must be an object"
+                raise ValueError(msg)
             retained_entries.append(entry)
             retained_paths.add(candidate.path.resolve())
     for path in (DATABASE_ROOT / "files").rglob("*.sig"):
         if path.resolve() not in retained_paths:
             path.unlink()
     _write_catalog(DATABASE_ROOT, retained_entries)
-    print(f"Pruned catalog to {len(retained_entries)} manifest-backed signatures")
 
 
 def verify() -> None:
     candidates = load_catalog(DATABASE_ROOT)
     _verify_manifest_coverage(DATABASE_ROOT)
-    families = {candidate.library.family for candidate in candidates}
-    versions = {(candidate.library.family, candidate.library.version) for candidate in candidates}
-    artifacts = {
+    {candidate.library.family for candidate in candidates}
+    {(candidate.library.family, candidate.library.version) for candidate in candidates}
+    {
         (
             candidate.library.family,
             candidate.library.version,
@@ -526,11 +560,6 @@ def verify() -> None:
         )
         for candidate in candidates
     }
-    print(
-        f"Verified {len(candidates)} FLIRT signatures, {len(families)} families, "
-        f"{len(versions)} family/version pairs, and {len(artifacts)} archive "
-        f"identities in {DATABASE_ROOT}"
-    )
 
 
 def _parser() -> argparse.ArgumentParser:

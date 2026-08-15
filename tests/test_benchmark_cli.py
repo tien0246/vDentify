@@ -42,11 +42,11 @@ def test_cli_exposes_only_the_benchmark_stages() -> None:
 
 
 def test_case_failures_do_not_abort_later_benchmark_stages(
-    monkeypatch, tmp_path: Path
+    monkeypatch, tmp_path: Path,
 ) -> None:
     parser = build_parser()
     args = parser.parse_args(
-        ["--workspace", str(tmp_path), "build"]
+        ["--workspace", str(tmp_path), "build"],
     )
     monkeypatch.setattr(
         "vdentify.config.llm_config.load_llm_config",
@@ -69,11 +69,11 @@ def test_case_failures_do_not_abort_later_benchmark_stages(
 
 
 def test_run_case_failures_do_not_abort_evaluation(
-    monkeypatch, tmp_path: Path
+    monkeypatch, tmp_path: Path,
 ) -> None:
     parser = build_parser()
     args = parser.parse_args(
-        ["--workspace", str(tmp_path), "run"]
+        ["--workspace", str(tmp_path), "run"],
     )
     monkeypatch.setattr(
         "vdentify.config.llm_config.load_llm_config",

@@ -14,9 +14,29 @@ PREPROCESSING_CONTRACT_ASSETS = (
     "preprocessor/extractor",
     "preprocessor/pipeline",
     "preprocessor/scripts",
+    # Copied into the image and used during extraction, so a change to signature
+    # application changes the artifacts. It was absent, which meant edits there
+    # were served from cache against artifacts produced by the previous version.
+    "preprocessor/symbols",
     "schemas",
     "ql",
 )
+
+#: Directory and file names that carry no contract. They are build residue that
+#: differs between machines and between runs on one machine, so including them
+#: made the fingerprint report a changed contract when nothing had changed —
+#: every such report costs a full re-extraction.
+_CONTRACT_NOISE_DIRECTORIES = frozenset({"__pycache__", ".pytest_cache", ".ruff_cache"})
+_CONTRACT_NOISE_SUFFIXES = frozenset({".pyc", ".pyo"})
+_CONTRACT_NOISE_NAMES = frozenset({".DS_Store"})
+
+
+def _is_contract_noise(relative_path: Path) -> bool:
+    if _CONTRACT_NOISE_DIRECTORIES.intersection(relative_path.parts):
+        return True
+    if relative_path.suffix in _CONTRACT_NOISE_SUFFIXES:
+        return True
+    return relative_path.name in _CONTRACT_NOISE_NAMES
 
 
 def compute_binary_hash(path: Path) -> str:
@@ -27,25 +47,13 @@ def compute_binary_hash(path: Path) -> str:
 
     Returns:
         Hash string prefixed with ``sha256:``.
+
     """
     h = hashlib.sha256()
-    with open(path, "rb") as f:
+    with Path(path).open("rb") as f:
         for chunk in iter(lambda: f.read(8192), b""):
             h.update(chunk)
     return f"sha256:{h.hexdigest()}"
-
-
-def get_cache_key(before_path: Path, after_path: Path) -> str:
-    """Combined hash key for the binary pair.
-
-    Args:
-        before_path: Path to the binary before the change.
-        after_path: Path to the binary after the change.
-
-    Returns:
-        Combined key in the form ``before_hash+after_hash``.
-    """
-    return f"{compute_binary_hash(before_path)}+{compute_binary_hash(after_path)}"
 
 
 def compute_contract_fingerprint(
@@ -60,17 +68,23 @@ def compute_contract_fingerprint(
     for asset_path in asset_paths:
         relative = Path(asset_path)
         if relative.is_absolute() or ".." in relative.parts:
-            raise ValueError(f"Contract asset must be relative to the project root: {asset_path}")
+            msg = f"Contract asset must be relative to the project root: {asset_path}"
+            raise ValueError(msg)
 
         candidate = root / relative
         if candidate.is_file():
             files[relative.as_posix()] = candidate
         elif candidate.is_dir():
             for file_path in candidate.rglob("*"):
-                if file_path.is_file():
-                    files[file_path.relative_to(root).as_posix()] = file_path
+                if not file_path.is_file():
+                    continue
+                relative_file = file_path.relative_to(root)
+                if _is_contract_noise(relative_file):
+                    continue
+                files[relative_file.as_posix()] = file_path
         else:
-            raise FileNotFoundError(f"Contract asset does not exist: {relative.as_posix()}")
+            msg = f"Contract asset does not exist: {relative.as_posix()}"
+            raise FileNotFoundError(msg)
 
     assets = [
         {
@@ -136,6 +150,7 @@ def is_cached(
 
     Returns:
         True if a valid cache manifest matches the inputs and preprocessing contract.
+
     """
     manifest = _manifest_path(output_dir)
     if not manifest.exists():
@@ -151,7 +166,7 @@ def is_cached(
                 config,
                 project_root=project_root,
                 asset_paths=asset_paths,
-            )
+            ),
         )
     except (json.JSONDecodeError, OSError, KeyError, ValueError):
         return False
@@ -175,6 +190,7 @@ def write_cache_manifest(
         after_path: Path to the binary after the change.
         tool_versions: Optional mapping of tool names to version strings.
         config: Optional preprocessing configuration that affects produced artifacts.
+
     """
     output_dir.mkdir(parents=True, exist_ok=True)
     data = {

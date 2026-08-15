@@ -4,7 +4,8 @@ import logging
 from ida_domain.functions import DecompilerError
 from ida_domain.microcode import MicroOperand, MicroOperandType
 
-from ..local_flow import AccessMode, LocalDefUseBuilder, StorageAccess
+from preprocessor.extractor.local_flow import AccessMode, LocalDefUseBuilder, StorageAccess
+
 from .base import BaseExtractor
 
 logger = logging.getLogger(__name__)
@@ -13,8 +14,8 @@ logger = logging.getLogger(__name__)
 class MicrocodeExtractor(BaseExtractor):
     """Extract microcode CFGs and full normalized operand trees."""
 
-    def extract(self):
-        logger.info(f"Extracting microcode from {self.source_file}")
+    def extract(self) -> None:
+        logger.info("Extracting microcode from %s", self.source_file)
 
         for func in self.iter_functions():
             func_id = self.trap.define_label(self.eid("func", func.start_ea))
@@ -22,7 +23,9 @@ class MicrocodeExtractor(BaseExtractor):
             try:
                 microcode = self.functions.get_microcode(func)
             except DecompilerError as error:
-                logger.warning(f"Could not extract microcode for {func.start_ea:#x}: {error}")
+                logger.warning(
+                    "Could not extract microcode for %#x: %s", func.start_ea, error,
+                )
                 self._write_analysis_status(
                     func,
                     func_id,
@@ -38,7 +41,7 @@ class MicrocodeExtractor(BaseExtractor):
             local_flow = LocalDefUseBuilder()
             block_ids = {
                 block.serial: self.trap.define_label(
-                    self.eid("microcode_block", func.start_ea, block.serial)
+                    self.eid("microcode_block", func.start_ea, block.serial),
                 )
                 for block in blocks
             }
@@ -98,7 +101,7 @@ class MicrocodeExtractor(BaseExtractor):
                             func.start_ea,
                             block.serial,
                             successor.serial,
-                        )
+                        ),
                     )
                     self.trap.write_tuple(
                         "microcode_block_successors",
@@ -138,7 +141,7 @@ class MicrocodeExtractor(BaseExtractor):
         instruction_index,
         instruction,
         instruction_text,
-    ):
+    ) -> None:
         call_instruction = instruction.find_call() if instruction.contains_call() else None
         if call_instruction is not None:
             kind = "call"
@@ -155,7 +158,7 @@ class MicrocodeExtractor(BaseExtractor):
                 func.start_ea,
                 block_serial,
                 instruction_index,
-            )
+            ),
         )
         self.trap.write_tuple(
             "microcode_key_instructions",
@@ -168,7 +171,9 @@ class MicrocodeExtractor(BaseExtractor):
             key_instruction.to_text() if kind == "call" else instruction_text,
             kind,
         )
-        if kind != "call":
+        # Narrow on the value rather than on `kind`, which is derived from it:
+        # the two agree by construction, but only this form says so.
+        if call_instruction is None:
             return
 
         target_address = None
@@ -185,7 +190,8 @@ class MicrocodeExtractor(BaseExtractor):
                 continue
             call_info = operand.call_info
             if call_info is None:
-                raise RuntimeError("CALL_INFO operand has no call information")
+                msg = "CALL_INFO operand has no call information"
+                raise RuntimeError(msg)
             target_address = call_info.callee
         if target_address is not None:
             target_id = self.address_id(target_address)
@@ -196,7 +202,7 @@ class MicrocodeExtractor(BaseExtractor):
                     target_id,
                 )
 
-    def _write_analysis_status(self, func, func_id, *, status, error_kind, message):
+    def _write_analysis_status(self, func, func_id, *, status, error_kind, message) -> None:
         status_id = self.trap.define_label(self.eid("analysis_status", func.start_ea, "microcode"))
         self.trap.write_tuple(
             "function_analysis_status",
@@ -229,7 +235,7 @@ class MicrocodeExtractor(BaseExtractor):
                 func.start_ea,
                 block_serial,
                 instruction_index,
-            )
+            ),
         )
         self.trap.write_tuple(
             "microcode_instructions",
@@ -244,9 +250,6 @@ class MicrocodeExtractor(BaseExtractor):
             self.trap.write_tuple("microcode_call_instructions", instruction_id)
         if instruction.is_jump():
             self.trap.write_tuple("microcode_jump_instructions", instruction_id)
-        if top_level:
-            self.trap.write_tuple("microcode_top_level_instructions", instruction_id)
-
         operand_counter = [0]
         storage_accesses: list[StorageAccess] | None = [] if top_level else None
         for role, operand in (
@@ -276,7 +279,7 @@ class MicrocodeExtractor(BaseExtractor):
         if storage_accesses is not None:
             for edge in local_flow.process_instruction(storage_accesses):
                 edge_id = self.trap.define_label(
-                    self.eid("microcode_def_use_edge", func.start_ea, edge.index)
+                    self.eid("microcode_def_use_edge", func.start_ea, edge.index),
                 )
                 self.trap.write_tuple(
                     "microcode_def_use_edges",
@@ -318,7 +321,7 @@ class MicrocodeExtractor(BaseExtractor):
                 block_serial,
                 instruction_index,
                 operand_index,
-            )
+            ),
         )
         self.trap.write_tuple(
             "microcode_operands",
@@ -456,7 +459,8 @@ class MicrocodeExtractor(BaseExtractor):
         elif operand.type == MicroOperandType.SUB_INSN:
             child_instruction = operand.sub_instruction
             if child_instruction is None:
-                raise RuntimeError("SUB_INSN operand has no nested instruction")
+                msg = "SUB_INSN operand has no nested instruction"
+                raise RuntimeError(msg)
             child_instruction_id = self._write_instruction(
                 func,
                 block_id,
@@ -556,7 +560,7 @@ class MicrocodeExtractor(BaseExtractor):
         func_id,
         access_mode,
         storage_accesses,
-    ):
+    ) -> None:
         child_id = self._write_operand(
             func,
             instruction_id,
@@ -589,7 +593,7 @@ class MicrocodeExtractor(BaseExtractor):
         storage_kind,
         storage_key,
         access_mode,
-    ):
+    ) -> None:
         if storage_accesses is not None:
             storage_accesses.append(
                 StorageAccess(
@@ -597,5 +601,5 @@ class MicrocodeExtractor(BaseExtractor):
                     storage_kind=storage_kind,
                     storage_key=storage_key,
                     mode=access_mode,
-                )
+                ),
             )

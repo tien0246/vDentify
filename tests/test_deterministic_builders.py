@@ -159,8 +159,8 @@ def test_paginated_tools_resolve_omitted_and_null_pages(binql_server):
                     "function_name_or_address": "0x1000",
                     "start_address": None,
                 },
-            )
-        )
+            ),
+        ),
     )
     assert payload["error"] != "invalid pagination"
 
@@ -177,7 +177,7 @@ def test_paginated_tools_clamp_oversized_pages(binql_server):
         base = {"role": "before", selector: "0x1000"}
         for offset, limit in ((-1, 10), (0, 0)):
             payload = json.loads(
-                asyncio.run(run(tool_name, {**base, "offset": offset, "limit": limit}))
+                asyncio.run(run(tool_name, {**base, "offset": offset, "limit": limit})),
             )
             assert payload == {"status": "failure", "error": "invalid pagination"}, (
                 f"{tool_name} accepted offset={offset} limit={limit}"
@@ -192,8 +192,8 @@ def test_paginated_tools_clamp_oversized_pages(binql_server):
                         "offset": 0,
                         "limit": binql_server.MAX_PAGE_SIZE + 1,
                     },
-                )
-            )
+                ),
+            ),
         )
         assert payload["error"] != "invalid pagination"
 
@@ -241,7 +241,7 @@ def test_function_context_exposes_custom_flirt_provenance(binql_server, monkeypa
                     "a" * 64,
                     "b" * 40,
                     100,
-                ]
+                ],
             ],
         },
     )
@@ -267,7 +267,7 @@ def test_function_context_exposes_custom_flirt_provenance(binql_server, monkeypa
 
 class TestCompactEvidenceBatch:
     @pytest.fixture(autouse=True)
-    def _stub_structured_operations(self, binql_server, monkeypatch):
+    def stub_structured_operations(self, binql_server, monkeypatch):
         original = binql_server._query_structured_operations
         monkeypatch.setattr(
             binql_server,
@@ -332,7 +332,7 @@ class TestCompactEvidenceBatch:
                 hunk_limit=20,
                 context_lines=3,
                 hunk_line_limit=3,
-            )
+            ),
         )
 
         assert calls == 1
@@ -375,13 +375,13 @@ class TestCompactEvidenceBatch:
                         "after_function": "0x1100",
                         "similarity": 0.9,
                         "confidence": 1.0,
-                    }
+                    },
                 ],
                 hunk_offset=0,
                 hunk_limit=20,
                 context_lines=3,
                 hunk_line_limit=120,
-            )
+            ),
         )
 
         assert result["candidates"][0]["changed_evidence"] == ["assembly"]
@@ -418,7 +418,7 @@ class TestCompactEvidenceBatch:
                             '"value":{"local":"1","op":"VAR"}}],"op":"CALL"}}],"op":"ASG"}'
                         ),
                         "signals": ["call"],
-                    }
+                    },
                 ],
                 ("after", "parse", "0x1100"): [
                     {
@@ -457,16 +457,18 @@ class TestCompactEvidenceBatch:
 
         result = json.loads(
             binql_server.compare_function_evidence_batch(
-                [{
-                    "candidate_id": "structural",
-                    "before_function": "0x1000",
-                    "after_function": "0x1100",
-                }],
+                [
+                    {
+                        "candidate_id": "structural",
+                        "before_function": "0x1000",
+                        "after_function": "0x1100",
+                    },
+                ],
                 hunk_offset=0,
                 hunk_limit=20,
                 context_lines=0,
                 hunk_line_limit=120,
-            )
+            ),
         )
 
         candidate = result["candidates"][0]
@@ -474,19 +476,71 @@ class TestCompactEvidenceBatch:
         assert candidate["structured_diff_hunks"][0]["lines"] == [
             "after: @0x1110 [if/ne] size != 0",
         ]
-        assert len(
-            candidate["structured_diff_hunks"][0]["semantic_fingerprint"]
-        ) == 64
+        assert len(candidate["structured_diff_hunks"][0]["semantic_fingerprint"]) == 64
         assert candidate["structured_diff_hunks"][0]["selection_signals"] == [
             {
                 "side": "after",
                 "signals": ["comparison", "control"],
                 "operation_count": 1,
-            }
+            },
         ]
 
+    def test_a_different_field_or_width_is_a_different_operation(self, binql_server):
+        """Which field is read and how wide the read is carry no tree shape.
+
+        Both are numbers stored on the node itself, so while the encoding built
+        the key from shape and leaf values alone, ``s->a`` and ``s->b``, and a
+        one-byte and an eight-byte read through the same pointer, produced
+        identical keys and the diff reported no change between them. One
+        measured database holds 19,906 pointer accesses across five widths and
+        106 member accesses across four offsets, so the collision is the common
+        case rather than a corner of the data.
+        """
+        operation = binql_server._StructuredOperation(
+            instruction_index=3,
+            instruction_address="0x1010",
+            instruction_op="EXPR",
+            root_index=10,
+            root_address="0x1010",
+            root_op="PTR",
+            text="*(_QWORD *)v1",
+        )
+
+        def canonical(detail: str) -> str:
+            return binql_server._canonical_structured_operation(
+                operation,
+                {
+                    10: binql_server._StructuredExpressionNode(
+                        10, 3, 0, "expression", "PTR", "", "", "", detail,
+                    ),
+                    11: binql_server._StructuredExpressionNode(
+                        11, 10, 0, "base", "VAR", "0", "", "", "",
+                    ),
+                },
+            )
+
+        assert canonical("access_size:8") != canonical("access_size:1")
+        assert canonical("member_offset:0") != canonical("member_offset:24")
+        assert '"access_size":"8"' in canonical("access_size:8")
+        # A node carrying neither stays exactly as it encoded before.
+        assert "access_size" not in canonical("")
+        assert "member_offset" not in canonical("")
+        # A member dereference carries both — it reads a field at an offset and
+        # a width through a pointer — so both must survive into the key. Keeping
+        # only one made a change to the other invisible.
+        both = canonical("member_offset:24|access_size:8")
+        assert '"member_offset":"24"' in both
+        assert '"access_size":"8"' in both
+        assert both != canonical("member_offset:24|access_size:1")
+        assert both != canonical("member_offset:0|access_size:8")
+        # A conversion's target type is the operation, not metadata about it.
+        # Without it a widening or narrowing cast changed nothing the key could
+        # see, so (uint8_t)x becoming (uint64_t)x reported no change at all.
+        assert canonical("cast_type:unsigned __int8") != canonical("cast_type:unsigned __int64")
+        assert '"cast_type":"unsigned __int8"' in canonical("cast_type:unsigned __int8")
+
     def test_structured_signal_profile_uses_extractor_traits_without_rendered_text(
-        self, binql_server
+        self, binql_server,
     ):
         operation = binql_server._StructuredOperation(
             instruction_index=3,
@@ -499,14 +553,12 @@ class TestCompactEvidenceBatch:
         )
         nodes = {
             10: binql_server._StructuredExpressionNode(
-                10, 3, 0, "expression", "ASG", "", "", ""
+                10, 3, 0, "expression", "ASG", "", "", "", "",
             ),
             11: binql_server._StructuredExpressionNode(
-                11, 10, 0, "target", "PTR", "", "", ""
+                11, 10, 0, "target", "PTR", "", "", "", "access_size:8",
             ),
-            12: binql_server._StructuredExpressionNode(
-                12, 10, 1, "value", "ADD", "", "", ""
-            ),
+            12: binql_server._StructuredExpressionNode(12, 10, 1, "value", "ADD", "", "", "", ""),
         }
 
         assert binql_server._structured_operation_traits(
@@ -524,7 +576,7 @@ class TestCompactEvidenceBatch:
         ]
 
     def test_structured_operations_use_ctree_metadata_not_rendered_text(
-        self, binql_server, monkeypatch, _stub_structured_operations
+        self, binql_server, monkeypatch, stub_structured_operations,
     ):
         monkeypatch.setattr(binql_server, "_database_has_relation", lambda relation: True)
         results = iter(
@@ -541,20 +593,46 @@ class TestCompactEvidenceBatch:
                         "0x1010",
                         "ASG",
                         "result = parse(4)",
-                    ]
+                    ],
                 ],
                 [
-                    ["before", "parse", "0x1000", 10, 3, 0, "expression", "ASG", "", "", ""],
-                    ["before", "parse", "0x1000", 11, 10, 0, "target", "VAR", "0", "", ""],
-                    ["before", "parse", "0x1000", 12, 10, 1, "value", "CALL", "", "", ""],
-                    ["before", "parse", "0x1000", 13, 12, 0, "callee", "OBJ", "", "object", "parse"],
-                    ["before", "parse", "0x1000", 14, 12, 1, "argument", "NUM", "", "number", "4:4"],
+                    ["before", "parse", "0x1000", 10, 3, 0, "expression", "ASG", "", "", "", ""],
+                    ["before", "parse", "0x1000", 11, 10, 0, "target", "VAR", "0", "", "", ""],
+                    ["before", "parse", "0x1000", 12, 10, 1, "value", "CALL", "", "", "", ""],
+                    [
+                        "before",
+                        "parse",
+                        "0x1000",
+                        13,
+                        12,
+                        0,
+                        "callee",
+                        "OBJ",
+                        "",
+                        "object",
+                        "parse",
+                        "",
+                    ],
+                    [
+                        "before",
+                        "parse",
+                        "0x1000",
+                        14,
+                        12,
+                        1,
+                        "argument",
+                        "NUM",
+                        "",
+                        "number",
+                        "4:4",
+                        "",
+                    ],
                 ],
                 [
                     ["before", "parse", "0x1000", 3, "control"],
                     ["before", "parse", "0x1000", 12, "call"],
                 ],
-            ]
+            ],
         )
         queries: list[str] = []
 
@@ -564,7 +642,7 @@ class TestCompactEvidenceBatch:
 
         monkeypatch.setattr(binql_server, "_run_json_query", run_query)
 
-        operations = _stub_structured_operations({"before": ["parse"], "after": []})
+        operations = stub_structured_operations({"before": ["parse"], "after": []})
 
         operation = operations[("before", "parse", "0x1000")][0]
         assert json.loads(operation["canonical"]) == {
@@ -591,23 +669,39 @@ class TestCompactEvidenceBatch:
         }
         assert "root.getText()" in queries[0]
         assert "expression.getText()" not in queries[1]
-        # Traits are read through the PseudocodeNode class, like every other
-        # pseudocode_node_* relation, rather than by naming the raw relation here.
-        assert "node.getTrait()" in queries[2]
+        # Traits come from a separate optional library, not from PseudocodeNode.
+        # The relation is absent from databases built before it existed, and QL
+        # resolves every relation a compilation unit names whether or not the
+        # naming predicate runs — so an accessor on the class made plain
+        # ``import Binary`` fail there, below the check meant to gate it.
+        assert "import optional.PseudocodeTraits" in queries[2]
+        assert "pseudocodeNodeTrait(node)" in queries[2]
+        assert "getTrait()" not in queries[2]
         assert "getParent+()" not in queries[0]
         assert "getVariable().getIndex()" in queries[1]
         assert operation["signals"] == ["call", "control"]
 
     def test_structured_operations_omit_traits_for_older_database(
-        self, binql_server, monkeypatch, _stub_structured_operations
+        self, binql_server, monkeypatch, stub_structured_operations,
     ):
         results = iter(
             [
-                [["before", "parse", "0x1000", 3, "0x1010", "EXPR", 10,
-                  "0x1010", "CALL", "parse()"]],
-                [["before", "parse", "0x1000", 10, 3, 0, "expression",
-                  "CALL", "", "", ""]],
-            ]
+                [
+                    [
+                        "before",
+                        "parse",
+                        "0x1000",
+                        3,
+                        "0x1010",
+                        "EXPR",
+                        10,
+                        "0x1010",
+                        "CALL",
+                        "parse()",
+                    ],
+                ],
+                [["before", "parse", "0x1000", 10, 3, 0, "expression", "CALL", "", "", "", ""]],
+            ],
         )
         queries: list[str] = []
 
@@ -618,13 +712,13 @@ class TestCompactEvidenceBatch:
         monkeypatch.setattr(binql_server, "_run_json_query", run_query)
         monkeypatch.setattr(binql_server, "_database_has_relation", lambda relation: False)
 
-        operations = _stub_structured_operations({"before": ["parse"], "after": []})
+        operations = stub_structured_operations({"before": ["parse"], "after": []})
 
         assert len(queries) == 2
         assert operations[("before", "parse", "0x1000")][0]["signals"] == []
 
     def test_missing_internal_function_returns_typed_selector_error(
-        self, binql_server, monkeypatch
+        self, binql_server, monkeypatch,
     ):
         monkeypatch.setattr(binql_server, "_configured_database_path", lambda: "/data/db")
         monkeypatch.setattr(
@@ -647,13 +741,13 @@ class TestCompactEvidenceBatch:
                         "after_function": "",
                         "similarity": 0.0,
                         "confidence": 1.0,
-                    }
+                    },
                 ],
                 hunk_offset=0,
                 hunk_limit=20,
                 context_lines=3,
                 hunk_line_limit=120,
-            )
+            ),
         )
 
         assert result == {
@@ -692,7 +786,7 @@ class TestCompactEvidenceBatch:
         assert flow["edges"] == []
 
     def test_check_local_microcode_def_use_returns_exact_local_def_use_edges(
-        self, binql_server, monkeypatch
+        self, binql_server, monkeypatch,
     ):
         queries = []
         results = iter(
@@ -724,9 +818,9 @@ class TestCompactEvidenceBatch:
                         "0",
                         "microcode_same_block_def_use",
                         3,
-                    ]
+                    ],
                 ],
-            ]
+            ],
         )
 
         def run_query(query):
@@ -736,9 +830,7 @@ class TestCompactEvidenceBatch:
         monkeypatch.setattr(binql_server, "_run_json_query", run_query)
 
         flow = json.loads(
-            binql_server.check_local_microcode_def_use(
-                "before", "copy_field", "0x1010", "0x1018"
-            )
+            binql_server.check_local_microcode_def_use("before", "copy_field", "0x1010", "0x1018"),
         )
 
         assert flow["status"] == "success"
@@ -782,24 +874,24 @@ class TestCompactEvidenceBatch:
                     "operand_size": 8,
                     "operand": "r0.8",
                 },
-            }
+            },
         ]
 
     def test_check_local_microcode_def_use_does_not_treat_an_empty_local_result_as_no_flow(
-        self, binql_server, monkeypatch
+        self, binql_server, monkeypatch,
     ):
         monkeypatch.setattr(
             binql_server,
             "_run_json_query",
-            lambda query: [["copy_field", "0x1000", "success", "", "", "full"]]
-            if "FunctionAnalysisStatus" in query
-            else [],
+            lambda query: (
+                [["copy_field", "0x1000", "success", "", "", "full"]]
+                if "FunctionAnalysisStatus" in query
+                else []
+            ),
         )
 
         flow = json.loads(
-            binql_server.check_local_microcode_def_use(
-                "before", "copy_field", "0x1010", "0x1020"
-            )
+            binql_server.check_local_microcode_def_use("before", "copy_field", "0x1010", "0x1020"),
         )
 
         assert flow["status"] == "not_found"
@@ -807,7 +899,7 @@ class TestCompactEvidenceBatch:
         assert flow["edges"] == []
 
     def test_check_local_microcode_def_use_reports_top_level_microcode_as_unsupported(
-        self, binql_server, monkeypatch
+        self, binql_server, monkeypatch,
     ):
         monkeypatch.setattr(
             binql_server,
@@ -816,14 +908,14 @@ class TestCompactEvidenceBatch:
         )
 
         flow = json.loads(
-            binql_server.check_local_microcode_def_use("after", "helper", "0x2010", "0x2018")
+            binql_server.check_local_microcode_def_use("after", "helper", "0x2010", "0x2018"),
         )
 
         assert flow["status"] == "unsupported"
         assert flow["edges"] == []
 
     def test_check_local_microcode_def_use_reports_microcode_failure_as_unavailable(
-        self, binql_server, monkeypatch
+        self, binql_server, monkeypatch,
     ):
         monkeypatch.setattr(
             binql_server,
@@ -836,19 +928,19 @@ class TestCompactEvidenceBatch:
                     "decompiler_error",
                     "microcode generation failed",
                     "unavailable",
-                ]
+                ],
             ],
         )
 
         flow = json.loads(
-            binql_server.check_local_microcode_def_use("before", "broken", "0x3010", "0x3018")
+            binql_server.check_local_microcode_def_use("before", "broken", "0x3010", "0x3018"),
         )
 
         assert flow["status"] == "unavailable"
         assert flow["reason"] == "microcode generation failed"
 
     def test_function_types_separate_signature_position_from_variable_number(
-        self, binql_server, monkeypatch
+        self, binql_server, monkeypatch,
     ):
         """The argument position and the local-variable number are different columns.
 
@@ -859,12 +951,31 @@ class TestCompactEvidenceBatch:
             binql_server,
             "_run_json_query",
             lambda query: [
-                ["copy_field", "0x1000", "variable", 0, "s", "char *", 8,
-                 "argument", "register", 0],
-                ["copy_field", "0x1000", "variable", 4, "n", "__int64", 8,
-                 "argument", "register", 1],
-                ["copy_field", "0x1000", "variable", 7, "v7", "size_t", 8,
-                 "local", "register", -1],
+                [
+                    "copy_field",
+                    "0x1000",
+                    "variable",
+                    0,
+                    "s",
+                    "char *",
+                    8,
+                    "argument",
+                    "register",
+                    0,
+                ],
+                [
+                    "copy_field",
+                    "0x1000",
+                    "variable",
+                    4,
+                    "n",
+                    "__int64",
+                    8,
+                    "argument",
+                    "register",
+                    1,
+                ],
+                ["copy_field", "0x1000", "variable", 7, "v7", "size_t", 8, "local", "register", -1],
             ],
         )
 
@@ -877,21 +988,36 @@ class TestCompactEvidenceBatch:
         ] == [("s", 0, 0), ("n", 4, 1), ("v7", 7, None)]
         assert "not a parameter position" in types["index_meaning"]
 
-    def test_listed_def_use_edges_carry_both_endpoint_addresses(
-        self, binql_server, monkeypatch
-    ):
+    def test_listed_def_use_edges_carry_both_endpoint_addresses(self, binql_server, monkeypatch):
         """Every listed edge is a pair the check tool can be given directly."""
-        results = iter([
-            [["copy_field", "0x1000", "success", "", "", "full"]],
-            [[3, "register", "0", "microcode_same_block_def_use",
-              "0x1010", 1, "MOV", "mov x1.8, r0.8", "r0.8", "dest",
-              "0x1018", 1, "STX", "stx r0.8, cs.2, x2.8", "r0.8", "left"]],
-        ])
+        results = iter(
+            [
+                [["copy_field", "0x1000", "success", "", "", "full"]],
+                [
+                    [
+                        3,
+                        "register",
+                        "0",
+                        "microcode_same_block_def_use",
+                        "0x1010",
+                        1,
+                        "MOV",
+                        "mov x1.8, r0.8",
+                        "r0.8",
+                        "dest",
+                        "0x1018",
+                        1,
+                        "STX",
+                        "stx r0.8, cs.2, x2.8",
+                        "r0.8",
+                        "left",
+                    ],
+                ],
+            ],
+        )
         monkeypatch.setattr(binql_server, "_run_json_query", lambda query: next(results))
 
-        listing = json.loads(
-            binql_server.list_local_def_use_edges("before", "copy_field")
-        )
+        listing = json.loads(binql_server.list_local_def_use_edges("before", "copy_field"))
 
         assert listing["status"] == "success"
         assert listing["scope"] == "same_block_direct_def_use"
@@ -901,40 +1027,32 @@ class TestCompactEvidenceBatch:
         assert edge["sink"]["instruction_address"] == "0x1018"
         assert edge["storage_key"] == "0"
 
-    def test_listed_def_use_edges_filter_to_one_storage_location(
-        self, binql_server, monkeypatch
-    ):
+    def test_listed_def_use_edges_filter_to_one_storage_location(self, binql_server, monkeypatch):
         queries = []
 
         def run_query(query):
             queries.append(query)
             return (
-                [["copy_field", "0x1000", "success", "", "", "full"]]
-                if len(queries) == 1
-                else []
+                [["copy_field", "0x1000", "success", "", "", "full"]] if len(queries) == 1 else []
             )
 
         monkeypatch.setattr(binql_server, "_run_json_query", run_query)
 
-        listing = json.loads(
-            binql_server.list_local_def_use_edges("before", "copy_field", "r0")
-        )
+        listing = json.loads(binql_server.list_local_def_use_edges("before", "copy_field", "r0"))
 
         assert listing["status"] == "success"
         assert listing["storage_key"] == "r0"
         assert 'storageKey = "r0"' in queries[1]
 
     def test_listed_def_use_edges_without_a_storage_filter_constrain_no_key(
-        self, binql_server, monkeypatch
+        self, binql_server, monkeypatch,
     ):
         queries = []
 
         def run_query(query):
             queries.append(query)
             return (
-                [["copy_field", "0x1000", "success", "", "", "full"]]
-                if len(queries) == 1
-                else []
+                [["copy_field", "0x1000", "success", "", "", "full"]] if len(queries) == 1 else []
             )
 
         monkeypatch.setattr(binql_server, "_run_json_query", run_query)
@@ -942,10 +1060,10 @@ class TestCompactEvidenceBatch:
         json.loads(binql_server.list_local_def_use_edges("before", "copy_field"))
 
         assert "storageKey = edge.getStorageKey()" in queries[1]
-        assert "and storageKey = \"" not in queries[1]
+        assert 'and storageKey = "' not in queries[1]
 
     def test_listed_def_use_edges_report_top_level_microcode_as_unsupported(
-        self, binql_server, monkeypatch
+        self, binql_server, monkeypatch,
     ):
         """Def-use edges exist only where operand details were extracted."""
         monkeypatch.setattr(
@@ -954,28 +1072,30 @@ class TestCompactEvidenceBatch:
             lambda query: [["helper", "0x2000", "success", "", "", "top_level"]],
         )
 
-        listing = json.loads(
-            binql_server.list_local_def_use_edges("after", "helper")
-        )
+        listing = json.loads(binql_server.list_local_def_use_edges("after", "helper"))
 
         assert listing["status"] == "unsupported"
         assert listing["edges"] == []
 
     def test_listed_def_use_edges_report_microcode_failure_as_unavailable(
-        self, binql_server, monkeypatch
+        self, binql_server, monkeypatch,
     ):
         monkeypatch.setattr(
             binql_server,
             "_run_json_query",
             lambda query: [
-                ["broken", "0x3000", "failure", "decompiler_error",
-                 "microcode generation failed", "unavailable"]
+                [
+                    "broken",
+                    "0x3000",
+                    "failure",
+                    "decompiler_error",
+                    "microcode generation failed",
+                    "unavailable",
+                ],
             ],
         )
 
-        listing = json.loads(
-            binql_server.list_local_def_use_edges("before", "broken")
-        )
+        listing = json.loads(binql_server.list_local_def_use_edges("before", "broken"))
 
         assert listing["status"] == "unavailable"
         assert listing["reason"] == "microcode generation failed"
@@ -984,9 +1104,7 @@ class TestCompactEvidenceBatch:
 class TestSelectorFailures:
     """A selector naming nothing and one naming several need different answers."""
 
-    def test_an_unknown_selector_says_the_role_may_not_hold_it(
-        self, binql_server, monkeypatch
-    ):
+    def test_an_unknown_selector_says_the_role_may_not_hold_it(self, binql_server, monkeypatch):
         monkeypatch.setattr(binql_server, "_run_json_query", lambda query: [])
 
         payload = json.loads(binql_server.get_pseudocode("before", "sub_missing"))
@@ -997,7 +1115,7 @@ class TestSelectorFailures:
         assert any("role" in step for step in payload["remediation"])
 
     def test_an_ambiguous_selector_lists_the_identities_to_choose_from(
-        self, binql_server, monkeypatch
+        self, binql_server, monkeypatch,
     ):
         monkeypatch.setattr(
             binql_server,
@@ -1026,24 +1144,22 @@ class TestQueryCache:
 
     def _reset(self, binql_server):
         binql_server._QUERY_CACHE.clear()
+        binql_server._QUERY_CACHE_CELLS = 0
         binql_server._QUERY_CACHE_IDENTITY = None
 
     def test_a_repeated_query_is_answered_without_a_second_evaluation(
-        self, binql_server, monkeypatch
+        self, binql_server, monkeypatch,
     ):
         self._reset(binql_server)
         executed = []
-        monkeypatch.setattr(
-            binql_server, "_database_identity", lambda: ("root", 1, 2)
-        )
-        monkeypatch.setattr(
-            binql_server, "_configured_database_path", lambda: "/db"
-        )
+        monkeypatch.setattr(binql_server, "_database_identity", lambda: ("root", 1, 2))
+        monkeypatch.setattr(binql_server, "_configured_database_path", lambda: "/db")
         monkeypatch.setattr(
             binql_server,
             "_execute_query_json",
-            lambda database, path: executed.append(path)
-            or {"status": "success", "tuples": [["a", 1]]},
+            lambda database, path: (
+                executed.append(path) or {"status": "success", "tuples": [["a", 1]]}
+            ),
         )
 
         first = binql_server._run_json_query("select 1")
@@ -1052,9 +1168,7 @@ class TestQueryCache:
         assert first == second == [["a", 1]]
         assert len(executed) == 1
 
-    def test_a_rebuilt_database_discards_the_retained_answers(
-        self, binql_server, monkeypatch
-    ):
+    def test_a_rebuilt_database_discards_the_retained_answers(self, binql_server, monkeypatch):
         """Reusing an answer from a replaced database would report the old binary."""
         self._reset(binql_server)
         identity = ["root", 1, 2]
@@ -1064,8 +1178,9 @@ class TestQueryCache:
         monkeypatch.setattr(
             binql_server,
             "_execute_query_json",
-            lambda database, path: executed.append(path)
-            or {"status": "success", "tuples": [[len(executed)]]},
+            lambda database, path: (
+                executed.append(path) or {"status": "success", "tuples": [[len(executed)]]}
+            ),
         )
 
         assert binql_server._run_json_query("select 1") == [[1]]
@@ -1074,15 +1189,11 @@ class TestQueryCache:
         assert len(executed) == 2
 
     def test_a_caller_mutating_its_rows_cannot_corrupt_the_retained_answer(
-        self, binql_server, monkeypatch
+        self, binql_server, monkeypatch,
     ):
         self._reset(binql_server)
-        monkeypatch.setattr(
-            binql_server, "_database_identity", lambda: ("root", 1, 2)
-        )
-        monkeypatch.setattr(
-            binql_server, "_configured_database_path", lambda: "/db"
-        )
+        monkeypatch.setattr(binql_server, "_database_identity", lambda: ("root", 1, 2))
+        monkeypatch.setattr(binql_server, "_configured_database_path", lambda: "/db")
         monkeypatch.setattr(
             binql_server,
             "_execute_query_json",
@@ -1097,18 +1208,16 @@ class TestQueryCache:
     def test_a_failed_query_is_not_retained(self, binql_server, monkeypatch):
         """Replaying a failure would make a transient error permanent."""
         self._reset(binql_server)
-        monkeypatch.setattr(
-            binql_server, "_database_identity", lambda: ("root", 1, 2)
+        monkeypatch.setattr(binql_server, "_database_identity", lambda: ("root", 1, 2))
+        monkeypatch.setattr(binql_server, "_configured_database_path", lambda: "/db")
+        outcomes = iter(
+            [
+                {"status": "failure", "error": "evaluator busy"},
+                {"status": "success", "tuples": [["ok"]]},
+            ],
         )
         monkeypatch.setattr(
-            binql_server, "_configured_database_path", lambda: "/db"
-        )
-        outcomes = iter([
-            {"status": "failure", "error": "evaluator busy"},
-            {"status": "success", "tuples": [["ok"]]},
-        ])
-        monkeypatch.setattr(
-            binql_server, "_execute_query_json", lambda database, path: next(outcomes)
+            binql_server, "_execute_query_json", lambda database, path: next(outcomes),
         )
 
         with pytest.raises(RuntimeError):
@@ -1118,12 +1227,8 @@ class TestQueryCache:
 
     def test_the_retained_set_is_bounded(self, binql_server, monkeypatch):
         self._reset(binql_server)
-        monkeypatch.setattr(
-            binql_server, "_database_identity", lambda: ("root", 1, 2)
-        )
-        monkeypatch.setattr(
-            binql_server, "_configured_database_path", lambda: "/db"
-        )
+        monkeypatch.setattr(binql_server, "_database_identity", lambda: ("root", 1, 2))
+        monkeypatch.setattr(binql_server, "_configured_database_path", lambda: "/db")
         monkeypatch.setattr(
             binql_server,
             "_execute_query_json",
@@ -1134,6 +1239,38 @@ class TestQueryCache:
             binql_server._run_json_query(f"select {index}")
 
         assert len(binql_server._QUERY_CACHE) == binql_server.QUERY_CACHE_LIMIT
+
+    def test_one_enormous_answer_is_not_retained(self, binql_server, monkeypatch):
+        """Entry count bounded nothing that costs memory.
+
+        Answers differ in size by orders of magnitude: one measured def-use
+        listing held 30,201 rows of 16 columns while the endpoint that asked for
+        it returns at most 200. Retaining it evicts most of the cache to hold a
+        query that is asked once.
+        """
+        self._reset(binql_server)
+        monkeypatch.setattr(binql_server, "_database_identity", lambda: ("/db", 1, 1))
+        oversized = [
+            ["cell"] * 16 for _ in range(binql_server.QUERY_CACHE_ENTRY_CELL_LIMIT // 16 + 1)
+        ]
+
+        binql_server._retain_query_tuples("select oversized", oversized)
+
+        assert "select oversized" not in binql_server._QUERY_CACHE
+
+    def test_retained_answers_stay_inside_the_cell_budget(self, binql_server, monkeypatch):
+        self._reset(binql_server)
+        monkeypatch.setattr(binql_server, "_database_identity", lambda: ("/db", 1, 1))
+        chunk = [["cell"] * 10 for _ in range(10_000)]
+
+        for index in range(40):
+            binql_server._retain_query_tuples(f"select {index}", chunk)
+
+        assert binql_server._QUERY_CACHE_CELLS <= binql_server.QUERY_CACHE_CELL_LIMIT
+        assert (
+            sum(binql_server._tuple_cells(entry) for entry in binql_server._QUERY_CACHE.values())
+            == binql_server._QUERY_CACHE_CELLS
+        )
 
 
 class TestBoundedBinaryEvidenceTools:
@@ -1192,7 +1329,7 @@ class TestBoundedBinaryEvidenceTools:
         assert result["edges"][1]["provenance"] == "hexrays_microcode"
 
     def test_callees_report_existing_root_with_no_edges(self, binql_server, monkeypatch):
-        results = iter([[], [["leaf", "0x3000"]]])
+        results = iter([[], [["leaf", "0x3000"]], []])
         monkeypatch.setattr(binql_server, "_run_json_query", lambda query: next(results))
 
         result = json.loads(binql_server.get_callees("after", "leaf"))
@@ -1201,9 +1338,54 @@ class TestBoundedBinaryEvidenceTools:
         assert result["found"] is True
         assert result["root"]["address"] == "0x3000"
         assert result["edges"] == []
+        assert result["unresolved_indirect_sites"] == []
+
+    def test_a_name_carried_by_two_functions_is_refused_rather_than_answered(
+        self, binql_server, monkeypatch,
+    ):
+        rows = [
+            ["dup", "0x1000", "dup", "0x1000", "a", "0x5000", "assembly_direct_xref", "0x1004", 4],
+            ["dup", "0x2000", "dup", "0x2000", "b", "0x6000", "assembly_direct_xref", "0x2004", 4],
+        ]
+        monkeypatch.setattr(binql_server, "_run_json_query", lambda query: rows)
+
+        result = json.loads(binql_server.get_callers("before", "dup"))
+
+        assert result["status"] == "failure"
+        assert "resolved ambiguously" in result["error"]
+
+    def test_callees_name_the_indirect_sites_that_resolve_to_nothing(
+        self, binql_server, monkeypatch,
+    ):
+        """A dispatch with no resolved target is stated, not omitted.
+
+        Such a call appears in no edge list, so a body whose last resolved call is
+        followed by dispatch through a function pointer reads exactly like one that
+        does nothing further — and the two support opposite conclusions about
+        whether an operation can be reached.
+        """
+        results = iter([[], [["leaf", "0x3000"]], [["0x3120", "call"]]])
+        monkeypatch.setattr(binql_server, "_run_json_query", lambda query: next(results))
+
+        result = json.loads(binql_server.get_callees("after", "leaf"))
+
+        assert result["unresolved_indirect_sites"] == [
+            {"site_address": "0x3120", "mnemonic": "call"},
+        ]
+        assert "neither reachable nor excluded" in result["bound"]
+
+    def test_callers_do_not_claim_to_know_about_indirect_dispatch(self, binql_server, monkeypatch):
+        # An indirect site is a property of the body that holds it, so it answers
+        # what this function may call, not who may call this function.
+        results = iter([[], [["leaf", "0x3000"]]])
+        monkeypatch.setattr(binql_server, "_run_json_query", lambda query: next(results))
+
+        result = json.loads(binql_server.get_callers("after", "leaf"))
+
+        assert result["unresolved_indirect_sites"] == []
 
     def test_read_memory_uses_archived_binary_without_storing_bytes(
-        self, binql_server, monkeypatch, tmp_path
+        self, binql_server, monkeypatch, tmp_path,
     ):
         import sys
 
@@ -1219,8 +1401,8 @@ class TestBoundedBinaryEvidenceTools:
 
         parsed = SimpleNamespace(
             get_content_from_virtual_address=lambda address, length: memoryview(
-                b"time\0Returns "[:length]
-            )
+                b"time\0Returns "[:length],
+            ),
         )
         monkeypatch.setitem(sys.modules, "lief", SimpleNamespace(parse=parse))
         monkeypatch.setattr(
@@ -1298,7 +1480,7 @@ class TestBoundedBinaryEvidenceTools:
             [
                 [["0x2aa000"]],
                 [["pseudocode_object", "f", "0x1000", "0x1010", 7, "global"]],
-            ]
+            ],
         )
         monkeypatch.setattr(binql_server, "_run_json_query", lambda query: next(results))
 
@@ -1333,9 +1515,7 @@ class TestBoundedBinaryEvidenceTools:
         lines = result["hunks"][0]["lines"]
         assert "before: 0x1000: mov x0, #1" in lines
         assert "after: 0x2000: mov x0, #2" in lines
-        assert all(
-            line.startswith(("before: ", "after: ", "both: ")) for line in lines
-        )
+        assert all(line.startswith(("before: ", "after: ", "both: ")) for line in lines)
 
     def test_assembly_diff_does_not_truncate_large_hunks(self, binql_server, monkeypatch):
         before = [
@@ -1430,7 +1610,7 @@ class TestBoundedBinaryEvidenceTools:
                         1,
                         2,
                         "full",
-                    ]
+                    ],
                 ]
             return [
                 ["f", "0x1000", 0, 0, "0x1000", "mov", "mov #1, r0"],
@@ -1472,7 +1652,7 @@ class TestBoundedBinaryEvidenceTools:
                         3,
                         20,
                         "top_level",
-                    ]
+                    ],
                 ]
             return [["f", "0x1000", 0, 0, "0x1000", "mov", "mov #1, r0"]]
 
@@ -1504,7 +1684,7 @@ class TestBoundedBinaryEvidenceTools:
                     0,
                     0,
                     "unavailable",
-                ]
+                ],
             ],
         )
 
@@ -1554,7 +1734,7 @@ class TestBoundedBinaryEvidenceTools:
         )
 
         result = json.loads(
-            binql_server.verify_call_chain("before", ["entry", "parse", "dispatch"])
+            binql_server.verify_call_chain("before", ["entry", "parse", "dispatch"]),
         )
 
         assert result["status"] == "success"
@@ -1565,6 +1745,29 @@ class TestBoundedBinaryEvidenceTools:
         assert result["edges"][1]["resolved"] is True
         assert result["edges"][1]["verified"] is False
         assert result["edges"][1]["provenance"] == "hexrays_microcode"
+
+    def test_a_chain_whose_steps_do_not_join_is_refused(self, binql_server, monkeypatch):
+        """Each step is resolved alone, so nothing noticed the chain was broken.
+
+        With two functions named ``dup``, ``A -> dup@0x2000`` and
+        ``dup@0x3000 -> C`` are each a real, unique edge. The per-step ambiguity
+        check sees one match per step and passes, and the chain was reported
+        complete and direct_complete though nothing connects A to C.
+        """
+        monkeypatch.setattr(
+            binql_server,
+            "_run_json_query",
+            lambda query: [
+                [0, "A", "0x1000", "dup", "0x2000", "assembly_direct_xref", "0x1004", 4],
+                [1, "dup", "0x3000", "C", "0x4000", "assembly_direct_xref", "0x3004", 4],
+            ],
+        )
+
+        result = json.loads(binql_server.verify_call_chain("before", ["A", "dup", "C"]))
+
+        assert result["status"] == "failure"
+        assert result["disconnected_edge_indexes"] == [0]
+        assert "pass addresses" in result["error"]
 
     def test_call_chain_accepts_addresses(self, binql_server, monkeypatch):
         captured = {}
@@ -1595,7 +1798,7 @@ class TestBoundedBinaryEvidenceTools:
                     "assembly_direct_xref",
                     "0x1010",
                     4,
-                ]
+                ],
             ],
         )
 
@@ -1621,6 +1824,57 @@ class TestFunctionFilter:
         predicate = binql_server._function_filter('function"name')
 
         assert predicate == 'f.getName() = "function\\"name"'
+
+
+class TestArgumentRegisterApplicability:
+    """The register table is one convention, so the database decides if it holds."""
+
+    def test_elf_x86_64_is_what_the_table_models(self, binql_server, monkeypatch):
+        monkeypatch.setattr(
+            binql_server,
+            "_run_json_query",
+            lambda query: [["metapc", 64, "ELF64 for x86-64 (Shared object)"]],
+        )
+
+        assert binql_server._sysv_abi_applies() == (True, "")
+
+    def test_the_same_processor_under_another_format_is_refused(self, binql_server, monkeypatch):
+        """Windows x86-64 passes the first four integers in rcx, rdx, r8, r9.
+
+        The register names in the table all exist there and mean something else,
+        so inference does not come up empty — it comes up wrong, and reads like
+        a plain reading of the disassembly.
+        """
+        monkeypatch.setattr(
+            binql_server,
+            "_run_json_query",
+            lambda query: [["metapc", 64, "Portable executable for AMD64 (PE)"]],
+        )
+
+        applies, reason = binql_server._sysv_abi_applies()
+
+        assert applies is False
+        assert "System V" in reason
+
+    def test_another_architecture_is_refused(self, binql_server, monkeypatch):
+        monkeypatch.setattr(
+            binql_server,
+            "_run_json_query",
+            lambda query: [["ARM", 64, "ELF64 for ARM64 (Shared object)"]],
+        )
+
+        applies, reason = binql_server._sysv_abi_applies()
+
+        assert applies is False
+        assert "64-bit x86" in reason
+
+    def test_a_database_recording_nothing_is_refused(self, binql_server, monkeypatch):
+        monkeypatch.setattr(binql_server, "_run_json_query", lambda query: [])
+
+        applies, reason = binql_server._sysv_abi_applies()
+
+        assert applies is False
+        assert "no architecture metadata" in reason
 
 
 class TestDatabasePathValidation:
@@ -1740,10 +1994,14 @@ class TestDeterministicCandidateOrdering:
         }
         self._install_fake_bindiff_modules(monkeypatch, matches, programs)
 
+        # The real preprocessor writes each export under inputs/<role>/, and the
+        # server now requires that: an export's location is what identifies which
+        # side it is, and without it the two could be passed the wrong way round.
         diff_path = tmp_path / "diff.BinDiff"
-        vuln_path = tmp_path / "vuln.BinExport"
-        patched_path = tmp_path / "patched.BinExport"
+        vuln_path = tmp_path / "inputs" / "before" / "vuln.BinExport"
+        patched_path = tmp_path / "inputs" / "after" / "patched.BinExport"
         for artifact in (diff_path, vuln_path, patched_path):
+            artifact.parent.mkdir(parents=True, exist_ok=True)
             artifact.touch()
         programs[str(vuln_path)] = programs["vuln"]
         programs[str(patched_path)] = programs["patched"]
@@ -1834,9 +2092,7 @@ class TestHunkSideLabels:
         assert _label_hunk_line('-  v2 = f("Redis ver. ", 11);') == (
             'before:   v2 = f("Redis ver. ", 11);'
         )
-        assert _label_hunk_line("+  v2 = f(3084288, 11);") == (
-            "after:   v2 = f(3084288, 11);"
-        )
+        assert _label_hunk_line("+  v2 = f(3084288, 11);") == ("after:   v2 = f(3084288, 11);")
         assert _label_hunk_line("   unchanged();") == "both:   unchanged();"
 
     def test_relocated_callee_names_remain_changed_evidence(self):
@@ -1869,9 +2125,7 @@ class TestHunkSideLabels:
         def fingerprint(before: str, after: str) -> str:
             lines = [_label_hunk_line(line) for line in (before, after, "   same();")]
             return _hunk_fingerprint(
-                CodeDiffHunk(
-                    before_start=1, before_end=2, after_start=1, after_end=2, lines=lines
-                )
+                CodeDiffHunk(before_start=1, before_end=2, after_start=1, after_end=2, lines=lines),
             )
 
         anchored = fingerprint("-  x = 1;", "+  x = 2;")
@@ -1883,7 +2137,7 @@ class TestHunkSideLabels:
                 after_start=1,
                 after_end=2,
                 lines=[_label_hunk_line("   same();")],
-            )
+            ),
         )
 
         assert anchored != different
@@ -1900,18 +2154,14 @@ class TestAssemblyDiffRequestBound:
     instructions, because the hunks themselves were enormous.
     """
 
-    def test_absurd_hunk_limit_is_refused_with_guidance(
-        self, binql_server, monkeypatch
-    ):
+    def test_absurd_hunk_limit_is_refused_with_guidance(self, binql_server, monkeypatch):
         monkeypatch.setattr(
             binql_server,
             "_query_assembly",
             lambda role, selector: ("f", "0x1000", []),
         )
 
-        result = json.loads(
-            binql_server.get_assembly_diff("f", "f", 3, 10_000, 0)
-        )
+        result = json.loads(binql_server.get_assembly_diff("f", "f", 3, 10_000, 0))
 
         assert result["status"] == "failure"
         assert "hunk_offset" in result["error"]
@@ -1924,9 +2174,7 @@ class TestAssemblyDiffRequestBound:
         )
 
         result = json.loads(
-            binql_server.get_assembly_diff(
-                "f", "f", 3, binql_server._ASSEMBLY_DIFF_HUNK_LIMIT, 0
-            )
+            binql_server.get_assembly_diff("f", "f", 3, binql_server._ASSEMBLY_DIFF_HUNK_LIMIT, 0),
         )
 
         assert result["status"] == "success"
@@ -2010,9 +2258,7 @@ class TestStructuredDiffLocalRenaming:
         assert any(line.startswith("before:") for line in lines)
         assert any(line.startswith("after:") for line in lines)
 
-    def test_hunk_fingerprint_uses_ctree_not_rendered_text_or_local_ids(
-        self, binql_server
-    ):
+    def test_hunk_fingerprint_uses_ctree_not_rendered_text_or_local_ids(self, binql_server):
         first_hunks, _ = binql_server._diff_structured_operations(
             [self._operation(0, "0x1000", ["10"], "first rendering")],
             [self._operation(0, "0x1010", ["20", "21"], "second rendering")],
@@ -2030,9 +2276,7 @@ class TestStructuredDiffLocalRenaming:
             hunk_line_limit=120,
         )
 
-        assert first_hunks[0]["semantic_fingerprint"] == (
-            second_hunks[0]["semantic_fingerprint"]
-        )
+        assert first_hunks[0]["semantic_fingerprint"] == (second_hunks[0]["semantic_fingerprint"])
 
     def test_votes_come_only_from_aligned_operations(self, binql_server):
         """Correspondence is read inside matched blocks, not past their end.
@@ -2095,9 +2339,7 @@ class TestFindCallPath:
         '"island"': ("0x9000", "island"),
     }
 
-    def test_a_shortest_path_reports_every_hop_with_its_provenance(
-        self, binql_server, monkeypatch
-    ):
+    def test_a_shortest_path_reports_every_hop_with_its_provenance(self, binql_server, monkeypatch):
         """The claim under test is that one operation can run during another.
 
         Three measured rounds of one candidate ended unresolved on exactly that
@@ -2112,7 +2354,7 @@ class TestFindCallPath:
                 from_function="parser",
                 to_function="collect",
                 max_depth=6,
-            )
+            ),
         )
 
         assert result["status"] == "success"
@@ -2123,12 +2365,10 @@ class TestFindCallPath:
             ("cleanup", "intern"),
             ("intern", "collect"),
         ]
-        assert all(
-            hop["provenance"] == "assembly_direct_xref" for hop in result["path"]
-        )
+        assert all(hop["provenance"] == "assembly_direct_xref" for hop in result["path"])
 
     def test_a_depth_bound_stops_the_search_without_claiming_unreachability(
-        self, binql_server, monkeypatch
+        self, binql_server, monkeypatch,
     ):
         """A bounded negative that reads as a proof would refute a real hypothesis.
 
@@ -2143,7 +2383,7 @@ class TestFindCallPath:
                 from_function="parser",
                 to_function="collect",
                 max_depth=2,
-            )
+            ),
         )
 
         assert result["status"] == "success"
@@ -2152,7 +2392,7 @@ class TestFindCallPath:
         assert "does not establish" in result["bound"]
 
     def test_an_unresolvable_endpoint_fails_rather_than_reporting_no_path(
-        self, binql_server, monkeypatch
+        self, binql_server, monkeypatch,
     ):
         # Reporting "not reachable" for a name that does not exist would hand the
         # analyst a negative about the wrong question.
@@ -2169,14 +2409,14 @@ class TestFindCallPath:
                 from_function="parser",
                 to_function="missing",
                 max_depth=6,
-            )
+            ),
         )
 
         assert result["status"] == "failure"
         assert "missing" in result["error"]
 
     def test_a_function_with_no_incoming_path_is_reported_unreachable(
-        self, binql_server, monkeypatch
+        self, binql_server, monkeypatch,
     ):
         self._stub_queries(binql_server, monkeypatch, self._EDGES, self._RESOLVABLE)
 
@@ -2186,8 +2426,114 @@ class TestFindCallPath:
                 from_function="parser",
                 to_function="island",
                 max_depth=6,
-            )
+            ),
         )
 
         assert result["status"] == "success"
         assert result["reachable"] is False
+
+
+class TestArtifactRoleBinding:
+    """An export's location under inputs/<role>/ is what identifies its side."""
+
+    def test_passing_the_after_export_as_the_before_side_is_refused(self, monkeypatch, tmp_path):
+        """Swapping them inverted every conclusion while every check passed.
+
+        Path containment, suffix, and existence hold equally for both exports,
+        so the before-side parameter accepted the after-side file: additions
+        read as removals and removals as additions, and nothing in the result
+        recorded which side was which.
+        """
+        import pytest
+
+        from mcp_servers.diff.server import _validated_artifact_path
+
+        monkeypatch.setenv("VDENTIFY_OUTPUT_ROOT", str(tmp_path))
+        after_export = tmp_path / "inputs" / "after" / "patched.BinExport"
+        after_export.parent.mkdir(parents=True, exist_ok=True)
+        after_export.touch()
+
+        with pytest.raises(ValueError, match="expected the before-side artifact"):
+            _validated_artifact_path(
+                str(after_export),
+                expected_suffix=".BinExport",
+                expected_role="before",
+            )
+
+        assert _validated_artifact_path(
+            str(after_export),
+            expected_suffix=".BinExport",
+            expected_role="after",
+        ) == str(after_export)
+
+    def test_an_unrelated_export_under_the_output_root_is_refused(self, monkeypatch, tmp_path):
+        import pytest
+
+        from mcp_servers.diff.server import _validated_artifact_path
+
+        monkeypatch.setenv("VDENTIFY_OUTPUT_ROOT", str(tmp_path))
+        stray = tmp_path / "leftover.BinExport"
+        stray.touch()
+
+        with pytest.raises(ValueError, match="expected the before-side artifact"):
+            _validated_artifact_path(
+                str(stray),
+                expected_suffix=".BinExport",
+                expected_role="before",
+            )
+
+
+class TestLocalIndexBijection:
+    """Locals are erased before shapes align, so an exchange matches as equal."""
+
+    @staticmethod
+    def _assignment(target: str, value: str) -> str:
+        return json.dumps(
+            {
+                "op": "ASG",
+                "children": [
+                    {"role": "target", "value": {"op": "VAR", "local": target}},
+                    {"role": "value", "value": {"op": "VAR", "local": value}},
+                ],
+            },
+            separators=(",", ":"),
+        )
+
+    @classmethod
+    def _operation(cls, canonical: str, index: int) -> dict:
+        return {
+            "instruction_index": str(index),
+            "instruction_address": "0x1000",
+            "instruction_op": "EXPR",
+            "expression_index": str(index),
+            "expression_address": "0x1000",
+            "expression_op": "ASG",
+            "text": "",
+            "canonical": canonical,
+            "signals": [],
+        }
+
+    def test_an_exchange_attested_only_by_itself_is_not_learned(self, binql_server):
+        """``a = b`` against ``b = a`` is a real change, not renumbering.
+
+        Erasing locals makes the two match as one shape, and the vote read off
+        that single pair says a maps to b and b maps to a — a mapping learned
+        from the very operation it would then report as unchanged.
+        """
+        before = [self._operation(self._assignment("1", "2"), 0)]
+        after = [self._operation(self._assignment("2", "1"), 0)]
+
+        assert binql_server._local_index_bijection(before, after) == {}
+
+    def test_renumbering_attested_across_operations_is_still_learned(self, binql_server):
+        """A renamed local moves everywhere it is used, so it is attested often."""
+        before = [
+            self._operation(self._assignment("1", other), index)
+            for index, other in enumerate(("3", "4", "5"))
+        ]
+        after = [
+            self._operation(self._assignment("2", other), index)
+            for index, other in enumerate(("3", "4", "5"))
+        ]
+
+        assert binql_server._local_index_bijection(before, after)["1"] == "2"

@@ -103,3 +103,34 @@ def test_a_record_with_no_chain_relation_gains_no_consequence_section():
     from vdentify.knowledge_loader import get_cwe_classification_reference
 
     assert "can lead to" not in get_cwe_classification_reference(["CWE-787"])
+
+
+def test_a_pillar_covering_another_proposal_is_pruned_by_specificity_alone():
+    """The stage never sees a Pillar its own co-proposal descends from.
+
+    Removing it is the specificity rule's job, and that rule keeps the branch:
+    CWE-416 is what CWE-664 was covering, so nothing the classifier could have
+    reached through the Pillar becomes unreachable.
+    """
+    from vdentify.knowledge_loader import mappable_cwe_ids, most_specific_cwe_ids
+
+    assert most_specific_cwe_ids(mappable_cwe_ids(["CWE-664", "CWE-416"])) == ["CWE-416"]
+
+
+def test_a_pillar_on_a_branch_no_other_proposal_reaches_is_kept():
+    """It is the only thing carrying that branch into the retrieved scope.
+
+    CWE-693 is not an ancestor of CWE-787, so specificity keeps both. Dropping
+    the Pillar for being unreportable would take the 66 records beneath it out
+    of scope as well, and the family gate would then refuse every one of them —
+    the same "never offered the answer" failure this module exists to prevent.
+    """
+    from vdentify.knowledge_loader import (
+        get_cwe_classification_scope,
+        mappable_cwe_ids,
+        most_specific_cwe_ids,
+    )
+
+    offered = most_specific_cwe_ids(mappable_cwe_ids(["CWE-693", "CWE-787"]))
+    assert offered == ["CWE-693", "CWE-787"]
+    assert "CWE-345" in get_cwe_classification_scope(offered)

@@ -105,6 +105,14 @@ Fifteen families are covered:
 | `check-use-resource-stability` | a checked property changes before the use relying on it |
 | `resource-consumption-limit` | unbounded consumption of a finite resource |
 
+A deterministic selector (`agents/analysis_skill_selection.py`) reads the candidate's
+changed CTree operations and names the families its structure supports, and the task
+states that list. Six families have an activation rule; the signal vocabulary is ten
+generic operation classes, which cannot separate an exclusion failure from an
+authorization one, so the other nine have none. The selection is therefore a pointer,
+not a filter — every family stays loadable, because a selector that also decided what
+the analyst may not read would answer by omission for the nine it cannot rule on.
+
 Families are not CWEs, and a skill is added only for a distinct causal topology with its
 own proof obligations — one skill can support many taxonomy records, and classification
 stays in stage ②. Where two families can hold one chain (a wrong computation reaching a

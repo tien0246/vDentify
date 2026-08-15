@@ -119,7 +119,6 @@ class PseudocodeNode extends @pseudocode_node {
   Assembly::Function getFunction() { pseudocode_node_info(this, result, _) }
   int getIndex() { pseudocode_node_info(this, _, result) }
   Files::Address getNodeAddress() { pseudocode_node_addresses(this, result) }
-  Files::Location getLocation() { pseudocode_node_locations(this, result) }
   string getAddress() { result = this.getNodeAddress().getValue() }
   PseudocodeNode getParent() { pseudocode_parent_edges(result, this, _, _) }
   PseudocodeNode getChild(int index) { pseudocode_parent_edges(this, result, index, _) }
@@ -128,7 +127,6 @@ class PseudocodeNode extends @pseudocode_node {
   }
   string getChildRole() { pseudocode_parent_edges(_, this, _, result) }
   int getLabel() { pseudocode_node_labels(this, result) }
-  string getTrait() { pseudocode_node_traits(this, result) }
   string toString() { result = this.getIndex().toString() }
 }
 
@@ -139,7 +137,6 @@ class PseudocodeInstruction extends @pseudocode_instruction {
   int getIndex() { result = this.getNode().getIndex() }
   int getOpcode() { pseudocode_instructions(this, result, _) }
   string getOp() { pseudocode_instructions(this, _, result) }
-  Files::Location getLocation() { result = this.getNode().getLocation() }
   Files::Address getInstructionAddress() { result = this.getNode().getNodeAddress() }
   string getAddress() { result = this.getNode().getAddress() }
   PseudocodeInstruction getASuccessor() {
@@ -175,7 +172,6 @@ class PseudocodeExpression extends @pseudocode_expression {
   string getOp() { pseudocode_expressions(this, _, result, _, _) }
   string getText() { pseudocode_expressions(this, _, _, result, _) }
   Type getType() { pseudocode_expressions(this, _, _, _, result) }
-  Files::Location getLocation() { result = this.getNode().getLocation() }
   Files::Address getExpressionAddress() { result = this.getNode().getNodeAddress() }
   string getAddress() { result = this.getNode().getAddress() }
   LocalVariable getReferencedVariable() { pseudocode_variable_references(this, result) }
@@ -281,6 +277,10 @@ class PointerAccessExpression extends
   @pseudo_pointer_access_expression, PseudocodeExpression
 {
   int getAccessSize() { pseudocode_pointer_accesses(this, result) }
+}
+
+class CastExpression extends @pseudo_cast_expression, PseudocodeExpression {
+  Type getTargetType() { result = this.getType() }
 }
 
 class IndexExpression extends @pseudo_index_expression, PseudocodeExpression {

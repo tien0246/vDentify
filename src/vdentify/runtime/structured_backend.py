@@ -30,10 +30,10 @@ from vdentify.runtime import (
 
 def _typed_result(result: object) -> Any:
     """Read the documented CrewOutput boundary and return its typed report."""
-
     pydantic_result = getattr(result, "pydantic", None)
     if pydantic_result is None:
-        raise RuntimeError("analysis produced no typed VulnerabilityReport")
+        msg = "analysis produced no typed VulnerabilityReport"
+        raise RuntimeError(msg)
     return pydantic_result
 
 
@@ -48,7 +48,6 @@ def _write_session(output_dir: Path, run_id: str, status: str) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     """Run the shared CLI execution while reserving stdout for protocol events."""
-
     args = build_parser().parse_args(argv)
     os.environ["VDENTIFY_STRUCTURED_RUNTIME"] = "1"
     run_id = str(uuid.uuid4())

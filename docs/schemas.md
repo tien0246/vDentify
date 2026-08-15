@@ -158,16 +158,15 @@ way an agent obtains additional evidence.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `kind` | `Literal[...]` | required | One of `pseudocode`, `type_context`, `value_flow`, `def_use_edges`, `callers`, `callees`, `call_chain`, `assembly_diff`, `microcode_slice`, `memory`, `address_references` |
+| `kind` | `Literal[...]` | required | One of `pseudocode`, `type_context`, `value_flow`, `def_use_edges`, `def_use_summary`, `call_arguments`, `callers`, `callees`, `call_chain`, `call_path`, `assembly_diff`, `microcode_slice`, `memory`, `address_references` |
 | `role` | `Literal["before", "after"]` | required | Which binary side to query |
 | `function_name_or_address` | `str` | required | Target selector |
 | `paired_function_name_or_address` | `str` | `""` | Counterpart selector for paired queries |
+| `source_instruction_address` | `str` | `""` | Instruction the value flows from |
+| `sink_instruction_address` | `str` | `""` | Instruction the value flows to |
 | `length` | `int \| None` | `None`, `1 ≤ x ≤ 4096` | Byte length for memory reads |
-| `start_line` | `int` | `1`, `ge=1` | First line of a slice |
-| `line_count` | `int` | `80`, `1 ≤ x ≤ 200` | Slice length |
 | `reason` | `str` | required, `min_length=10` | Why the evidence is needed |
 | `related_functions` | `list[str]` | `[]` | Ordered functions for chain queries |
-| `obligation_id` | `str` | `""` | Proof obligation this request serves |
 
 ### `TargetedEvidence`
 
@@ -194,7 +193,7 @@ Everything the pipeline needs to resume one candidate: `candidate_id`, `state`, 
 accumulated `evidence_requests` and `targeted_evidence`, `completed_work_orders`,
 `failure_reason` and `failure_category`, `metrics`, verified direct call edges and
 value-flow functions collected from tool results, the append-only `hypothesis_ledger`,
-`evidence_ids`, and a `progress_digest` used to detect rounds that made no progress.
+and `evidence_ids`.
 
 ### `CandidateRunMetrics`
 
@@ -206,7 +205,7 @@ covered. Aggregated by the CLI into `analysis-metrics.json`.
 
 The append-only ledger entry: `hypothesis_id`, `action` (`propose`, `support`,
 `refute`), `invariant`, `causal_operation`, `exploitation_primitive`,
-`demonstrated_effect`, `causal_chain`, `candidate_cwe_ids` (1–5), `change_ids`,
+`demonstrated_effect`, `causal_chain`, `candidate_cwe_ids` (1–6), `change_ids`,
 `evidence_refs`, `evidence_ids`, `uncertainty`. `WeaknessHypothesis` subclasses it to
 add descriptions, defaults, and validators for LLM output.
 
@@ -306,7 +305,8 @@ A candidate weakness awaiting taxonomy comparison. Subclass of `HypothesisRevisi
 | `exploitation_primitive` | `str` | `""` | Capability established by static evidence; required for a classifiable claim |
 | `demonstrated_effect` | `str` | required, `min_length=5` | Effect the evidence supports |
 | `causal_chain` | `list[str]` | `[]` | Ordered steps from violation to effect; `CAUSAL_CHAIN_MIN_STEPS` for a classifiable claim |
-| `candidate_cwe_ids` | `list[str]` | required, 1–5 entries | Retrieval keys, not classifications |
+| `chain_terminal_cwe_id` | `str` | `""` | Record for the operation the last `causal_chain` step performs |
+| `candidate_cwe_ids` | `list[str]` | required, 1–6 entries | Retrieval keys, not classifications |
 | `change_labels` | `list[str]` | `[]` | Labels of the change units this claim explains |
 | `change_ids` | `list[str]` | `[]` | `SkipJsonSchema`; resolved from `change_labels` |
 | `evidence_refs` | `list[HypothesisEvidenceRef]` | `[]` | Records this hypothesis relies on, cited by side and function |
@@ -319,6 +319,12 @@ Validators:
   strips leading zeros so `CWE-0416` normalises to `CWE-416`, deduplicates while
   preserving order, and raises `ValueError` on anything else.
 - `validate_change_labels` (field validator) requires `C<n>` form and deduplicates.
+- `scope_covers_the_chain_terminal` (model validator) canonicalises
+  `chain_terminal_cwe_id` and appends it to `candidate_cwe_ids` when it is absent, so
+  the record for the operation the chain ends at is always in the scope the
+  classification stage may select from. An empty answer is accepted here because the
+  same model restores checkpoints; `_investigation_label_check` is what asks the model
+  for it, and only once `causal_chain` has steps.
 - `assign_hypothesis_id` (model validator) sets `hypothesis_id` to the first 24 hex
   characters of the sha256 of the canonical JSON of `{invariant, causal_operation,
   demonstrated_effect}`, so an unchanged claim keeps one identity across rounds. That
@@ -462,9 +468,21 @@ A list of `assessments`. This is the compact cross-candidate input to the report
 
 ### `CallEdgeEvidence`
 
-Evidence for one call-chain transition: `caller`, `callee`, `kind` matching
-`^(direct|callback|interpreter_dispatch|inferred)$`, and `evidence` (`min_length=10`).
-Only non-`inferred` kinds can support a `verified` finding.
+Evidence for one call-chain transition: `caller`, `callee`, optional
+`caller_address` and `callee_address`, `kind` matching
+`^(direct|callback|interpreter_dispatch|inferred)$`, and `evidence`
+(`min_length=10`).
+
+Addresses identify the two functions; names do not. Provenance records both
+endpoints' addresses, so a transition recorded by name alone could be satisfied
+by an edge belonging to another function of the same name. A claim carrying
+addresses must agree with them; a claim without them is accepted only when the
+names resolve to exactly one recorded edge.
+
+Only `direct` transitions can be established by this pipeline —
+`verify_call_chain` resolves recorded call edges, and a callback, an interpreter
+dispatch, or an inferred step is not one. A finding carrying any other kind is
+reported as supported rather than verified.
 
 ### `StaticEvidenceStep`
 

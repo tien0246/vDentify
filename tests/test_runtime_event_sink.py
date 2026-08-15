@@ -3,7 +3,7 @@ from __future__ import annotations
 import io
 import json
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -20,6 +20,9 @@ from vdentify.runtime import (
     get_event_sink,
     reset_event_sink,
 )
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 def _event(index: int) -> EventEnvelope:

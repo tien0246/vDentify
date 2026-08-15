@@ -14,7 +14,7 @@ from pathlib import Path
 
 SOURCE_URL = "https://cwe.mitre.org/data/csv/2000.csv.zip"
 CHILD_OF_PATTERN = re.compile(
-    r"NATURE:ChildOf:CWE ID:(\d+):VIEW ID:1000(?:[:]|$)"
+    r"NATURE:ChildOf:CWE ID:(\d+):VIEW ID:1000(?:[:]|$)",
 )
 CAN_PRECEDE_PATTERN = re.compile(r"NATURE:CanPrecede:CWE ID:(\d+)")
 """Records this one can lead to.
@@ -39,22 +39,23 @@ alone cannot tell a mappable record from one MITRE says not to map to.
 
 def fetch_mapping_usage(source_url: str) -> dict[str, str]:
     """Return each record's MITRE mapping usage, keyed by CWE identifier."""
-    from xml.etree import ElementTree
+    from xml.etree import ElementTree as ET
 
     with urllib.request.urlopen(source_url) as response:
         archive_bytes = response.read()
     with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
         xml_names = [name for name in archive.namelist() if name.endswith(".xml")]
         if len(xml_names) != 1:
-            raise RuntimeError("Expected one XML in the CWE archive")
-        root = ElementTree.fromstring(archive.read(xml_names[0]))
+            msg = "Expected one XML in the CWE archive"
+            raise RuntimeError(msg)
+        root = ET.fromstring(archive.read(xml_names[0]))
 
     namespace = root.tag.split("}")[0].strip("{")
     usage: dict[str, str] = {}
     for weakness in root.iter(f"{{{namespace}}}Weakness"):
         identifier = weakness.get("ID")
         element = weakness.find(
-            f".//{{{namespace}}}Mapping_Notes/{{{namespace}}}Usage"
+            f".//{{{namespace}}}Mapping_Notes/{{{namespace}}}Usage",
         )
         if identifier and element is not None and element.text:
             usage[f"CWE-{int(identifier)}"] = element.text.strip()
@@ -68,7 +69,8 @@ def build_catalog(source_url: str, mapping_usage_url: str) -> dict[str, object]:
     with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
         csv_names = [name for name in archive.namelist() if name.endswith(".csv")]
         if len(csv_names) != 1:
-            raise RuntimeError("Expected one CSV in the CWE archive")
+            msg = "Expected one CSV in the CWE archive"
+            raise RuntimeError(msg)
         csv_text = archive.read(csv_names[0]).decode("utf-8-sig")
 
     mapping_usage = fetch_mapping_usage(mapping_usage_url)

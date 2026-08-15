@@ -131,19 +131,22 @@ class BuiltRelease:
 
 def _require_object(value: object, context: str) -> dict[str, object]:
     if type(value) is not dict:
-        raise ValueError(f"{context} must be an object")
+        msg = f"{context} must be an object"
+        raise ValueError(msg)
     return value
 
 
 def _require_string(value: object, context: str) -> str:
     if type(value) is not str or not value:
-        raise ValueError(f"{context} must be a non-empty string")
+        msg = f"{context} must be a non-empty string"
+        raise ValueError(msg)
     return value
 
 
 def _require_strings(value: object, context: str) -> tuple[str, ...]:
     if type(value) is not list or any(type(item) is not str or not item for item in value):
-        raise ValueError(f"{context} must be an array of non-empty strings")
+        msg = f"{context} must be an array of non-empty strings"
+        raise ValueError(msg)
     return tuple(value)
 
 
@@ -151,7 +154,8 @@ def _parse_artifact(value: object, context: str) -> ArtifactRecipe:
     item = _require_object(value, context)
     name = _require_string(item.get("name"), f"{context}.name")
     if Path(name).name != name or not name.endswith(".a"):
-        raise ValueError(f"{context}.name must be a static archive filename")
+        msg = f"{context}.name must be a static archive filename"
+        raise ValueError(msg)
     raw_built_archive_path = item.get("built_archive_path")
     if raw_built_archive_path is not None:
         built_archive_path = _require_string(
@@ -159,7 +163,8 @@ def _parse_artifact(value: object, context: str) -> ArtifactRecipe:
             f"{context}.built_archive_path",
         )
         if Path(built_archive_path).is_absolute() or ".." in Path(built_archive_path).parts:
-            raise ValueError(f"{context}.built_archive_path must stay within the build directory")
+            msg = f"{context}.built_archive_path must stay within the build directory"
+            raise ValueError(msg)
     else:
         built_archive_path = None
     raw_built_archive_glob = item.get("built_archive_glob")
@@ -174,14 +179,15 @@ def _parse_artifact(value: object, context: str) -> ArtifactRecipe:
     if built_archive_glob is not None and (
         Path(built_archive_glob).is_absolute() or ".." in Path(built_archive_glob).parts
     ):
-        raise ValueError(f"{context}.built_archive_glob must stay within the build directory")
+        msg = f"{context}.built_archive_glob must stay within the build directory"
+        raise ValueError(msg)
     return ArtifactRecipe(
         name=name,
         required_sources=_require_strings(
-            item.get("required_sources"), f"{context}.required_sources"
+            item.get("required_sources"), f"{context}.required_sources",
         ),
         optional_sources=_require_strings(
-            item.get("optional_sources"), f"{context}.optional_sources"
+            item.get("optional_sources"), f"{context}.optional_sources",
         ),
         required_source_globs=_require_strings(
             item.get("required_source_globs"),
@@ -202,7 +208,8 @@ def _parse_generated_file(value: object, context: str) -> GeneratedFileRecipe:
     source = _require_string(item.get("source"), f"{context}.source")
     for path, field in ((destination, "destination"), (source, "source")):
         if Path(path).is_absolute() or ".." in Path(path).parts:
-            raise ValueError(f"{context}.{field} must stay within the source root")
+            msg = f"{context}.{field} must stay within the source root"
+            raise ValueError(msg)
     return GeneratedFileRecipe(
         destination=destination,
         source=source,
@@ -217,10 +224,12 @@ def _parse_generation_command(value: object, context: str) -> GenerationCommandR
     item = _require_object(value, context)
     destination = _require_string(item.get("destination"), f"{context}.destination")
     if Path(destination).is_absolute() or ".." in Path(destination).parts:
-        raise ValueError(f"{context}.destination must stay within the source root")
+        msg = f"{context}.destination must stay within the source root"
+        raise ValueError(msg)
     command = _require_strings(item.get("command"), f"{context}.command")
     if not command:
-        raise ValueError(f"{context}.command must not be empty")
+        msg = f"{context}.command must not be empty"
+        raise ValueError(msg)
     return GenerationCommandRecipe(destination=destination, command=command)
 
 
@@ -231,14 +240,17 @@ def _parse_source_replacement(
     item = _require_object(value, context)
     path = _require_string(item.get("path"), f"{context}.path")
     if Path(path).is_absolute() or ".." in Path(path).parts:
-        raise ValueError(f"{context}.path must stay within the source root")
+        msg = f"{context}.path must stay within the source root"
+        raise ValueError(msg)
     versions = _require_strings(item.get("versions"), f"{context}.versions")
     if not versions or len(set(versions)) != len(versions):
-        raise ValueError(f"{context}.versions must be non-empty and unique")
+        msg = f"{context}.versions must be non-empty and unique"
+        raise ValueError(msg)
     before = _require_string(item.get("before"), f"{context}.before")
     after = _require_string(item.get("after"), f"{context}.after")
     if before == after:
-        raise ValueError(f"{context}.before and after must differ")
+        msg = f"{context}.before and after must differ"
+        raise ValueError(msg)
     return SourceReplacementRecipe(
         path=path,
         versions=versions,
@@ -255,22 +267,25 @@ def _parse_configured_replacement(
     item = _require_object(value, context)
     path = _require_string(item.get("path"), f"{context}.path")
     if Path(path).is_absolute() or ".." in Path(path).parts:
-        raise ValueError(f"{context}.path must stay within the build root")
+        msg = f"{context}.path must stay within the build root"
+        raise ValueError(msg)
     versions = _require_strings(item.get("versions"), f"{context}.versions")
     if not versions or len(set(versions)) != len(versions):
-        raise ValueError(f"{context}.versions must be non-empty and unique")
+        msg = f"{context}.versions must be non-empty and unique"
+        raise ValueError(msg)
     targets = _require_strings(item.get("targets"), f"{context}.targets")
     if not targets or len(set(targets)) != len(targets):
-        raise ValueError(f"{context}.targets must be non-empty and unique")
+        msg = f"{context}.targets must be non-empty and unique"
+        raise ValueError(msg)
     undeclared_targets = set(targets) - set(declared_targets)
     if undeclared_targets:
-        raise ValueError(
-            f"{context}.targets contains undeclared targets: {sorted(undeclared_targets)}"
-        )
+        msg = f"{context}.targets contains undeclared targets: {sorted(undeclared_targets)}"
+        raise ValueError(msg)
     before = _require_string(item.get("before"), f"{context}.before")
     after = _require_string(item.get("after"), f"{context}.after")
     if before == after:
-        raise ValueError(f"{context}.before and after must differ")
+        msg = f"{context}.before and after must differ"
+        raise ValueError(msg)
     return ConfiguredReplacementRecipe(
         path=path,
         versions=versions,
@@ -285,20 +300,24 @@ def _parse_recipe(value: object, index: int) -> LibraryRecipe:
     item = _require_object(value, context)
     release_limit = item.get("release_limit")
     if type(release_limit) is not int or release_limit <= 0:
-        raise ValueError(f"{context}.release_limit must be a positive integer")
+        msg = f"{context}.release_limit must be a positive integer"
+        raise ValueError(msg)
     available_stable_releases = item.get("available_stable_releases")
     if type(available_stable_releases) is not int or available_stable_releases <= 0:
-        raise ValueError(f"{context}.available_stable_releases must be a positive integer")
+        msg = f"{context}.available_stable_releases must be a positive integer"
+        raise ValueError(msg)
 
     targets = _require_strings(
         item.get("targets", list(TARGETS)),
         f"{context}.targets",
     )
     if not targets or len(set(targets)) != len(targets):
-        raise ValueError(f"{context}.targets must be non-empty and unique")
+        msg = f"{context}.targets must be non-empty and unique"
+        raise ValueError(msg)
     unknown_targets = set(targets) - set(TARGETS)
     if unknown_targets:
-        raise ValueError(f"{context}.targets contains unknown targets: {sorted(unknown_targets)}")
+        msg = f"{context}.targets contains unknown targets: {sorted(unknown_targets)}"
+        raise ValueError(msg)
 
     raw_defines = _require_object(item.get("platform_defines"), f"{context}.platform_defines")
     platform_defines = {
@@ -349,14 +368,16 @@ def _parse_recipe(value: object, index: int) -> LibraryRecipe:
 
     raw_artifacts = item.get("artifacts")
     if type(raw_artifacts) is not list or not raw_artifacts:
-        raise ValueError(f"{context}.artifacts must be a non-empty array")
+        msg = f"{context}.artifacts must be a non-empty array"
+        raise ValueError(msg)
     artifacts = tuple(
         _parse_artifact(artifact, f"{context}.artifacts[{artifact_index}]")
         for artifact_index, artifact in enumerate(raw_artifacts)
     )
     raw_generated_files = item.get("generated_files")
     if type(raw_generated_files) is not list:
-        raise ValueError(f"{context}.generated_files must be an array")
+        msg = f"{context}.generated_files must be an array"
+        raise ValueError(msg)
     generated_files = tuple(
         _parse_generated_file(
             generated_file,
@@ -366,7 +387,8 @@ def _parse_recipe(value: object, index: int) -> LibraryRecipe:
     )
     raw_generation_commands = item.get("generation_commands")
     if type(raw_generation_commands) is not list:
-        raise ValueError(f"{context}.generation_commands must be an array")
+        msg = f"{context}.generation_commands must be an array"
+        raise ValueError(msg)
     generation_commands = tuple(
         _parse_generation_command(
             generation_command,
@@ -376,7 +398,8 @@ def _parse_recipe(value: object, index: int) -> LibraryRecipe:
     )
     raw_source_replacements = item.get("source_replacements", [])
     if type(raw_source_replacements) is not list:
-        raise ValueError(f"{context}.source_replacements must be an array")
+        msg = f"{context}.source_replacements must be an array"
+        raise ValueError(msg)
     source_replacements = tuple(
         _parse_source_replacement(
             replacement,
@@ -386,7 +409,8 @@ def _parse_recipe(value: object, index: int) -> LibraryRecipe:
     )
     raw_configured_replacements = item.get("configured_replacements", [])
     if type(raw_configured_replacements) is not list:
-        raise ValueError(f"{context}.configured_replacements must be an array")
+        msg = f"{context}.configured_replacements must be an array"
+        raise ValueError(msg)
     configured_replacements = tuple(
         _parse_configured_replacement(
             replacement,
@@ -398,7 +422,8 @@ def _parse_recipe(value: object, index: int) -> LibraryRecipe:
 
     raw_versions = item.get("versions")
     if type(raw_versions) is not list or not raw_versions:
-        raise ValueError(f"{context}.versions must be a non-empty array")
+        msg = f"{context}.versions must be a non-empty array"
+        raise ValueError(msg)
     versions_list: list[Release] = []
     for release_index, release_value in enumerate(raw_versions):
         release_context = f"{context}.versions[{release_index}]"
@@ -426,38 +451,41 @@ def _parse_recipe(value: object, index: int) -> LibraryRecipe:
             for target_name, locator in raw_target_source_locators.items()
         }
         if set(target_source_locators) - set(targets):
-            raise ValueError(
-                f"{release_context}.target_source_locators contains an undeclared target"
-            )
+            msg = f"{release_context}.target_source_locators contains an undeclared target"
+            raise ValueError(msg)
         versions_list.append(
             Release(
                 version=version,
                 revision=revision,
                 source_locator=source_locator,
                 target_source_locators=target_source_locators,
-            )
+            ),
         )
     versions = tuple(versions_list)
     expected_release_count = min(release_limit, available_stable_releases)
     if len(versions) != expected_release_count:
-        raise ValueError(f"{context}.versions must contain {expected_release_count} releases")
+        msg = f"{context}.versions must contain {expected_release_count} releases"
+        raise ValueError(msg)
     if len({release.version for release in versions}) != len(versions):
-        raise ValueError(f"{context}.versions contains duplicate versions")
+        msg = f"{context}.versions contains duplicate versions"
+        raise ValueError(msg)
     unknown_define_versions = set(version_defines) - {release.version for release in versions}
     if unknown_define_versions:
-        raise ValueError(
+        msg = (
             f"{context}.version_defines contains unknown versions: "
             f"{sorted(unknown_define_versions)}"
         )
+        raise ValueError(msg)
     replacement_versions = {
         version for replacement in source_replacements for version in replacement.versions
     }
     unknown_replacement_versions = replacement_versions - {release.version for release in versions}
     if unknown_replacement_versions:
-        raise ValueError(
+        msg = (
             f"{context}.source_replacements contains unknown versions: "
             f"{sorted(unknown_replacement_versions)}"
         )
+        raise ValueError(msg)
     configured_replacement_versions = {
         version for replacement in configured_replacements for version in replacement.versions
     }
@@ -465,10 +493,11 @@ def _parse_recipe(value: object, index: int) -> LibraryRecipe:
         release.version for release in versions
     }
     if unknown_configured_versions:
-        raise ValueError(
+        msg = (
             f"{context}.configured_replacements contains unknown versions: "
             f"{sorted(unknown_configured_versions)}"
         )
+        raise ValueError(msg)
 
     build_system = item.get("build_system", "direct")
     if build_system not in {
@@ -478,9 +507,8 @@ def _parse_recipe(value: object, index: int) -> LibraryRecipe:
         "deb",
         "direct",
     }:
-        raise ValueError(
-            f"{context}.build_system must be autotools, cmake, configure_make, deb, or direct"
-        )
+        msg = f"{context}.build_system must be autotools, cmake, configure_make, deb, or direct"
+        raise ValueError(msg)
     cmake_options_value = item.get("cmake_options", [])
     configure_command_value = item.get("configure_command", [])
     configure_options_value = item.get("configure_options", [])
@@ -499,29 +527,34 @@ def _parse_recipe(value: object, index: int) -> LibraryRecipe:
     make_targets_value = item.get("make_targets", [])
     if build_system == "configure_make":
         if not configure_command_value:
-            raise ValueError(f"{context}.configure_command must not be empty")
+            msg = f"{context}.configure_command must not be empty"
+            raise ValueError(msg)
         if set(target_configurations) != set(TARGETS):
-            raise ValueError(f"{context}.target_configurations must define every target")
+            msg = f"{context}.target_configurations must define every target"
+            raise ValueError(msg)
         if not make_targets_value:
-            raise ValueError(f"{context}.make_targets must not be empty")
+            msg = f"{context}.make_targets must not be empty"
+            raise ValueError(msg)
     if build_system == "deb":
         if set(targets) != {"linux_arm64", "linux_x86_64"}:
-            raise ValueError(f"{context}.deb recipes must define both Linux targets")
+            msg = f"{context}.deb recipes must define both Linux targets"
+            raise ValueError(msg)
         if any(set(release.target_source_locators) != set(targets) for release in versions):
-            raise ValueError(f"{context}.deb releases must define a source for both Linux targets")
+            msg = f"{context}.deb releases must define a source for both Linux targets"
+            raise ValueError(msg)
     return LibraryRecipe(
         family=_require_string(item.get("family"), f"{context}.family"),
         source_name=_require_string(item.get("source_name"), f"{context}.source_name"),
         source_url_template=_require_string(
-            item.get("source_url_template"), f"{context}.source_url_template"
+            item.get("source_url_template"), f"{context}.source_url_template",
         ),
         upstream_repository=_require_string(
-            item.get("upstream_repository"), f"{context}.upstream_repository"
+            item.get("upstream_repository"), f"{context}.upstream_repository",
         ),
         release_limit=release_limit,
         available_stable_releases=available_stable_releases,
         releases_checked_at=_require_string(
-            item.get("releases_checked_at"), f"{context}.releases_checked_at"
+            item.get("releases_checked_at"), f"{context}.releases_checked_at",
         ),
         license=_require_string(item.get("license"), f"{context}.license"),
         toolchain=_require_string(item.get("toolchain"), f"{context}.toolchain"),
@@ -551,14 +584,14 @@ def _parse_recipe(value: object, index: int) -> LibraryRecipe:
         platform_undefines=platform_undefines,
         platform_include_headers=platform_include_headers,
         include_directories=_require_strings(
-            item.get("include_directories"), f"{context}.include_directories"
+            item.get("include_directories"), f"{context}.include_directories",
         ),
         generated_files=generated_files,
         generation_commands=generation_commands,
         source_replacements=source_replacements,
         configured_replacements=configured_replacements,
         generation_tools=_require_strings(
-            item.get("generation_tools"), f"{context}.generation_tools"
+            item.get("generation_tools"), f"{context}.generation_tools",
         ),
         artifacts=artifacts,
         symbol_markers=_require_strings(item.get("symbol_markers"), f"{context}.symbol_markers"),
@@ -570,23 +603,25 @@ def _parse_recipe(value: object, index: int) -> LibraryRecipe:
 def load_release_manifest(path: Path = RELEASE_MANIFEST) -> tuple[LibraryRecipe, ...]:
     document = _require_object(json.loads(path.read_text(encoding="utf-8")), "release manifest")
     if document.get("schema_version") != RELEASE_MANIFEST_SCHEMA_VERSION:
-        raise ValueError(
-            f"Unsupported release manifest schema version: {document.get('schema_version')}"
-        )
+        msg = f"Unsupported release manifest schema version: {document.get('schema_version')}"
+        raise ValueError(msg)
     libraries = document.get("libraries")
     if type(libraries) is not list or not libraries:
-        raise ValueError("release manifest libraries must be a non-empty array")
+        msg = "release manifest libraries must be a non-empty array"
+        raise ValueError(msg)
     recipes = tuple(_parse_recipe(value, index) for index, value in enumerate(libraries))
     families = [recipe.family for recipe in recipes]
     if len(set(families)) != len(families):
-        raise ValueError("release manifest contains duplicate library families")
+        msg = "release manifest contains duplicate library families"
+        raise ValueError(msg)
     return recipes
 
 
 def get_library_recipe(family: str) -> LibraryRecipe:
     matches = [recipe for recipe in load_release_manifest() if recipe.family == family]
     if len(matches) != 1:
-        raise ValueError(f"Release manifest does not define exactly one family {family!r}")
+        msg = f"Release manifest does not define exactly one family {family!r}"
+        raise ValueError(msg)
     return matches[0]
 
 
@@ -612,11 +647,12 @@ def _download_file(source_url: str, destination: Path) -> None:
                         output.write(chunk)
                         received_length += len(chunk)
             if expected_length is not None and received_length != expected_length:
-                raise RuntimeError(
+                msg = (
                     f"Incomplete download from {source_url}: received "
                     f"{received_length} of {expected_length} bytes"
                 )
-            os.replace(partial, destination)
+                raise RuntimeError(msg)
+            Path(partial).replace(destination)
             return
         except HTTPError as error:
             partial.unlink(missing_ok=True)
@@ -651,9 +687,8 @@ def _extract_source(archive: Path, destination: Path) -> Path:
         source.extractall(destination, filter="data")
     roots = sorted(path for path in destination.iterdir() if path.is_dir())
     if len(roots) != 1:
-        raise RuntimeError(
-            f"Expected one source root in {archive}, found {[path.name for path in roots]}"
-        )
+        msg = f"Expected one source root in {archive}, found {[path.name for path in roots]}"
+        raise RuntimeError(msg)
     return roots[0]
 
 
@@ -664,13 +699,13 @@ def _replace_exact(
     context: str,
 ) -> None:
     if not path.is_file():
-        raise FileNotFoundError(f"{context} path does not exist: {path}")
+        msg = f"{context} path does not exist: {path}"
+        raise FileNotFoundError(msg)
     content = path.read_text(encoding="utf-8")
     actual_occurrences = content.count(before)
     if actual_occurrences != 1:
-        raise RuntimeError(
-            f"{context} expected exactly 1 occurrence in {path}, found {actual_occurrences}"
-        )
+        msg = f"{context} expected exactly 1 occurrence in {path}, found {actual_occurrences}"
+        raise RuntimeError(msg)
     path.write_text(content.replace(before, after), encoding="utf-8")
 
 
@@ -695,10 +730,11 @@ def _prepare_source(
             continue
         source = source_root / generated_file.source
         if not source.is_file():
-            raise FileNotFoundError(
+            msg = (
                 f"Cannot generate {generated_file.destination}: "
                 f"{generated_file.source} does not exist"
             )
+            raise FileNotFoundError(msg)
         lines = source.read_text(encoding="utf-8").splitlines()
         retained = [
             line for line in lines if not line.startswith(generated_file.exclude_line_prefixes)
@@ -715,9 +751,8 @@ def _prepare_source(
             check=True,
         )
         if not destination.is_file():
-            raise RuntimeError(
-                f"Generation command did not create {generation_command.destination}"
-            )
+            msg = f"Generation command did not create {generation_command.destination}"
+            raise RuntimeError(msg)
 
 
 def _apply_configured_replacements(
@@ -741,10 +776,11 @@ def _artifact_sources(source_root: Path, artifact: ArtifactRecipe) -> tuple[Path
     required = tuple(source_root / relative for relative in artifact.required_sources)
     missing = [path for path in required if not path.is_file()]
     if missing:
-        raise FileNotFoundError(
+        msg = (
             f"Required sources for {artifact.name} are missing: "
             f"{[str(path.relative_to(source_root)) for path in missing]}"
         )
+        raise FileNotFoundError(msg)
     optional = tuple(
         path for relative in artifact.optional_sources if (path := source_root / relative).is_file()
     )
@@ -752,9 +788,8 @@ def _artifact_sources(source_root: Path, artifact: ArtifactRecipe) -> tuple[Path
     for pattern in artifact.required_source_globs:
         matches = sorted(path for path in source_root.glob(pattern) if path.is_file())
         if not matches:
-            raise FileNotFoundError(
-                f"Required source glob for {artifact.name} matched no files: {pattern}"
-            )
+            msg = f"Required source glob for {artifact.name} matched no files: {pattern}"
+            raise FileNotFoundError(msg)
         required_glob_matches.extend(matches)
     optional_glob_matches = [
         path
@@ -772,7 +807,8 @@ def _artifact_sources(source_root: Path, artifact: ArtifactRecipe) -> tuple[Path
         )
     }
     if not sources:
-        raise FileNotFoundError(f"No sources resolved for {artifact.name}")
+        msg = f"No sources resolved for {artifact.name}"
+        raise FileNotFoundError(msg)
     return tuple(sources[relative] for relative in sorted(sources))
 
 
@@ -800,7 +836,8 @@ def _write_zig_wrapper(
 def _normalize_windows_libtool_static_archive(build_dir: Path) -> None:
     libtool = build_dir / "libtool"
     if not libtool.is_file():
-        raise FileNotFoundError(f"Autotools did not create {libtool}")
+        msg = f"Autotools did not create {libtool}"
+        raise FileNotFoundError(msg)
     content = libtool.read_text(encoding="utf-8")
     legacy = (
         "libext=lib",
@@ -815,10 +852,11 @@ def _normalize_windows_libtool_static_archive(build_dir: Path) -> None:
     if all(content.count(value) == 1 for value in canonical):
         return
     if not all(content.count(value) == 1 for value in legacy):
-        raise RuntimeError(
+        msg = (
             "Generated Libtool is neither the supported legacy Windows archive "
             "configuration nor the canonical GNU static archive configuration"
         )
+        raise RuntimeError(msg)
     for original, replacement in zip(legacy, canonical, strict=True):
         content = content.replace(original, replacement)
     libtool.write_text(content, encoding="utf-8")
@@ -882,7 +920,7 @@ def _build_archive(
                 str(source),
                 "-o",
                 str(object_file),
-            ]
+            ],
         )
 
     workers = min(
@@ -910,14 +948,11 @@ def _build_direct_archives(
     compile_workers = max(1, BUILD_MAX_WORKERS // target_workers)
     archives: dict[str, dict[str, Path]] = {}
     for artifact in recipe.artifacts:
-
         # ``artifact`` is bound as a default rather than captured: the executor
         # currently joins inside this iteration, so a late-bound closure happens to
         # read the right value, but hoisting the executor out of the loop would
         # silently build every target against the last artifact.
-        def build_target(
-            target_name: str, artifact: ArtifactRecipe = artifact
-        ) -> Path:
+        def build_target(target_name: str, artifact: ArtifactRecipe = artifact) -> Path:
             return _build_archive(
                 zig,
                 recipe,
@@ -999,10 +1034,12 @@ def _build_cmake_archives(
         target_archives: dict[str, Path] = {}
         for artifact in recipe.artifacts:
             if artifact.built_archive_path is None:
-                raise ValueError(f"CMake artifact {artifact.name} has no built_archive_path")
+                msg = f"CMake artifact {artifact.name} has no built_archive_path"
+                raise ValueError(msg)
             built_archive = build_dir / artifact.built_archive_path
             if not built_archive.is_file():
-                raise FileNotFoundError(f"CMake did not create {artifact.built_archive_path}")
+                msg = f"CMake did not create {artifact.built_archive_path}"
+                raise FileNotFoundError(msg)
             destination = target_dir / artifact.name
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(built_archive, destination)
@@ -1031,7 +1068,8 @@ def _build_autotools_archives(
 ) -> dict[str, dict[str, Path]]:
     configure = source_root / "configure"
     if not configure.is_file():
-        raise FileNotFoundError(f"Autotools configure script does not exist: {configure}")
+        msg = f"Autotools configure script does not exist: {configure}"
+        raise FileNotFoundError(msg)
     build_jobs = max(1, BUILD_MAX_WORKERS // len(recipe.targets))
 
     def build_target(target_name: str) -> dict[str, Path]:
@@ -1106,10 +1144,12 @@ def _build_autotools_archives(
         target_archives: dict[str, Path] = {}
         for artifact in recipe.artifacts:
             if artifact.built_archive_path is None:
-                raise ValueError(f"Autotools artifact {artifact.name} has no built_archive_path")
+                msg = f"Autotools artifact {artifact.name} has no built_archive_path"
+                raise ValueError(msg)
             built_archive = build_dir / artifact.built_archive_path
             if not built_archive.is_file():
-                raise FileNotFoundError(f"Autotools did not create {artifact.built_archive_path}")
+                msg = f"Autotools did not create {artifact.built_archive_path}"
+                raise FileNotFoundError(msg)
             destination = target_dir / artifact.name
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(built_archive, destination)
@@ -1179,12 +1219,12 @@ def _build_configure_make_archives(
         target_archives: dict[str, Path] = {}
         for artifact in recipe.artifacts:
             if artifact.built_archive_path is None:
-                raise ValueError(f"Configured artifact {artifact.name} has no built_archive_path")
+                msg = f"Configured artifact {artifact.name} has no built_archive_path"
+                raise ValueError(msg)
             built_archive = build_source / artifact.built_archive_path
             if not built_archive.is_file():
-                raise FileNotFoundError(
-                    f"Configured build did not create {artifact.built_archive_path}"
-                )
+                msg = f"Configured build did not create {artifact.built_archive_path}"
+                raise FileNotFoundError(msg)
             destination = target_dir / artifact.name
             shutil.copy2(built_archive, destination)
             target_archives[artifact.name] = destination
@@ -1237,12 +1277,14 @@ def _build_deb_release(
             elif artifact.built_archive_glob is not None:
                 matches = sorted(extracted.glob(artifact.built_archive_glob))
             else:
-                raise ValueError(f"Deb artifact {artifact.name} has no archive path or glob")
+                msg = f"Deb artifact {artifact.name} has no archive path or glob"
+                raise ValueError(msg)
             files = [path for path in matches if path.is_file()]
             if len(files) != 1:
-                raise FileNotFoundError(
+                msg = (
                     f"Deb artifact {artifact.name} resolved to {len(files)} files for {target_name}"
                 )
+                raise FileNotFoundError(msg)
             destination = target_dir / artifact.name
             shutil.copy2(files[0], destination)
             archives[artifact.name][target_name] = destination
@@ -1268,7 +1310,7 @@ def _build_fingerprint(
     implementation_start = implementation.index("def _extract_source(")
     implementation_end = implementation.index("def _build_fingerprint(")
     implementation_sha256 = hashlib.sha256(
-        implementation[implementation_start:implementation_end].encode()
+        implementation[implementation_start:implementation_end].encode(),
     ).hexdigest()
     recipe_payload = asdict(recipe)
     del recipe_payload["versions"]
@@ -1323,7 +1365,8 @@ def _load_cached_release(
     )
     expected_artifacts = {artifact.name for artifact in recipe.artifacts}
     if set(raw_archives) != expected_artifacts:
-        raise ValueError(f"{metadata_path}.archives does not match the artifact recipe")
+        msg = f"{metadata_path}.archives does not match the artifact recipe"
+        raise ValueError(msg)
 
     archives: dict[str, dict[str, Path]] = {}
     for artifact_name in sorted(expected_artifacts):
@@ -1332,9 +1375,8 @@ def _load_cached_release(
             f"{metadata_path}.archives.{artifact_name}",
         )
         if set(raw_targets) != set(recipe.targets):
-            raise ValueError(
-                f"{metadata_path}.archives.{artifact_name} does not match the target recipe"
-            )
+            msg = f"{metadata_path}.archives.{artifact_name} does not match the target recipe"
+            raise ValueError(msg)
         archives[artifact_name] = {}
         for target_name in recipe.targets:
             raw_archive = _require_object(
@@ -1345,17 +1387,19 @@ def _load_cached_release(
                 _require_string(
                     raw_archive.get("path"),
                     f"{metadata_path}.archives.{artifact_name}.{target_name}.path",
-                )
+                ),
             )
             if relative_path.is_absolute() or ".." in relative_path.parts:
-                raise ValueError(f"Cached archive path escapes {release_dir}")
+                msg = f"Cached archive path escapes {release_dir}"
+                raise ValueError(msg)
             archive = release_dir / relative_path
             expected_sha256 = _require_string(
                 raw_archive.get("sha256"),
                 f"{metadata_path}.archives.{artifact_name}.{target_name}.sha256",
             )
             if not archive.is_file() or _sha256(archive) != expected_sha256:
-                raise RuntimeError(f"Cached archive failed integrity verification: {archive}")
+                msg = f"Cached archive failed integrity verification: {archive}"
+                raise RuntimeError(msg)
             archives[artifact_name][target_name] = archive
     return BuiltRelease(
         recipe=recipe,
@@ -1393,7 +1437,7 @@ def _write_build_metadata(
         json.dumps(document, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )
-    os.replace(temporary_path, metadata_path)
+    Path(temporary_path).replace(metadata_path)
 
 
 def build_release(

@@ -1,9 +1,9 @@
 # vDentify
 
-> Binary patch diffing and vulnerability analysis with multi-agent AI
+> Binary patch diffing and vulnerability analysis, staged over evidence-gated LLM agents
 
 [![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
-[![CrewAI](https://img.shields.io/badge/CrewAI-Multi--Agent-purple.svg)](https://crewai.com/)
+[![CrewAI](https://img.shields.io/badge/CrewAI-Staged%20Agents-purple.svg)](https://crewai.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
 ## Features
@@ -134,7 +134,7 @@ make tui-install
 ## Quick Start
 
 ```bash
-# Full pipeline: preprocessing + multi-agent analysis
+# Full pipeline: preprocessing + staged agent analysis
 vdentify --vuln ./bins/vulnerable --patched ./bins/patched
 
 # The same analysis in the interactive OpenTUI dashboard

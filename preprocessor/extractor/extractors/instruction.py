@@ -17,8 +17,8 @@ logger = logging.getLogger(__name__)
 class InstructionExtractor(BaseExtractor):
     """Extracts instruction and operand information."""
 
-    def extract(self):
-        logger.info(f"Extracting instructions and operands from {self.source_file}")
+    def extract(self) -> None:
+        logger.info("Extracting instructions and operands from %s", self.source_file)
         extracted_addresses: set[int] = set()
 
         for func in self.iter_functions():
@@ -29,7 +29,7 @@ class InstructionExtractor(BaseExtractor):
                 instruction
                 for chunk in chunks
                 for instruction in self.instructions.get_between(
-                    chunk.start_ea, chunk.end_ea
+                    chunk.start_ea, chunk.end_ea,
                 )
             )
             for insn in instructions:
@@ -54,8 +54,6 @@ class InstructionExtractor(BaseExtractor):
                 self.context["instruction_addresses"].add(insn.ea)
                 if self.instructions.is_call_instruction(insn):
                     self.context["call_instruction_addresses"].add(insn.ea)
-                formatted_operands = []
-
                 # Extract operands
                 for i, op in enumerate(self.instructions.get_operands(insn)):
                     if not op:
@@ -77,7 +75,7 @@ class InstructionExtractor(BaseExtractor):
 
                     match operand_type:
                         case OperandType.REGISTER:
-                            register = cast(RegisterOperand, op)
+                            register = cast("RegisterOperand", op)
                             op_val_str = register.get_register_name()
                             op_formatted_str = op_val_str
 
@@ -86,7 +84,7 @@ class InstructionExtractor(BaseExtractor):
                             | OperandType.FAR_ADDRESS
                             | OperandType.NEAR_ADDRESS
                         ):
-                            immediate = cast(ImmediateOperand, op)
+                            immediate = cast("ImmediateOperand", op)
                             is_address = immediate.is_address()
                             value = immediate.get_value()
                             op_val_str = hex(value)
@@ -99,12 +97,12 @@ class InstructionExtractor(BaseExtractor):
                                     in self.context["function_addresses"]
                                 ):
                                     target_function_id = self.trap.define_label(
-                                        self.eid("func", callee_func.start_ea)
+                                        self.eid("func", callee_func.start_ea),
                                     )
                             op_formatted_str = op_val_str
 
                         case OperandType.MEMORY | OperandType.PHRASE | OperandType.DISPLACEMENT:
-                            memory = cast(MemoryOperand, op)
+                            memory = cast("MemoryOperand", op)
                             op_formatted_str = self._format_memory_operand(
                                 memory,
                                 insn.ea,
@@ -128,16 +126,17 @@ class InstructionExtractor(BaseExtractor):
                                     in self.context["function_addresses"]
                                 ):
                                     target_function_id = self.trap.define_label(
-                                        self.eid("func", callee_func.start_ea)
+                                        self.eid("func", callee_func.start_ea),
                                     )
 
                         case value if value >= OperandType.PROCESSOR_SPECIFIC_0:
-                            processor_specific = cast(ProcessorSpecificOperand, op)
+                            processor_specific = cast("ProcessorSpecificOperand", op)
                             op_val_str = str(processor_specific.get_value())
                             op_formatted_str = str(processor_specific)
 
                         case _:
-                            raise ValueError(f"Unsupported operand type: {operand_type}")
+                            msg = f"Unsupported operand type: {operand_type}"
+                            raise ValueError(msg)
 
                     self.trap.write_tuple(
                         "operands",
@@ -156,23 +155,7 @@ class InstructionExtractor(BaseExtractor):
                         self.trap.write_tuple("operand_addresses", op_id, op_address_id)
                     if target_function_id is not None:
                         self.trap.write_tuple("operand_target_functions", op_id, target_function_id)
-                    formatted_operands.append(op_formatted_str)
 
-                line = f"{insn.ea:016x}: {mnemonic}"
-                if formatted_operands:
-                    line += " " + ", ".join(formatted_operands)
-                line_number = self.context["listing_writer"].write_line(line)
-                location_id = self.trap.define_label(self.eid("location", "instruction", insn.ea))
-                self.trap.write_tuple(
-                    "locations",
-                    location_id,
-                    self.context["listing_file_id"],
-                    line_number,
-                    1,
-                    line_number,
-                    len(line) + 1,
-                )
-                self.trap.write_tuple("instruction_locations", insn_id, location_id)
 
     @staticmethod
     def _format_memory_operand(memory, instruction_address, operand_index):

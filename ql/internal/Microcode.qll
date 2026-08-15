@@ -239,5 +239,5 @@ class MicrocodeCallArgument extends MicrocodeOperand {
 }
 
 predicate topLevelInstruction(MicrocodeInstruction instruction) {
-  microcode_top_level_instructions(instruction)
+  not exists(MicrocodeOperand operand | operand.getSubInstruction() = instruction)
 }

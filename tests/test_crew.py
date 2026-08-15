@@ -48,14 +48,16 @@ def test_select_tools_uses_stage_allowlist():
 def test_llm_context_strips_internal_evidence_identifiers():
     from vdentify.agents.evidence_binding import strip_internal_identifiers
 
-    context = strip_internal_identifiers({
-        "evidence_id": "internal-root",
-        "nested": {
-            "evidence_ids": ["internal-child"],
-            "conclusion_evidence_ids": ["internal-conclusion"],
-            "reasoning": "retained",
+    context = strip_internal_identifiers(
+        {
+            "evidence_id": "internal-root",
+            "nested": {
+                "evidence_ids": ["internal-child"],
+                "conclusion_evidence_ids": ["internal-conclusion"],
+                "reasoning": "retained",
+            },
         },
-    })
+    )
 
     assert context == {"nested": {"reasoning": "retained"}}
 
@@ -78,11 +80,9 @@ def test_the_crews_do_not_carry_a_second_tool_result_cache(monkeypatch):
     _stub_agent_construction(monkeypatch)
     candidate = _labelled_candidate()
 
-    investigation_crew, _task = create_candidate_investigation_crew(
-        candidate, (), [], ()
-    )
+    investigation_crew, _task = create_candidate_investigation_crew(candidate, (), [], ())
     classification_crew, _classification_task = create_candidate_classification_crew(
-        candidate, CandidateInvestigation(analyses=[]), []
+        candidate, CandidateInvestigation(analyses=[]), [],
     )
 
     assert investigation_crew.cache is False
@@ -108,7 +108,7 @@ def test_deep_analysis_tool_set_matches_surviving_binql_tools():
         "verify_call_chain",
         "find_call_path",
     }
-    assert DEEP_ANALYSIS_TOOLS == focused_tools
+    assert focused_tools == DEEP_ANALYSIS_TOOLS
 
 
 def test_zero_agent_iterations_means_unbounded(monkeypatch):
@@ -144,9 +144,7 @@ def test_investigation_task_does_not_presuppose_patch_security_direction():
     assert "use-after-free" not in template
     assert "cwe-416" not in template
 
-    backstory = " ".join(
-        candidate_analyst_prompt_contract()["backstory"].lower().split()
-    )
+    backstory = " ".join(candidate_analyst_prompt_contract()["backstory"].lower().split())
     assert "before side is the vulnerable build" not in backstory
     assert "after side is the fixed build" not in backstory
     assert "without assuming that either side is vulnerable" in backstory
@@ -170,7 +168,9 @@ def test_the_rejection_rule_names_the_side_the_invariant_is_assessed_on():
     assert "not whether the after side introduces one" in template
     # Symmetric: a safe after side must not become evidence either way.
     assert "it neither establishes a before-side weakness nor refutes one" in template
-    assert "narrows the accepted input set is not thereby a change with nothing to report" in template
+    assert (
+        "narrows the accepted input set is not thereby a change with nothing to report" in template
+    )
     # The existing guard against the opposite reflex has to survive.
     assert "Do not assume that an after-only operation is remediation" in template
 
@@ -243,8 +243,7 @@ def test_candidate_scope_block_omits_an_absent_side():
     )
 
     assert candidate_scope_block(candidate) == (
-        "  after.function_name: added_check\n"
-        "  after.function_address: 0x2000"
+        "  after.function_name: added_check\n  after.function_address: 0x2000"
     )
 
 
@@ -286,10 +285,11 @@ def test_analysis_skills_parse_as_repository_owned_procedures():
         assert skill.frontmatter.description
 
 
-def test_only_selected_analysis_skills_reach_the_candidate_analyst(monkeypatch):
+def test_the_whole_procedure_catalog_reaches_the_candidate_analyst(monkeypatch):
     # The classifier must not reopen a semantic question the investigation
     # resolved, so investigation procedures belong to the analyst alone.
     from vdentify.agents import candidate_analyst
+    from vdentify.agents.analysis_skill_selection import analysis_skill_catalog
 
     monkeypatch.setattr(candidate_analyst, "get_llm", lambda _name: None)
 
@@ -299,21 +299,24 @@ def test_only_selected_analysis_skills_reach_the_candidate_analyst(monkeypatch):
         verbose=False,
         selected_skill_ids=("bounds-capacity-guard",),
     )
-    classifier = candidate_analyst.create_candidate_classifier(
-        max_iter=5, verbose=False
-    )
+    classifier = candidate_analyst.create_candidate_classifier(max_iter=5, verbose=False)
 
-    assert [skill.frontmatter.name for skill in analyst.skills] == [
-        "bounds-capacity-guard"
-    ]
-    # Selection narrows what is offered; it does not disclose one. CrewAI renders
-    # an INSTRUCTIONS-level skill into the prompt on every execution, so a selected
-    # procedure has to stay at METADATA and reach the prompt only when the analyst
-    # loads it. This asserted ``.instructions`` and so required the opposite.
+    # Selection says where the structure points; it does not decide that nothing
+    # else applies. Attaching only the selection left the nine families with no
+    # activation rule unreachable even for a candidate that sits in one of them,
+    # and no run ever loaded one of those nine — before the selector existed or
+    # after it. The prompt names the selection instead.
+    assert sorted(skill.frontmatter.name for skill in analyst.skills) == sorted(
+        analysis_skill_catalog(),
+    )
+    # CrewAI renders an INSTRUCTIONS-level skill into the prompt on every
+    # execution, so a procedure has to stay at METADATA and reach the prompt only
+    # when the analyst loads it. This asserted ``.instructions`` and so required
+    # the opposite.
     from crewai.skills.models import INSTRUCTIONS
 
-    assert analyst.skills[0].disclosure_level < INSTRUCTIONS
-    assert analyst.skills[0].frontmatter.description
+    assert all(skill.disclosure_level < INSTRUCTIONS for skill in analyst.skills)
+    assert all(skill.frontmatter.description for skill in analyst.skills)
     assert not classifier.skills
 
 
@@ -322,9 +325,7 @@ def _stub_agent_construction(monkeypatch):
     from vdentify.agents import candidate_analyst, crew
 
     monkeypatch.setattr(candidate_analyst, "get_llm", lambda _name: None)
-    monkeypatch.setattr(
-        crew, "get_config_value", lambda _name, default=None: default
-    )
+    monkeypatch.setattr(crew, "get_config_value", lambda _name, default=None: default)
 
 
 def _labelled_candidate():
@@ -387,9 +388,9 @@ def test_llm_evidence_context_omits_internal_skill_selection_signals():
                     side="after",
                     signals=["control", "memory_access"],
                     operation_count=1,
-                )
+                ),
             ],
-        )
+        ),
     ]
 
     context = _labelled_evidence_context(
@@ -418,12 +419,17 @@ def test_investigation_prompt_carries_labels_and_leaks_no_digest(monkeypatch):
         invariant="The destination must stay inside its allocated object.",
         causal_operation="copies a caller-supplied length",
         demonstrated_effect="writes past the destination object",
+        causal_chain=["The before side reaches memcpy and the terminator writes."],
+        chain_terminal_cwe_id="CWE-787",
         candidate_cwe_ids=["CWE-787"],
     )
 
-    _crew, task = create_candidate_investigation_crew(
-        candidate, (), [], (prior,)
-    )
+    _crew, task = create_candidate_investigation_crew(candidate, (), [], (prior,))
+
+    # The round is asked where each carried chain ends, so the carried claim has
+    # to show the answer it already gave. Rendering the chain without it left the
+    # history looking like nobody was ever asked.
+    assert '"chain_terminal_cwe_id": "CWE-787"' in task.description
 
     for digest in (
         "CANDIDATE-DIGEST",
@@ -454,8 +460,14 @@ def test_classification_picks_the_record_a_established_condition_matches():
 
     assert "differ only by a condition the hypothesis establishes" in template
     assert "the storage an object lives in" in template
-    assert "do not descend to one whose extra condition the hypothesis leaves unestablished" in template
-    assert "because the hypothesis proposed it reports less than the investigation established" in template
+    assert (
+        "do not descend to one whose extra condition the hypothesis leaves unestablished"
+        in template
+    )
+    assert (
+        "because the hypothesis proposed it reports less than the investigation established"
+        in template
+    )
 
 
 def test_classification_reports_the_violated_invariant_not_the_chain_record():
@@ -470,7 +482,9 @@ def test_classification_reports_the_violated_invariant_not_the_chain_record():
 
     template = " ".join(CLASSIFICATION_TASK_TEMPLATE.split())
 
-    assert "name a mechanism leading to a consequence rather than a weakness of their own" in template
+    assert (
+        "name a mechanism leading to a consequence rather than a weakness of their own" in template
+    )
     assert "that record is the finding and the chain record is not" in template
     assert "already carried by the recorded causal chain" in template
     # Not a blanket demotion: a chain record stays selectable when nothing else fits.
@@ -512,7 +526,7 @@ def test_classification_prompt_carries_labels_and_leaks_no_digest(monkeypatch):
     )
 
     _crew, task = create_candidate_classification_crew(
-        candidate, investigation, "CWE-787: Out-of-bounds Write"
+        candidate, investigation, "CWE-787: Out-of-bounds Write",
     )
 
     for digest in (
@@ -553,7 +567,7 @@ def test_a_rejected_classification_is_restated_to_the_round_that_retries_it(monk
                 ],
                 candidate_cwe_ids=["CWE-787"],
                 evidence_ids=["before-code-evidence"],
-            )
+            ),
         ],
     )
     rejection = "copy_field CWE-664 (hypothesis h1): names a Pillar abstraction"
@@ -565,7 +579,7 @@ def test_a_rejected_classification_is_restated_to_the_round_that_retries_it(monk
         (rejection,),
     )
     _crew, first = create_candidate_classification_crew(
-        candidate, investigation, "CWE-787: Out-of-bounds Write"
+        candidate, investigation, "CWE-787: Out-of-bounds Write",
     )
 
     assert rejection in retried.description
@@ -638,15 +652,31 @@ class TestChainTerminalScope:
 
         check = _investigation_label_check({}, {})
         typed = SimpleNamespace(
-            weakness_hypotheses=[
-                self._hypothesis(causal_chain=[], chain_terminal_cwe_id="")
-            ],
+            weakness_hypotheses=[self._hypothesis(causal_chain=[], chain_terminal_cwe_id="")],
             hypothesis_refutations=[],
         )
 
         # A record still gathering evidence cannot answer where its chain ends,
         # and spending a retry on that question would buy nothing.
         assert check(typed) == ""
+
+    def test_the_answer_survives_the_ledger_the_next_round_reads(self):
+        """The carried claim keeps the answer the round it came from gave.
+
+        The ledger stores revisions, and the round that follows is asked the
+        question again about every claim it carries. A revision that could not
+        hold the answer made each next round inherit a chain with nobody's
+        answer attached, so the guardrail blocked it and paid for a retry.
+        A measured run blocked this way in five of five rounds, on the same
+        hypothesis every time.
+        """
+        from vdentify.schemas.models import HypothesisRevision
+
+        hypothesis = self._hypothesis()
+
+        revision = HypothesisRevision.model_validate(hypothesis.model_dump(mode="json"))
+
+        assert revision.chain_terminal_cwe_id == "CWE-787"
 
 
 def test_an_incomplete_hypothesis_is_offered_no_classification_label(monkeypatch):
@@ -669,12 +699,12 @@ def test_an_incomplete_hypothesis_is_offered_no_classification_label(monkeypatch
                 causal_operation="copies a caller-supplied length",
                 demonstrated_effect="writes past the destination object",
                 candidate_cwe_ids=["CWE-787"],
-            )
+            ),
         ],
     )
 
     _crew, task = create_candidate_classification_crew(
-        candidate, investigation, "CWE-787: Out-of-bounds Write"
+        candidate, investigation, "CWE-787: Out-of-bounds Write",
     )
 
     assert "The valid labels are exactly: (none)" in task.description
@@ -700,13 +730,11 @@ def test_labelled_evidence_context_names_change_units_by_label_not_digest():
                 instances=[SemanticChangeInstance(candidate_id="candidate-digest")],
                 occurrence_count=1,
                 provenance="normalized_ctree",
-            )
+            ),
         ],
     )
 
-    context = _labelled_evidence_context(
-        candidate, change_labels(candidate.change_units)
-    )
+    context = _labelled_evidence_context(candidate, change_labels(candidate.change_units))
     rendered = json.dumps(context)
 
     assert context["change_units"][0]["label"] == "C1"
@@ -761,11 +789,7 @@ def test_task_templates_declare_exactly_the_values_their_builders_substitute():
     )
 
     def placeholders(template: str) -> set[str]:
-        return {
-            field
-            for _literal, field, _spec, _conv in Formatter().parse(template)
-            if field
-        }
+        return {field for _literal, field, _spec, _conv in Formatter().parse(template) if field}
 
     assert placeholders(INVESTIGATION_TASK_TEMPLATE) == {
         "scope_block",
@@ -801,7 +825,7 @@ def _investigation_output(hypotheses=(), refutations=()):
         pydantic=SimpleNamespace(
             weakness_hypotheses=list(hypotheses),
             hypothesis_refutations=list(refutations),
-        )
+        ),
     )
 
 
@@ -841,7 +865,7 @@ def test_typed_output_guardrail_asks_again_instead_of_ending_the_run():
     assert "CandidateInvestigation" in feedback
 
     accepted, feedback = guardrail(
-        _investigation_output(refutations=[SimpleNamespace(hypothesis_label="H7")])
+        _investigation_output(refutations=[SimpleNamespace(hypothesis_label="H7")]),
     )
     assert accepted is False
     # The feedback has to name the offending label and the closed set it came from,
@@ -880,9 +904,7 @@ def test_typed_output_guardrail_accepts_a_valid_object_after_prose():
     investigation = CandidateInvestigation(
         analyses=[],
         conclusion="rejected",
-        conclusion_reason=(
-            "The changed operations do not establish a security-relevant effect."
-        ),
+        conclusion_reason=("The changed operations do not establish a security-relevant effect."),
     )
     output = SimpleNamespace(
         pydantic=None,
@@ -959,7 +981,7 @@ def test_a_structured_answer_still_has_to_satisfy_the_label_checks():
                         hypothesis_label="H7",
                         hypothesis_id="hypothesis-7",
                         reason="The cited body contradicts the claimed step.",
-                    )
+                    ),
                 ],
                 conclusion="rejected",
                 conclusion_reason="The before side upholds the invariant.",
@@ -972,9 +994,7 @@ def test_a_structured_answer_still_has_to_satisfy_the_label_checks():
         agent=SimpleNamespace(llm=_Llm()),
     )
 
-    accepted, feedback = guardrail(
-        SimpleNamespace(pydantic=None, raw="**H7 is refuted.**")
-    )
+    accepted, feedback = guardrail(SimpleNamespace(pydantic=None, raw="**H7 is refuted.**"))
 
     assert accepted is False
     assert "H7" in feedback
@@ -995,9 +1015,7 @@ def test_a_failed_transcription_falls_back_to_re_prompting():
         agent=SimpleNamespace(llm=_Llm()),
     )
 
-    accepted, feedback = guardrail(
-        SimpleNamespace(pydantic=None, raw="## Candidate Investigation")
-    )
+    accepted, feedback = guardrail(SimpleNamespace(pydantic=None, raw="## Candidate Investigation"))
 
     assert accepted is False
     assert "CandidateInvestigation" in feedback
@@ -1039,10 +1057,8 @@ def test_typed_output_guardrail_rejects_an_unknown_semantic_change_label():
 
     accepted, feedback = guardrail(
         _investigation_output(
-            hypotheses=[
-                SimpleNamespace(refines="", change_labels=["C4"], invariant="i")
-            ]
-        )
+            hypotheses=[SimpleNamespace(refines="", change_labels=["C4"], invariant="i")],
+        ),
     )
     assert accepted is False
     assert "C4" in feedback
@@ -1065,10 +1081,8 @@ def test_typed_output_guardrail_requires_a_hypothesis_to_name_its_change():
 
     accepted, feedback = guardrail(
         _investigation_output(
-            hypotheses=[
-                SimpleNamespace(refines="", change_labels=[], invariant="unbounded copy")
-            ]
-        )
+            hypotheses=[SimpleNamespace(refines="", change_labels=[], invariant="unbounded copy")],
+        ),
     )
     assert accepted is False
     assert "change_labels" in feedback
@@ -1091,7 +1105,7 @@ def test_classification_guardrail_rejects_a_finding_with_no_hypothesis_label():
         pydantic=SimpleNamespace(
             findings=[SimpleNamespace(hypothesis_label="", cwe_id="CWE-787")],
             cwe_adjudications=[],
-        )
+        ),
     )
 
     accepted, feedback = guardrail(output)
@@ -1120,10 +1134,8 @@ def test_classification_guardrail_rejects_an_adjudication_with_no_hypothesis_lab
     output = SimpleNamespace(
         pydantic=SimpleNamespace(
             findings=[],
-            cwe_adjudications=[
-                SimpleNamespace(hypothesis_label="", selected_cwe_id="CWE-125")
-            ],
-        )
+            cwe_adjudications=[SimpleNamespace(hypothesis_label="", selected_cwe_id="CWE-125")],
+        ),
     )
 
     accepted, feedback = guardrail(output)
@@ -1209,7 +1221,7 @@ def test_classification_evidence_uses_content_addressed_manifests():
                                 "operand_type": "register",
                                 "operand_size": 8,
                             },
-                        }
+                        },
                     ],
                 },
             ),
@@ -1235,24 +1247,26 @@ def test_classification_evidence_uses_content_addressed_manifests():
     pseudocode = compact.targeted_evidence[1].payload
 
     assert value_flow["edge_count"] == 1
-    assert value_flow["edges"] == [{
-        "edge_index": 0,
-        "storage_kind": "register",
-        "storage_key": "r0",
-        "provenance": "microcode_same_block_def_use",
-        "source": {
-            "instruction_address": "0x1010",
-            "operand_role": "dest",
-            "operand_type": "register",
-            "operand_size": 8,
+    assert value_flow["edges"] == [
+        {
+            "edge_index": 0,
+            "storage_kind": "register",
+            "storage_key": "r0",
+            "provenance": "microcode_same_block_def_use",
+            "source": {
+                "instruction_address": "0x1010",
+                "operand_role": "dest",
+                "operand_type": "register",
+                "operand_size": 8,
+            },
+            "sink": {
+                "instruction_address": "0x1020",
+                "operand_role": "arg0",
+                "operand_type": "register",
+                "operand_size": 8,
+            },
         },
-        "sink": {
-            "instruction_address": "0x1020",
-            "operand_role": "arg0",
-            "operand_type": "register",
-            "operand_size": 8,
-        },
-    }]
+    ]
     assert len(value_flow["content_digest"]) == 64
     assert "instruction" not in value_flow["edges"][0]["source"]
     assert "operand" not in value_flow["edges"][0]["sink"]
@@ -1274,7 +1288,7 @@ class TestTaskCompletionCallback:
                 "model_dump": lambda self: {
                     "total_findings": 2,
                     "executive_summary": "Test summary",
-                }
+                },
             },
         )
         model = VulnReport()
@@ -1399,9 +1413,7 @@ def _report_crew(*, correlate: bool, mergeable_groups=None):
         ),
     ]
     with (
-        patch.object(
-            crew_module, "get_config_value", lambda key, default=None: default
-        ),
+        patch.object(crew_module, "get_config_value", lambda key, default=None: default),
         patch("vdentify.agents.vuln_analysis.get_llm", return_value=None),
         patch("vdentify.agents.report_writer.get_llm", return_value=None),
     ):
@@ -1419,9 +1431,7 @@ def _embedded_json(description: str, prefix: str) -> str:
     Deterministic artifacts are substituted into the instructions as compact
     ``json.dumps`` output, so each occupies exactly one line.
     """
-    return next(
-        line for line in description.splitlines() if line.startswith(prefix)
-    )
+    return next(line for line in description.splitlines() if line.startswith(prefix))
 
 
 def test_report_crew_runs_correlation_when_a_merge_is_possible():
@@ -1457,9 +1467,9 @@ def test_report_crew_substitutes_a_deterministic_correlation_pass_through():
 
     correlation_task = crew.tasks[0].context[0]
     assert correlation_task.output is not None
-    assert [
-        finding.function_name for finding in correlation_task.output.pydantic.findings
-    ] == ["parse_record"]
+    assert [finding.function_name for finding in correlation_task.output.pydantic.findings] == [
+        "parse_record",
+    ]
     # Standalone: the pass-through must not invent a cross-function merge.
     assert correlation_task.output.pydantic.findings[0].correlated_from == []
     # Provenance keys stay out of the prompt, as with every other prebuilt context.
@@ -1484,8 +1494,10 @@ def test_correlation_task_states_the_groups_a_merge_may_be_drawn_from():
     assert "group 1: parse_record at 0x1000, copy_field at 0x2000" in description
     assert "every component function must come from ONE group below" in description
     # The claim that the edges are part of the supplied assessments is gone.
-    assert "connected by verified direct call edges in the\n       supplied evidence" \
+    assert (
+        "connected by verified direct call edges in the\n       supplied evidence"
         not in description
+    )
     # Being in different groups is stated as decisive, so a well-argued merge across
     # them is not attempted.
     assert "Two functions in different groups" in description
@@ -1586,9 +1598,7 @@ def test_investigation_task_asks_for_object_extent_only_where_it_applies():
     template = " ".join(INVESTIGATION_TASK_TEMPLATE.lower().split())
 
     assert "when a hypothesis depends on an object's extent" in template
-    assert "do not require an extent claim for hypotheses whose semantics do not" in (
-        template
-    )
+    assert "do not require an extent claim for hypotheses whose semantics do not" in (template)
     assert "state the extent of the object the operation accesses" not in template
 
 
@@ -1598,9 +1608,7 @@ def test_investigation_task_generalizes_its_do_not_infer_rule():
 
     template = " ".join(INVESTIGATION_TASK_TEMPLATE.lower().split())
 
-    assert "do not infer semantics from operation names, categories, syntactic" in (
-        template
-    )
+    assert "do not infer semantics from operation names, categories, syntactic" in (template)
     for primed in ("ownership operation", "bookkeeping operation", "allocator, callback"):
         assert primed not in template
 
@@ -1733,7 +1741,10 @@ class TestAnalysisSkillObligations:
         """
         body = _skill_bodies()["bounds-capacity-guard"]
 
-        assert "Reachability in obligations 3 and 4 is control flow inside the changed function" in body
+        assert (
+            "Reachability in obligations 3 and 4 is control flow inside the changed function"
+            in body
+        )
         assert "a question about exploitability, not about the extent" in body
         assert "rather than gating the claim" in body
 
@@ -1972,10 +1983,8 @@ def test_a_discouraged_mapping_is_rejected_before_it_costs_an_evidence_round():
     output = SimpleNamespace(
         pydantic=SimpleNamespace(
             findings=[SimpleNamespace(hypothesis_label="H1", cwe_id="CWE-119")],
-            cwe_adjudications=[
-                SimpleNamespace(hypothesis_label="H1", selected_cwe_id="CWE-119")
-            ],
-        )
+            cwe_adjudications=[SimpleNamespace(hypothesis_label="H1", selected_cwe_id="CWE-119")],
+        ),
     )
 
     accepted, feedback = guardrail(output)
@@ -2016,10 +2025,8 @@ def test_a_supported_hypothesis_with_no_finding_is_refused():
     output = SimpleNamespace(
         pydantic=SimpleNamespace(
             findings=[SimpleNamespace(hypothesis_label="H1", cwe_id="CWE-1288")],
-            cwe_adjudications=[
-                SimpleNamespace(hypothesis_label="H1", selected_cwe_id="CWE-1288")
-            ],
-        )
+            cwe_adjudications=[SimpleNamespace(hypothesis_label="H1", selected_cwe_id="CWE-1288")],
+        ),
     )
 
     accepted, feedback = guardrail(output)
@@ -2042,10 +2049,8 @@ def test_an_answered_hypothesis_passes_the_same_check():
     output = SimpleNamespace(
         pydantic=SimpleNamespace(
             findings=[SimpleNamespace(hypothesis_label="H1", cwe_id="CWE-787")],
-            cwe_adjudications=[
-                SimpleNamespace(hypothesis_label="H1", selected_cwe_id="CWE-787")
-            ],
-        )
+            cwe_adjudications=[SimpleNamespace(hypothesis_label="H1", selected_cwe_id="CWE-787")],
+        ),
     )
 
     accepted, _ = guardrail(output)
@@ -2072,12 +2077,10 @@ def test_reintroducing_a_refuted_hypothesis_is_caught_by_the_guardrail():
     output = SimpleNamespace(
         pydantic=SimpleNamespace(
             weakness_hypotheses=[
-                SimpleNamespace(
-                    hypothesis_id="digest-a", refines="", change_labels=[]
-                )
+                SimpleNamespace(hypothesis_id="digest-a", refines="", change_labels=[]),
             ],
             hypothesis_refutations=[],
-        )
+        ),
     )
 
     accepted, feedback = guardrail(output)

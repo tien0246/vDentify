@@ -105,10 +105,10 @@ class BinaryOracle(BaseModel):
     functions: tuple[FunctionRange, ...] = Field(default=())
     line_map_size: int = Field(ge=0, description="Number of DWARF line-map rows")
     changed_path_count: int = Field(
-        default=0, ge=0, description="Changed source paths supplied to the oracle"
+        default=0, ge=0, description="Changed source paths supplied to the oracle",
     )
     mapped_path_count: int = Field(
-        default=0, ge=0, description="Changed paths resolved into the DWARF line map"
+        default=0, ge=0, description="Changed paths resolved into the DWARF line map",
     )
     covered_path_count: int = Field(
         default=0,
@@ -121,7 +121,7 @@ class BinaryOracle(BaseModel):
         description="Changed paths whose instruction ranges map to a named function",
     )
     compiled_files: tuple[str, ...] = Field(
-        default=(), description="Source paths present in the DWARF line program"
+        default=(), description="Source paths present in the DWARF line program",
     )
     changed_ranges: tuple[AddressRange, ...] = Field(default=())
     changed_functions: tuple[str, ...] = Field(default=())
@@ -145,7 +145,7 @@ class BinaryOracle(BaseModel):
         ),
     )
     matched_files: tuple[str, ...] = Field(
-        default=(), description="Compiled paths the changed source paths resolved to"
+        default=(), description="Compiled paths the changed source paths resolved to",
     )
     source_language: SourceLanguage = Field(
         default="unknown",
@@ -194,7 +194,8 @@ def read_text_section(path: Path) -> SectionDigest:
         elf = ELFFile(handle)
         section = elf.get_section_by_name(TEXT_SECTION)
         if section is None:
-            raise OracleError(f"{path} has no {TEXT_SECTION} section")
+            msg = f"{path} has no {TEXT_SECTION} section"
+            raise OracleError(msg)
         return SectionDigest(
             name=TEXT_SECTION,
             address=int(section["sh_addr"]),
@@ -216,8 +217,9 @@ def read_function_ranges(path: Path) -> tuple[FunctionRange, ...]:
         elf = ELFFile(handle)
         symtab = elf.get_section_by_name(SYMTAB_SECTION)
         if not isinstance(symtab, SymbolTableSection):
+            msg = f"{path} has no {SYMTAB_SECTION}; the oracle needs an unstripped binary"
             raise OracleError(
-                f"{path} has no {SYMTAB_SECTION}; the oracle needs an unstripped binary"
+                msg,
             )
         for symbol in symtab.iter_symbols():
             if symbol["st_info"]["type"] != "STT_FUNC":
@@ -252,9 +254,12 @@ def detect_sanitizers(path: Path) -> tuple[str, ...]:
         elf = ELFFile(handle)
         symtab = elf.get_section_by_name(SYMTAB_SECTION)
         if not isinstance(symtab, SymbolTableSection):
-            raise OracleError(
+            msg = (
                 f"{path} has no {SYMTAB_SECTION}; sanitizer detection needs "
                 "an unstripped binary"
+            )
+            raise OracleError(
+                msg,
             )
         for symbol in symtab.iter_symbols():
             name = symbol.name
@@ -289,7 +294,8 @@ def read_line_rows_and_languages(
     with path.open("rb") as handle:
         elf = ELFFile(handle)
         if not elf.has_dwarf_info():
-            raise OracleError(f"{path} carries no DWARF; the build must use -g")
+            msg = f"{path} carries no DWARF; the build must use -g"
+            raise OracleError(msg)
         dwarf = elf.get_dwarf_info()
         for unit in dwarf.iter_CUs():
             program = dwarf.line_program_for_CU(unit)
@@ -333,8 +339,8 @@ def _rows_for_program(program) -> list[LineRow]:
                 # the oracle or rejects the case outright.
                 rows.append(
                     LineRow(
-                        address=address, end_address=extent_end, source=source, line=line
-                    )
+                        address=address, end_address=extent_end, source=source, line=line,
+                    ),
                 )
         sequence.clear()
 
@@ -346,7 +352,7 @@ def _rows_for_program(program) -> list[LineRow]:
             close(int(state.address))
             continue
         sequence.append(
-            (int(state.address), _resolve_file(program, state.file), int(state.line))
+            (int(state.address), _resolve_file(program, state.file), int(state.line)),
         )
 
     if sequence:
@@ -456,9 +462,12 @@ def match_source_path(changed_path: str, compiled_paths: Iterable[str]) -> str:
     if len(exact) == 1:
         return exact.pop()
     if len(exact) > 1:
-        raise MappingAmbiguous(
+        msg = (
             f"{changed_path} matches {len(exact)} compiled files exactly: "
             f"{', '.join(sorted(exact))}"
+        )
+        raise MappingAmbiguous(
+            msg,
         )
 
     candidates = {
@@ -469,9 +478,12 @@ def match_source_path(changed_path: str, compiled_paths: Iterable[str]) -> str:
     if len(candidates) == 1:
         return candidates.pop()
     if len(candidates) > 1:
-        raise MappingAmbiguous(
+        msg = (
             f"{changed_path} matches {len(candidates)} compiled files: "
             f"{', '.join(sorted(candidates))}"
+        )
+        raise MappingAmbiguous(
+            msg,
         )
 
     folded_target = target.casefold()
@@ -488,16 +500,19 @@ def match_source_path(changed_path: str, compiled_paths: Iterable[str]) -> str:
     if not folded_candidates:
         return ""
     if len(folded_candidates) > 1:
-        raise MappingAmbiguous(
+        msg = (
             f"{changed_path} case-insensitively matches "
             f"{len(folded_candidates)} compiled files: "
             f"{', '.join(sorted(folded_candidates))}"
+        )
+        raise MappingAmbiguous(
+            msg,
         )
     return folded_candidates.pop()
 
 
 def coalesce_ranges(
-    extents: Iterable[tuple[int, int]], functions: tuple[FunctionRange, ...]
+    extents: Iterable[tuple[int, int]], functions: tuple[FunctionRange, ...],
 ) -> tuple[AddressRange, ...]:
     """Merge address extents, keeping a range inside a single function."""
     # A zero-extent row resolves its source line but covers no instruction, so
@@ -559,7 +574,8 @@ def extract_oracle(
     the patch touched on this side.
     """
     if role not in ("before", "after"):
-        raise ValueError(f"role must be before or after, got {role!r}")
+        msg = f"role must be before or after, got {role!r}"
+        raise ValueError(msg)
 
     text = read_text_section(path)
     functions = read_function_ranges(path)
@@ -622,7 +638,7 @@ def extract_oracle(
                     ),
                 ),
                 key=lambda entry: (entry.start, entry.end, entry.function),
-            )
+            ),
         )
     return BinaryOracle(
         role=role,
@@ -637,7 +653,7 @@ def extract_oracle(
         compiled_files=tuple(sorted(index)),
         changed_ranges=changed_ranges,
         changed_functions=tuple(
-            sorted({entry.function for entry in changed_ranges if entry.function})
+            sorted({entry.function for entry in changed_ranges if entry.function}),
         ),
         function_hints=normalized_hints,
         symbol_mapped_functions=symbol_mapped,
@@ -688,9 +704,12 @@ def strip_binary(source: Path, destination: Path, *, strip_command: str = "strip
         check=False,
     )
     if completed.returncode != 0:
-        raise OracleError(
+        msg = (
             f"{strip_command} --strip-all failed on {destination}: "
             f"{completed.stderr.strip()}"
+        )
+        raise OracleError(
+            msg,
         )
 
 
@@ -701,14 +720,16 @@ def verify_stripped(stripped: Path, unstripped_text: SectionDigest) -> StripVeri
         sections = tuple(section.name for section in elf.iter_sections() if section.name)
         text = elf.get_section_by_name(TEXT_SECTION)
         if text is None:
-            raise OracleError(f"{stripped} has no {TEXT_SECTION} section after stripping")
+            msg = f"{stripped} has no {TEXT_SECTION} section after stripping"
+            raise OracleError(msg)
         text_digest = _bytes_digest(text.data())
         address = int(text["sh_addr"])
         size = int(text["sh_size"])
         executable = bool(int(text["sh_flags"]) & SH_FLAGS.SHF_EXECINSTR)
 
     if not executable:
-        raise OracleError(f"{stripped} {TEXT_SECTION} is not executable")
+        msg = f"{stripped} {TEXT_SECTION} is not executable"
+        raise OracleError(msg)
 
     return StripVerification(
         text_unchanged=(

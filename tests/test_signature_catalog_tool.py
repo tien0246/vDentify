@@ -192,9 +192,7 @@ def test_release_manifest_tracks_newest_and_oldest_zlib_window_boundaries():
 def test_mbedtls_framework_releases_use_official_source_archives():
     recipe = get_library_recipe("mbedtls")
     framework_releases = [
-        release
-        for release in recipe.versions
-        if release.version.startswith("3.6.")
+        release for release in recipe.versions if release.version.startswith("3.6.")
     ]
 
     assert framework_releases
@@ -216,8 +214,7 @@ def test_ubuntu_package_recipes_use_immutable_artifact_urls():
 
         assert len(locators) == 60
         assert all(
-            locator.startswith("https://launchpadlibrarian.net/")
-            and locator.endswith(".deb")
+            locator.startswith("https://launchpadlibrarian.net/") and locator.endswith(".deb")
             for locator in locators
         )
 
@@ -271,7 +268,7 @@ def test_source_generation_command_runs_only_when_output_is_missing(tmp_path: Pa
             ["ragel", "-s", "-G2", "http_parser.rl", "-o", "http_parser.c"],
             tmp_path,
             True,
-        )
+        ),
     ]
 
 
@@ -287,7 +284,7 @@ def test_source_replacement_is_version_scoped_and_exact(tmp_path: Path):
     _prepare_source(tmp_path, recipe, release)
 
     assert header.read_text(encoding="utf-8").startswith(
-        "#if defined(__x86_64__) && __SIZEOF_LONG__ == 8\n"
+        "#if defined(__x86_64__) && __SIZEOF_LONG__ == 8\n",
     )
 
 
@@ -309,9 +306,7 @@ def test_openssl_backports_the_upstream_mingw_arm64_target(
     recipe = get_library_recipe("openssl")
     release = next(item for item in recipe.versions if item.version == "3.5.7")
     replacement = next(
-        item
-        for item in recipe.source_replacements
-        if item.path == "Configurations/10-main.conf"
+        item for item in recipe.source_replacements if item.path == "Configurations/10-main.conf"
     )
     configuration = tmp_path / replacement.path
     configuration.parent.mkdir(parents=True)
@@ -331,9 +326,7 @@ def test_openssl_backports_the_upstream_mingw_udp_reset_definition(
     recipe = get_library_recipe("openssl")
     release = next(item for item in recipe.versions if item.version == "3.6.1")
     replacement = next(
-        item
-        for item in recipe.source_replacements
-        if item.path == "ssl/quic/quic_reactor.c"
+        item for item in recipe.source_replacements if item.path == "ssl/quic/quic_reactor.c"
     )
     source = tmp_path / replacement.path
     source.parent.mkdir(parents=True)
@@ -384,7 +377,7 @@ def test_libsodium_armcrypto_replacement_is_scoped_to_affected_target(
     )
 
     assert makefile.read_text(encoding="utf-8").endswith(
-        "\t-Xclang -target-feature -Xclang +crypto -Xclang -target-feature -Xclang +aes\n"
+        "\t-Xclang -target-feature -Xclang +crypto -Xclang -target-feature -Xclang +aes\n",
     )
 
 
@@ -652,7 +645,7 @@ def test_windows_autotools_uses_gnu_static_archive_tools(tmp_path: Path):
     libtool = tmp_path / "libtool"
     libtool.write_text(
         'libext=lib\nold_archive_cmds="lib -OUT:\\$oldlib\\$oldobjs\\$old_deplibs"\nold_archive_from_new_cmds="true"'
-        + "\n",
+        "\n",
         encoding="utf-8",
     )
 

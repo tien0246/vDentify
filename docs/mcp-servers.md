@@ -47,7 +47,7 @@ Each agent receives tools from the appropriate MCP server:
 |-------|------------|-------|
 | BinDiff candidate selection (deterministic) | Diff (8891) | `get_diff_summary`, `list_matched_functions`, `list_unmatched_functions` |
 | Compact evidence per candidate (deterministic) | BinQL (8892) | `compare_function_evidence_batch` |
-| Investigation (LLM) | BinQL (8892) | the 11 tools in `DEEP_ANALYSIS_TOOLS` (see below) |
+| Investigation (LLM) | BinQL (8892) | the 14 tools in `DEEP_ANALYSIS_TOOLS` (see below) |
 | Frontier expansion (deterministic) | Diff (8891) + BinQL (8892) | `list_matched_functions`, `list_unmatched_functions`, `compare_function_evidence_batch` |
 
 Classification and the Evidence Report crew receive no MCP tools.
@@ -219,8 +219,8 @@ caller must state them.
 
 ### Tools
 
-The server exposes 11 tools. One is for the deterministic orchestrator; the other
-10 form the investigation agent's allowlist (`DEEP_ANALYSIS_TOOLS` in
+The server exposes 15 tools. One is for the deterministic orchestrator; the other
+14 form the investigation agent's allowlist (`DEEP_ANALYSIS_TOOLS` in
 `src/vdentify/agents/crew.py`).
 
 | Tool | Consumer |
@@ -454,6 +454,21 @@ verified, provenance, confidence, sources}`. `provenance` is one of
 `hexrays_pseudocode`; only `assembly_direct_xref` is `verified` and `high`
 confidence. `sources` lists every corroborating site with its provenance,
 `site_address`, and `strength`.
+
+`get_callees` additionally returns `unresolved_indirect_sites` — each
+`{site_address, mnemonic}` for a call the disassembler marks indirect and
+resolves no target for — and a `bound` stating what they mean. Such a call
+appears in no edge list, so a body whose last resolved call is followed by
+dispatch through a function pointer is otherwise indistinguishable from one that
+does nothing further, and the two support opposite conclusions about whether an
+operation can be reached. The site says the target is unknown, not absent; it is
+neither a reachability claim nor an exclusion.
+
+A name carried by more than one function fails with `resolved ambiguously`
+rather than answering. Answering reported one of them as the `root` while
+listing both functions' edges beneath it, which attributes one function's call
+sites to another; the pseudocode and microcode readers already refuse the same
+selector. Pass an address to disambiguate.
 
 #### `verify_call_chain`
 

@@ -70,7 +70,6 @@ def _binql_tools():
 
 def _parse_args(args: list[str]) -> argparse.Namespace:
     """Use the production parser shared with both runtime entrypoints."""
-
     from vdentify.cli import build_parser
 
     return build_parser().parse_args(args)
@@ -99,7 +98,7 @@ class TestCLIArgParsing:
                 "/tmp/p",
                 "--count",
                 "25",
-            ]
+            ],
         )
         assert args.count == 25
 
@@ -111,7 +110,7 @@ class TestCLIArgParsing:
                 "--patched",
                 "/tmp/p",
                 "--skip-preprocessing",
-            ]
+            ],
         )
         assert args.skip_preprocessing is True
 
@@ -128,7 +127,7 @@ class TestCLIArgParsing:
                 "/tmp/p",
                 "--docker-image",
                 "my-custom-image",
-            ]
+            ],
         )
         assert args.docker_image == "my-custom-image"
 
@@ -141,7 +140,7 @@ class TestCLIArgParsing:
                 "/tmp/p",
                 "--output-json",
                 "/tmp/report.json",
-            ]
+            ],
         )
         assert args.output_json == Path("/tmp/report.json")
 
@@ -153,7 +152,7 @@ class TestCLIArgParsing:
                 "--patched",
                 "/tmp/p",
                 "-v",
-            ]
+            ],
         )
         assert args.verbose is True
 
@@ -165,7 +164,7 @@ class TestCLIArgParsing:
                 "--patched",
                 "/tmp/p",
                 "--verbose",
-            ]
+            ],
         )
         assert args.verbose is True
 
@@ -185,7 +184,7 @@ class TestCLIArgParsing:
                 "--patched",
                 "/tmp/p",
                 "--start-servers",
-            ]
+            ],
         )
         assert args.start_servers is True
 
@@ -211,7 +210,7 @@ class TestCLIArgParsing:
                 "--output-json",
                 "/tmp/r.json",
                 "-v",
-            ]
+            ],
         )
         assert args.before == Path("/tmp/v")
         assert args.after == Path("/tmp/p")
@@ -255,26 +254,22 @@ class TestRunPreprocessing:
         (signatures / "catalog.json").write_text("{}", encoding="utf-8")
         (signatures / "library_1.0_amd64.sig").write_bytes(b"signature")
         monkeypatch.setattr(
-            "vdentify.preprocessing.docker.SIGNATURE_DATABASE_ROOT", signatures
+            "vdentify.preprocessing.docker.SIGNATURE_DATABASE_ROOT", signatures,
         )
         monkeypatch.setattr(
             "vdentify.preprocessing.docker._signature_database_hash",
             lambda root: "sha256:test-signature-database",
         )
 
-    @patch("vdentify.preprocessing.docker.subprocess.run")
-    def test_skip_docker(self, mock_run):
-        from vdentify.preprocessing import run_preprocessing
-
-        run_preprocessing(Path("/tmp/v"), Path("/tmp/p"), Path("/tmp/out"), skip_docker=True)
-        mock_run.assert_not_called()
+    # Skipping Docker is a preprocessing behaviour, so it is asserted once, in
+    # test_preprocessing.py::test_skip_docker_flag. The copy here was identical.
 
     @patch("vdentify.preprocessing.docker.subprocess.run")
     def test_same_directory_binaries(self, mock_run, tmp_path):
         from vdentify.preprocessing import run_preprocessing
 
         mock_run.return_value = subprocess.CompletedProcess(
-            args=[], returncode=0, stdout="", stderr=""
+            args=[], returncode=0, stdout="", stderr="",
         )
         vuln = tmp_path / "vuln_bin"
         patched = tmp_path / "patched_bin"
@@ -284,8 +279,12 @@ class TestRunPreprocessing:
 
         run_preprocessing(vuln, patched, output)
 
-        mock_run.assert_called_once()
-        cmd = mock_run.call_args[0][0]
+        run_calls = [
+            call for call in mock_run.call_args_list
+            if len(call[0]) and "run" in call[0][0]
+        ]
+        assert len(run_calls) == 1
+        cmd = run_calls[0][0][0]
         # Single input mount (both in same dir)
         assert "-v" in cmd
         volume_args = [cmd[i + 1] for i in range(len(cmd)) if cmd[i] == "-v"]
@@ -293,12 +292,33 @@ class TestRunPreprocessing:
         assert "/data/input/vuln_bin" in " ".join(cmd)
         assert "/data/input/patched_bin" in " ".join(cmd)
 
+    def test_an_input_inside_the_output_directory_is_refused(self, tmp_path):
+        """Preprocessing clears that directory before the container runs.
+
+        The clearing removes whole subtrees, ``vuln`` and ``patched`` among
+        them, so a binary stored there is deleted by the very run meant to
+        analyse it.
+        """
+        import pytest
+
+        from vdentify.preprocessing import run_preprocessing
+
+        output = tmp_path / "output"
+        (output / "vuln").mkdir(parents=True)
+        vuln = output / "vuln" / "binary"
+        vuln.touch()
+        patched = tmp_path / "patched_bin"
+        patched.touch()
+
+        with pytest.raises(ValueError, match="inside the output directory"):
+            run_preprocessing(vuln, patched, output)
+
     @patch("vdentify.preprocessing.docker.subprocess.run")
     def test_different_directory_binaries(self, mock_run, tmp_path):
         from vdentify.preprocessing import run_preprocessing
 
         mock_run.return_value = subprocess.CompletedProcess(
-            args=[], returncode=0, stdout="", stderr=""
+            args=[], returncode=0, stdout="", stderr="",
         )
         vuln_dir = tmp_path / "dir_a"
         patched_dir = tmp_path / "dir_b"
@@ -312,7 +332,7 @@ class TestRunPreprocessing:
 
         run_preprocessing(vuln, patched, output)
 
-        cmd = mock_run.call_args[0][0]
+        cmd = mock_run.call_args_list[-1][0][0]
         volume_args = [cmd[i + 1] for i in range(len(cmd)) if cmd[i] == "-v"]
         assert len(volume_args) == 4  # before:ro + after:ro + output + signature database
         assert "/data/input_before/vuln_bin" in " ".join(cmd)
@@ -323,7 +343,7 @@ class TestRunPreprocessing:
         from vdentify.preprocessing import run_preprocessing
 
         mock_run.return_value = subprocess.CompletedProcess(
-            args=[], returncode=0, stdout="", stderr=""
+            args=[], returncode=0, stdout="", stderr="",
         )
         vuln = tmp_path / "v"
         vuln.touch()
@@ -332,7 +352,7 @@ class TestRunPreprocessing:
 
         run_preprocessing(vuln, patched, tmp_path / "out", docker_image="custom:v2")
 
-        cmd = mock_run.call_args[0][0]
+        cmd = mock_run.call_args_list[-1][0][0]
         assert "custom:v2" in cmd
 
     @patch("vdentify.preprocessing.docker.subprocess.run")
@@ -340,7 +360,7 @@ class TestRunPreprocessing:
         from vdentify.preprocessing import run_preprocessing
 
         mock_run.return_value = subprocess.CompletedProcess(
-            args=[], returncode=1, stdout="", stderr="container OOM killed"
+            args=[], returncode=1, stdout="", stderr="container OOM killed",
         )
         vuln = tmp_path / "v"
         vuln.touch()
@@ -418,7 +438,7 @@ class TestRunAnalysisFailFast:
     @patch("vdentify.config.llm_config.load_llm_config")
     @patch("vdentify.config.llm_config.get_config_value", side_effect=_mock_get_config_value)
     def test_raises_when_binql_tools_empty(
-        self, mock_cfg, mock_load, mock_mcp, mock_diff_build, tmp_path
+        self, mock_cfg, mock_load, mock_mcp, mock_diff_build, tmp_path,
     ):
         """Evidence-backed analysis must not run without BinQL."""
         from vdentify.cli import run_analysis
@@ -504,7 +524,7 @@ class TestRunAnalysisFailFast:
                     secondary_address="0x1000",
                     similarity=0.9,
                     confidence=0.9,
-                )
+                ),
             ],
             summary="test",
         )
@@ -672,7 +692,7 @@ class TestFinalFindingGate:
         from vdentify.cli import _validate_report_provenance
 
         assessments = [
-            SimpleNamespace(findings=[self._finding("src"), self._finding("dst")])
+            SimpleNamespace(findings=[self._finding("src"), self._finding("dst")]),
         ]
         correlated = self._finding(
             "dst",
@@ -681,7 +701,7 @@ class TestFinalFindingGate:
         report = SimpleNamespace(findings=[correlated])
         # A direct call edge from src -> dst was collected during this run.
         verified_direct_edges = frozenset(
-            {("before", "src", "0x1000", "dst", "0x1000")}
+            {("before", "src", "0x1000", "dst", "0x1000")},
         )
 
         _validate_report_provenance(
@@ -694,7 +714,7 @@ class TestFinalFindingGate:
         from vdentify.cli import _validate_report_provenance
 
         assessments = [
-            SimpleNamespace(findings=[self._finding("src"), self._finding("dst")])
+            SimpleNamespace(findings=[self._finding("src"), self._finding("dst")]),
         ]
         correlated = self._finding(
             "dst",
@@ -716,7 +736,7 @@ class TestFinalFindingGate:
             correlated_from=[self._component("src"), self._component("ghost")],
         )
         verified_direct_edges = frozenset(
-            {("before", "src", "0x1000", "ghost", "0x1000")}
+            {("before", "src", "0x1000", "ghost", "0x1000")},
         )
 
         with pytest.raises(RuntimeError, match="does not match"):
@@ -731,8 +751,8 @@ class TestFinalFindingGate:
 
         assessments = [
             SimpleNamespace(
-                findings=[self._finding("a"), self._finding("b"), self._finding("c")]
-            )
+                findings=[self._finding("a"), self._finding("b"), self._finding("c")],
+            ),
         ]
         correlated = self._finding(
             "c",
@@ -756,7 +776,7 @@ class TestFinalFindingGate:
         from vdentify.cli import _validate_report_provenance
 
         assessments = [
-            SimpleNamespace(findings=[self._finding("src"), self._finding("dst")])
+            SimpleNamespace(findings=[self._finding("src"), self._finding("dst")]),
         ]
         correlated = self._finding(
             "dst",
@@ -764,7 +784,7 @@ class TestFinalFindingGate:
         )
         correlated.cwe_id = "CWE-125"  # not a CWE of any subsumed component
         verified_direct_edges = frozenset(
-            {("before", "src", "0x1000", "dst", "0x1000")}
+            {("before", "src", "0x1000", "dst", "0x1000")},
         )
 
         with pytest.raises(RuntimeError, match=r"not a \(type, CWE\) pair"):
@@ -778,7 +798,7 @@ class TestFinalFindingGate:
         from vdentify.cli import _validate_report_provenance
 
         assessments = [
-            SimpleNamespace(findings=[self._finding("src"), self._finding("dst")])
+            SimpleNamespace(findings=[self._finding("src"), self._finding("dst")]),
         ]
         correlated = self._finding(
             "dst",
@@ -786,7 +806,7 @@ class TestFinalFindingGate:
         )
         correlated.vulnerability_type = "Type Confusion"  # not a component's type
         verified_direct_edges = frozenset(
-            {("before", "src", "0x1000", "dst", "0x1000")}
+            {("before", "src", "0x1000", "dst", "0x1000")},
         )
 
         with pytest.raises(RuntimeError, match=r"not a \(type, CWE\) pair"):
@@ -853,7 +873,7 @@ class TestCorrelationGate:
         from vdentify.cli import _correlation_can_change_findings
 
         assessments = [
-            SimpleNamespace(findings=[self._finding("src"), self._finding("dst")])
+            SimpleNamespace(findings=[self._finding("src"), self._finding("dst")]),
         ]
         edges = frozenset({("before", "src", "0x1000", "dst", "0x1000")})
 
@@ -863,7 +883,7 @@ class TestCorrelationGate:
         from vdentify.cli import _correlation_can_change_findings
 
         assessments = [
-            SimpleNamespace(findings=[self._finding("src"), self._finding("dst")])
+            SimpleNamespace(findings=[self._finding("src"), self._finding("dst")]),
         ]
         edges = frozenset({("after", "src", "0x1000", "dst", "0x1000")})
 
@@ -873,7 +893,7 @@ class TestCorrelationGate:
         from vdentify.cli import _correlation_can_change_findings
 
         assessments = [
-            SimpleNamespace(findings=[self._finding("src"), self._finding("dst")])
+            SimpleNamespace(findings=[self._finding("src"), self._finding("dst")]),
         ]
         edges = frozenset({("before", "src", "0x1000", "unrelated", "0x9000")})
 
@@ -946,8 +966,8 @@ class TestCorrelationGate:
                 findings=[
                     self._finding("src", address="0x00001000"),
                     self._finding("dst", address="0x1000"),
-                ]
-            )
+                ],
+            ),
         ]
         # The edge names the source with a differently formatted address, which the
         # gate would not match either.
@@ -981,7 +1001,7 @@ class TestReportWithoutFindings:
         from vdentify.cli import _build_report_without_findings
 
         report = _build_report_without_findings(
-            SimpleNamespace(candidate_functions=[], summary="")
+            SimpleNamespace(candidate_functions=[], summary=""),
         )
 
         assert report.total_findings == 0
@@ -994,7 +1014,7 @@ class TestReportWithoutFindings:
         )
 
         report = _build_report_without_findings(
-            SimpleNamespace(candidate_functions=[], summary="")
+            SimpleNamespace(candidate_functions=[], summary=""),
         )
 
         result = _DeterministicReportResult(report)
@@ -1185,7 +1205,7 @@ class TestLabelResolution:
         )
         assert refined.hypothesis_id != "prior-digest"
         investigation = CandidateInvestigation(
-            analyses=[], weakness_hypotheses=[refined]
+            analyses=[], weakness_hypotheses=[refined],
         )
 
         _resolve_investigation_labels(candidate, investigation, (prior,))
@@ -1201,11 +1221,11 @@ class TestLabelResolution:
         fresh = self._hypothesis(change_labels=["C1"])
         derived = fresh.hypothesis_id
         investigation = CandidateInvestigation(
-            analyses=[], weakness_hypotheses=[fresh]
+            analyses=[], weakness_hypotheses=[fresh],
         )
 
         _resolve_investigation_labels(
-            candidate, investigation, (self._prior("prior-digest"),)
+            candidate, investigation, (self._prior("prior-digest"),),
         )
 
         assert investigation.weakness_hypotheses[0].hypothesis_id == derived
@@ -1273,11 +1293,11 @@ class TestLabelResolution:
         )
 
         _resolve_investigation_labels(
-            candidate, investigation, (self._prior("prior-digest"),)
+            candidate, investigation, (self._prior("prior-digest"),),
         )
 
         assert [r.hypothesis_id for r in investigation.hypothesis_refutations] == [
-            "prior-digest"
+            "prior-digest",
         ]
 
     def test_classification_labels_resolve_to_the_recorded_hypotheses(self):
@@ -1347,7 +1367,7 @@ class TestLabelResolution:
         # The unresolvable adjudication is dropped rather than left keyed to nothing,
         # where it would have looked like an adjudication for a real hypothesis.
         assert [a.hypothesis_id for a in classification.cwe_adjudications] == [
-            recorded[1].hypothesis_id
+            recorded[1].hypothesis_id,
         ]
 
     def test_a_resolved_classification_still_survives_a_checkpoint_round_trip(self):
@@ -1372,7 +1392,7 @@ class TestLabelResolution:
                     hypothesis_label="H1",
                     selected_cwe_id="CWE-416",
                     rationale="The lifetime evidence matches this record exactly.",
-                )
+                ),
             ],
         )
         recorded = [self._hypothesis()]
@@ -1381,7 +1401,7 @@ class TestLabelResolution:
         assert classification.cwe_adjudications[0].hypothesis_label == ""
 
         restored = CandidateClassification.model_validate(
-            classification.model_dump(mode="json")
+            classification.model_dump(mode="json"),
         )
         assert restored.cwe_adjudications[0].selected_cwe_id == "CWE-416"
 
@@ -1418,7 +1438,7 @@ class TestMergeableFindingGroups:
         from vdentify.cli import _mergeable_finding_groups
 
         return _mergeable_finding_groups(
-            [SimpleNamespace(findings=list(findings))], edges
+            [SimpleNamespace(findings=list(findings))], edges,
         )
 
     def test_a_lone_finding_yields_no_group(self):
@@ -1440,7 +1460,7 @@ class TestMergeableFindingGroups:
         edges = frozenset({("before", "src", "0x1000", "dst", "0x1000")})
 
         assert self._groups(findings, edges) == [
-            [("dst", "0x1000"), ("src", "0x1000")]
+            [("dst", "0x1000"), ("src", "0x1000")],
         ]
 
     def test_edges_group_transitively(self):
@@ -1451,7 +1471,7 @@ class TestMergeableFindingGroups:
         })
 
         assert self._groups(findings, edges) == [
-            [("a", "0x1000"), ("b", "0x1000"), ("c", "0x1000")]
+            [("a", "0x1000"), ("b", "0x1000"), ("c", "0x1000")],
         ]
 
     def test_separate_components_stay_separate_groups(self):
@@ -1477,7 +1497,7 @@ class TestMergeableFindingGroups:
         edges = frozenset({("before", "a", "0x1000", "b", "0x1000")})
 
         assert self._groups(findings, edges) == [
-            [("a", "0x1000"), ("b", "0x1000")]
+            [("a", "0x1000"), ("b", "0x1000")],
         ]
 
     def test_the_gate_accepts_a_merge_drawn_from_one_group(self):

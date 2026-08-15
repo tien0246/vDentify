@@ -1,3 +1,5 @@
+import re
+
 """Tests for LLM configuration module."""
 
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -116,7 +118,7 @@ class TestToolCallingProbe:
             APIStatusError(
                 "gateway timeout",
                 response=httpx.Response(
-                    504, request=httpx.Request("POST", "https://endpoint.invalid")
+                    504, request=httpx.Request("POST", "https://endpoint.invalid"),
                 ),
                 body=None,
             ),
@@ -137,9 +139,7 @@ class TestToolCallingProbe:
         create = mock_openai.return_value.chat.completions.create
         create.side_effect = APIStatusError(
             "tools are not supported",
-            response=httpx.Response(
-                400, request=httpx.Request("POST", "https://endpoint.invalid")
-            ),
+            response=httpx.Response(400, request=httpx.Request("POST", "https://endpoint.invalid")),
             body=None,
         )
 
@@ -260,12 +260,12 @@ class TestUnparseableJsonRetry:
     @pytest.mark.parametrize(
         "raw",
         [
-            "",                                   # empty content
-            "   ",                                # whitespace only
-            '{"candidate_id": "c1"',              # truncated mid-object
-            "Here is the investigation:",         # preamble, no JSON at all
+            "",  # empty content
+            "   ",  # whitespace only
+            '{"candidate_id": "c1"',  # truncated mid-object
+            "Here is the investigation:",  # preamble, no JSON at all
             '```json\n{"candidate_id": "c1"}\n```',  # markdown fence
-            '{"candidate_id" "c1"}',              # malformed mid-structure
+            '{"candidate_id" "c1"}',  # malformed mid-structure
         ],
     )
     def test_parse_failures_are_retryable(self, raw):
@@ -493,23 +493,27 @@ class TestAppConfig:
         threshold only labels the final report's quality score — nothing re-runs
         when it is not met. Renaming them must not break an existing ``.env``.
         """
-        cfg = AppConfig.from_env({
-            **_MINIMAL_ENV,
-            "VDENTIFY_MAX_REFINEMENT_ITERATIONS": "5",
-            "VDENTIFY_LOOP_ACCEPT_THRESHOLD": "0.9",
-        })
+        cfg = AppConfig.from_env(
+            {
+                **_MINIMAL_ENV,
+                "VDENTIFY_MAX_REFINEMENT_ITERATIONS": "5",
+                "VDENTIFY_LOOP_ACCEPT_THRESHOLD": "0.9",
+            },
+        )
 
         assert cfg.max_evidence_rounds == 5
         assert cfg.report_quality_threshold == 0.9
 
     def test_current_env_name_wins_over_its_retired_alias(self):
-        cfg = AppConfig.from_env({
-            **_MINIMAL_ENV,
-            "VDENTIFY_MAX_EVIDENCE_ROUNDS": "7",
-            "VDENTIFY_MAX_REFINEMENT_ITERATIONS": "5",
-            "VDENTIFY_REPORT_QUALITY_THRESHOLD": "0.3",
-            "VDENTIFY_LOOP_ACCEPT_THRESHOLD": "0.9",
-        })
+        cfg = AppConfig.from_env(
+            {
+                **_MINIMAL_ENV,
+                "VDENTIFY_MAX_EVIDENCE_ROUNDS": "7",
+                "VDENTIFY_MAX_REFINEMENT_ITERATIONS": "5",
+                "VDENTIFY_REPORT_QUALITY_THRESHOLD": "0.3",
+                "VDENTIFY_LOOP_ACCEPT_THRESHOLD": "0.9",
+            },
+        )
 
         assert cfg.max_evidence_rounds == 7
         assert cfg.report_quality_threshold == 0.3
@@ -522,9 +526,7 @@ class TestBuildLlm:
             base_url="https://api.anthropic.com",
             api_key="sk-ant-test",
         )
-        with patch(
-            "crewai.llms.providers.anthropic.completion.AnthropicCompletion"
-        ) as mock_llm:
+        with patch("crewai.llms.providers.anthropic.completion.AnthropicCompletion") as mock_llm:
             cfg.build_llm()
 
         assert mock_llm.call_args.kwargs == {
@@ -540,9 +542,7 @@ class TestBuildLlm:
             model="deepseek-v4-pro",
             agent_models={"candidate_analyst": "claude-sonnet-4-5"},
         )
-        with patch(
-            "crewai.llms.providers.anthropic.completion.AnthropicCompletion"
-        ) as mock_llm:
+        with patch("crewai.llms.providers.anthropic.completion.AnthropicCompletion") as mock_llm:
             cfg.build_llm("candidate_analyst")
 
         assert mock_llm.call_args.kwargs["model"] == "claude-sonnet-4-5"
@@ -664,7 +664,7 @@ class TestCompatibleCompletion:
             structured_output_mode=StructuredOutputMode.JSON_SCHEMA,
         )
         with patch.object(
-            OpenAICompletion, "acall", new_callable=AsyncMock, return_value="ok"
+            OpenAICompletion, "acall", new_callable=AsyncMock, return_value="ok",
         ) as call:
             result = await completion.acall(
                 messages="ping",
@@ -844,11 +844,14 @@ class TestCompatibleCompletion:
             structured_output_mode=StructuredOutputMode.JSON_SCHEMA,
             truncated_response_retries=2,
         )
-        with patch.object(
-            OpenAICompletion,
-            "call",
-            side_effect=captured.value,
-        ) as call, pytest.raises(type(captured.value)):
+        with (
+            patch.object(
+                OpenAICompletion,
+                "call",
+                side_effect=captured.value,
+            ) as call,
+            pytest.raises(type(captured.value)),
+        ):
             completion.call(
                 messages="Return JSON",
                 response_model=self.Result,
@@ -910,7 +913,7 @@ class TestLoadLlmConfig:
         assert config.llm.api_key == "file-key"
 
     def test_missing_env_file_fails(self, tmp_path):
-        with pytest.raises(FileNotFoundError, match="Create it from .env.example"):
+        with pytest.raises(FileNotFoundError, match=re.escape("Create it from .env.example")):
             load_llm_config(tmp_path / ".env")
 
     @pytest.mark.parametrize(
@@ -976,31 +979,33 @@ class TestContextOverflowTranslation:
     def test_localized_gateway_code_is_detected(self):
         from vdentify.config.compatible_llm import _context_overflow_code
 
-        error = self._status_error({
-            "error": {
-                "message": "请求内容过大，当前模型或商家无法处理。",
-                "type": "context_too_large",
-                "code": "context_too_large",
-            }
-        })
+        error = self._status_error(
+            {
+                "error": {
+                    # Verbatim gateway response; the point of the test is that it is not ASCII.
+            "message": "请求内容过大，当前模型或商家无法处理。",  # noqa: RUF001
+                    "type": "context_too_large",
+                    "code": "context_too_large",
+                },
+            },
+        )
 
         assert _context_overflow_code(error) == "context_too_large"
 
     def test_openai_canonical_code_is_detected(self):
         from vdentify.config.compatible_llm import _context_overflow_code
 
-        error = self._status_error({
-            "error": {"message": "...", "code": "context_length_exceeded"}
-        })
+        error = self._status_error({"error": {"message": "...", "code": "context_length_exceeded"}})
 
         assert _context_overflow_code(error) == "context_length_exceeded"
 
     def test_unrelated_and_malformed_bodies_are_not_claimed(self):
         from vdentify.config.compatible_llm import _context_overflow_code
 
-        assert _context_overflow_code(
-            self._status_error({"error": {"code": "insufficient_quota"}})
-        ) == ""
+        assert (
+            _context_overflow_code(self._status_error({"error": {"code": "insufficient_quota"}}))
+            == ""
+        )
         assert _context_overflow_code(self._status_error({"error": "flat string"})) == ""
         assert _context_overflow_code(self._status_error(None)) == ""
         assert _context_overflow_code(self._status_error("not a dict")) == ""
@@ -1043,9 +1048,7 @@ class TestTransientStatusRetry:
         from openai import APIStatusError
 
         request = httpx.Request("POST", "https://gateway.invalid/v1/chat/completions")
-        return APIStatusError(
-            "boom", response=httpx.Response(code, request=request), body=None
-        )
+        return APIStatusError("boom", response=httpx.Response(code, request=request), body=None)
 
     def test_server_errors_and_rate_limits_are_retryable(self):
         from vdentify.config.compatible_llm import _is_transient_status
@@ -1076,7 +1079,7 @@ class TestTransientStatusRetry:
                     "message": "localized prose",
                     "type": "upstream_unavailable",
                     "code": "upstream_unavailable",
-                }
+                },
             },
         )
 
@@ -1139,15 +1142,13 @@ class TestStatedContextWindow:
             context_window_tokens=262_144,
         )
 
-        assert llm.get_context_window_size() == int(
-            262_144 * CONTEXT_WINDOW_USAGE_RATIO
-        )
+        assert llm.get_context_window_size() == int(262_144 * CONTEXT_WINDOW_USAGE_RATIO)
 
     def test_zero_defers_to_crewai_inference(self):
         from vdentify.config.compatible_llm import CompatibleCompletion
 
         stated = CompatibleCompletion(
-            model="gpt-4o", api_key="k", base_url="https://gateway.invalid/v1"
+            model="gpt-4o", api_key="k", base_url="https://gateway.invalid/v1",
         )
 
         assert stated.context_window_tokens == 0
@@ -1208,16 +1209,14 @@ class TestProactiveCompaction:
 
         reset_calibration()
         _PENDING_ESTIMATE.set(1_000)
-        record_prompt_usage(1_000)
+        record_prompt_usage(1_000, "gateway-alias")
         yield
         reset_calibration()
 
     def test_a_prompt_past_the_window_is_compacted_before_it_is_sent(self, monkeypatch):
         from crewai.utilities import agent_utils
 
-        monkeypatch.setattr(
-            agent_utils, "summarize_messages", self._summarizes_to("summary")
-        )
+        monkeypatch.setattr(agent_utils, "summarize_messages", self._summarizes_to("summary"))
         llm = self._llm()
         messages = [{"role": "user", "content": "word " * 20_000}]
 
@@ -1242,9 +1241,7 @@ class TestProactiveCompaction:
     def test_tool_schemas_count_toward_the_estimate(self, monkeypatch):
         from crewai.utilities import agent_utils
 
-        monkeypatch.setattr(
-            agent_utils, "summarize_messages", self._summarizes_to("summary")
-        )
+        monkeypatch.setattr(agent_utils, "summarize_messages", self._summarizes_to("summary"))
         llm = self._llm()
         messages = [{"role": "user", "content": "hi"}]
         tools = [
@@ -1313,14 +1310,20 @@ class TestProactiveCompaction:
     def test_an_inferred_window_still_gates_the_request(self, monkeypatch):
         from crewai.utilities import agent_utils
 
-        from vdentify.config.compatible_llm import CompatibleCompletion
+        from vdentify.config.compatible_llm import (
+            _PENDING_ESTIMATE,
+            CompatibleCompletion,
+            record_prompt_usage,
+        )
 
-        monkeypatch.setattr(
-            agent_utils, "summarize_messages", self._summarizes_to("summary")
-        )
+        monkeypatch.setattr(agent_utils, "summarize_messages", self._summarizes_to("summary"))
         inferred = CompatibleCompletion(
-            model="gpt-4o", api_key="k", base_url="https://gateway.invalid/v1"
+            model="gpt-4o", api_key="k", base_url="https://gateway.invalid/v1",
         )
+        # The correction is kept per model, and the fixture priced a different
+        # one. Compaction stays inert until this model's own meter has spoken.
+        _PENDING_ESTIMATE.set(1_000)
+        record_prompt_usage(1_000, "gpt-4o")
         assert inferred.context_window_tokens == 0
         messages = [{"role": "user", "content": "word " * 400_000}]
 
@@ -1341,11 +1344,11 @@ class TestProactiveCompaction:
 
         from vdentify.config.compatible_llm import COMPACTION_PRESERVED_TAIL
 
-        monkeypatch.setattr(
-            agent_utils, "summarize_messages", self._summarizes_to("summary")
-        )
+        monkeypatch.setattr(agent_utils, "summarize_messages", self._summarizes_to("summary"))
         llm = self._llm()
-        older = [{"role": "user", "content": f"old {index} " + "word " * 4_000} for index in range(12)]
+        older = [
+            {"role": "user", "content": f"old {index} " + "word " * 4_000} for index in range(12)
+        ]
         recent = [
             {"role": "assistant", "content": f"microcode at 0x0001214{index}"}
             for index in range(COMPACTION_PRESERVED_TAIL)
@@ -1355,8 +1358,8 @@ class TestProactiveCompaction:
         llm._compact_if_oversized(messages, None)
 
         assert messages[-COMPACTION_PRESERVED_TAIL:] == recent
-        assert messages[: -COMPACTION_PRESERVED_TAIL] == [
-            {"role": "assistant", "content": "summary"}
+        assert messages[:-COMPACTION_PRESERVED_TAIL] == [
+            {"role": "assistant", "content": "summary"},
         ]
 
     def test_the_tail_never_exempts_the_whole_history(self, monkeypatch):
@@ -1420,22 +1423,24 @@ class TestUsageCalibration:
         yield
         reset_calibration()
 
-    @staticmethod
-    def _observe(estimate: int, billed: int) -> None:
+    MODEL = "gateway-alias"
+
+    @classmethod
+    def _observe(cls, estimate: int, billed: int, model: str | None = None) -> None:
         from vdentify.config.compatible_llm import (
             _PENDING_ESTIMATE,
             record_prompt_usage,
         )
 
         _PENDING_ESTIMATE.set(estimate)
-        record_prompt_usage(billed)
+        record_prompt_usage(billed, model or cls.MODEL)
 
     def test_the_first_reply_sets_the_correction(self):
         from vdentify.config.compatible_llm import calibration_state
 
         self._observe(200_000, 60_000)
 
-        scale, samples = calibration_state()
+        scale, samples = calibration_state(self.MODEL)
         assert samples == 1
         assert scale == pytest.approx(0.3)
 
@@ -1445,7 +1450,7 @@ class TestUsageCalibration:
         self._observe(200_000, 60_000)
         self._observe(200_000, 100_000)
 
-        scale, samples = calibration_state()
+        scale, samples = calibration_state(self.MODEL)
         assert samples == 2
         # One unusual request must not be able to move the factor to itself.
         assert 0.3 < scale < 0.5
@@ -1457,28 +1462,69 @@ class TestUsageCalibration:
 
         # A reply that prices a request at 500x the estimate is a broken
         # measurement, and following it would be worse than following none.
-        assert calibration_state() == (1.0, 0)
+        assert calibration_state(self.MODEL) == (1.0, 0)
 
     def test_a_reply_nothing_asked_for_teaches_nothing(self):
         from vdentify.config.compatible_llm import calibration_state, record_prompt_usage
 
-        record_prompt_usage(50_000)
+        record_prompt_usage(50_000, self.MODEL)
 
-        assert calibration_state() == (1.0, 0)
+        assert calibration_state(self.MODEL) == (1.0, 0)
+
+    def test_the_summarizers_own_reply_does_not_price_the_outer_request(self):
+        """Compaction runs on this adapter, so its usage arrives here too.
+
+        Measured against the estimate of the request being compacted, a summary
+        of a few thousand tokens reads as an enormous overestimate: 200,000 met
+        by 7,000 gives a scale of 0.035, and every later request is then judged
+        about twenty-eight times too small — the estimator stops firing exactly
+        when the history has grown large enough to need it.
+        """
+        from vdentify.config.compatible_llm import (
+            _PENDING_ESTIMATE,
+            _SUMMARIZING,
+            calibration_state,
+            record_prompt_usage,
+        )
+
+        _PENDING_ESTIMATE.set(200_000)
+        token = _SUMMARIZING.set(True)
+        try:
+            record_prompt_usage(7_000, self.MODEL)
+        finally:
+            _SUMMARIZING.reset(token)
+
+        assert calibration_state(self.MODEL) == (1.0, 0)
+
+        # The outer request is still pending, so its own reply still prices it.
+        record_prompt_usage(60_000, self.MODEL)
+        assert calibration_state(self.MODEL) == (pytest.approx(0.3), 1)
+
+    def test_one_model_does_not_price_another(self):
+        """Models tokenize differently and gateways bill them differently.
+
+        A single shared factor let a ratio learned from one model decide when a
+        different model's history was too large — a correction applied to a
+        measurement it was never taken from.
+        """
+        from vdentify.config.compatible_llm import calibration_state
+
+        self._observe(200_000, 60_000, model="model-a")
+
+        assert calibration_state("model-a") == (pytest.approx(0.3), 1)
+        assert calibration_state("model-b") == (1.0, 0)
 
     def test_each_estimate_is_priced_at_most_once(self):
         from vdentify.config.compatible_llm import calibration_state, record_prompt_usage
 
         self._observe(200_000, 60_000)
-        record_prompt_usage(60_000)
+        record_prompt_usage(60_000, self.MODEL)
 
         # The pending estimate is consumed, so a second reply cannot be paired
         # with a request that was already accounted for.
-        assert calibration_state()[1] == 1
+        assert calibration_state(self.MODEL)[1] == 1
 
-    def test_nothing_is_compacted_before_the_endpoint_has_priced_a_request(
-        self, monkeypatch
-    ):
+    def test_nothing_is_compacted_before_the_endpoint_has_priced_a_request(self, monkeypatch):
         from crewai.utilities import agent_utils
 
         from vdentify.config.compatible_llm import CompatibleCompletion
@@ -1530,12 +1576,10 @@ class TestUnavailableToolCallProbe:
     @patch("openai.OpenAI")
     def test_a_probe_fault_preserves_the_unknown_capability(self, mock_openai):
         mock_openai.return_value.chat.completions.create.side_effect = RuntimeError(
-            "Error code: 400 - {'error': {'message': 'system busy, retry later'}}"
+            "Error code: 400 - {'error': {'message': 'system busy, retry later'}}",
         )
 
-        assert probe_model_tool_calling("some-openai-model") is (
-            ToolCallProbeStatus.UNAVAILABLE
-        )
+        assert probe_model_tool_calling("some-openai-model") is (ToolCallProbeStatus.UNAVAILABLE)
 
 
 class TestReasoningCapture:

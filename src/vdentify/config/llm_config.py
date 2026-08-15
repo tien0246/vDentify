@@ -7,7 +7,7 @@ agents can use different model identifiers on the same configured endpoint.
 import json
 import logging
 import time
-from enum import Enum
+from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -59,7 +59,7 @@ def _uses_anthropic_adapter(model: str, api_flavor: str = "auto") -> bool:
     return "claude" in model.casefold()
 
 
-class ToolCallProbeStatus(str, Enum):
+class ToolCallProbeStatus(StrEnum):
     """Whether the configured endpoint accepted a tool definition."""
 
     SUPPORTED = "supported"
@@ -129,7 +129,7 @@ def probe_model_tool_calling(
     )
 
     messages: list[ChatCompletionMessageParam] = [
-        {"role": "user", "content": "Call the ping tool."}
+        {"role": "user", "content": "Call the ping tool."},
     ]
     dummy_tool: ChatCompletionToolParam = {
         "type": "function",
@@ -409,16 +409,18 @@ def override_model(model: str) -> AppConfig:
     global _config
 
     if not model.strip():
-        raise ValueError("Model override must be a non-empty identifier")
+        msg = "Model override must be a non-empty identifier"
+        raise ValueError(msg)
     if _config is None:
-        raise RuntimeError("Load the configuration before overriding the model")
+        msg = "Load the configuration before overriding the model"
+        raise RuntimeError(msg)
 
     _config = _config.model_copy(
         update={
             "llm": _config.llm.model_copy(
-                update={"model": model, "agent_models": {}}
-            )
-        }
+                update={"model": model, "agent_models": {}},
+            ),
+        },
     )
     logger.info("Model overridden on the command line: %s", model)
     return _config
@@ -430,15 +432,17 @@ def load_llm_config(env_path: Path | None = None) -> AppConfig:
 
     path = env_path or Path(".env")
     if not path.is_file():
+        msg = f"Configuration file not found: {path}. Create it from .env.example."
         raise FileNotFoundError(
-            f"Configuration file not found: {path}. Create it from .env.example."
+            msg,
         )
 
     parsed = dotenv_values(path)
     raw = {key: value for key, value in parsed.items() if value is not None}
     missing = [key for key in _REQUIRED_LLM_KEYS if not raw.get(key)]
     if missing:
-        raise ValueError(f"Missing required .env settings: {', '.join(missing)}")
+        msg = f"Missing required .env settings: {', '.join(missing)}"
+        raise ValueError(msg)
 
     _config = AppConfig.from_env(raw)
     logger.info("Loaded configuration from %s", path)
@@ -453,7 +457,8 @@ def load_llm_config(env_path: Path | None = None) -> AppConfig:
 def get_config() -> AppConfig:
     """Get the loaded AppConfig singleton."""
     if _config is None:
-        raise RuntimeError("Configuration is not loaded. Call load_llm_config() first.")
+        msg = "Configuration is not loaded. Call load_llm_config() first."
+        raise RuntimeError(msg)
     return _config
 
 
@@ -478,5 +483,6 @@ def get_llm(agent_name: str | None = None) -> "BaseLLM":
 
     Returns:
         Configured CrewAI LLM instance.
+
     """
     return get_config().llm.build_llm(agent_name)

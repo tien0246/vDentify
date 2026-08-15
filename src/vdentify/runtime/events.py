@@ -75,20 +75,21 @@ class EventStatus(StrEnum):
 
 def utc_timestamp() -> str:
     """Return a protocol timestamp in canonical UTC form."""
-
     return datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 def build_scope_id(*parts: str | int) -> str:
     """Build a scope identifier from non-empty, colon-free components."""
-
     if not parts:
-        raise ValueError("a scope ID requires at least one component")
+        msg = "a scope ID requires at least one component"
+        raise ValueError(msg)
     normalized = [str(part).strip() for part in parts]
     if any(not part for part in normalized):
-        raise ValueError("scope ID components cannot be empty")
+        msg = "scope ID components cannot be empty"
+        raise ValueError(msg)
     if any(":" in part for part in normalized):
-        raise ValueError("scope ID components cannot contain ':'")
+        msg = "scope ID components cannot contain ':'"
+        raise ValueError(msg)
     return ":".join(normalized)
 
 
@@ -111,7 +112,6 @@ _ANSI_ESCAPE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\)
 
 def _plain_text(value: str) -> str:
     """Remove terminal control sequences from protocol-visible text."""
-
     return _ANSI_ESCAPE.sub("", value)
 
 
@@ -168,11 +168,13 @@ class EventEnvelope(BaseModel):
         try:
             parsed = datetime.fromisoformat(value)
         except ValueError as exc:
-            raise ValueError("timestamp must be ISO 8601") from exc
+            msg = "timestamp must be ISO 8601"
+            raise ValueError(msg) from exc
         if parsed.tzinfo is None or parsed.utcoffset() != UTC.utcoffset(parsed):
-            raise ValueError("timestamp must use UTC")
+            msg = "timestamp must use UTC"
+            raise ValueError(msg)
         return parsed.astimezone(UTC).isoformat(timespec="milliseconds").replace(
-            "+00:00", "Z"
+            "+00:00", "Z",
         )
 
     @field_validator("message")
@@ -189,23 +191,27 @@ class EventEnvelope(BaseModel):
         try:
             json.dumps(compact, ensure_ascii=False, allow_nan=False)
         except (TypeError, ValueError) as exc:
-            raise ValueError("event data must be JSON serializable") from exc
-        return cast(dict[str, Any], compact)
+            msg = "event data must be JSON serializable"
+            raise ValueError(msg) from exc
+        return cast("dict[str, Any]", compact)
 
     @model_validator(mode="after")
     def _validate_operation(self) -> EventEnvelope:
         is_operation = self.name.startswith("operation.")
         if is_operation and not self.operation_id:
-            raise ValueError("operation events require operation_id")
+            msg = "operation events require operation_id"
+            raise ValueError(msg)
         if not is_operation and self.operation_id is not None:
-            raise ValueError("operation_id is only valid for operation events")
+            msg = "operation_id is only valid for operation events"
+            raise ValueError(msg)
         if is_operation and self.data.get("kind") not in {
             "llm",
             "tool",
             "work_order",
             "checkpoint",
         }:
-            raise ValueError("operation events require a supported data.kind")
+            msg = "operation events require a supported data.kind"
+            raise ValueError(msg)
         expected_category = {
             "operation": EventCategory.OPERATION,
             "artifact": EventCategory.ARTIFACT,
@@ -213,5 +219,6 @@ class EventEnvelope(BaseModel):
             "diagnostic": EventCategory.DIAGNOSTIC,
         }.get(self.name.split(".", maxsplit=1)[0], EventCategory.LIFECYCLE)
         if self.category != expected_category:
-            raise ValueError(f"{self.name} requires category {expected_category.value}")
+            msg = f"{self.name} requires category {expected_category.value}"
+            raise ValueError(msg)
         return self

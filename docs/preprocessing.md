@@ -165,8 +165,12 @@ database. Temporary extraction artifacts are removed only after a successful bui
 1. **TRAP Extraction** - Generated during steps 1/4 and 2/4 for CodeQL consumption
    - Module: `preprocessor/pipeline/trap_extractor.py`
    - Uses 12 specialized extractors (see [Extractors](#extractors))
-   - Streams listing and pseudocode output instead of retaining whole files in memory
    - Writes gzip-compressed TRAP files in the temporary work directory
+   - Emits no rendered listing or pseudocode file. Those existed so that
+     `locations` could point a node at a line and column, and no query ever read
+     a location; the four location relations are gone, and with them roughly
+     42.1M rows across ten databases. The source archive holds the binary itself
+     and nothing generated.
 
 2. **CodeQL Database** - Build one queryable multi-binary dataset in step 4/4
    - Module: `preprocessor/pipeline/codeql_builder.py`

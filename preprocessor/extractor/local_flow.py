@@ -25,7 +25,7 @@ class DefUseEdge:
 class LocalDefUseBuilder:
     """Build exact same-block def-use edges in microcode instruction order."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._definitions: dict[tuple[StorageKind, str], tuple[str, ...]] = {}
         self.edge_count = 0
 
@@ -46,7 +46,7 @@ class LocalDefUseBuilder:
                         use_operand_id=access.operand_id,
                         storage_kind=access.storage_kind,
                         storage_key=access.storage_key,
-                    )
+                    ),
                 )
                 self.edge_count += 1
 
@@ -54,7 +54,7 @@ class LocalDefUseBuilder:
         for access in accesses:
             if access.mode == "definition":
                 instruction_definitions.setdefault(
-                    (access.storage_kind, access.storage_key), []
+                    (access.storage_kind, access.storage_key), [],
                 ).append(access.operand_id)
         for storage, operand_ids in instruction_definitions.items():
             self._definitions[storage] = tuple(operand_ids)

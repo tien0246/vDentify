@@ -91,7 +91,6 @@ class Instruction extends @instruction {
   string getMnemonic() { instructions(this, _, result) }
   predicate breaksFlow() { instruction_flow_breaks(this) }
   predicate isIndirect() { indirect_instructions(this) }
-  Files::Location getLocation() { instruction_locations(this, result) }
   BasicBlock getBasicBlock() { basic_block_instructions(result, this, _) }
   int getBlockIndex() { basic_block_instructions(_, this, result) }
   Instruction getNextInBlock() {
@@ -189,7 +188,6 @@ class DecompiledCode extends @decompiled_code {
   Function getFunction() { decompiled_code(this, result, _) }
   Files::File getFile() { result = this.getFunction().getFile() }
   string getCode() { decompiled_code(this, _, result) }
-  Files::Location getLocation() { decompiled_code_locations(this, result) }
   string toString() { result = this.getFunction().getName() }
 }
 

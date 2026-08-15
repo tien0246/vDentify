@@ -31,15 +31,15 @@ def _candidate(*signals: str) -> FunctionEvidencePair:
                         side="before",
                         signals=list(signals),
                         operation_count=2,
-                    )
+                    ),
                 ],
-            )
+            ),
         ],
     )
 
 
 def _directional_candidate(
-    *, before: tuple[str, ...], after: tuple[str, ...]
+    *, before: tuple[str, ...], after: tuple[str, ...],
 ) -> FunctionEvidencePair:
     candidate = _candidate()
     candidate.structured_diff_hunks[0].selection_signals = [
@@ -98,7 +98,7 @@ def test_one_weak_structural_signal_selects_no_specialized_skill():
 
 def test_structural_bounds_combination_selects_the_bounds_procedure():
     selected = select_analysis_skill_ids(
-        _candidate("arithmetic", "control", "memory_access", "memory_write")
+        _candidate("arithmetic", "control", "memory_access", "memory_write"),
     )
 
     assert "bounds-capacity-guard" in selected
@@ -106,7 +106,7 @@ def test_structural_bounds_combination_selects_the_bounds_procedure():
 
 def test_state_registration_combination_selects_reachability_procedure():
     selected = select_analysis_skill_ids(
-        _candidate("call", "control", "memory_access", "memory_write")
+        _candidate("call", "control", "memory_access", "memory_write"),
     )
 
     assert selected == ("managed-reachability-root",)
@@ -117,7 +117,7 @@ def test_after_only_memory_update_around_call_selects_release_accounting():
         _directional_candidate(
             before=("call", "memory_access"),
             after=("call", "memory_access", "memory_write"),
-        )
+        ),
     )
 
     assert selected == ("resource-release-accounting",)
@@ -128,7 +128,7 @@ def test_shared_call_and_memory_write_do_not_select_release_accounting():
         _directional_candidate(
             before=("call", "memory_access", "memory_write"),
             after=("call", "memory_access", "memory_write"),
-        )
+        ),
     )
 
     assert "resource-release-accounting" not in selected
@@ -143,7 +143,7 @@ def test_ambiguous_structural_evidence_keeps_multiple_plausible_procedures():
             "memory_access",
             "memory_write",
             "update",
-        )
+        ),
     )
 
     assert selected == (

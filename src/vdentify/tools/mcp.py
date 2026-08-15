@@ -10,6 +10,7 @@ Uses CrewAI's MCPServerAdapter with streamable-http transport.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import threading
 from collections.abc import Callable
@@ -32,7 +33,12 @@ def _check_health(base_url: str, timeout: float = 5.0) -> bool:
     try:
         resp = httpx.get(f"{base_url}/health", timeout=timeout)
         healthy = resp.status_code == 200
-        logger.debug("Health check %s: %s (status=%d)", base_url, "OK" if healthy else "FAIL", resp.status_code)
+        logger.debug(
+            "Health check %s: %s (status=%d)",
+            base_url,
+            "OK" if healthy else "FAIL",
+            resp.status_code,
+        )
         return healthy
     except (httpx.HTTPError, httpx.TimeoutException, OSError) as e:
         logger.debug("Health check %s: unreachable (%s)", base_url, e)
@@ -72,13 +78,14 @@ class MCPConnection:
         binql_url: str = DEFAULT_BINQL_URL,
         connect_timeout: int = 30,
         enabled_servers: tuple[str, ...] = ("diff", "binql"),
-    ):
+    ) -> None:
         self._diff_url = diff_url
         self._binql_url = binql_url
         self._connect_timeout = connect_timeout
         invalid_servers = set(enabled_servers) - {"diff", "binql"}
         if invalid_servers:
-            raise ValueError(f"Unknown MCP servers: {sorted(invalid_servers)}")
+            msg = f"Unknown MCP servers: {sorted(invalid_servers)}"
+            raise ValueError(msg)
         self._enabled_servers = enabled_servers
 
         self._diff_adapter = None
@@ -91,6 +98,7 @@ class MCPConnection:
 
         Returns:
             Dict mapping server name to health status.
+
         """
         logger.info("Checking MCP server health...")
         status = {
@@ -98,8 +106,12 @@ class MCPConnection:
             "binql": _check_health(self._binql_url),
         }
         for name, healthy in status.items():
-            logger.info("  %s (%s): %s", name, getattr(self, f"_{name}_url"),
-                        "healthy" if healthy else "unreachable")
+            logger.info(
+                "  %s (%s): %s",
+                name,
+                getattr(self, f"_{name}_url"),
+                "healthy" if healthy else "unreachable",
+            )
         return status
 
     def connect(self) -> None:
@@ -125,14 +137,16 @@ class MCPConnection:
                 tools = list(adapter.tools)
                 setattr(self, f"_{name}_adapter", adapter)
                 tool_names = [t.name for t in tools]
-                logger.info("Connected to %s MCP server: %d tools [%s]",
-                             name, len(tools), ", ".join(tool_names))
+                logger.info(
+                    "Connected to %s MCP server: %d tools [%s]",
+                    name,
+                    len(tools),
+                    ", ".join(tool_names),
+                )
             except (ConnectionError, TimeoutError, OSError, RuntimeError) as e:
                 if adapter is not None:
-                    try:
+                    with contextlib.suppress(ConnectionError, OSError, RuntimeError):
                         adapter.stop()
-                    except (ConnectionError, OSError, RuntimeError):
-                        pass
                 setattr(self, f"_{name}_adapter", None)
                 logger.warning("Failed to connect to %s MCP server at %s: %s", name, url, e)
 
@@ -196,7 +210,7 @@ class MCPConnection:
 class MCPWorkerPool:
     """Provide one isolated MCP connection per candidate worker thread."""
 
-    def __init__(self, connection_factory: Callable[[], MCPConnection]):
+    def __init__(self, connection_factory: Callable[[], MCPConnection]) -> None:
         self._connection_factory = connection_factory
         self._local = threading.local()
         self._connections: list[MCPConnection] = []
@@ -209,7 +223,8 @@ class MCPWorkerPool:
             connection.connect()
             if not connection.binql_tools:
                 connection.close()
-                raise RuntimeError("Candidate worker could not connect to BinQL MCP")
+                msg = "Candidate worker could not connect to BinQL MCP"
+                raise RuntimeError(msg)
             self._local.connection = connection
             with self._lock:
                 self._connections.append(connection)

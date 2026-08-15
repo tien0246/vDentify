@@ -46,7 +46,7 @@ def test_public_facade_compiles_from_pack_root(tmp_path: Path) -> None:
             f"--dbscheme={schema}",
             str(dataset),
             str(trap_directory),
-        )
+        ),
     )
     _assert_codeql_succeeded(
         _run_codeql(
@@ -55,7 +55,7 @@ def test_public_facade_compiles_from_pack_root(tmp_path: Path) -> None:
             "measure",
             f"--output={schema}.stats",
             str(dataset),
-        )
+        ),
     )
 
     smoke_query = pack_root / "PublicFacadeSmoke.ql"
@@ -101,7 +101,7 @@ select caller
             f"--dbscheme={schema}",
             f"--search-path={workspace}",
             str(smoke_query),
-        )
+        ),
     )
 
     from mcp_servers.binql.server import _build_function_context_query_from_filter
@@ -109,7 +109,7 @@ select caller
     context_query = pack_root / "FunctionContextSmoke.ql"
     context_query.write_text(
         _build_function_context_query_from_filter(
-            'input.getRole() = "before" and f.getName() = "function"'
+            'input.getRole() = "before" and f.getName() = "function"',
         ),
         encoding="utf-8",
     )
@@ -122,7 +122,7 @@ select caller
             f"--dbscheme={schema}",
             f"--search-path={workspace}",
             str(context_query),
-        )
+        ),
     )
 
 
@@ -145,7 +145,7 @@ def test_decompile_flow_crosses_no_call() -> None:
     the invocation it belongs to.
     """
     source = (QL_PACK_ROOT / "dataflow" / "DecompileFlow.qll").read_text(
-        encoding="utf-8"
+        encoding="utf-8",
     )
 
     assert "argumentStep" not in source

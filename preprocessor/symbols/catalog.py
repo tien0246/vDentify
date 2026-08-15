@@ -17,19 +17,19 @@ SIGNATURE_TARGET_SCOPES = {
             ("linux", "x86", 64, "elf", "sysv"),
             ("windows", "arm", 64, "pe", "msvc"),
             ("windows", "x86", 64, "pe", "msvc"),
-        }
+        },
     ),
     "linux": frozenset(
         {
             ("linux", "arm", 64, "elf", "sysv"),
             ("linux", "x86", 64, "elf", "sysv"),
-        }
+        },
     ),
     "windows": frozenset(
         {
             ("windows", "arm", 64, "pe", "msvc"),
             ("windows", "x86", 64, "pe", "msvc"),
-        }
+        },
     ),
 }
 SUPPORTED_SIGNATURE_TARGETS = frozenset(
@@ -58,37 +58,44 @@ def file_sha256(path: Path) -> str:
 
 def _strings(value: object, field: str) -> tuple[str, ...]:
     if not isinstance(value, list) or not value or not all(type(item) is str for item in value):
-        raise ValueError(f"Catalog field {field} must be a non-empty string array")
+        msg = f"Catalog field {field} must be a non-empty string array"
+        raise ValueError(msg)
     normalized = tuple(dict.fromkeys(item.strip() for item in value))
     if any(not item for item in normalized):
-        raise ValueError(f"Catalog field {field} contains an empty value")
+        msg = f"Catalog field {field} contains an empty value"
+        raise ValueError(msg)
     return normalized
 
 
 def _optional_strings(value: object, field: str) -> tuple[str, ...]:
     if not isinstance(value, list) or not all(type(item) is str for item in value):
-        raise ValueError(f"Catalog field {field} must be a string array")
+        msg = f"Catalog field {field} must be a string array"
+        raise ValueError(msg)
     return tuple(dict.fromkeys(item.strip() for item in value if item.strip()))
 
 
 def _bitnesses(value: object) -> tuple[int, ...]:
     if not isinstance(value, list) or not value or not all(type(item) is int for item in value):
-        raise ValueError("Catalog field target.bitnesses must be a non-empty integer array")
+        msg = "Catalog field target.bitnesses must be a non-empty integer array"
+        raise ValueError(msg)
     bitnesses = tuple(dict.fromkeys(value))
     if any(item not in {16, 32, 64} for item in bitnesses):
-        raise ValueError("Catalog target bitness must be 16, 32, or 64")
+        msg = "Catalog target bitness must be 16, 32, or 64"
+        raise ValueError(msg)
     return bitnesses
 
 
 def _mapping(value: object, field: str) -> dict[str, object]:
     if type(value) is not dict:
-        raise ValueError(f"Catalog field {field} must be an object")
+        msg = f"Catalog field {field} must be an object"
+        raise ValueError(msg)
     return value
 
 
 def _text(value: object, field: str) -> str:
     if type(value) is not str or not value.strip():
-        raise ValueError(f"Catalog field {field} must be a non-empty string")
+        msg = f"Catalog field {field} must be a non-empty string"
+        raise ValueError(msg)
     return value.strip()
 
 
@@ -96,7 +103,8 @@ def _relative_signature_path(value: object) -> PurePosixPath:
     text = _text(value, "entries[].path")
     path = PurePosixPath(text)
     if path.is_absolute() or ".." in path.parts or path.suffix.casefold() != ".sig":
-        raise ValueError(f"Unsafe signature path in catalog: {text}")
+        msg = f"Unsafe signature path in catalog: {text}"
+        raise ValueError(msg)
     return path
 
 
@@ -107,16 +115,21 @@ def _candidate(root: Path, value: object) -> SignatureCandidate:
     try:
         path.relative_to(root)
     except ValueError as error:
-        raise ValueError(f"Signature escapes catalog root: {relative_path}") from error
+        msg = f"Signature escapes catalog root: {relative_path}"
+        raise ValueError(msg) from error
     if not path.is_file():
-        raise FileNotFoundError(f"Catalog signature does not exist: {path}")
+        msg = f"Catalog signature does not exist: {path}"
+        raise FileNotFoundError(msg)
 
     expected_digest = _text(entry.get("sha256"), "entries[].sha256").casefold()
     actual_digest = file_sha256(path)
     if expected_digest != actual_digest:
-        raise ValueError(
+        msg = (
             f"Signature checksum mismatch for {relative_path}: "
             f"expected {expected_digest}, got {actual_digest}"
+        )
+        raise ValueError(
+            msg,
         )
 
     target = _mapping(entry.get("target"), "entries[].target")
@@ -125,9 +138,12 @@ def _candidate(root: Path, value: object) -> SignatureCandidate:
     architectures = _strings(target.get("architectures"), "target.architectures")
     unsupported_architectures = set(architectures) - SUPPORTED_ARCHITECTURES
     if unsupported_architectures:
-        raise ValueError(
+        msg = (
             "Catalog contains unsupported target architectures: "
             f"{sorted(unsupported_architectures)}"
+        )
+        raise ValueError(
+            msg,
         )
 
     candidate = SignatureCandidate(
@@ -151,10 +167,10 @@ def _candidate(root: Path, value: object) -> SignatureCandidate:
                 "library.target_scope",
             ),
             symbol_markers=_optional_strings(
-                library.get("symbol_markers", []), "library.symbol_markers"
+                library.get("symbol_markers", []), "library.symbol_markers",
             ),
             string_markers=_optional_strings(
-                library.get("string_markers", []), "library.string_markers"
+                library.get("string_markers", []), "library.string_markers",
             ),
         ),
         source=SignatureSource(
@@ -171,7 +187,8 @@ def _candidate(root: Path, value: object) -> SignatureCandidate:
 
 def _single(values: tuple[object, ...], field: str) -> object:
     if len(values) != 1:
-        raise ValueError(f"Catalog field {field} must contain exactly one value")
+        msg = f"Catalog field {field} must contain exactly one value"
+        raise ValueError(msg)
     return values[0]
 
 
@@ -183,25 +200,36 @@ def _validate_candidate_path(candidate: SignatureCandidate) -> None:
     abi = _single(candidate.target.abis, "target.abis")
     target = (platform, architecture, bitness, file_format, abi)
     if target not in SUPPORTED_SIGNATURE_TARGETS:
-        raise ValueError(f"Catalog contains unsupported signature target: {target}")
+        msg = f"Catalog contains unsupported signature target: {target}"
+        raise ValueError(msg)
     if candidate.library.target_scope not in SIGNATURE_TARGET_SCOPES:
-        raise ValueError(
+        msg = (
             f"Catalog contains unsupported target scope: "
             f"{candidate.library.target_scope}"
         )
-    if target not in SIGNATURE_TARGET_SCOPES[candidate.library.target_scope]:
         raise ValueError(
+            msg,
+        )
+    if target not in SIGNATURE_TARGET_SCOPES[candidate.library.target_scope]:
+        msg = (
             f"Catalog target {target} is outside library target scope "
             f"{candidate.library.target_scope}"
         )
-    if PurePosixPath(candidate.library.artifact).name != candidate.library.artifact:
         raise ValueError(
-            f"Catalog artifact must be a filename: {candidate.library.artifact}"
+            msg,
+        )
+    if PurePosixPath(candidate.library.artifact).name != candidate.library.artifact:
+        msg = f"Catalog artifact must be a filename: {candidate.library.artifact}"
+        raise ValueError(
+            msg,
         )
     if not candidate.library.artifact.endswith(".a"):
-        raise ValueError(
+        msg = (
             f"Catalog artifact must identify a static archive: "
             f"{candidate.library.artifact}"
+        )
+        raise ValueError(
+            msg,
         )
     expected = PurePosixPath(
         "files",
@@ -212,9 +240,12 @@ def _validate_candidate_path(candidate: SignatureCandidate) -> None:
         f"{candidate.library.artifact.removesuffix('.a')}.sig",
     )
     if PurePosixPath(candidate.relative_path) != expected:
-        raise ValueError(
+        msg = (
             f"Non-canonical signature path: {candidate.relative_path}; "
             f"expected {expected}"
+        )
+        raise ValueError(
+            msg,
         )
 
 
@@ -239,8 +270,9 @@ def _validate_target_matrix(candidates: tuple[SignatureCandidate, ...]) -> None:
         )
         targets = targets_by_identity.setdefault(identity, set())
         if target in targets:
+            msg = f"Catalog contains duplicate target {target} for {identity}"
             raise ValueError(
-                f"Catalog contains duplicate target {target} for {identity}"
+                msg,
             )
         targets.add(target)
     incomplete = {
@@ -250,9 +282,12 @@ def _validate_target_matrix(candidates: tuple[SignatureCandidate, ...]) -> None:
     }
     if incomplete:
         identity = min(incomplete)
-        raise ValueError(
+        msg = (
             f"Incomplete signature target matrix for {identity}: "
             f"missing={incomplete[identity]}"
+        )
+        raise ValueError(
+            msg,
         )
 
 
@@ -261,24 +296,29 @@ def load_catalog(root: Path) -> tuple[SignatureCandidate, ...]:
     root = root.resolve()
     catalog_path = root / CATALOG_FILE
     if not catalog_path.is_file():
-        raise FileNotFoundError(f"FLIRT catalog does not exist: {catalog_path}")
+        msg = f"FLIRT catalog does not exist: {catalog_path}"
+        raise FileNotFoundError(msg)
     document = json.loads(catalog_path.read_text(encoding="utf-8"))
     catalog = _mapping(document, "catalog")
     if catalog.get("schema_version") != CATALOG_SCHEMA_VERSION:
+        msg = f"Unsupported FLIRT catalog schema version: {catalog.get('schema_version')!r}"
         raise ValueError(
-            f"Unsupported FLIRT catalog schema version: {catalog.get('schema_version')!r}"
+            msg,
         )
     entries = catalog.get("entries")
     if not isinstance(entries, list) or not entries:
-        raise ValueError("FLIRT catalog entries must be a non-empty array")
+        msg = "FLIRT catalog entries must be a non-empty array"
+        raise ValueError(msg)
 
     candidates = tuple(_candidate(root, entry) for entry in entries)
     identifiers = [candidate.identifier for candidate in candidates]
     paths = [candidate.relative_path for candidate in candidates]
     if len(identifiers) != len(set(identifiers)):
-        raise ValueError("FLIRT catalog contains duplicate signature IDs")
+        msg = "FLIRT catalog contains duplicate signature IDs"
+        raise ValueError(msg)
     if len(paths) != len(set(paths)):
-        raise ValueError("FLIRT catalog contains duplicate signature paths")
+        msg = "FLIRT catalog contains duplicate signature paths"
+        raise ValueError(msg)
     _validate_target_matrix(candidates)
 
     catalog_paths = set(paths)
@@ -288,7 +328,8 @@ def load_catalog(root: Path) -> tuple[SignatureCandidate, ...]:
     if catalog_paths != disk_paths:
         missing = sorted(disk_paths - catalog_paths)
         stale = sorted(catalog_paths - disk_paths)
+        msg = f"FLIRT catalog inventory mismatch: unlisted={missing[:5]}, missing={stale[:5]}"
         raise ValueError(
-            f"FLIRT catalog inventory mismatch: unlisted={missing[:5]}, missing={stale[:5]}"
+            msg,
         )
     return candidates

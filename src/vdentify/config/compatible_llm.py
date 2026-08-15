@@ -9,7 +9,7 @@ import logging
 import time
 from collections.abc import Iterator
 from contextvars import ContextVar
-from enum import Enum
+from enum import StrEnum
 from threading import Lock
 from typing import Any
 
@@ -21,7 +21,7 @@ from pydantic import TypeAdapter, ValidationError
 logger = logging.getLogger(__name__)
 
 
-class StructuredOutputMode(str, Enum):
+class StructuredOutputMode(StrEnum):
     """Structured-output contract offered by an OpenAI-compatible endpoint."""
 
     AUTO = "auto"
@@ -50,7 +50,12 @@ _PENDING_ESTIMATE: ContextVar[int] = ContextVar(
 )
 
 _CALIBRATION_LOCK = Lock()
-_CALIBRATION = {"scale": 1.0, "samples": 0}
+
+#: Correction factor and sample count per model. Models tokenize differently and
+#: gateways bill them differently, so one shared factor let a ratio learned from
+#: one model decide when another model's history was too large — a correction
+#: applied to a measurement it was never taken from.
+_CALIBRATION: dict[str, dict[str, float]] = {}
 
 #: Weight given to each new observation. Low enough that one unusual request
 #: cannot move the factor far, high enough that a genuine shift is followed
@@ -69,7 +74,7 @@ _CALIBRATION_WEIGHT = 0.25
 _CALIBRATION_BOUNDS = (0.02, 2.0)
 
 
-def record_prompt_usage(reported_prompt_tokens: int) -> None:
+def record_prompt_usage(reported_prompt_tokens: int, model: str) -> None:
     """Teach the estimator what the endpoint actually billed for a request.
 
     Counting tokens locally answers a different question than the endpoint does.
@@ -82,7 +87,18 @@ def record_prompt_usage(reported_prompt_tokens: int) -> None:
     Nothing here models why the two counts differ. The endpoint reports what it
     charged, that number is the ground truth the threshold cares about, and the
     ratio between it and the local estimate is carried forward.
+
+    A reply produced while compacting is not a reply to the pending request. The
+    summarizer runs on this same adapter, so its usage arrived here while the
+    outer request's estimate was still the one on record, and the ratio taken was
+    the summary's size over the outer request's: an estimate of 200,000 met by a
+    7,000-token summary reads as a scale of 0.035, and every later request is
+    then judged about twenty-eight times too small. The measurement is discarded
+    rather than attributed, because nothing here knows what the summarizer's own
+    request was estimated at.
     """
+    if _SUMMARIZING.get():
+        return
     pending = _PENDING_ESTIMATE.get()
     _PENDING_ESTIMATE.set(0)
     if pending <= 0 or reported_prompt_tokens <= 0:
@@ -92,28 +108,30 @@ def record_prompt_usage(reported_prompt_tokens: int) -> None:
     if not low <= observed <= high:
         return
     with _CALIBRATION_LOCK:
-        samples = _CALIBRATION["samples"]
-        if samples:
-            scale = _CALIBRATION["scale"]
-            _CALIBRATION["scale"] = (
-                scale * (1 - _CALIBRATION_WEIGHT) + observed * _CALIBRATION_WEIGHT
+        entry = _CALIBRATION.setdefault(model, {"scale": 1.0, "samples": 0.0})
+        if entry["samples"]:
+            entry["scale"] = (
+                entry["scale"] * (1 - _CALIBRATION_WEIGHT)
+                + observed * _CALIBRATION_WEIGHT
             )
         else:
-            _CALIBRATION["scale"] = observed
-        _CALIBRATION["samples"] = samples + 1
+            entry["scale"] = observed
+        entry["samples"] += 1
 
 
-def calibration_state() -> tuple[float, int]:
-    """Return the current correction factor and how many replies informed it."""
+def calibration_state(model: str) -> tuple[float, int]:
+    """Return one model's correction factor and how many replies informed it."""
     with _CALIBRATION_LOCK:
-        return _CALIBRATION["scale"], int(_CALIBRATION["samples"])
+        entry = _CALIBRATION.get(model)
+        if entry is None:
+            return 1.0, 0
+        return entry["scale"], int(entry["samples"])
 
 
 def reset_calibration() -> None:
     """Forget observed usage. For tests, which must not inherit each other's."""
     with _CALIBRATION_LOCK:
-        _CALIBRATION["scale"] = 1.0
-        _CALIBRATION["samples"] = 0
+        _CALIBRATION.clear()
     _PENDING_ESTIMATE.set(0)
 
 
@@ -146,7 +164,7 @@ def attach_reasoning_capture(client: Any) -> None:
         return
     inner = completions.create
 
-    def record(response: Any) -> Any:
+    def record(response: Any, model: str) -> Any:
         # Observation must never be able to fail the request it observes.
         try:
             choices = getattr(response, "choices", None) or []
@@ -160,22 +178,27 @@ def attach_reasoning_capture(client: Any) -> None:
             usage = getattr(response, "usage", None)
             reported = getattr(usage, "prompt_tokens", None)
             if isinstance(reported, int):
-                record_prompt_usage(reported)
+                record_prompt_usage(reported, model)
         except Exception:
             logger.debug("Could not capture prompt usage", exc_info=True)
         return response
 
     def create(*args: Any, **kwargs: Any) -> Any:
+        # The request states which model it is for, and the correction is kept
+        # per model. Taken from the reply instead, a gateway that renames or
+        # substitutes the model would file the measurement under a name the
+        # compaction check never looks up.
+        model = str(kwargs.get("model") or "")
         result = inner(*args, **kwargs)
         # An async client returns an awaitable, and reading it as a response
         # would capture nothing while still reporting success.
         if inspect.isawaitable(result):
 
             async def awaited() -> Any:
-                return record(await result)
+                return record(await result, model)
 
             return awaited()
-        return record(result)
+        return record(result, model)
 
     setattr(create, _REASONING_CAPTURE_FLAG, True)
     completions.create = create
@@ -552,7 +575,7 @@ class CompatibleCompletion(OpenAICompletion):
             return
         raw = _estimated_request_tokens(messages, tools, self.model)
         _PENDING_ESTIMATE.set(raw)
-        scale, samples = calibration_state()
+        scale, samples = calibration_state(self.model)
         if not samples:
             return
         estimated = int(raw * scale)
@@ -718,7 +741,8 @@ class CompatibleCompletion(OpenAICompletion):
                     self.truncated_response_retries,
                 )
                 time.sleep(min(2**attempt, 4))
-        raise AssertionError("structured-output retry loop exited unexpectedly")
+        msg = "structured-output retry loop exited unexpectedly"
+        raise AssertionError(msg)
 
     def _call_once(
         self,
@@ -836,7 +860,8 @@ class CompatibleCompletion(OpenAICompletion):
                     self.truncated_response_retries,
                 )
                 await asyncio.sleep(min(2**attempt, 4))
-        raise AssertionError("structured-output retry loop exited unexpectedly")
+        msg = "structured-output retry loop exited unexpectedly"
+        raise AssertionError(msg)
 
     async def _acall_once(
         self,
@@ -992,7 +1017,8 @@ class CompatibleCompletion(OpenAICompletion):
         elif mode == StructuredOutputMode.JSON_OBJECT:
             response_format = {"type": "json_object"}
         else:
-            raise ValueError(f"Cannot probe structured output mode {mode.value!r}")
+            msg = f"Cannot probe structured output mode {mode.value!r}"
+            raise ValueError(msg)
 
         try:
             response = self._get_sync_client().chat.completions.create(
@@ -1030,8 +1056,9 @@ class CompatibleCompletion(OpenAICompletion):
         try:
             TypeAdapter(dict[str, Any]).validate_json(content)
         except ValidationError as error:
+            msg = f"Endpoint accepted {mode.value} but returned invalid object JSON"
             raise RuntimeError(
-                f"Endpoint accepted {mode.value} but returned invalid object JSON"
+                msg,
             ) from error
         return True
 

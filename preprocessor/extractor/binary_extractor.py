@@ -21,14 +21,13 @@ from .extractors import (
     SegmentExtractor,
     StringExtractor,
 )
-from .trap_writer import LineWriter, TrapWriter
+from .trap_writer import TrapWriter
 
 logger = logging.getLogger(__name__)
 
 
 class BinaryExtractor:
-    """
-    Extracts information from a binary file using ida-domain
+    """Extracts information from a binary file using ida-domain
     and writes it to a TRAP file.
     """
 
@@ -43,7 +42,7 @@ class BinaryExtractor:
         role,
         ordinal,
         signature_database_root,
-    ):
+    ) -> None:
         self.source_file = pathlib.Path(source_file)
         self.source_root = pathlib.Path(source_root).resolve()
         self.source_archive_dir = pathlib.Path(source_archive_dir)
@@ -54,16 +53,16 @@ class BinaryExtractor:
         self.ordinal = ordinal
         self.signature_database_root = pathlib.Path(signature_database_root)
         self.db = None
-        self.context = {
+        self.context: dict = {
             "function_addresses": set(),
             "executable_segments": [],
             "instruction_addresses": set(),
             "call_instruction_addresses": set(),
         }
 
-    def extract(self):
+    def extract(self) -> None:
         """Main extraction method."""
-        logger.info(f"Processing file: {self.source_file}")
+        logger.info("Processing file: %s", self.source_file)
 
         from ida_domain import Database
         from ida_domain.database import IdaCommandOptions
@@ -79,18 +78,11 @@ class BinaryExtractor:
         self._archive_source_file(archive_rel_path)
 
         trap_path = (self.output_dir / rel_path).with_suffix(".trap.gz")
-        logger.info(f"Outputting TRAP to: {trap_path}")
+        logger.info("Outputting TRAP to: %s", trap_path)
 
-        listing_archive_rel_path = pathlib.Path(f"{archive_rel_path}.asm")
-        pseudocode_archive_rel_path = pathlib.Path(f"{archive_rel_path}.pseudocode.c")
-        listing_path = self.source_archive_dir / listing_archive_rel_path
-        pseudocode_path = self.source_archive_dir / pseudocode_archive_rel_path
-
-        with (
-            TrapWriter(trap_path) as trap,
-            LineWriter(listing_path) as listing_writer,
-            LineWriter(pseudocode_path) as pseudocode_writer,
-        ):
+        # No source archive is written. Its only purpose was to give the location
+        # relations a rendered file to point into, and nothing queried a location.
+        with TrapWriter(trap_path) as trap:
             try:
                 with tempfile.TemporaryDirectory(prefix="vdentify-ida-") as database_dir:
                     ida_options = IdaCommandOptions(
@@ -105,7 +97,7 @@ class BinaryExtractor:
                     with (
                         pdb_symbol_environment(pdb_cache_dir),
                         Database.open(
-                            str(self.source_file), ida_options, save_on_close=False
+                            str(self.source_file), ida_options, save_on_close=False,
                         ) as db,
                     ):
                         self.db = db
@@ -132,24 +124,6 @@ class BinaryExtractor:
                         self.context["input_id"] = input_id
                         self.context["flirt_applications"] = flirt_applications
 
-                        listing_rel_path = pathlib.Path(f"{rel_path}.asm")
-                        listing_file_id = trap.define_label(f"{file_id_str}:listing")
-                        trap.write_tuple("files", listing_file_id, str(listing_rel_path))
-                        self.context["listing_file_id"] = listing_file_id
-                        self.context["listing_rel_path"] = listing_rel_path
-                        self.context["listing_writer"] = listing_writer
-
-                        pseudocode_rel_path = pathlib.Path(f"{rel_path}.pseudocode.c")
-                        pseudocode_file_id = trap.define_label(f"{file_id_str}:pseudocode")
-                        trap.write_tuple(
-                            "files",
-                            pseudocode_file_id,
-                            str(pseudocode_rel_path),
-                        )
-                        self.context["pseudocode_file_id"] = pseudocode_file_id
-                        self.context["pseudocode_rel_path"] = pseudocode_rel_path
-                        self.context["pseudocode_writer"] = pseudocode_writer
-
                         baseline_extractors = [
                             MetadataExtractor(db, trap, rel_path, self.context),
                             SegmentExtractor(db, trap, rel_path, self.context),
@@ -169,13 +143,15 @@ class BinaryExtractor:
 
                         MicrocodeExtractor(db, trap, rel_path, self.context).extract()
 
-            except Exception as e:
-                logger.error(
-                    f"An error occurred while processing {self.source_file} (TRAP: {trap_path}): {e}"
+            except Exception:
+                logger.exception(
+                    "An error occurred while processing %s (TRAP: %s)",
+                    self.source_file,
+                    trap_path,
                 )
                 raise
 
-    def _archive_source_file(self, rel_path):
+    def _archive_source_file(self, rel_path) -> None:
         """Copies the source file to the source archive directory."""
         archived_path = self.source_archive_dir / rel_path
         archived_path.parent.mkdir(parents=True, exist_ok=True)

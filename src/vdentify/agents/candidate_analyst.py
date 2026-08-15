@@ -21,19 +21,23 @@ from vdentify.agents.analysis_skill_selection import (
 from vdentify.config.llm_config import get_llm
 
 
-def analysis_skill_contract(skill_ids: Iterable[str] | None = None) -> dict[str, str]:
-    """Return exact selected skill contents for cache fingerprinting.
+def analysis_skill_contract() -> dict[str, str]:
+    """Return every procedure the analyst can reach, for cache fingerprinting.
 
-    ``None`` is catalog inspection for tests and diagnostics. An iterable, including
-    an empty one, is candidate-local and contains no unrelated skill content.
+    It once took a selection and returned only those procedures, on the premise
+    that an unrelated one cannot invalidate an investigation that never saw it.
+    :func:`_crewai_skills` ends that premise: the whole catalog is attached, so
+    any procedure can be loaded whatever the selector named. What the analyst was
+    given is the catalog, and that is what the digest has to cover.
     """
-    catalog = analysis_skill_catalog()
-    selected = sorted(catalog) if skill_ids is None else sorted(set(skill_ids))
-    return {skill_id: catalog[skill_id].source_text for skill_id in selected}
+    return {
+        skill_id: skill.source_text
+        for skill_id, skill in sorted(analysis_skill_catalog().items())
+    }
 
 
 def _crewai_skills(skill_ids: Iterable[str]) -> list:
-    """Offer only selected procedures, each still at metadata disclosure.
+    """Offer the whole catalog at metadata disclosure, selected or not.
 
     CrewAI skills are progressive. ``discover_skills`` returns them at METADATA
     level — name and description only — and ``Agent.set_skills`` preserves that
@@ -44,8 +48,16 @@ def _crewai_skills(skill_ids: Iterable[str]) -> list:
     contract that a procedure is disclosed when it is chosen was replaced by four
     full procedures in every round's context.
 
-    Selection narrows which procedures are offered. It is not a decision that one
-    of them applies, so it must not disclose one either.
+    Attaching only the selected procedures made the rest unreachable. Six of the
+    fifteen have an activation rule — the signal vocabulary is ten generic CTree
+    operation classes, which cannot separate an exclusion failure from an
+    authorization one — so a candidate in one of the other nine families would
+    have had no procedure at all, the selector deciding by omission rather than
+    pointing at an answer. Selection is what structural evidence supports, stated
+    in the prompt; it is not a decision that nothing else applies.
+
+    ``skill_ids`` is still validated here because a selector naming a procedure
+    the catalog does not hold is a defect wherever the list is later read.
     """
     from crewai.skills import discover_skills
 
@@ -56,8 +68,9 @@ def _crewai_skills(skill_ids: Iterable[str]) -> list:
     }
     unknown = sorted(selected - set(discovered))
     if unknown:
-        raise ValueError(f"Unknown analysis skills: {', '.join(unknown)}")
-    return [discovered[skill_id] for skill_id in sorted(selected)]
+        msg = f"Unknown analysis skills: {', '.join(unknown)}"
+        raise ValueError(msg)
+    return [discovered[skill_id] for skill_id in sorted(discovered)]
 
 
 FUNCTION_BODY_EVIDENCE_RULE = (
@@ -125,24 +138,25 @@ def candidate_analyst_prompt_contract() -> dict[str, str]:
     }
 
 
-def _analyst_planning_config():
-    from crewai.agent.planning_config import PlanningConfig
-
-    return PlanningConfig(
-        max_steps=8,
-        max_step_iterations=4,
-        max_replans=1,
-        max_attempts=2,
-    )
-
-
 def create_candidate_analyst(
     tools: list,
     max_iter: int,
     verbose: bool,
     selected_skill_ids: Iterable[str] = (),
 ) -> Agent:
-    """Create an analyst whose context is limited to one candidate."""
+    """Create an analyst whose context is limited to one candidate.
+
+    No planning. Enabling it swaps CrewAI's executor for the experimental one,
+    which decomposes the task into steps and asks for the typed result only in a
+    final one. This stage's work does not divide that way: the evidence it needs
+    is discovered while analysing, so the steps were spent gathering and the
+    finalization arrived with nothing to convert. A measured run on one candidate
+    took 130 steps and 2.1M tokens and its own planner recorded the outcome twice
+    — "an exploratory evidence dump rather than the requested final structured
+    analysis" — producing no hypothesis at all. The default executor asks for the
+    typed output on every iteration, which is the contract this task is written
+    against.
+    """
     from crewai import Agent
     from crewai.tools.tool_failure import ToolFailurePolicy
 
@@ -154,8 +168,6 @@ def create_candidate_analyst(
         tools=list(tools),
         skills=_crewai_skills(selected_skill_ids) or None,
         tool_failure_policy=ToolFailurePolicy.WARN,
-        planning=True,
-        planning_config=_analyst_planning_config(),
         max_iter=max_iter,
         verbose=verbose,
         allow_delegation=False,

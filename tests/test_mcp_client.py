@@ -1,3 +1,5 @@
+import re
+
 """Tests for the MCP client module."""
 
 import os
@@ -110,7 +112,7 @@ class TestMCPConnection:
     def test_tool_discovery_failure_does_not_retain_adapter(self, adapter_class):
         failed_adapter = MagicMock()
         type(failed_adapter).tools = property(
-            lambda _self: (_ for _ in ()).throw(RuntimeError("discovery failed"))
+            lambda _self: (_ for _ in ()).throw(RuntimeError("discovery failed")),
         )
         adapter_class.return_value = failed_adapter
 
@@ -152,10 +154,10 @@ def test_worker_pool_uses_one_connection_per_thread():
 class TestCreateMCPConnection:
     @patch("vdentify.config.llm_config.get_config_value")
     def test_uses_config_values(self, mock_config):
-        mock_config.side_effect = lambda key, default: {
+        mock_config.side_effect = {
             "mcp_diff_server_url": "http://config:1111",
             "mcp_binql_server_url": "http://config:2222",
-        }.get(key, default)
+        }.get
 
         conn = create_mcp_connection()
         assert conn._diff_url == "http://config:1111"
@@ -213,7 +215,7 @@ class TestStandaloneBinQLResolution:
 
         monkeypatch.setenv("VDENTIFY_QL_DIR", str(tmp_path))
 
-        with pytest.raises(RuntimeError, match="does not contain Binary.qll"):
+        with pytest.raises(RuntimeError, match=re.escape("does not contain Binary.qll")):
             server._resolve_ql_lib_dir()
 
     def test_resolves_codeql_from_install_directory(self, monkeypatch, tmp_path):
@@ -270,7 +272,7 @@ class TestStandaloneBinQLResolution:
                         "",
                         "",
                         -1,
-                    ]
+                    ],
                 ],
             },
         )
@@ -285,7 +287,7 @@ class TestStandaloneBinQLResolution:
                 "status": "failure",
                 "error_kind": "DecompilerError",
                 "message": "decompiler unavailable",
-            }
+            },
         ]
 
 
@@ -303,7 +305,7 @@ class TestDiffServerArtifactBoundary:
         assert server._artifact_readiness_error(tmp_path) is None
 
     def test_does_not_use_legacy_vulnerability_directories(
-        self, monkeypatch, tmp_path
+        self, monkeypatch, tmp_path,
     ):
         from mcp_servers.diff import server
 
@@ -326,7 +328,7 @@ class TestDiffServerArtifactBoundary:
         monkeypatch.setenv("VDENTIFY_OUTPUT_ROOT", str(tmp_path))
 
         assert server._validated_artifact_path(
-            str(artifact), expected_suffix=".BinDiff"
+            str(artifact), expected_suffix=".BinDiff",
         ) == str(artifact.resolve())
 
     def test_rejects_artifact_outside_output_root(self, monkeypatch, tmp_path):
@@ -342,7 +344,7 @@ class TestDiffServerArtifactBoundary:
 
         with pytest.raises(ValueError, match="escapes output root"):
             server._validated_artifact_path(
-                str(outside), expected_suffix=".BinDiff"
+                str(outside), expected_suffix=".BinDiff",
             )
 
     def test_readiness_reports_missing_runtime_contract(self, monkeypatch, tmp_path):

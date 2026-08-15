@@ -85,7 +85,7 @@ def _representation_fingerprint(candidate: FunctionEvidencePair) -> str:
         ),
     }
     return hashlib.sha256(
-        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8"),
     ).hexdigest()
 
 
@@ -113,7 +113,7 @@ def _attach_semantic_changes(
                     after_start=hunk.after_start,
                     after_end=hunk.after_end,
                     representations=representations,
-                )
+                ),
             )
         if (
             not candidate.structured_diff_hunks
@@ -122,20 +122,20 @@ def _attach_semantic_changes(
             fingerprint = _representation_fingerprint(candidate)
             if candidate.has_more_structured_diff_hunks:
                 fingerprint = hashlib.sha256(
-                    f"{fingerprint}\0omitted-hunks\0{candidate.candidate_id}".encode()
+                    f"{fingerprint}\0omitted-hunks\0{candidate.candidate_id}".encode(),
                 ).hexdigest()
             grouped[("representation_delta", fingerprint)].append(
                 SemanticChangeInstance(
                     candidate_id=candidate.candidate_id,
                     representations=representations,
-                )
+                ),
             )
 
     units: list[SemanticChangeUnit] = []
     by_candidate: dict[str, list[SemanticChangeUnit]] = defaultdict(list)
     for (provenance, fingerprint), instances in sorted(grouped.items()):
         change_id = hashlib.sha256(
-            f"{provenance}\0{fingerprint}".encode()
+            f"{provenance}\0{fingerprint}".encode(),
         ).hexdigest()[:24]
         unit = SemanticChangeUnit(
             change_id=change_id,
@@ -143,7 +143,7 @@ def _attach_semantic_changes(
             instances=instances,
             occurrence_count=len(instances),
             provenance=cast(
-                Literal["normalized_ctree", "representation_delta"],
+                "Literal['normalized_ctree', 'representation_delta']",
                 provenance,
             ),
         )
@@ -153,7 +153,7 @@ def _attach_semantic_changes(
                 instance for instance in instances if instance.candidate_id == candidate_id
             ]
             by_candidate[candidate_id].append(
-                unit.model_copy(update={"instances": local_instances})
+                unit.model_copy(update={"instances": local_instances}),
             )
 
     for candidate in candidates:
@@ -198,14 +198,14 @@ def _collect_compact_evidence(
                     hunk_limit=20,
                     context_lines=3,
                     hunk_line_limit=120,
-                )
+                ),
             )
             if payload.get("status") == "success":
-                collected.extend(cast(list[dict], payload["candidates"]))
+                collected.extend(cast("list[dict]", payload["candidates"]))
                 break
             if payload.get("error_code") != "function_selector_not_found":
                 raise RuntimeError(
-                    payload.get("error", "Compact evidence collection failed")
+                    payload.get("error", "Compact evidence collection failed"),
                 )
 
             role = str(payload.get("role", ""))
@@ -216,9 +216,12 @@ def _collect_compact_evidence(
                 if _request_has_selector(request, role=role, selector=selector)
             ]
             if not rejected:
-                raise RuntimeError(
+                msg = (
                     "Compact evidence tool reported an unresolved selector that "
                     f"does not belong to the submitted batch: {role}={selector!r}"
+                )
+                raise RuntimeError(
+                    msg,
                 )
             logger.warning(
                 "Skipping %d BinDiff candidate pair(s) because the %s selector "
@@ -233,8 +236,9 @@ def _collect_compact_evidence(
             elif role == "after":
                 identity_role = "after"
             else:
+                msg = f"Compact evidence tool returned an invalid role: {role!r}"
                 raise RuntimeError(
-                    f"Compact evidence tool returned an invalid role: {role!r}"
+                    msg,
                 )
             unresolved.extend(
                 UnresolvedFunctionIdentity(
@@ -272,11 +276,11 @@ def build_deterministic_evidence_bundle(
         None,
     )
     if batch_tool is None:
-        raise RuntimeError("compare_function_evidence_batch tool is required")
+        msg = "compare_function_evidence_batch tool is required"
+        raise RuntimeError(msg)
 
-    requests: list[dict[str, str | float]] = []
-    for candidate in candidate_functions:
-        requests.append({
+    requests: list[dict[str, str | float]] = [
+        {
             "candidate_id": _candidate_id(
                 candidate.primary_address,
                 candidate.secondary_address,
@@ -285,7 +289,9 @@ def build_deterministic_evidence_bundle(
             "after_function": candidate.secondary_address,
             "similarity": candidate.similarity,
             "confidence": candidate.confidence,
-        })
+        }
+        for candidate in candidate_functions
+    ]
     collected_candidates, unresolved_identities = _collect_compact_evidence(
         batch_tool,
         requests,
@@ -329,7 +335,7 @@ def build_deterministic_evidence_bundle(
             ],
             sort_keys=True,
             separators=(",", ":"),
-        ).encode("utf-8")
+        ).encode("utf-8"),
     ).hexdigest()
     semantic_noops = [
         candidate
@@ -382,7 +388,7 @@ def discover_frontier_functions(
     min_confidence: float,
     seed_addresses: list[str],
     unmatched_functions: list[UnmatchedFunction],
-    visited_addresses: set[str],
+    visited_addresses: set[tuple[str, str]],
     max_new: int = 15,
 ) -> tuple[list[CandidateFunction], list[UnmatchedFunction]]:
     """Find changed functions to analyze in the next frontier-expansion round.
@@ -396,9 +402,17 @@ def discover_frontier_functions(
     * functions that exist only in the patched binary (patched-only unmatched
       functions), which are strong 1-day signals for newly added checks.
 
-    ``visited_addresses`` holds canonical addresses already analysed; selections are
-    deduplicated against it. At most ``max_new`` functions are returned in total,
-    ordered deterministically by address.
+    ``visited_addresses`` holds ``(role, canonical address)`` pairs already
+    analysed, and selections are deduplicated against it. The role is part of the
+    key because the two sides address independently: the neighbours ranked here
+    are before-binary addresses while the patched-only entries are after-binary
+    ones, and the two binaries of one project link at overlapping addresses. A
+    flat set of addresses therefore let a before-side function at 0x1000 suppress
+    an unrelated patched-only function at 0x1000 — a changed function dropped
+    from the frontier, silently, for colliding with a different function.
+
+    At most ``max_new`` functions are returned in total, ordered deterministically
+    by address.
     """
     from vdentify.schemas.models import CandidateFunction
     from vdentify.tools.diff_builder import build_deterministic_candidate_seed_from_mcp
@@ -424,8 +438,9 @@ def discover_frontier_functions(
     # or a failed query is a real error, not an empty frontier — surface it.
     for tool_name in ("get_callers", "get_callees"):
         if tool_name not in tools_by_name:
+            msg = f"Frontier expansion requires the {tool_name!r} BinQL tool"
             raise RuntimeError(
-                f"Frontier expansion requires the {tool_name!r} BinQL tool"
+                msg,
             )
     neighbor_relevance: dict[str, int] = defaultdict(int)
     for selector in seed_addresses:
@@ -435,12 +450,15 @@ def discover_frontier_functions(
                     tools_by_name[tool_name],
                     role="before",
                     function_name_or_address=selector,
-                )
+                ),
             )
             if payload.get("status") != "success":
-                raise RuntimeError(
+                msg = (
                     f"{tool_name}({selector!r}) failed during frontier expansion: "
                     f"{payload.get('error', 'unknown error')}"
+                )
+                raise RuntimeError(
+                    msg,
                 )
             for edge in payload.get("edges", []):
                 for address in {
@@ -449,7 +467,10 @@ def discover_frontier_functions(
                 }:
                     neighbor_relevance[address] += 1
 
-    visited = {_canonical_address(address) for address in visited_addresses}
+    visited = {
+        (str(role), _canonical_address(address))
+        for role, address in visited_addresses
+    }
 
     # Eligible changed matched neighbours, in numeric address order.
     eligible_matched: list[CandidateFunction] = []
@@ -462,12 +483,13 @@ def discover_frontier_functions(
         ),
     )
     for address in ranked_neighbors:
-        if address in visited:
+        if ("before", address) in visited:
             continue
         cand = by_primary.get(address)
         if cand is None:
             continue
-        visited.add(address)
+        visited.add(("before", address))
+        visited.add(("after", _canonical_address(cand.get("secondary_address"))))
         eligible_matched.append(
             CandidateFunction(
                 primary_name=cand.get("primary_name", "unknown"),
@@ -476,7 +498,7 @@ def discover_frontier_functions(
                 secondary_address=cand.get("secondary_address", "0x0"),
                 similarity=float(cand.get("similarity", 0.0)),
                 confidence=float(cand.get("confidence", 0.0)),
-            )
+            ),
         )
 
     # Eligible patched-only functions, in numeric address order.
@@ -486,9 +508,9 @@ def discover_frontier_functions(
         key=lambda u: _address_sort_key(u.address),
     ):
         address = _canonical_address(unmatched.address)
-        if address in visited:
+        if ("after", address) in visited:
             continue
-        visited.add(address)
+        visited.add(("after", address))
         eligible_unmatched.append(unmatched)
 
     # Changed neighbors tied to a named obligation always outrank unrelated
@@ -558,14 +580,17 @@ def parse_json_payload(raw: object) -> dict:
                 return parse_json_payload(item)
             except (TypeError, ValueError, json.JSONDecodeError):
                 continue
-        raise ValueError("Unable to parse JSON payload from tool output list")
+        msg = "Unable to parse JSON payload from tool output list"
+        raise ValueError(msg)
 
     if not isinstance(raw, str):
-        raise TypeError(f"Unsupported JSON payload type: {type(raw)!r}")
+        msg = f"Unsupported JSON payload type: {type(raw)!r}"
+        raise TypeError(msg)
 
     text = raw.strip()
     if not text:
-        raise ValueError("Empty JSON payload")
+        msg = "Empty JSON payload"
+        raise ValueError(msg)
 
     try:
         payload = json.loads(text)
@@ -589,7 +614,10 @@ def parse_json_payload(raw: object) -> dict:
         if isinstance(payload, dict):
             return payload
 
-    raise ValueError(
+    msg = (
         f"Unable to locate JSON object in tool output ({len(text)} chars): "
         f"{text[:500]}"
+    )
+    raise ValueError(
+        msg,
     )

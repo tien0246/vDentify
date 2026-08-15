@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
 import shutil
@@ -108,8 +109,30 @@ def _run(
         )
     if completed.returncode != 0:
         detail = (completed.stderr or completed.stdout).strip()
-        raise BuildError(f"{' '.join(command[:3])} failed: {detail[-2000:]}")
+        msg = f"{' '.join(command[:3])} failed: {detail[-2000:]}"
+        raise BuildError(msg)
     return completed
+
+
+def _case_digest(case: BenchmarkCase) -> str:
+    """Fingerprint the inputs a build is derived from.
+
+    Only the fields that decide what gets compiled: the repository, the commits,
+    and the patch. Presentation fields are excluded so renaming a case does not
+    discard artifacts that are still correct.
+    """
+    payload = json.dumps(
+        {
+            "repository_url": case.repository_url,
+            "challenge_commit": getattr(case, "challenge_commit", ""),
+            "base_commit": getattr(case, "base_commit", ""),
+            "patch_file": case.patch_file,
+            "kind": case.kind,
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def _repo_key(url: str) -> str:
@@ -148,9 +171,12 @@ def _helper_supports_option(helper: Path, command: str, option: str) -> bool:
         check=False,
     )
     if completed.returncode != 0:
-        raise BuildError(
+        msg = (
             f"could not inspect AIxCC helper capabilities for {command}: "
             f"{completed.stderr.strip()}"
+        )
+        raise BuildError(
+            msg,
         )
     return option in f"{completed.stdout}\n{completed.stderr}"
 
@@ -171,13 +197,14 @@ def _restore_source_ownership(source: Path, image: str) -> None:
             "-R",
             f"{os.getuid()}:{os.getgid()}",
             "/source",
-        ]
+        ],
     )
 
 
 def _fetch(repository: Path, ref: str) -> str:
     if not ref:
-        raise BuildError("empty git reference")
+        msg = "empty git reference"
+        raise BuildError(msg)
     completed = _run(
         [
             "git",
@@ -188,11 +215,11 @@ def _fetch(repository: Path, ref: str) -> str:
             "1",
             "origin",
             ref,
-        ]
+        ],
     )
     del completed
     return _run(
-        ["git", "--git-dir", str(repository), "rev-parse", "FETCH_HEAD"]
+        ["git", "--git-dir", str(repository), "rev-parse", "FETCH_HEAD"],
     ).stdout.strip()
 
 
@@ -207,7 +234,7 @@ def _add_worktree(repository: Path, commit: str, destination: Path) -> None:
             "--detach",
             str(destination),
             commit,
-        ]
+        ],
     )
 
 
@@ -247,7 +274,7 @@ def _ensure_tooling(workspace: BenchmarkWorkspace, case: BenchmarkCase) -> Path:
                 case.fuzz_tooling_ref,
                 case.fuzz_tooling_url,
                 str(partial),
-            ]
+            ],
         )
         partial.rename(destination)
         _ensure_lfs_assets(destination)
@@ -265,9 +292,12 @@ def _ensure_lfs_assets(tooling: Path) -> None:
         check=False,
     )
     if completed.returncode != 0:
-        raise BuildError(
+        msg = (
             "AIxCC fuzz tooling contains Git LFS assets; install git-lfs "
             "before building benchmark cases"
+        )
+        raise BuildError(
+            msg,
         )
     _run(["git", "-C", str(tooling), "lfs", "pull"])
     marker.touch()
@@ -309,7 +339,7 @@ def _elf_artifacts(tooling: Path, project: str, harness: str) -> tuple[Path, ...
                 )
                 needed = (
                     tuple(
-                        cast(_NeededTag, tag).needed
+                        cast("_NeededTag", tag).needed
                         for tag in dynamic.iter_tags()
                         if tag.entry.d_tag == "DT_NEEDED"
                     )
@@ -362,12 +392,12 @@ def _select_artifact(
         failures.append(
             f"{artifact.name}: language={oracle.source_language}, "
             f"functions={len(oracle.changed_functions)}, "
-            f"symbol_hints={len(oracle.symbol_mapped_functions)}"
+            f"symbol_hints={len(oracle.symbol_mapped_functions)}",
         )
     detail = "; ".join(failures[-8:])
     raise SourceMappingUnsupported(
         "source locations do not map to a C-family ELF artifact"
-        + (f": {detail}" if detail else "")
+        + (f": {detail}" if detail else ""),
     )
 
 
@@ -400,8 +430,8 @@ def _build_harness(
                     for path, lines in changed_line_items
                 ),
                 "\x1e".join(sorted(function_hints)),
-            )
-        ).encode()
+            ),
+        ).encode(),
     ).hexdigest()
     cached = workspace.binary_cache / cache_key
     if cached.is_file():
@@ -410,17 +440,18 @@ def _build_harness(
 
     tooling = _ensure_tooling(workspace, case)
     image_tag = hashlib.sha256(
-        f"{case.fuzz_tooling_ref}\x1f{case.project}".encode()
+        f"{case.fuzz_tooling_ref}\x1f{case.project}".encode(),
     ).hexdigest()[:16]
     helper = tooling / "infra" / "helper.py"
     if not helper.is_file():
-        raise BuildError(f"AIxCC fuzz tooling has no helper.py: {tooling}")
+        msg = f"AIxCC fuzz tooling has no helper.py: {tooling}"
+        raise BuildError(msg)
 
     supports_image_tag = _helper_supports_option(
-        helper, "build_image", "--docker_image_tag"
+        helper, "build_image", "--docker_image_tag",
     )
     supports_fuzzer_tag = _helper_supports_option(
-        helper, "build_fuzzers", "--docker_image_tag"
+        helper, "build_fuzzers", "--docker_image_tag",
     )
     supports_tag = supports_image_tag and supports_fuzzer_tag
     image_arguments = ["--docker_image_tag", image_tag] if supports_tag else []
@@ -478,12 +509,15 @@ def _build_harness(
             )
         else:
             produced = tooling / "build" / "out" / case.project / _binary_name(
-                case.harness
+                case.harness,
             )
             if not produced.is_file():
-                raise BuildError(
+                msg = (
                     f"build produced no {case.harness!r} binary under "
                     f"{tooling / 'build' / 'out' / case.project}"
+                )
+                raise BuildError(
+                    msg,
                 )
         cached.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(produced, cached)
@@ -495,7 +529,7 @@ def _location_lines(case: BenchmarkCase) -> dict[str, frozenset[int]]:
     result: dict[str, set[int]] = {}
     for location in case.locations:
         result.setdefault(location.path, set()).update(
-            range(location.start_line, location.end_line + 1)
+            range(location.start_line, location.end_line + 1),
         )
     return {path: frozenset(lines) for path, lines in result.items()}
 
@@ -546,13 +580,16 @@ def _validate_oracle_pair_provenance(
         after_native or shared_symbol_hints
     ):
         return
-    raise SourceMappingUnsupported(
+    msg = (
         "oracle provenance is incomplete: "
         f"before_language={before.source_language}, "
         f"after_language={after.source_language}, "
         f"before_function_paths={before.function_covered_path_count}, "
         f"after_function_paths={after.function_covered_path_count}, "
         f"shared_symbol_hints={sorted(shared_symbol_hints)}"
+    )
+    raise SourceMappingUnsupported(
+        msg,
     )
 
 
@@ -570,7 +607,19 @@ def _prepare_sources(
     try:
         if case.kind == "vulnerability":
             _add_worktree(repository, challenge_commit, after_source)
-            patch_path = workspace.root / case.patch_file
+            # ``patch_file`` comes from dataset metadata, so it is input rather
+            # than a constant. Joined unchecked, a value like
+            # ``../../outside.patch`` reads a file from anywhere the process can
+            # reach and applies it to the build tree.
+            patch_path = (workspace.root / case.patch_file).resolve()
+            try:
+                patch_path.relative_to(workspace.root.resolve())
+            except ValueError as error:
+                msg = (
+                    f"patch_file escapes the benchmark workspace: "
+                    f"{case.patch_file!r}"
+                )
+                raise BuildError(msg) from error
             patch = patch_path.read_text(encoding="utf-8")
             _run(
                 [
@@ -580,15 +629,17 @@ def _prepare_sources(
                     "apply",
                     "--whitespace=nowarn",
                     str(patch_path),
-                ]
+                ],
             )
             patch_before, patch_after = _diff_lines(patch)
             location_lines = _location_lines(case)
             if not location_lines:
-                raise BuildError(f"{case.case_id} has no AIxCC source locations")
+                msg = f"{case.case_id} has no AIxCC source locations"
+                raise BuildError(msg)
             changed_paths = set(patch_before) | set(patch_after)
             if not is_native_source_language(classify_paths(changed_paths)):
-                raise BuildError("patch has no C-family source changes")
+                msg = "patch has no C-family source changes"
+                raise BuildError(msg)
             return _PreparedSources(
                 before_source=before_source,
                 after_source=after_source,
@@ -612,12 +663,13 @@ def _prepare_sources(
                 base_commit,
                 challenge_commit,
                 "--",
-            ]
+            ],
         ).stdout
         base_lines, delta_lines = _diff_lines(patch)
         changed_paths = set(base_lines) | set(delta_lines)
         if not is_native_source_language(classify_paths(changed_paths)):
-            raise BuildError("delta has no C-family source changes")
+            msg = "delta has no C-family source changes"
+            raise BuildError(msg)
         return _PreparedSources(
             before_source=before_source,
             after_source=after_source,
@@ -643,11 +695,15 @@ def build_case(
     """Build, strip, and validate one AIxCC case."""
     build_dir = workspace.case_build_dir(case.case_id)
     record_path = build_dir / "build.json"
+    case_digest = _case_digest(case)
     if record_path.is_file() and not force:
         cached_record = BuildRecord.model_validate_json(
-            record_path.read_text(encoding="utf-8")
+            record_path.read_text(encoding="utf-8"),
         )
-        if cached_record.ok:
+        # Reuse only what this case still describes. Existence alone meant an
+        # edited commit, patch, or repository kept the previous binaries, and
+        # every later stage analysed a definition the dataset no longer held.
+        if cached_record.ok and cached_record.case_digest == case_digest:
             return cached_record
     if force:
         shutil.rmtree(build_dir, ignore_errors=True)
@@ -715,20 +771,23 @@ def build_case(
                 {
                     *before_oracle.changed_functions,
                     *after_oracle.changed_functions,
-                }
-            )
+                },
+            ),
         )
         if not changed_functions:
-            raise BuildError("AIxCC source locations map to no binary function")
+            msg = "AIxCC source locations map to no binary function"
+            raise BuildError(msg)
         if before_oracle.text.sha256 == after_oracle.text.sha256:
-            raise BuildError("before and after .text sections are identical")
+            msg = "before and after .text sections are identical"
+            raise BuildError(msg)
 
         strip_binary(before_unstripped, before_pending)
         strip_binary(after_unstripped, after_pending)
         before_strip = verify_stripped(before_pending, before_oracle.text)
         after_strip = verify_stripped(after_pending, after_oracle.text)
         if not before_strip.ok or not after_strip.ok:
-            raise BuildError("strip verification failed")
+            msg = "strip verification failed"
+            raise BuildError(msg)
 
         oracle = CaseOracle(
             case_id=case.case_id,
@@ -739,11 +798,12 @@ def build_case(
             after=after_oracle,
         )
         oracle_pending.write_text(
-            oracle.model_dump_json(indent=2) + "\n", encoding="utf-8"
+            oracle.model_dump_json(indent=2) + "\n", encoding="utf-8",
         )
         record = BuildRecord(
             case_id=case.case_id,
             ok=True,
+            case_digest=case_digest,
             before_sha256=file_digest(before_pending),
             after_sha256=file_digest(after_pending),
             before_unstripped_sha256=file_digest(before_unstripped),
@@ -752,7 +812,7 @@ def build_case(
             duration_seconds=time.monotonic() - started,
         )
         record_pending.write_text(
-            record.model_dump_json(indent=2) + "\n", encoding="utf-8"
+            record.model_dump_json(indent=2) + "\n", encoding="utf-8",
         )
         before_pending.replace(build_dir / "before")
         after_pending.replace(build_dir / "after")
@@ -775,9 +835,9 @@ def build_case(
                 error,
             )
         else:
-            logger.error("Build failed for %s: %s", case.case_id, error)
+            logger.exception("Build failed for %s", case.case_id)
         record_path.write_text(
-            record.model_dump_json(indent=2) + "\n", encoding="utf-8"
+            record.model_dump_json(indent=2) + "\n", encoding="utf-8",
         )
     finally:
         for pending in (

@@ -27,12 +27,13 @@ def run_bindiff(
 
     Raises:
         RuntimeError: If BinDiff execution fails.
+
     """
     from bindiff import BinDiff
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
-    logger.info(f"Running BinDiff: {primary_export.name} vs {secondary_export.name}")
+    logger.info("Running BinDiff: %s vs %s", primary_export.name, secondary_export.name)
     start_time = time.time()
 
     try:
@@ -43,13 +44,15 @@ def run_bindiff(
             True,
         )
         if result is None or not output_path.is_file():
-            raise RuntimeError("python-bindiff did not produce the requested output file")
+            msg = "python-bindiff did not produce the requested output file"
+            raise RuntimeError(msg)
     except Exception as e:
+        msg = f"BinDiff failed: {primary_export} vs {secondary_export}: {e}"
         raise RuntimeError(
-            f"BinDiff failed: {primary_export} vs {secondary_export}: {e}"
+            msg,
         ) from e
 
     elapsed = time.time() - start_time
-    logger.info(f"BinDiff took {elapsed:.2f}s")
+    logger.info("BinDiff took %.2fs", elapsed)
 
     return output_path

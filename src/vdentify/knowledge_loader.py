@@ -13,7 +13,14 @@ from vdentify.cwe_taxonomy import (
 
 
 def _find_knowledge_root() -> Path:
-    """Locate the repository knowledge directory."""
+    """Locate the catalog directory, packaged or in a source checkout.
+
+    The walk starts at the package directory, so the copy the wheel ships beside
+    the package is found on the first step and a checkout's repository-root copy
+    a few steps later. Without the packaged copy the walk left site-packages
+    entirely and returned a path that does not exist, which is a failure at
+    import time on every installed wheel.
+    """
     current = Path(__file__).resolve().parent
     for _ in range(5):
         candidate = current / "knowledge"
@@ -37,10 +44,17 @@ def _label(cwe_id: str, record: CweRecord | None) -> str:
 
 
 def get_cwe_classification_scope(cwe_ids: Iterable[str]) -> frozenset[str]:
-    """Return every taxonomy ID included by scoped hypothesis retrieval."""
+    """Return every taxonomy ID included by scoped hypothesis retrieval.
+
+    The argument is read twice, so it is materialised first: passed a generator,
+    the second pass saw an exhausted iterator and the consequence branch of the
+    scope silently disappeared — the same call answering differently depending on
+    whether the caller happened to hold a list.
+    """
     taxonomy = get_cwe_taxonomy()
-    scope = set(taxonomy.classification_scope(set(cwe_ids)))
-    for cwe_id in cwe_ids:
+    proposed = list(cwe_ids)
+    scope = set(taxonomy.classification_scope(set(proposed)))
+    for cwe_id in proposed:
         for successor in taxonomy.consequences(cwe_id):
             scope.add(successor)
             scope.update(taxonomy.children(successor))
@@ -101,9 +115,19 @@ def mappable_cwe_ids(cwe_ids: Iterable[str]) -> list[str]:
     nothing mappable is left in place so the existing guardrail still refuses it
     rather than the proposal disappearing here.
 
-    Pillars are exempt. One expands to 98 records, which would replace a single
-    over-broad proposal with most of a family, and the classification guardrail
-    already refuses a Pillar before it costs a round.
+    A Pillar is not substituted — one expands to 98 records, which would replace a
+    single over-broad proposal with most of a family — and it is not dropped here
+    either. Dropping it was tried, on the ground that a Pillar is never reportable
+    and offering one only invites the refusal that re-runs the classification
+    agent. But :func:`most_specific_cwe_ids`, which the caller applies next,
+    already removes a Pillar that any other proposal descends from, and that is
+    the shape the refusals were measured on. What a further drop removes is the
+    remaining shape: a Pillar on a branch no other proposal reaches. There it is
+    the only thing carrying that branch, and removing it takes the branch's whole
+    scope with it — for ``['CWE-693', 'CWE-787']`` the 66 records under CWE-693,
+    each then refused by the family gate as out of scope. That is the failure the
+    substitution above exists to prevent, so the Pillar stays and the guardrail
+    refuses a Pillar selection as before.
     """
     taxonomy = get_cwe_taxonomy()
     resolved: list[str] = []
@@ -147,19 +171,11 @@ def get_cwe_classification_reference(cwe_ids: Iterable[str]) -> str:
     for candidate in candidates:
         record = taxonomy.record(candidate)
         ancestors = sorted(
-            (
-                cwe_id
-                for cwe_id in taxonomy.ancestors(candidate)
-                if not taxonomy.is_pillar(cwe_id)
-            ),
+            (cwe_id for cwe_id in taxonomy.ancestors(candidate) if not taxonomy.is_pillar(cwe_id)),
             key=_sort_key,
         )
         related = sorted(
-            (
-                cwe_id
-                for cwe_id in taxonomy.related(candidate)
-                if not taxonomy.is_pillar(cwe_id)
-            ),
+            (cwe_id for cwe_id in taxonomy.related(candidate) if not taxonomy.is_pillar(cwe_id)),
             key=_sort_key,
         )
         lines.extend(("", f"Candidate: {_label(candidate, record)}"))
@@ -175,9 +191,7 @@ def get_cwe_classification_reference(cwe_ids: Iterable[str]) -> str:
             lines.append(f"MITRE mapping usage: {record.mapping_usage}")
         if ancestors:
             lines.append("Ancestor chain:")
-            lines.extend(
-                f"- {_label(item, taxonomy.record(item))}" for item in ancestors
-            )
+            lines.extend(f"- {_label(item, taxonomy.record(item))}" for item in ancestors)
         consequences = sorted(
             (
                 cwe_id
@@ -207,14 +221,23 @@ def get_cwe_classification_reference(cwe_ids: Iterable[str]) -> str:
                     for child in sorted(taxonomy.children(item), key=_sort_key)
                 )
 
-    lines.extend((
-        "",
-        "COMPARISON QUESTIONS",
-        "- Which candidate directly describes the violated invariant and causal operation?",
-        "- Is a proposed child-specific distinction actually established by the evidence?",
-        "- Is a proposed parent necessary because the evidence cannot support a narrower claim?",
-        "- Does any candidate name an impact rather than a weakness? Every record listed here is a weakness, so a record naming the erroneous operation itself is a classification of that weakness, not an impact.",
-        "- Among the records the evidence already supports, is one an ancestor of another? Abstraction orders a record against its own ancestors and descendants only, so prefer the descendant when its added distinction is established. Two records on different ancestor chains are not ordered by abstraction: choose between them on which invariant and operation the evidence establishes, not on which sounds more specific.",
-        "- If the evidence cannot distinguish candidates, retain the uncertainty.",
-    ))
+    lines.extend(
+        (
+            "",
+            "COMPARISON QUESTIONS",
+            "- Which candidate directly describes the violated invariant and causal operation?",
+            "- Is a proposed child-specific distinction actually established by the evidence?",
+            ("- Is a proposed parent necessary because the evidence cannot support a narrower "
+            "claim?"),
+            ("- Does any candidate name an impact rather than a weakness? Every record listed here "
+            "is a weakness, so a record naming the erroneous operation itself is a classification "
+            "of that weakness, not an impact."),
+            ("- Among the records the evidence already supports, is one an ancestor of another? "
+            "Abstraction orders a record against its own ancestors and descendants only, so prefer"
+            " the descendant when its added distinction is established. Two records on different "
+            "ancestor chains are not ordered by abstraction: choose between them on which "
+            "invariant and operation the evidence establishes, not on which sounds more specific."),
+            "- If the evidence cannot distinguish candidates, retain the uncertainty.",
+        ),
+    )
     return "\n".join(lines)

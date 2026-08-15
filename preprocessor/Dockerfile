@@ -31,15 +31,16 @@ RUN hcli --disable-updates ida install \
     --install-dir ${IDA_INSTALL_DIR} \
     --yes /tmp/ida-pro_93_x64linux.run && \
     mkdir -p /root/.idapro && cp /tmp/keygen.py ${IDA_INSTALL_DIR}/keygen.py && \
-    find /tmp -name "*.hexlic" -exec cp {} /root/.idapro/ \; && \
     rm -rf /tmp/* /root/.cache/* && \
     cd ${IDA_INSTALL_DIR} && python3 keygen.py && rm keygen.py
 
 # ─── Stage 2: Install BinDiff CLI ──────────────────────────────────────
 FROM base AS bindiff-installer
 
+ARG BINDIFF_SHA256=821990e3974a9df6733794370e485486ac276ba5d777a06b4ebe575f092f4dda
 RUN wget -q "https://github.com/google/bindiff/releases/download/v8/bindiff_8_amd64.deb" \
     -O /tmp/bindiff.deb && \
+    echo "${BINDIFF_SHA256}  /tmp/bindiff.deb" | sha256sum -c - && \
     apt-get update && \
     apt-get install -y --no-install-recommends /tmp/bindiff.deb && \
     rm /tmp/bindiff.deb && rm -rf /var/lib/apt/lists/*
@@ -48,8 +49,10 @@ RUN wget -q "https://github.com/google/bindiff/releases/download/v8/bindiff_8_am
 FROM alpine AS codeql-installer
 
 ARG CODEQL_VERSION=2.25.0
+ARG CODEQL_SHA256=8b899fd6cee6d87bd9847b6444b055e3aa061ff30ec56025e5946a117de6a361
 RUN mkdir -p /opt/codeql && \
     wget -q "https://github.com/github/codeql-cli-binaries/releases/download/v${CODEQL_VERSION}/codeql-linux64.zip" -O /tmp/codeql.zip && \
+    echo "${CODEQL_SHA256}  /tmp/codeql.zip" | sha256sum -c - && \
     unzip -q /tmp/codeql.zip -d /opt/ && \
     rm /tmp/codeql.zip
 

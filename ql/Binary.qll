@@ -11,7 +11,6 @@ private import dataflow.DecompileFlow as DecompileFlowImpl
 module Binary {
   class File = Files::File;
   class BinaryInput = Files::BinaryInput;
-  class Location = Files::Location;
   class Address = Files::Address;
   class DatabaseMetadata = Files::DatabaseMetadata;
   class Segment = Files::Segment;
@@ -67,6 +66,7 @@ module Binary {
   class HelperExpression = Pseudocode::HelperExpression;
   class MemberAccessExpression = Pseudocode::MemberAccessExpression;
   class PointerAccessExpression = Pseudocode::PointerAccessExpression;
+  class CastExpression = Pseudocode::CastExpression;
   class IndexExpression = Pseudocode::IndexExpression;
   class IfInstruction = Pseudocode::IfInstruction;
   class LoopInstruction = Pseudocode::LoopInstruction;

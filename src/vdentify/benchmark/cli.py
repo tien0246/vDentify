@@ -44,7 +44,8 @@ def _selected_cases(
             }
         )
     if not cases:
-        raise BenchmarkError("no benchmark cases match the requested filters")
+        msg = "no benchmark cases match the requested filters"
+        raise BenchmarkError(msg)
     return cases
 
 
@@ -79,7 +80,7 @@ def build_parser() -> argparse.ArgumentParser:
     build.add_argument("--force", action="store_true")
 
     run = subparsers.add_parser(
-        "run", help="Run vDentify using the model configured in .env"
+        "run", help="Run vDentify using the model configured in .env",
     )
     _add_filters(run)
     run_modes = run.add_mutually_exclusive_group()
@@ -124,14 +125,14 @@ def execute(args: argparse.Namespace) -> int:
 
         concurrency = load_llm_config().benchmark_concurrency
         cases = _selected_cases(
-            workspace, project=args.project, challenge=args.challenge
+            workspace, project=args.project, challenge=args.challenge,
         )
         build_records = build_cases(
-            workspace, cases, jobs=concurrency, force=args.force
+            workspace, cases, jobs=concurrency, force=args.force,
         )
         build_failures = [record for record in build_records if not record.ok]
         print(
-            f"Built {len(build_records) - len(build_failures)}/{len(build_records)} cases"
+            f"Built {len(build_records) - len(build_failures)}/{len(build_records)} cases",
         )
         for failure in build_failures:
             print(f"  {failure.case_id}: {failure.failure_stage}: {failure.detail}")
@@ -141,7 +142,7 @@ def execute(args: argparse.Namespace) -> int:
 
         config = load_llm_config()
         cases = _selected_cases(
-            workspace, project=args.project, challenge=args.challenge
+            workspace, project=args.project, challenge=args.challenge,
         )
         run_records = run_cases(
             workspace,
@@ -158,12 +159,12 @@ def execute(args: argparse.Namespace) -> int:
             record for record in run_records if record.status != "complete"
         ]
         print(
-            f"Completed {len(run_records) - len(run_failures)}/{len(run_records)} cases"
+            f"Completed {len(run_records) - len(run_failures)}/{len(run_records)} cases",
         )
         for run_failure in run_failures:
             print(
                 f"  {run_failure.case_id}: "
-                f"{run_failure.status}: {run_failure.detail}"
+                f"{run_failure.status}: {run_failure.detail}",
             )
         return 0
     if args.command == "evaluate":
@@ -175,7 +176,8 @@ def execute(args: argparse.Namespace) -> int:
         report = write_report(workspace)
         print(json.dumps(report, indent=2, sort_keys=True))
         return 0
-    raise BenchmarkError(f"unsupported command: {args.command}")
+    msg = f"unsupported command: {args.command}"
+    raise BenchmarkError(msg)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -187,8 +189,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     try:
         return execute(args)
-    except (BenchmarkError, DatasetError, ScoringError, OSError, ValueError) as error:
-        logger.error("%s", error)
+    except (BenchmarkError, DatasetError, ScoringError, OSError, ValueError):
+        # A handled, explained failure reported to the operator, not a crash.
+        logger.exception("benchmark command failed")
         return 1
 
 

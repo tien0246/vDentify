@@ -76,7 +76,10 @@ class TestModelChain:
                     function_name="luaY_parser",
                     function_address="0x22ef30",
                     change_description="Added stack depth limit check before recursive descent",
-                    reasoning="Patch adds bounds check preventing stack overflow via deeply nested input",
+                    reasoning=(
+                        "Patch adds bounds check preventing stack overflow "
+                        "via deeply nested input"
+                    ),
                     interesting_patterns=["Unbounded recursion in grammar rules"],
                     summary="Parser accepts arbitrary nesting depth, patch adds limit",
                 ),
@@ -93,7 +96,10 @@ class TestModelChain:
                     function_address="0x22ef30",
                     vulnerability_type="Stack Overflow",
                     cwe_id="CWE-121",
-                    root_cause="Parser allows unbounded recursion depth when processing nested expressions",
+                    root_cause=(
+                        "Parser allows unbounded recursion depth when "
+                        "processing nested expressions"
+                    ),
                     severity=SeverityLevel.HIGH,
                     cvss_estimate=7.5,
                     cvss_metrics=TEST_CVSS,
@@ -118,11 +124,14 @@ class TestModelChain:
                         ),
                     ],
                     verified=True,
-                    verification_evidence="Vuln version has no depth check; patched adds `if (depth > 200) luaD_throw()`",
+                    verification_evidence=(
+                        "Vuln version has no depth check; patched adds "
+                        "`if (depth > 200) luaD_throw()`"
+                    ),
                     exploitation_primitive="Stack exhaustion via ~200 levels of nested parentheses",
                     trigger_analysis="Send EVAL command with Lua script: '(((((...)))))'",
                 ),
-            ]
+            ],
         )
 
     def _make_report(self, vuln: VulnAnalysisResult) -> VulnerabilityReport:
@@ -211,9 +220,7 @@ class TestModelChain:
         report_chain = report.findings[0].call_chain
         assert vuln_chain == report_chain == ["luaL_loadbuffer", "lua_load", "luaY_parser"]
 
-        assert analysis.analyses[0].interesting_patterns == [
-            "Unbounded recursion in grammar rules"
-        ]
+        assert analysis.analyses[0].interesting_patterns == ["Unbounded recursion in grammar rules"]
 
 
 # ===========================================================================
@@ -260,9 +267,7 @@ class TestPreprocessingCache:
 
         output = tmp_path / "output"
         output.mkdir()
-        write_cache_manifest(
-            output, vuln, patched, tool_versions={"codeql": "2.20"}
-        )
+        write_cache_manifest(output, vuln, patched, tool_versions={"codeql": "2.20"})
 
         import json
 

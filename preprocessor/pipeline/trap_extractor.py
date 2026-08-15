@@ -78,9 +78,12 @@ def extract_trap_isolated(
     )
     result = subprocess.run(command, cwd=output_dir, text=True, check=False)
     if result.returncode != 0:
-        raise RuntimeError(
+        msg = (
             f"ida-domain extraction worker failed for {binary_path} "
             f"with exit code {result.returncode}"
+        )
+        raise RuntimeError(
+            msg,
         )
     return output_dir
 
@@ -108,6 +111,7 @@ def extract_trap(
 
     Raises:
         RuntimeError: If TRAP extraction fails.
+
     """
     # Add /app to sys.path so `extractor` package is importable
     app_dir = str(Path(__file__).parent.parent)
@@ -119,7 +123,7 @@ def extract_trap(
     output_dir.mkdir(parents=True, exist_ok=True)
     source_archive_dir.mkdir(parents=True, exist_ok=True)
 
-    logger.info(f"Extracting TRAP files: {binary_path}")
+    logger.info("Extracting TRAP files: %s", binary_path)
     start_time = time.time()
 
     try:
@@ -137,10 +141,11 @@ def extract_trap(
         )
         extractor.extract()
     except Exception as e:
-        raise RuntimeError(f"TRAP extraction failed for {binary_path}: {e}") from e
+        msg = f"TRAP extraction failed for {binary_path}: {e}"
+        raise RuntimeError(msg) from e
 
     elapsed = time.time() - start_time
-    logger.info(f"TRAP extraction took {elapsed:.2f}s for {binary_path.name}")
+    logger.info("TRAP extraction took %.2fs for %s", elapsed, binary_path.name)
 
     return output_dir
 

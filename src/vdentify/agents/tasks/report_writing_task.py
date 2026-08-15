@@ -153,6 +153,7 @@ def create_report_writing_task(
         vuln_analysis_task: Upstream vulnerability analysis task.
         deep_analysis_json: Serialized ``DeepAnalysisResult`` for report context.
         diff_check_json: Serialized ``DiffCheckResult`` for report context.
+
     """
     from crewai import Task
 

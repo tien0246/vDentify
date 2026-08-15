@@ -37,7 +37,7 @@ MAX_PAGE_SIZE = 200
 # deterministic executor requests explicitly.
 #
 # Both an omitted argument and an explicit null resolve to these values. The null
-# case is not hypothetical: CrewAI's MCP adapter turns every optional parameter
+# case is not hypothetical. CrewAI's MCP adapter turns every optional parameter
 # into ``Optional[int] = None`` and forwards ``offset=None`` when the model leaves
 # it out, so a parameter that merely carries a default would still be rejected by
 # schema validation before the tool body ran.
@@ -45,7 +45,7 @@ DEFAULT_PAGE_OFFSET = 0
 DEFAULT_PAGE_SIZE = MAX_PAGE_SIZE
 
 _INVALID_PAGINATION = json.dumps(
-    {"status": "failure", "error": "invalid pagination"}
+    {"status": "failure", "error": "invalid pagination"},
 )
 
 
@@ -68,7 +68,8 @@ def _resolve_ql_lib_dir() -> Path:
     if configured := os.getenv("VDENTIFY_QL_DIR"):
         ql_dir = Path(configured).expanduser().resolve()
         if not (ql_dir / "Binary.qll").is_file():
-            raise RuntimeError(f"VDENTIFY_QL_DIR does not contain Binary.qll: {ql_dir}")
+            msg = f"VDENTIFY_QL_DIR does not contain Binary.qll: {ql_dir}"
+            raise RuntimeError(msg)
         return ql_dir
 
     server_path = Path(__file__).resolve()
@@ -80,7 +81,8 @@ def _resolve_ql_lib_dir() -> Path:
         if (candidate / "Binary.qll").is_file():
             return candidate.resolve()
     searched = ", ".join(str(candidate) for candidate in candidates)
-    raise RuntimeError(f"Unable to locate ql/Binary.qll; searched: {searched}")
+    msg = f"Unable to locate ql/Binary.qll; searched: {searched}"
+    raise RuntimeError(msg)
 
 
 def _resolve_codeql_executable() -> str:
@@ -96,7 +98,8 @@ def _resolve_codeql_executable() -> str:
 
     if resolved := shutil.which("codeql"):
         return resolved
-    raise RuntimeError("CodeQL executable not found; set CODEQL_BINARY_PATH or add codeql to PATH")
+    msg = "CodeQL executable not found; set CODEQL_BINARY_PATH or add codeql to PATH"
+    raise RuntimeError(msg)
 
 
 # Temp query files live beside Binary.qll so `import Binary` resolves.
@@ -111,7 +114,7 @@ def _codeql_runtime() -> PersistentCodeQLRuntime:
         with _CODEQL_RUNTIME_CREATION_LOCK:
             if _CODEQL_RUNTIME is None:
                 _CODEQL_RUNTIME = PersistentCodeQLRuntime(
-                    _resolve_codeql_executable(), _QL_LIB_DIR.parent
+                    _resolve_codeql_executable(), _QL_LIB_DIR.parent,
                 )
     return _CODEQL_RUNTIME
 
@@ -121,7 +124,7 @@ InputRole = Literal["before", "after"]
 
 class _LiefBinary(Protocol):
     def get_content_from_virtual_address(
-        self, virtual_address: int, size: int
+        self, virtual_address: int, size: int,
     ) -> bytes | memoryview: ...
 
 
@@ -185,22 +188,28 @@ def _validate_database_path(database_path: str) -> str:
     """Validate and normalize a binary CodeQL database path."""
     path = Path(database_path)
     if not path.is_absolute():
-        raise ValueError(
+        msg = (
             "database_path must be the absolute path supplied by the task "
             f"context, got {database_path!r}"
+        )
+        raise ValueError(
+            msg,
         )
     resolved = path.resolve()
     output_root = Path(os.environ.get("VDENTIFY_OUTPUT_ROOT", "/data/output")).resolve()
     try:
         resolved.relative_to(output_root)
     except ValueError as error:
-        raise ValueError(f"CodeQL database path escapes output root: {database_path!r}") from error
+        msg = f"CodeQL database path escapes output root: {database_path!r}"
+        raise ValueError(msg) from error
     if not resolved.is_dir():
-        raise ValueError(f"CodeQL database directory does not exist: {resolved}")
+        msg = f"CodeQL database directory does not exist: {resolved}"
+        raise ValueError(msg)
 
     dbscheme = resolved / "db-binary" / "binary.dbscheme"
     if not dbscheme.is_file():
-        raise ValueError(f"Not a binary CodeQL database: missing {dbscheme}")
+        msg = f"Not a binary CodeQL database: missing {dbscheme}"
+        raise ValueError(msg)
     return str(resolved)
 
 
@@ -300,14 +309,14 @@ def _query_instruction_fingerprints(
                 int(index),
                 mnemonic,
                 operand,
-            )
+            ),
         )
     return {
         key: hashlib.sha256(
             json.dumps(
                 [(mnemonic, index, operand) for _, index, mnemonic, operand in sorted(entries)],
                 separators=(",", ":"),
-            ).encode("utf-8")
+            ).encode("utf-8"),
         ).hexdigest()
         for key, entries in grouped.items()
     }
@@ -325,6 +334,13 @@ class _StructuredExpressionNode:
     local_variable_index: str
     value_kind: str
     value: str
+    #: ``"member_offset:<n>"`` or ``"access_size:<n>"`` for the two node kinds
+    #: whose meaning is carried by a number rather than by tree shape, and ``""``
+    #: for every other node. Which field a struct access reads and how wide a
+    #: dereference is are properties of the node itself, so without them two
+    #: operations that touch different fields, or read different widths through
+    #: the same pointer, encode identically and the diff reports no change.
+    access_detail: str
 
 
 @dataclass
@@ -384,6 +400,10 @@ def _canonical_structured_operation(
             result["local"] = node.local_variable_index
         elif node.value_kind:
             result[node.value_kind] = node.value
+        for detail in node.access_detail.split("|"):
+            if detail:
+                detail_kind, _, detail_value = detail.partition(":")
+                result[detail_kind] = detail_value
         child_items = children.get(index, [])
         if child_items:
             result["children"] = [
@@ -467,7 +487,7 @@ def _query_structured_operations(
           Binary::PseudocodeNode parent, string inputRole,
           string functionAddress, int expressionIndex, int parentIndex,
           int childIndex, string childRole, string localVariableIndex,
-          string valueKind, string value
+          string valueKind, string value, string accessDetail
         where input.getFile() = f.getFile() and inputRole = input.getRole() and
           functionAddress = f.getAddressStart() and
           expressionIndex = expression.getIndex() and parentIndex = parent.getIndex() and
@@ -500,14 +520,38 @@ def _query_structured_operations(
               not exists(Binary::ObjectExpression object | object = expression) and
               not exists(Binary::HelperExpression helper | helper = expression) and
               valueKind = "" and value = ""
-          )
+          ) and
+          // Semantics a node carries as a number or a type rather than as tree
+          // shape, joined into one value. A member dereference holds two of them
+          // at once -- a field offset and a width -- so enumerating the cases
+          // separately produced two rows for one node, and the reader keys nodes
+          // by index, which silently kept whichever arrived last. Composing the
+          // applicable parts yields exactly one value per node however many
+          // apply, and the empty string where none does.
+          accessDetail = concat(string part |
+            part = "member_offset:" +
+              expression.(Binary::MemberAccessExpression).getMemberOffset().toString()
+            or
+            part = "access_size:" +
+              expression.(Binary::PointerAccessExpression).getAccessSize().toString()
+            or
+            // A conversion's target type is the operation, not metadata about
+            // it: without this a widening or narrowing cast changed nothing the
+            // key could see, so (uint8_t)x becoming (uint64_t)x was reported as
+            // no change at all. Only conversions carry it -- for an ordinary
+            // node the type is the decompiler's inference about a value, and
+            // making every node type-sensitive would report inference drift as
+            // a semantic change.
+            part = "cast_type:" +
+              expression.(Binary::CastExpression).getTargetType().getSpelling()
+          | part, "|" order by part)
         select inputRole, f.getName(), functionAddress, expressionIndex,
           parentIndex, childIndex, childRole, expression.getOp(),
-          localVariableIndex, valueKind, value
+          localVariableIndex, valueKind, value, accessDetail
         order by inputRole, functionAddress, expressionIndex
     """
     operations: dict[
-        tuple[str, str, str], dict[int, _StructuredOperation]
+        tuple[str, str, str], dict[int, _StructuredOperation],
     ] = {}
     for row in _run_json_query(root_query):
         (
@@ -547,6 +591,7 @@ def _query_structured_operations(
             local_variable_index,
             value_kind,
             value,
+            access_detail,
         ) = row
         key = (str(role), str(name), str(function_address))
         nodes.setdefault(key, {})[int(expression_index)] = _StructuredExpressionNode(
@@ -558,28 +603,30 @@ def _query_structured_operations(
             local_variable_index=str(local_variable_index),
             value_kind=str(value_kind),
             value=str(value),
+            access_detail=str(access_detail),
         )
 
     traits: dict[tuple[str, str, str], dict[int, set[str]]] = {}
     if _database_has_relation("pseudocode_node_traits"):
         trait_query = f"""
             import Binary
+            import optional.PseudocodeTraits
             from Binary::BinaryInput input, Binary::Function f,
               Binary::PseudocodeNode node, string inputRole,
               string functionAddress, int nodeIndex, string trait
             where input.getFile() = f.getFile() and inputRole = input.getRole() and
               functionAddress = f.getAddressStart() and nodeIndex = node.getIndex() and
               ({" or ".join(filters)}) and node.getFunction() = f and
-              trait = node.getTrait()
+              trait = pseudocodeNodeTrait(node)
             select inputRole, f.getName(), functionAddress, nodeIndex, trait
             order by inputRole, functionAddress, nodeIndex, trait
         """
         for role, name, function_address, node_index, trait in _run_json_query(
-            trait_query
+            trait_query,
         ):
             key = (str(role), str(name), str(function_address))
             traits.setdefault(key, {}).setdefault(int(node_index), set()).add(
-                str(trait)
+                str(trait),
             )
 
     return {
@@ -593,7 +640,7 @@ def _query_structured_operations(
                 "expression_op": operation.root_op,
                 "text": operation.text,
                 "canonical": _canonical_structured_operation(
-                    operation, nodes.get(key, {})
+                    operation, nodes.get(key, {}),
                 ),
                 "signals": _structured_operation_traits(
                     operation,
@@ -622,7 +669,7 @@ _STRUCTURED_LOCAL_FIELD = re.compile(r'"local":"(\d+)"')
 
 
 def _structured_operation_key(
-    operation: _StructuredOperationRecord, canonical: str
+    operation: _StructuredOperationRecord, canonical: str,
 ) -> str:
     return f"{operation['instruction_op']}\0{operation['expression_op']}\0{canonical}"
 
@@ -671,14 +718,14 @@ def _local_index_bijection(
             if after_index >= len(after_operations):
                 break
             before_locals = _STRUCTURED_LOCAL_FIELD.findall(
-                before_operations[before_index]["canonical"]
+                before_operations[before_index]["canonical"],
             )
             after_locals = _STRUCTURED_LOCAL_FIELD.findall(
-                after_operations[after_index]["canonical"]
+                after_operations[after_index]["canonical"],
             )
             if len(before_locals) != len(after_locals):
                 continue
-            for before_local, after_local in zip(before_locals, after_locals):
+            for before_local, after_local in zip(before_locals, after_locals, strict=False):
                 votes.setdefault(before_local, {})
                 votes[before_local][after_local] = (
                     votes[before_local].get(after_local, 0) + 1
@@ -690,15 +737,32 @@ def _local_index_bijection(
     mapping: dict[str, str] = {}
     claimed: set[str] = set()
     for before_local, counts in sorted(
-        votes.items(), key=lambda item: (-sum(item[1].values()), item[0])
+        votes.items(), key=lambda item: (-sum(item[1].values()), item[0]),
     ):
         for after_local, _ in sorted(
-            counts.items(), key=lambda item: (-item[1], item[0])
+            counts.items(), key=lambda item: (-item[1], item[0]),
         ):
             if after_local not in claimed:
                 mapping[before_local] = after_local
                 claimed.add(after_local)
                 break
+
+    # An exchange is the one renumbering this cannot tell from a real change.
+    # Locals are erased before shapes are aligned, so ``a = b`` and ``b = a``
+    # match as the same shape, and the vote read off that single pair says a
+    # maps to b and b maps to a -- a mapping learned from the very operation it
+    # then reports as unchanged. Genuine renumbering moves a local everywhere it
+    # is used, so it is attested by more than the one operation it would
+    # neutralize; an exchange attested only once is dropped, and both locals stay
+    # their own index so the operation is compared as it was written.
+    for before_local, after_local in sorted(mapping.items()):
+        if mapping.get(after_local) != before_local or before_local == after_local:
+            continue
+        forward = votes.get(before_local, {}).get(after_local, 0)
+        backward = votes.get(after_local, {}).get(before_local, 0)
+        if forward < 2 or backward < 2:
+            mapping.pop(before_local, None)
+            mapping.pop(after_local, None)
     return mapping
 
 
@@ -733,7 +797,7 @@ def _canonical_tree_with_abstract_locals(
             else:
                 identity = f"{side}:{raw_local}"
             normalized[key] = local_identities.setdefault(
-                identity, len(local_identities)
+                identity, len(local_identities),
             )
         return normalized
 
@@ -764,7 +828,7 @@ def _semantic_hunk_fingerprint(
                     "expression_op": operation["expression_op"],
                     "tree": _canonical_tree_with_abstract_locals(
                         operation["canonical"],
-                        side=cast(Literal["before", "after"], side),
+                        side=cast("Literal['before', 'after']", side),
                         before_to_after=before_to_after,
                         local_identities=local_identities,
                     ),
@@ -852,7 +916,7 @@ def _diff_structured_operations(
                     for side in ("before", "after")
                     if side_operation_counts[side]
                 ],
-            }
+            },
         )
     return hunks, hunk_offset + len(selected_groups) < len(groups)
 
@@ -879,7 +943,7 @@ def compare_function_evidence_batch(
             {
                 "status": "failure",
                 "error": f"candidates exceeds maximum {MAX_BATCH_CANDIDATES}",
-            }
+            },
         )
     if min(hunk_offset, hunk_limit, context_lines, hunk_line_limit) < 0:
         return json.dumps({"status": "failure", "error": "limits must be non-negative"})
@@ -909,7 +973,7 @@ def compare_function_evidence_batch(
                 {
                     "status": "failure",
                     "error": f"candidate {candidate_id!r} has no function selector",
-                }
+                },
             )
         before_matches = _resolve_contexts(contexts["before"], before_selector)
         after_matches = _resolve_contexts(contexts["after"], after_selector)
@@ -918,7 +982,7 @@ def compare_function_evidence_batch(
                 {
                     "status": "failure",
                     "error": f"candidate {candidate_id!r} resolved ambiguously",
-                }
+                },
             )
         before_context = before_matches[0] if before_matches else None
         after_context = after_matches[0] if after_matches else None
@@ -930,7 +994,7 @@ def compare_function_evidence_batch(
                     "role": "before",
                     "selector": before_selector,
                     "error": f"before selector not found: {before_selector}",
-                }
+                },
             )
         if after_selector and after_context is None:
             return json.dumps(
@@ -940,19 +1004,19 @@ def compare_function_evidence_batch(
                     "role": "after",
                     "selector": after_selector,
                     "error": f"after selector not found: {after_selector}",
-                }
+                },
             )
 
         before_digest = (
             instruction_fingerprints.get(
-                ("before", before_context["name"], before_context["address"]), ""
+                ("before", before_context["name"], before_context["address"]), "",
             )
             if before_context
             else ""
         )
         after_digest = (
             instruction_fingerprints.get(
-                ("after", after_context["name"], after_context["address"]), ""
+                ("after", after_context["name"], after_context["address"]), "",
             )
             if after_context
             else ""
@@ -963,14 +1027,14 @@ def compare_function_evidence_batch(
         after_code = after_context["decompiled_code"] if after_context else ""
         before_structured_operations = (
             structured_operations.get(
-                ("before", before_context["name"], before_context["address"]), []
+                ("before", before_context["name"], before_context["address"]), [],
             )
             if before_context
             else []
         )
         after_structured_operations = (
             structured_operations.get(
-                ("after", after_context["name"], after_context["address"]), []
+                ("after", after_context["name"], after_context["address"]), [],
             )
             if after_context
             else []
@@ -1033,7 +1097,7 @@ def compare_function_evidence_batch(
                 "added_strings": sorted(after_strings - before_strings)[:MAX_CONTEXT_ITEMS],
                 "removed_strings": sorted(before_strings - after_strings)[:MAX_CONTEXT_ITEMS],
                 "has_more_structured_diff_hunks": has_more_structured_hunks,
-            }
+            },
         )
     return json.dumps({"status": "success", "candidates": evidence})
 
@@ -1042,7 +1106,8 @@ def _function_selector(variable: str, function_name_or_address: str) -> str:
     """Build a QL predicate from a validated address or escaped name."""
     if function_name_or_address.startswith("0x"):
         if re.fullmatch(r"0x[0-9a-fA-F]+", function_name_or_address) is None:
-            raise ValueError("Invalid hexadecimal function address")
+            msg = "Invalid hexadecimal function address"
+            raise ValueError(msg)
         significant_digits = function_name_or_address[2:].lstrip("0") or "0"
         address_pattern = f"^0x0*{significant_digits.lower()}$"
         return f"{variable}.getAddressStart().regexpMatch({json.dumps(address_pattern)})"
@@ -1056,7 +1121,8 @@ def _function_filter(function_name_or_address: str) -> str:
 def _address_match(expression: str, address: str) -> str:
     """Return a QL predicate that compares a padded hexadecimal address value."""
     if re.fullmatch(r"0x[0-9a-fA-F]+", address) is None:
-        raise ValueError(f"address must be hexadecimal, got {address!r}")
+        msg = f"address must be hexadecimal, got {address!r}"
+        raise ValueError(msg)
     significant_digits = address[2:].lstrip("0") or "0"
     pattern = f"^0x0*{significant_digits.lower()}$"
     return f"{expression}.regexpMatch({json.dumps(pattern)})"
@@ -1089,7 +1155,8 @@ def _build_function_context_batch_query(
         if selector
     ]
     if not filters:
-        raise ValueError("at least one function selector is required")
+        msg = "at least one function selector is required"
+        raise ValueError(msg)
     return _build_function_context_query_from_filter(" or ".join(filters))
 
 
@@ -1182,7 +1249,7 @@ def _execute_function_context_query(
     query_path = None
     try:
         with tempfile.NamedTemporaryFile(
-            mode="w", suffix=".ql", dir=_QL_LIB_DIR, delete=False
+            mode="w", suffix=".ql", dir=_QL_LIB_DIR, delete=False,
         ) as tmp:
             tmp.write(query)
             query_path = tmp.name
@@ -1233,21 +1300,21 @@ def _execute_function_context_query(
                     {
                         "name": value,
                         "address": related_address,
-                    }
+                    },
                 )
             elif kind == "callee":
                 context["callees"].append(
                     {
                         "name": value,
                         "address": related_address,
-                    }
+                    },
                 )
             elif kind == "string":
                 context["strings"].append(
                     {
                         "value": value,
                         "address": related_address,
-                    }
+                    },
                 )
             elif kind == "analysis_status":
                 context["analysis_status"].append(
@@ -1256,7 +1323,7 @@ def _execute_function_context_query(
                         "status": analysis_status,
                         "error_kind": error_kind,
                         "message": error_message,
-                    }
+                    },
                 )
             elif kind == "flirt_name":
                 context["name_provenance"] = {
@@ -1279,8 +1346,8 @@ def _execute_function_context_query(
             for role in roles
         }
     finally:
-        if query_path and os.path.exists(query_path):
-            os.unlink(query_path)
+        if query_path:
+            Path(query_path).unlink(missing_ok=True)
 
 
 def _resolve_contexts(contexts: list[dict], selector: str) -> list[dict]:
@@ -1295,9 +1362,34 @@ def _resolve_contexts(contexts: list[dict], selector: str) -> list[dict]:
 QUERY_CACHE_LIMIT = 512
 """Distinct queries whose answers are retained per database."""
 
+QUERY_CACHE_CELL_LIMIT = 2_000_000
+"""Total cells retained across all entries.
+
+Counting entries alone bounded nothing that matters: answers differ in size by
+orders of magnitude, and a single def-use listing measured 30,201 rows of 16
+columns — some 483,000 cells, around 29 MB once held as Python objects — while
+the endpoint that asked for it returns at most 200 rows. Five hundred and twelve
+of those would be several gigabytes. A cell is a rough unit, but it is
+proportional to what the answer actually costs to hold.
+"""
+
+QUERY_CACHE_ENTRY_CELL_LIMIT = 200_000
+"""Largest single answer worth retaining.
+
+An answer bigger than this evicts most of the cache to make room for one entry,
+and the queries that produce them are the aggregates and full listings that are
+asked once. Declining to retain them keeps the cache for the repeats it exists
+to serve — one measured candidate repeated 35 of its 70 distinct argument sets.
+"""
+
 _QUERY_CACHE: OrderedDict[str, list[list]] = OrderedDict()
+_QUERY_CACHE_CELLS = 0
 _QUERY_CACHE_IDENTITY: tuple[str, int, int] | None = None
 _QUERY_CACHE_LOCK = threading.Lock()
+
+
+def _tuple_cells(tuples: list[list]) -> int:
+    return sum(len(row) for row in tuples)
 
 
 def _cached_query_tuples(query: str) -> list[list] | None:
@@ -1315,11 +1407,12 @@ def _cached_query_tuples(query: str) -> list[list] | None:
     design, so it cannot span the rounds where the repeats happen. Deterministic
     pipeline calls reach this path too.
     """
-    global _QUERY_CACHE_IDENTITY
+    global _QUERY_CACHE_IDENTITY, _QUERY_CACHE_CELLS
     identity = _database_identity()
     with _QUERY_CACHE_LOCK:
         if identity != _QUERY_CACHE_IDENTITY:
             _QUERY_CACHE.clear()
+            _QUERY_CACHE_CELLS = 0
             _QUERY_CACHE_IDENTITY = identity
             return None
         tuples = _QUERY_CACHE.get(query)
@@ -1330,13 +1423,24 @@ def _cached_query_tuples(query: str) -> list[list] | None:
 
 
 def _retain_query_tuples(query: str, tuples: list[list]) -> None:
+    global _QUERY_CACHE_CELLS
+    cells = _tuple_cells(tuples)
+    if cells > QUERY_CACHE_ENTRY_CELL_LIMIT:
+        return
     with _QUERY_CACHE_LOCK:
         if _database_identity() != _QUERY_CACHE_IDENTITY:
             return
+        previous = _QUERY_CACHE.pop(query, None)
+        if previous is not None:
+            _QUERY_CACHE_CELLS -= _tuple_cells(previous)
         _QUERY_CACHE[query] = [list(row) for row in tuples]
-        _QUERY_CACHE.move_to_end(query)
-        while len(_QUERY_CACHE) > QUERY_CACHE_LIMIT:
-            _QUERY_CACHE.popitem(last=False)
+        _QUERY_CACHE_CELLS += cells
+        while _QUERY_CACHE and (
+            len(_QUERY_CACHE) > QUERY_CACHE_LIMIT
+            or _QUERY_CACHE_CELLS > QUERY_CACHE_CELL_LIMIT
+        ):
+            _, evicted = _QUERY_CACHE.popitem(last=False)
+            _QUERY_CACHE_CELLS -= _tuple_cells(evicted)
 
 
 def _run_json_query(query: str) -> list[list]:
@@ -1346,25 +1450,26 @@ def _run_json_query(query: str) -> list[list]:
     query_path = None
     try:
         with tempfile.NamedTemporaryFile(
-            mode="w", suffix=".ql", dir=_QL_LIB_DIR, delete=False
+            mode="w", suffix=".ql", dir=_QL_LIB_DIR, delete=False,
         ) as tmp:
             tmp.write(query)
             query_path = tmp.name
         result = _execute_query_json(_configured_database_path(), query_path)
         if result.get("status") != "success":
             raise RuntimeError(result.get("error", "CodeQL query failed"))
-        tuples = cast(list[list], result["tuples"])
+        tuples = cast("list[list]", result["tuples"])
         _retain_query_tuples(query, tuples)
         return tuples
     finally:
-        if query_path and os.path.exists(query_path):
-            os.unlink(query_path)
+        if query_path:
+            Path(query_path).unlink(missing_ok=True)
 
 
 def _parse_address(address: str) -> int:
     """Parse a canonical hexadecimal virtual address."""
     if re.fullmatch(r"0x[0-9a-fA-F]+", address) is None:
-        raise ValueError(f"address must be hexadecimal, got {address!r}")
+        msg = f"address must be hexadecimal, got {address!r}"
+        raise ValueError(msg)
     return int(address, 16)
 
 
@@ -1392,8 +1497,9 @@ def _resolve_address_selector(role: InputRole, selector: str) -> int:
         order by resolvedAddress
     """)
     if len(rows) != 1:
+        msg = f"address selector {selector!r} resolved to {len(rows)} addresses for role {role!r}"
         raise RuntimeError(
-            f"address selector {selector!r} resolved to {len(rows)} addresses for role {role!r}"
+            msg,
         )
     return _parse_address(str(rows[0][0]))
 
@@ -1408,11 +1514,13 @@ def _resolve_archived_binary(role: InputRole) -> tuple[Path, str]:
     """
     rows = _run_json_query(query)
     if len(rows) != 1:
-        raise RuntimeError(f"role {role!r} resolved to {len(rows)} binary inputs")
+        msg = f"role {role!r} resolved to {len(rows)} binary inputs"
+        raise RuntimeError(msg)
     logical_name = str(rows[0][0])
     relative = Path(logical_name)
     if relative.is_absolute() or ".." in relative.parts:
-        raise RuntimeError(f"unsafe binary input path: {logical_name!r}")
+        msg = f"unsafe binary input path: {logical_name!r}"
+        raise RuntimeError(msg)
     role_relative = Path(*relative.parts[1:]) if relative.parts[:1] == (role,) else relative
     output_root = Path(os.environ.get("VDENTIFY_OUTPUT_ROOT", "/data/output")).resolve()
     archive_root = (output_root / "inputs" / role / "source-archive").resolve()
@@ -1420,9 +1528,11 @@ def _resolve_archived_binary(role: InputRole) -> tuple[Path, str]:
     try:
         binary_path.relative_to(archive_root)
     except ValueError as error:
-        raise RuntimeError(f"binary input path escapes archive: {logical_name!r}") from error
+        msg = f"binary input path escapes archive: {logical_name!r}"
+        raise RuntimeError(msg) from error
     if not binary_path.is_file():
-        raise RuntimeError(f"archived binary does not exist: {binary_path}")
+        msg = f"archived binary does not exist: {binary_path}"
+        raise RuntimeError(msg)
     return binary_path, logical_name
 
 
@@ -1490,8 +1600,9 @@ def _memory_image(role: InputRole) -> _BinaryMemoryImage:
 
         parsed_binary = lief.parse(binary_path)
         if parsed_binary is None:
-            raise RuntimeError(f"LIEF could not parse {logical_name}")
-        binary = cast(_LiefBinary, parsed_binary)
+            msg = f"LIEF could not parse {logical_name}"
+            raise RuntimeError(msg)
+        binary = cast("_LiefBinary", parsed_binary)
         image = _BinaryMemoryImage(
             path=binary_path,
             logical_name=logical_name,
@@ -1512,7 +1623,8 @@ def _read_image(image: _BinaryMemoryImage, address: int, length: int) -> tuple[b
             return content, True
         content = bytes(image.binary.get_content_from_virtual_address(address, length))
         if len(content) != length:
-            raise RuntimeError(f"requested {length} bytes but only {len(content)} are mapped")
+            msg = f"requested {length} bytes but only {len(content)} are mapped"
+            raise RuntimeError(msg)
         image.reads[key] = content
         if len(image.reads) > MAX_MEMORY_READ_CACHE_ENTRIES:
             image.reads.popitem(last=False)
@@ -1538,7 +1650,7 @@ def read_memory(role: InputRole, address: str, length: int) -> str:
             {
                 "status": "failure",
                 "error": f"length must be between 1 and {MAX_MEMORY_READ_BYTES}",
-            }
+            },
         )
     try:
         virtual_address = _resolve_address_selector(role, address)
@@ -1575,10 +1687,10 @@ def read_memory(role: InputRole, address: str, length: int) -> str:
                 "hex": content.hex(),
                 "ascii": _memory_ascii(content),
                 "string": _terminated_string(content),
-            }
+            },
         )
     except Exception as error:
-        logger.error("read_memory failed: %s", error)
+        logger.exception("read_memory failed")
         return json.dumps({"status": "failure", "error": str(error)})
 
 
@@ -1658,10 +1770,10 @@ def get_address_references(
                     }
                     for row in page_rows
                 ],
-            }
+            },
         )
     except Exception as error:
-        logger.error("get_address_references failed: %s", error)
+        logger.exception("get_address_references failed")
         return json.dumps({"status": "failure", "error": str(error)})
 
 
@@ -1740,7 +1852,8 @@ def get_microcode_slice(
         )
         identities = {(str(row[0]), str(row[1])) for row in [*summary_rows, *rows]}
         if len(identities) > 1:
-            raise RuntimeError(f"selector {function_name_or_address!r} resolved ambiguously")
+            msg = f"selector {function_name_or_address!r} resolved ambiguously"
+            raise RuntimeError(msg)
         page_rows = rows[offset : offset + limit]
         function_name, function_address = identities.pop() if identities else ("", "")
         return json.dumps(
@@ -1777,10 +1890,10 @@ def get_microcode_slice(
                     }
                     for row in page_rows
                 ],
-            }
+            },
         )
     except Exception as error:
-        logger.error("get_microcode_slice failed: %s", error)
+        logger.exception("get_microcode_slice failed")
         return json.dumps({"status": "failure", "error": str(error)})
 
 
@@ -1829,7 +1942,8 @@ def _query_assembly(role: InputRole, selector: str) -> tuple[str, str, list[dict
     rows = _run_json_query(query)
     identities = {(str(row[0]), str(row[1])) for row in rows}
     if len(identities) != 1:
-        raise RuntimeError(f"selector {selector!r} resolved to {len(identities)} functions")
+        msg = f"selector {selector!r} resolved to {len(identities)} functions"
+        raise RuntimeError(msg)
     function_name, function_address = identities.pop()
     instructions: list[dict] = []
     current_address = ""
@@ -1841,7 +1955,7 @@ def _query_assembly(role: InputRole, selector: str) -> tuple[str, str, list[dict
                     "address": instruction_address,
                     "mnemonic": row[3],
                     "operands": [],
-                }
+                },
             )
             current_address = instruction_address
         if int(row[4]) >= 0:
@@ -1889,7 +2003,7 @@ def get_assembly_diff(
         return json.dumps({"status": "failure", "error": "invalid hunk_offset"})
     try:
         before_name, before_address, before_instructions = _query_assembly(
-            "before", before_function
+            "before", before_function,
         )
         after_name, after_address, after_instructions = _query_assembly("after", after_function)
         before_normalized = [
@@ -1932,7 +2046,7 @@ def get_assembly_diff(
                     "after_start": group[0][3],
                     "after_end": group[-1][4],
                     "lines": lines,
-                }
+                },
             )
         return json.dumps(
             {
@@ -1945,10 +2059,10 @@ def get_assembly_diff(
                 "total_hunks": len(groups),
                 "hunks": hunks,
                 "has_more": hunk_offset + len(selected_groups) < len(groups),
-            }
+            },
         )
     except Exception as error:
-        logger.error("get_assembly_diff failed: %s", error)
+        logger.exception("get_assembly_diff failed")
         return json.dumps({"status": "failure", "error": str(error)})
 
 
@@ -2039,10 +2153,10 @@ def get_pseudocode(
                 "line_count": len(lines),
                 "content_digest": content_digest,
                 "code": numbered_code,
-            }
+            },
         )
     except Exception as error:
-        logger.error("get_pseudocode failed: %s", error)
+        logger.exception("get_pseudocode failed")
         return json.dumps({"status": "failure", "error": str(error)})
 
 
@@ -2100,6 +2214,13 @@ def get_function_types(
     """
     try:
         rows = _run_json_query(query)
+        identities = {(str(row[0]), str(row[1])) for row in rows}
+        if len(identities) > 1:
+            msg = f"selector {function_name_or_address!r} resolved ambiguously"
+            raise RuntimeError(
+                msg,
+            )
+        function_name, function_address = identities.pop() if identities else ("", "")
         page_rows = rows[offset : offset + limit]
         entries = [
             {
@@ -2118,17 +2239,17 @@ def get_function_types(
             {
                 "status": "success",
                 "role": role,
-                "function_name": rows[0][0] if rows else "",
-                "function_address": rows[0][1] if rows else "",
+                "function_name": function_name,
+                "function_address": function_address,
                 "offset": offset,
                 "total": len(rows),
                 "has_more": offset + len(page_rows) < len(rows),
                 "index_meaning": "decompiler local-variable number, not a parameter position",
                 "entries": entries,
-            }
+            },
         )
     except Exception as error:
-        logger.error("get_function_types failed: %s", error)
+        logger.exception("get_function_types failed")
         return json.dumps({"status": "failure", "error": str(error)})
 
 
@@ -2189,7 +2310,8 @@ def _microcode_operand_detail(
         )
     identities = {(str(row[0]), str(row[1])) for row in rows}
     if len(identities) != 1:
-        raise RuntimeError(f"selector {function_name_or_address!r} resolved ambiguously")
+        msg = f"selector {function_name_or_address!r} resolved ambiguously"
+        raise RuntimeError(msg)
     function_name, function_address = identities.pop()
     status = rows[0]
     if status[5] == "unavailable":
@@ -2241,7 +2363,7 @@ def check_local_microcode_def_use(
                     "Do not infer value flow from call adjacency alone.",
                 ],
                 "edges": [],
-            }
+            },
         )
     try:
         _parse_address(source_instruction_address)
@@ -2258,7 +2380,7 @@ def check_local_microcode_def_use(
                     "Use hexadecimal instruction addresses such as 0x401000.",
                 ],
                 "edges": [],
-            }
+            },
         )
     flow_query = f"""
         import Binary
@@ -2317,7 +2439,7 @@ def check_local_microcode_def_use(
                     "function_address": detail.function_address,
                     "reason": detail.reason,
                     "edges": [],
-                }
+                },
             )
         function_name = detail.function_name
         function_address = detail.function_address
@@ -2370,7 +2492,7 @@ def check_local_microcode_def_use(
                         "or cross-block flow."
                     ),
                     "edges": [],
-                }
+                },
             )
         return json.dumps(
             {
@@ -2383,10 +2505,10 @@ def check_local_microcode_def_use(
                 "scope": "same_block_direct_def_use",
                 "edge_count": len(edges),
                 "edges": edges,
-            }
+            },
         )
     except Exception as error:
-        logger.error("check_local_microcode_def_use failed: %s", error)
+        logger.exception("check_local_microcode_def_use failed")
         return json.dumps({"status": "failure", "error": str(error)})
 
 
@@ -2402,7 +2524,7 @@ SYSV_ARGUMENT_REGISTERS: tuple[tuple[str, ...], ...] = (
     ("r8", "r8d", "r8w", "r8b"),
     ("r9", "r9d", "r9w", "r9b"),
 )
-"""Integer argument registers in order, for the platform ABI these binaries use.
+"""Integer argument registers in order, for the System V AMD64 calling convention.
 
 A call that the decompiler did not lower with a typed signature carries no argument
 operands at all, which is the ordinary case for a call to a library or local
@@ -2410,7 +2532,52 @@ function. What it does carry is the architectural fact that the arguments were p
 in these registers before the branch, which is what a person reads off the
 disassembly. Aliases are listed with each position because a narrower write to the
 same register is the same argument.
+
+It is one convention written out by hand, so it holds only where that convention
+does. :func:`_sysv_abi_applies` decides that from the database rather than
+assuming it.
 """
+
+
+def _sysv_abi_applies() -> tuple[bool, str]:
+    """Whether the register table describes how this database passes arguments.
+
+    Applied to a binary built for another convention the table does not fail
+    loudly: a register absent from that architecture simply never matches, and
+    one that exists there means something else, so the answer is not "no
+    argument evidence" but a wrong argument list presented as a read off the
+    disassembly. Windows x86-64 is the case to keep in mind — same processor,
+    same register names, first four integer arguments in rcx, rdx, r8, r9 — so
+    the processor alone does not settle it and the object format is checked too.
+
+    The database records what it was built from, and nothing asked. Returning
+    the reason rather than raising lets the caller keep reporting the call sites
+    and the arguments the decompiler lowered itself, which are convention
+    independent, and withhold only the inferred positions.
+    """
+    rows = _run_json_query(
+        """
+        import Binary
+        from Binary::DatabaseMetadata metadata
+        select metadata.getArchitecture(), metadata.getBitness(),
+          metadata.getFormat()
+        """,
+    )
+    if not rows:
+        return False, "the database records no architecture metadata"
+    for architecture, bitness, file_format in rows:
+        if str(architecture) != "metapc" or int(bitness) != 64:
+            return False, (
+                "argument registers are only modelled for 64-bit x86; this "
+                f"database is {architecture} {bitness}-bit"
+            )
+        if not str(file_format).upper().startswith("ELF"):
+            return False, (
+                "argument registers are modelled for the System V AMD64 "
+                "convention, which this object format does not use: "
+                f"{file_format}"
+            )
+    return True, ""
 
 
 @mcp.tool()
@@ -2480,22 +2647,31 @@ def list_call_arguments(
         if callee_name_contains
         else ""
     )
+    # ``getIndex`` is the operand's position among the instruction's operands,
+    # which is not the parameter position this tool documents itself as
+    # reporting: measured on one database the two ran 2 -> 0, 3 -> 1, 4 -> 1,
+    # so the answer was shifted and, for the last pair, not even a function of
+    # the position asked about. The declared position is what
+    # ``microcode_call_arguments`` stores, reached through
+    # ``getArgumentIndex``. The two operand sets are the same set — 762 of each
+    # on that database, every call argument carrying role "argument" — so
+    # reading the declared index drops nothing.
     query = f"""
         import Binary
         from Binary::BinaryInput input, Binary::Function f,
-          Binary::MicrocodeInstruction call, Binary::MicrocodeOperand arg,
+          Binary::MicrocodeInstruction call, Binary::MicrocodeCallArgument arg,
           string callAddress, string callText, int argIndex, string argOperand,
-          string argType
+          string argType, string declaredType
         where input.getFile() = f.getFile() and
           input.getRole() = {json.dumps(role)} and
           {_function_filter(function_name_or_address)} and
           call.getBlock().getFunction() = f and
           arg.getInstruction() = call and arg.getRole() = "argument" and
           callAddress = call.getAddress() and callText = call.getText() and
-          argIndex = arg.getIndex() and argOperand = arg.getOperand() and
-          argType = arg.getType()
+          argIndex = arg.getArgumentIndex() and argOperand = arg.getOperand() and
+          argType = arg.getType() and declaredType = arg.getTypeName()
           {callee_filter}
-        select callAddress, callText, argIndex, argOperand, argType
+        select callAddress, callText, argIndex, argOperand, argType, declaredType
         order by callAddress, argIndex
     """
     site_query = f"""
@@ -2514,7 +2690,7 @@ def list_call_arguments(
     definition_query = f"""
         import Binary
         from Binary::BinaryInput input, Binary::Function f,
-          Binary::MicrocodeDefUseEdge edge, Binary::MicrocodeOperand arg,
+          Binary::MicrocodeDefUseEdge edge, Binary::MicrocodeCallArgument arg,
           string callAddress, int argIndex, string defAddress, string defText,
           string storageKey
         where input.getFile() = f.getFile() and
@@ -2523,7 +2699,12 @@ def list_call_arguments(
           edge.getFunction() = f and
           arg = edge.getUse() and arg.getRole() = "argument" and
           callAddress = arg.getInstruction().getAddress() and
-          argIndex = arg.getIndex() and
+          // The declared position, matching the argument query above. These two
+          // results are joined on (call address, position), so the moment one
+          // side reads the declared index and the other the operand index the
+          // join stops matching and every argument reports no reaching
+          // definition — an edge that exists, presented as an edge that does not.
+          argIndex = arg.getArgumentIndex() and
           defAddress = edge.getDefinition().getInstruction().getAddress() and
           defText = edge.getDefinition().getInstruction().getText() and
           storageKey = edge.getStorageKey()
@@ -2541,8 +2722,13 @@ def list_call_arguments(
                 "reason": detail.reason,
                 "call_sites": [],
             })
+        # Both of the remaining argument queries are skipped for the index form.
+        # They ran unconditionally, so the cheap read paid for the reaching
+        # definitions of arguments it had been asked not to return — and the
+        # lowered pass below then attached those arguments anyway, which made
+        # ``include_arguments=False`` neither cheap nor the index it documents.
         definitions: dict[tuple[str, int], list[dict[str, str]]] = {}
-        for row in _run_json_query(definition_query):
+        for row in _run_json_query(definition_query) if include_arguments else []:
             definitions.setdefault((row[0], row[1]), []).append({
                 "instruction_address": row[2],
                 "instruction": row[3],
@@ -2680,17 +2866,24 @@ def list_call_arguments(
                 for position in sorted(latest)
             ]
 
+        abi_applies, abi_reason = _sysv_abi_applies()
+        infer = include_arguments and abi_applies
+        if not include_arguments:
+            inferred_detail = "not_requested"
+        elif abi_applies:
+            inferred_detail = "abi_inferred"
+        else:
+            inferred_detail = "abi_unsupported"
+
         sites: dict[str, dict[str, object]] = {}
         for row in _run_json_query(site_query):
             sites[row[0]] = {
                 "call_address": row[0],
                 "call": row[1],
-                "argument_detail": (
-                    "abi_inferred" if include_arguments else "not_requested"
-                ),
-                "arguments": abi_arguments(row[0]) if include_arguments else [],
+                "argument_detail": inferred_detail,
+                "arguments": abi_arguments(row[0]) if infer else [],
             }
-        for row in _run_json_query(query):
+        for row in _run_json_query(query) if include_arguments else []:
             site = sites.setdefault(row[0], {
                 "call_address": row[0],
                 "call": row[1],
@@ -2709,7 +2902,13 @@ def list_call_arguments(
             arguments.append({
                 "position": row[2],
                 "operand": row[3],
+                # The storage class the value sits in (REGISTER, STACK), which is
+                # not what the callee declares the parameter to be. The declared
+                # type is what a width or signedness claim turns on, it was
+                # already stored beside the position, and the tool was answering
+                # the other question.
                 "operand_type": row[4],
+                "declared_type": row[5],
                 "defined_by": definitions.get((row[0], row[2]), []),
             })
         ordered = sorted(sites.values(), key=lambda site: str(site["call_address"]))
@@ -2723,10 +2922,13 @@ def list_call_arguments(
             "offset": offset,
             "total": len(ordered),
             "has_more": offset + len(page_sites) < len(ordered),
+            # Present only where inference was withheld, so a site listing no
+            # arguments is not read as a call that takes none.
+            **({"abi_unsupported_reason": abi_reason} if abi_reason else {}),
             "call_sites": page_sites,
         })
     except Exception as error:
-        logger.error("list_call_arguments failed: %s", error)
+        logger.exception("list_call_arguments failed")
         return json.dumps({"status": "failure", "error": str(error)})
 
 
@@ -2774,6 +2976,55 @@ def _def_use_edge_query(
     """
 
 
+def _def_use_summary_query(role: InputRole, function_name_or_address: str) -> str:
+    """Build the per-storage-location roll-up of the same def-use relation.
+
+    Counting in Python meant fetching every edge in full to keep five values per
+    location: the edge query carries sixteen columns — both endpoints' text,
+    opcode, block, operand, and role — and the summary reads four of them. One
+    measured function holds 3463 edges, and all of it crossed the boundary and
+    entered the result cache so that a count could be taken.
+
+    The listing keeps its own query. The two must describe the same relation, or
+    a storage key this reports pages to nothing there, so both derive the set of
+    edges the same way and only the projection differs.
+    """
+    return f"""
+        import Binary
+        predicate selectedEdge(
+          Binary::MicrocodeDefUseEdge edge, string storageKind, string storageKey
+        ) {{
+          exists(Binary::BinaryInput input, Binary::Function f |
+            input.getFile() = f.getFile() and
+            input.getRole() = {json.dumps(role)} and
+            {_function_filter(function_name_or_address)} and
+            edge.getFunction() = f and
+            storageKind = edge.getStorageKind() and
+            storageKey = edge.getStorageKey())
+        }}
+        string endpointAddress(Binary::MicrocodeDefUseEdge edge) {{
+          result = edge.getDefinition().getInstruction().getAddress() or
+          result = edge.getUse().getInstruction().getAddress()
+        }}
+        from string storageKind, string storageKey, int edges,
+          string firstAddress, string lastAddress
+        where
+          edges = count(Binary::MicrocodeDefUseEdge edge |
+            selectedEdge(edge, storageKind, storageKey)) and
+          edges > 0 and
+          firstAddress = min(string address |
+            exists(Binary::MicrocodeDefUseEdge edge |
+              selectedEdge(edge, storageKind, storageKey) and
+              address = endpointAddress(edge)) | address) and
+          lastAddress = max(string address |
+            exists(Binary::MicrocodeDefUseEdge edge |
+              selectedEdge(edge, storageKind, storageKey) and
+              address = endpointAddress(edge)) | address)
+        select storageKind, storageKey, edges, firstAddress, lastAddress
+        order by edges desc, storageKey
+    """
+
+
 @mcp.tool()
 def summarize_local_def_use_edges(
     role: InputRole,
@@ -2808,43 +3059,40 @@ def summarize_local_def_use_edges(
                 "reason": detail.reason,
                 "storage_locations": [],
             })
-        rows = _run_json_query(_def_use_edge_query(role, function_name_or_address, ""))
-        grouped: dict[tuple[str, str], dict[str, object]] = {}
-        for row in rows:
-            key = (row[1], row[2])
-            addresses = (row[4], row[10])
-            entry = grouped.get(key)
-            if entry is None:
-                grouped[key] = {
-                    "storage_kind": row[1],
-                    "storage_key": row[2],
-                    "edges": 1,
-                    "first_instruction_address": min(addresses),
-                    "last_instruction_address": max(addresses),
-                }
-                continue
-            entry["edges"] = int(entry["edges"]) + 1
-            entry["first_instruction_address"] = min(
-                str(entry["first_instruction_address"]), *addresses
+        counted = [
+            (
+                str(storage_kind),
+                str(storage_key),
+                int(edges),
+                str(first_address),
+                str(last_address),
             )
-            entry["last_instruction_address"] = max(
-                str(entry["last_instruction_address"]), *addresses
+            for storage_kind, storage_key, edges, first_address, last_address in (
+                _run_json_query(
+                    _def_use_summary_query(role, function_name_or_address),
+                )
             )
-        locations = sorted(
-            grouped.values(),
-            key=lambda entry: (-int(entry["edges"]), str(entry["storage_key"])),
-        )
+        ]
         return json.dumps({
             "status": "success",
             "role": role,
             "function_name": detail.function_name,
             "function_address": detail.function_address,
             "scope": "same_block_direct_def_use",
-            "total_edges": len(rows),
-            "storage_locations": locations,
+            "total_edges": sum(edges for _, _, edges, _, _ in counted),
+            "storage_locations": [
+                {
+                    "storage_kind": storage_kind,
+                    "storage_key": storage_key,
+                    "edges": edges,
+                    "first_instruction_address": first_address,
+                    "last_instruction_address": last_address,
+                }
+                for storage_kind, storage_key, edges, first_address, last_address in counted
+            ],
         })
     except Exception as error:
-        logger.error("summarize_local_def_use_edges failed: %s", error)
+        logger.exception("summarize_local_def_use_edges failed")
         return json.dumps({"status": "failure", "error": str(error)})
 
 
@@ -2884,7 +3132,7 @@ def list_local_def_use_edges(
                     "function_address": detail.function_address,
                     "reason": detail.reason,
                     "edges": [],
-                }
+                },
             )
         rows = _run_json_query(edge_query)
         page_rows = rows[offset : offset + limit]
@@ -2925,10 +3173,10 @@ def list_local_def_use_edges(
                 "total": len(rows),
                 "has_more": offset + len(page_rows) < len(rows),
                 "edges": edges,
-            }
+            },
         )
     except Exception as error:
-        logger.error("list_local_def_use_edges failed: %s", error)
+        logger.exception("list_local_def_use_edges failed")
         return json.dumps({"status": "failure", "error": str(error)})
 
 
@@ -2989,7 +3237,7 @@ def _get_call_neighbors(
 ) -> str:
     try:
         rows = _run_json_query(
-            _build_call_neighbors_query(role, function_name_or_address, direction)
+            _build_call_neighbors_query(role, function_name_or_address, direction),
         )
         root_rows = rows or _run_json_query(
             f"""
@@ -2999,8 +3247,16 @@ def _get_call_neighbors(
                   input.getRole() = {json.dumps(role)} and
                   {_function_filter(function_name_or_address)}
                 select f.getName(), f.getAddressStart()
-            """
+            """,
         )
+        identities = {(str(row[0]), str(row[1])) for row in root_rows}
+        if len(identities) > 1:
+            msg = f"selector {function_name_or_address!r} resolved ambiguously"
+            raise RuntimeError(
+                msg,
+            )
+        root_name, root_address = identities.pop() if identities else ("", "")
+
         grouped: dict[tuple[str, str, str, str], list[list]] = {}
         for row in rows:
             key = (str(row[2]), str(row[3]), str(row[4]), str(row[5]))
@@ -3029,27 +3285,73 @@ def _get_call_neighbors(
                         "high" if primary["provenance"] == "assembly_direct_xref" else "medium"
                     ),
                     "sources": sources,
-                }
+                },
             )
 
+        unresolved = (
+            _unresolved_indirect_sites(role, function_name_or_address)
+            if direction == "callees"
+            else []
+        )
         return json.dumps(
             {
                 "status": "success",
                 "role": role,
                 "direction": direction,
                 "root": {
-                    "name": str(root_rows[0][0]) if root_rows else "",
-                    "address": str(root_rows[0][1]) if root_rows else "",
+                    "name": root_name,
+                    "address": root_address,
                     "selector": function_name_or_address,
                 },
                 "found": bool(root_rows),
                 "edge_count": len(edges),
                 "edges": edges,
-            }
+                "unresolved_indirect_sites": unresolved,
+                "bound": (
+                    "Edges are resolved call targets. The listed indirect sites "
+                    "dispatch through a value this database does not resolve, so "
+                    "what they reach is unknown here — neither reachable nor "
+                    "excluded."
+                ),
+            },
         )
     except Exception as error:
-        logger.error("get_%s failed: %s", direction, error)
+        logger.exception("get_%s failed", direction)
         return json.dumps({"status": "failure", "error": str(error)})
+
+
+def _unresolved_indirect_sites(
+    role: InputRole,
+    function_name_or_address: str,
+) -> list[dict[str, str]]:
+    """Return this function's indirect call sites that name no callee.
+
+    A call the disassembler marks indirect and resolves no target for is absent
+    from every edge list, so a caller reading only edges sees a body with nothing
+    after the last resolved call. That is indistinguishable from a body that
+    really does nothing further, and the two support opposite conclusions about
+    whether an operation can be reached. Reporting the site states the gap
+    instead: the target is unknown, not absent.
+    """
+    query = f"""
+        import Binary
+        from Binary::BinaryInput input, Binary::Function root, Binary::Call call,
+          string siteAddress, string mnemonic
+        where input.getFile() = root.getFile() and
+          input.getRole() = {json.dumps(role)} and
+          {_function_selector("root", function_name_or_address)} and
+          call.getCaller() = root and call.isIndirect() and
+          not call.isResolved() and
+          siteAddress = call.getInstruction().getAddress() and
+          mnemonic = call.getInstruction().getMnemonic()
+        select siteAddress, mnemonic
+        order by siteAddress
+    """
+    rows = _run_json_query(query)
+    return [
+        {"site_address": str(row[0]), "mnemonic": str(row[1])}
+        for row in rows
+    ]
 
 
 @mcp.tool()
@@ -3186,7 +3488,7 @@ def find_call_path(
             _resolved_call_edges(role)
         ):
             successors.setdefault(str(caller_address), []).append(
-                (str(callee_address), str(provenance))
+                (str(callee_address), str(provenance)),
             )
             names.setdefault(str(caller_address), str(caller_name))
             names.setdefault(str(callee_address), str(callee_name))
@@ -3257,7 +3559,7 @@ def find_call_path(
             ),
         })
     except Exception as error:
-        logger.error("find_call_path failed: %s", error)
+        logger.exception("find_call_path failed")
         return json.dumps({"status": "failure", "error": str(error)})
 
 
@@ -3269,13 +3571,13 @@ def verify_call_chain(role: InputRole, function_names: list[str]) -> str:
             {
                 "status": "failure",
                 "error": "function_names must contain at least two names",
-            }
+            },
         )
     branches = []
     for index, (caller, callee) in enumerate(itertools.pairwise(function_names)):
         branches.append(
             f"(edgeIndex = {index} and {_function_selector('caller', caller)} and "
-            f"{_function_selector('callee', callee)})"
+            f"{_function_selector('callee', callee)})",
         )
     query = f"""
         import Binary
@@ -3330,11 +3632,11 @@ def verify_call_chain(role: InputRole, function_names: list[str]) -> str:
                     "status": "failure",
                     "error": "function names resolved to ambiguous direct edges",
                     "ambiguous_edge_indexes": ambiguous,
-                }
+                },
             )
         edges = []
         for index, (requested_caller, requested_callee) in enumerate(
-            itertools.pairwise(function_names)
+            itertools.pairwise(function_names),
         ):
             matches = rows_by_index.get(index, [])
             match_row = matches[0] if matches else None
@@ -3369,7 +3671,33 @@ def verify_call_chain(role: InputRole, function_names: list[str]) -> str:
                     "caller_address": match_row[2] if match_row else "",
                     "callee_address": match_row[4] if match_row else "",
                     "sources": sources,
-                }
+                },
+            )
+        # Each edge was resolved on its own, and the ambiguity check above only
+        # asks whether one step resolved more than once. Neither notices that the
+        # function ending one step is not the function beginning the next: with
+        # two functions sharing a name, A -> dup@0x2000 and dup@0x3000 -> C are
+        # each unique and each real, and the chain built from them was reported
+        # complete and direct_complete while nothing connects A to C. A chain is
+        # the one claim this tool makes, so a break in it is a failure rather
+        # than a field on an otherwise successful answer.
+        disconnected = [
+            edge["index"]
+            for edge, following in itertools.pairwise(edges)
+            if edge["resolved"]
+            and following["resolved"]
+            and edge["callee_address"] != following["caller_address"]
+        ]
+        if disconnected:
+            return json.dumps(
+                {
+                    "status": "failure",
+                    "error": (
+                        "chain steps resolved to different functions of the same "
+                        "name; pass addresses to identify them"
+                    ),
+                    "disconnected_edge_indexes": disconnected,
+                },
             )
         return json.dumps(
             {
@@ -3378,17 +3706,23 @@ def verify_call_chain(role: InputRole, function_names: list[str]) -> str:
                 "complete": all(edge["resolved"] for edge in edges),
                 "direct_complete": all(edge["verified"] for edge in edges),
                 "edges": edges,
-            }
+            },
         )
     except Exception as error:
-        logger.error("verify_call_chain failed: %s", error)
+        logger.exception("verify_call_chain failed")
         return json.dumps({"status": "failure", "error": str(error)})
 
 
 def _execute_query_json(database_path: str, query_path: str) -> dict:
     """Execute a query once and decode its select tuples as JSON."""
     database_path = _validate_database_path(database_path)
-    bqrs_path = tempfile.mkstemp(suffix=".bqrs")[1]
+    # mkstemp hands back an open descriptor as well as a path, and only the path
+    # was kept. The descriptor stayed open for the life of the process, so every
+    # uncached query leaked one: forty queries took the count from 4 to 44
+    # against a soft limit of 256. Nothing writes through the descriptor — the
+    # CodeQL runtime is given the path — so it is closed immediately.
+    bqrs_descriptor, bqrs_path = tempfile.mkstemp(suffix=".bqrs")
+    os.close(bqrs_descriptor)
     try:
         runtime = _codeql_runtime()
         runtime.execute_query(database_path, query_path, bqrs_path)
@@ -3404,8 +3738,7 @@ def _execute_query_json(database_path: str, query_path: str) -> dict:
             "error": f"Query execution failed:\n{error}",
         }
     finally:
-        if os.path.exists(bqrs_path):
-            os.unlink(bqrs_path)
+        Path(bqrs_path).unlink(missing_ok=True)
 
 
 @mcp.custom_route("/health", methods=["GET"])
@@ -3415,7 +3748,7 @@ async def health_check(request: Request) -> PlainTextResponse:
     return PlainTextResponse("OK")
 
 
-def main():
+def main() -> None:
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",

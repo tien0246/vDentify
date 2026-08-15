@@ -4,7 +4,7 @@
 Main entry point that orchestrates:
 1. Docker preprocessing (IDA + BinExport + BinDiff + TRAP + CodeQL)
 2. MCP server startup
-3. CrewAI multi-agent analysis
+3. CrewAI staged-agent analysis
 """
 
 import argparse
@@ -56,7 +56,7 @@ class ExecutionResult:
 class ExecutionError(RuntimeError):
     """Typed execution failure carrying the CLI-compatible exit code."""
 
-    def __init__(self, message: str, *, exit_code: int = 1):
+    def __init__(self, message: str, *, exit_code: int = 1) -> None:
         super().__init__(message)
         self.exit_code = exit_code
 
@@ -64,14 +64,16 @@ class ExecutionError(RuntimeError):
 _EVIDENCE_FAILURE_REMEDIATION: dict[str, tuple[str, ...]] = {
     "pseudocode": (
         "Use a function name, function entry address, or an address of an owned instruction.",
-        "Use the before/after function identity from the candidate when the requested code is paired.",
+        ("Use the before/after function identity from the candidate when the requested code is "
+        "paired."),
     ),
     "type_context": (
         "Retry with an exact function name or entry address from the candidate evidence.",
         "If type recovery is unavailable, preserve that limitation instead of inventing a type.",
     ),
     "value_flow": (
-        "Treat unavailable value-flow data as an evidence limitation, not proof that no flow exists.",
+        ("Treat unavailable value-flow data as an evidence limitation, not proof that no flow "
+        "exists."),
         "Use get_microcode_slice to inspect local transformed operations when microcode exists.",
         "Revise or withdraw source/sink claims that require unavailable typed def-use evidence.",
     ),
@@ -107,7 +109,7 @@ def _evidence_failure_payload(kind: str, payload: dict[str, Any]) -> dict[str, A
     reason = str(
         payload.get("error")
         or payload.get("reason")
-        or f"{kind} could not satisfy the evidence request"
+        or f"{kind} could not satisfy the evidence request",
     )
     failure_code = str(payload.get("code") or f"{kind}_{tool_status}")
     normalized = dict(payload)
@@ -122,11 +124,11 @@ def _evidence_failure_payload(kind: str, payload: dict[str, Any]) -> dict[str, A
                     _EVIDENCE_FAILURE_REMEDIATION.get(
                         kind,
                         ("Correct the request using identifiers present in candidate evidence.",),
-                    )
+                    ),
                 ),
                 "retryable": tool_status not in {"unavailable", "unsupported"},
             },
-        }
+        },
     )
     return normalized
 
@@ -140,7 +142,6 @@ def _runtime_scope(
     data: dict[str, Any] | None = None,
 ) -> Iterator[None]:
     """Emit one optional structured scope around existing execution order."""
-
     from vdentify.runtime import (
         EventCategory,
         EventGroup,
@@ -298,7 +299,7 @@ def _resolve_classification_labels(
         finding.hypothesis_label = ""
     for adjudication in classification.cwe_adjudications:
         adjudication.hypothesis_id = recorded_labels.get(
-            adjudication.hypothesis_label, ""
+            adjudication.hypothesis_label, "",
         )
         adjudication.hypothesis_label = ""
     classification.cwe_adjudications = [
@@ -455,13 +456,13 @@ def _validate_report_provenance(
             if not consume(_finding_identity(finding)):
                 problems.append(
                     f"unexpected finding not traceable to any candidate: "
-                    f"{_finding_identity(finding)}"
+                    f"{_finding_identity(finding)}",
                 )
             continue
         if len(components) < 2:
             problems.append(
                 f"correlated finding {finding.function_name!r} must subsume at least "
-                "two candidate findings"
+                "two candidate findings",
             )
             continue
         for component in components:
@@ -470,7 +471,7 @@ def _validate_report_provenance(
                 problems.append(
                     f"correlated component {component.function_name}@"
                     f"{component.function_address}/{component.cwe_id} does not match "
-                    "any unconsumed candidate finding"
+                    "any unconsumed candidate finding",
                 )
         # The correlated finding must not invent a classification: its
         # (vulnerability_type, CWE) pair must be carried by a single subsumed
@@ -483,7 +484,7 @@ def _validate_report_provenance(
             problems.append(
                 f"correlated finding {finding.function_name!r} uses "
                 f"({finding.vulnerability_type!r}, {finding.cwe_id}) which is not a "
-                "(type, CWE) pair of any subsumed component"
+                "(type, CWE) pair of any subsumed component",
             )
         # Correlation combines evidence about one weakness; it does not choose between
         # classifications. Carrying one component's CWE while subsuming another's is
@@ -500,7 +501,7 @@ def _validate_report_provenance(
                 for component in components
                 if component.cwe_id != finding.cwe_id
                 and not is_taxonomy_ancestor(component.cwe_id, finding.cwe_id)
-            }
+            },
         )
         if unordered:
             # Not fatal. The subsumed components are still carried in
@@ -527,7 +528,7 @@ def _validate_report_provenance(
         if not linked:
             problems.append(
                 f"correlated finding {finding.function_name!r} lacks connected verified "
-                "call-edge evidence linking its component functions"
+                "call-edge evidence linking its component functions",
             )
 
     missing = sorted(
@@ -539,7 +540,7 @@ def _validate_report_provenance(
     if problems:
         raise RuntimeError(
             "Final report finding set diverged from verified candidate assessments: "
-            + "; ".join(problems)
+            + "; ".join(problems),
         )
 
 
@@ -781,6 +782,7 @@ def run_analysis(
 
     Returns:
         Analysis result (CrewOutput or dict).
+
     """
     from vdentify.agents.llm_hooks import (
         audit_scope,
@@ -836,14 +838,20 @@ def run_analysis(
         vuln_export = artifacts.before_binexport
         patched_export = artifacts.after_binexport
         if not mcp.diff_tools:
-            raise RuntimeError(
+            msg = (
                 "Diff MCP is required for deterministic BinDiff candidate selection. "
                 "Start the MCP services before running analysis"
             )
-        if not mcp.binql_tools:
             raise RuntimeError(
+                msg,
+            )
+        if not mcp.binql_tools:
+            msg = (
                 "BinQL MCP is required for evidence-backed analysis. "
                 "Start the MCP services before running analysis"
+            )
+            raise RuntimeError(
+                msg,
             )
         with _runtime_scope(
             "mcp-preflight",
@@ -872,7 +880,7 @@ def run_analysis(
         }
 
         with _runtime_scope(
-            "candidate-selection", "system", "Selecting deterministic candidates"
+            "candidate-selection", "system", "Selecting deterministic candidates",
         ):
             prebuilt_diff_result = build_deterministic_diff_result_from_mcp(
                 diff_tools=mcp.diff_tools,
@@ -884,9 +892,12 @@ def run_analysis(
             )
 
         if prebuilt_diff_result is None:
-            raise RuntimeError(
+            msg = (
                 "Diff MCP returned no matched or unmatched functions. Check the "
                 "BinDiff and BinExport artifacts."
+            )
+            raise RuntimeError(
+                msg,
             )
         logger.info(
             "Deterministic DiffCheckResult built via MCP: %d candidates",
@@ -908,9 +919,12 @@ def run_analysis(
         model_name = get_config().llm.resolve_model()
         tool_probe = probe_model_tool_calling(model_name)
         if tool_probe is not ToolCallProbeStatus.SUPPORTED:
-            raise RuntimeError(
+            msg = (
                 f"Unable to confirm tool support for model {model_name!r}; "
                 "retry when the configured LLM endpoint is available"
+            )
+            raise RuntimeError(
+                msg,
             )
 
         from vdentify.agents.candidate_pipeline import (
@@ -1031,7 +1045,7 @@ def run_analysis(
                     )
                     with event_scope(
                         scope_id=build_scope_id(
-                            "candidate", candidate.candidate_id, "investigation", "r1"
+                            "candidate", candidate.candidate_id, "investigation", "r1",
                         ),
                         parent_scope_id=None,
                         group=EventGroup.INITIAL,
@@ -1051,9 +1065,12 @@ def run_analysis(
                             },
                         )
         if not evidence.candidates:
-            raise RuntimeError(
+            msg = (
                 "All selected functions are semantic no-ops in the extracted "
                 "pseudocode, graph, strings, and analysis status"
+            )
+            raise RuntimeError(
+                msg,
             )
         from vdentify.tools.mcp import MCPWorkerPool
 
@@ -1061,7 +1078,7 @@ def run_analysis(
             lambda: create_mcp_connection(
                 binql_url=mcp_binql_url,
                 enabled_servers=("binql",),
-            )
+            ),
         )
 
         def worker_binql_tools() -> list:
@@ -1252,13 +1269,13 @@ def run_analysis(
             concurrency=candidate_concurrency,
             work_order_executor=execute_work_orders,
             compatible_evidence_digests=frozenset({
-                evidence.source_candidate_digest
+                evidence.source_candidate_digest,
             }),
             observer=initial_observer,
             pipeline_group="initial",
         )
         investigation_cache = CandidateInvestigationCache(
-            output_dir / "investigation-state.json"
+            output_dir / "investigation-state.json",
         )
 
         def analyze_candidate(call: CandidateAnalysisCall):
@@ -1325,7 +1342,7 @@ def run_analysis(
                             message="Investigation cache miss",
                             data={"round": call.round_number},
                         )
-                    investigation_result = cast(Any, crew.kickoff())
+                    investigation_result = cast("Any", crew.kickoff())
                 # A typed output whose labels all resolve is enforced by the task's
                 # guardrail, which re-prompts before giving up — see
                 # vdentify.agents.crew._typed_output_guardrail.
@@ -1334,7 +1351,7 @@ def run_analysis(
                 # the model in place and CrewAI still holds the task's own output.
                 investigation = investigation_result.pydantic.model_copy(deep=True)
                 _resolve_investigation_labels(
-                    candidate, investigation, call.prior_hypotheses
+                    candidate, investigation, call.prior_hypotheses,
                 )
                 bind_investigation_evidence(candidate, investigation)
                 investigation_cache.put(
@@ -1382,7 +1399,7 @@ def run_analysis(
             }
             retained_hypotheses = {
                 hypothesis.hypothesis_id: WeaknessHypothesis.model_validate(
-                    hypothesis.model_dump(mode="json")
+                    hypothesis.model_dump(mode="json"),
                 )
                 for hypothesis in call.prior_hypotheses
                 if hypothesis.action in {"propose", "support"}
@@ -1395,7 +1412,7 @@ def run_analysis(
             # and drop every sibling as a competing reading of it.
             retained_hypotheses.update({
                 hypothesis.hypothesis_id: hypothesis.model_copy(
-                    update={"action": "support"}
+                    update={"action": "support"},
                 )
                 for hypothesis in investigation.weakness_hypotheses
                 if hypothesis.hypothesis_id not in refuted_ids
@@ -1503,7 +1520,7 @@ def run_analysis(
                         candidate_id=candidate.candidate_id,
                     ):
                         classification_result = cast(
-                            Any,
+                            "Any",
                             classification_crew.kickoff(),
                         )
                     emit_event(
@@ -1518,7 +1535,7 @@ def run_analysis(
                     candidate_id=candidate.candidate_id,
                 ):
                     classification_result = cast(
-                        Any,
+                        "Any",
                         classification_crew.kickoff(),
                     )
             # As with the investigation, the task's guardrail already enforces a typed
@@ -1546,9 +1563,12 @@ def run_analysis(
                 and not shares_cwe_family(finding.cwe_id, candidate_cwe_ids)
             })
             if out_of_family_cwes:
-                raise RuntimeError(
+                msg = (
                     "Candidate classification used CWE records outside the retrieved "
                     f"taxonomy families: {', '.join(out_of_family_cwes)}"
+                )
+                raise RuntimeError(
+                    msg,
                 )
             # The assessment is composed here rather than returned by the classifier:
             # everything except the findings and their adjudications is an evidence
@@ -1635,18 +1655,26 @@ def run_analysis(
             # ── Frontier expansion ──────────────────────────────────────
             # Expand only from explicit unresolved graph obligations. Changed-region
             # coverage and local def-use evidence are exhausted before this stage.
-            visited_addresses: set[str] = set()
+            # Keyed by side. The two binaries link at overlapping addresses, so a
+            # flat set let a before-side function suppress an unrelated
+            # patched-only function that merely shares its address.
+            visited_addresses: set[tuple[str, str]] = set()
             for candidate_function in prebuilt_diff_result.candidate_functions:
                 visited_addresses.add(
-                    _canonical_address(candidate_function.primary_address)
+                    ("before", _canonical_address(candidate_function.primary_address)),
                 )
                 visited_addresses.add(
-                    _canonical_address(candidate_function.secondary_address)
+                    ("after", _canonical_address(candidate_function.secondary_address)),
                 )
             for evidence_candidate in evidence.candidates:
-                for side in (evidence_candidate.before, evidence_candidate.after):
+                for role, side in (
+                    ("before", evidence_candidate.before),
+                    ("after", evidence_candidate.after),
+                ):
                     if side is not None and side.function_address:
-                        visited_addresses.add(_canonical_address(side.function_address))
+                        visited_addresses.add(
+                            (role, _canonical_address(side.function_address)),
+                        )
 
             frontier_unmatched: list = []
             if expand_rounds > 0:
@@ -1676,7 +1704,7 @@ def run_analysis(
                 )
                 if not seed_addresses:
                     logger.info(
-                        "Frontier expansion stopped: no unresolved graph obligation"
+                        "Frontier expansion stopped: no unresolved graph obligation",
                     )
                     break
                 # The whole round is best-effort for capability/infrastructure failures
@@ -1687,7 +1715,7 @@ def run_analysis(
                 try:
                     frontier_round = depth + 1
                     discovery_scope_id = build_scope_id(
-                        "frontier", frontier_round, "discovery"
+                        "frontier", frontier_round, "discovery",
                     )
                     with _runtime_scope(
                         discovery_scope_id,
@@ -1710,19 +1738,22 @@ def run_analysis(
                         )
                     for candidate_function in new_candidate_functions:
                         visited_addresses.add(
-                            _canonical_address(candidate_function.primary_address)
+                            ("before", _canonical_address(candidate_function.primary_address)),
                         )
                         visited_addresses.add(
-                            _canonical_address(candidate_function.secondary_address)
+                            ("after", _canonical_address(candidate_function.secondary_address)),
                         )
+                    # Only patched-only functions reach this list.
                     for unmatched in new_unmatched:
-                        visited_addresses.add(_canonical_address(unmatched.address))
+                        visited_addresses.add(
+                            ("after", _canonical_address(unmatched.address)),
+                        )
                     # Matched neighbours resolve in one batch; patched-only functions are
                     # probed individually. Either source can contain a BinExport identity
                     # absent from CodeQL, which is recorded and skipped without aborting
                     # the remaining frontier.
                     matched_bundle = build_deterministic_evidence_bundle(
-                        mcp.binql_tools, new_candidate_functions, []
+                        mcp.binql_tools, new_candidate_functions, [],
                     )
                     round_candidates = list(matched_bundle.candidates) + (
                         resolve_unmatched_candidates(mcp.binql_tools, new_unmatched)
@@ -1849,10 +1880,9 @@ def run_analysis(
                     all_evidence_candidates.extend(round_candidates)
                     expansion_pipelines.append(round_pipeline)
                 except (RuntimeError, ConnectionError, OSError, TimeoutError) as error:
-                    logger.error(
-                        "Frontier expansion round %d aborted; keeping initial results: %s",
+                    logger.exception(
+                        "Frontier expansion round %d aborted; keeping initial results",
                         depth + 1,
-                        error,
                     )
                     expansion_diagnostics += (
                         (
@@ -1909,15 +1939,15 @@ def run_analysis(
         if candidate_finding_count == 0:
             logger.info(
                 "No candidate produced a classified finding; building the report "
-                "deterministically and skipping both report LLM stages"
+                "deterministically and skipping both report LLM stages",
             )
             with _runtime_scope(
-                "report:writer", "report", "Building finding-free report"
+                "report:writer", "report", "Building finding-free report",
             ):
                 result = cast(
-                    Any,
+                    "Any",
                     _DeterministicReportResult(
-                        _build_report_without_findings(prebuilt_diff_result)
+                        _build_report_without_findings(prebuilt_diff_result),
                     ),
                 )
         else:
@@ -1928,7 +1958,7 @@ def run_analysis(
                     candidate_finding_count,
                 )
             with _runtime_scope(
-                "report:correlation", "report", "Preparing finding correlation"
+                "report:correlation", "report", "Preparing finding correlation",
             ):
                 report_crew = create_evidence_report_crew(
                     prebuilt_diff_result,
@@ -1940,14 +1970,15 @@ def run_analysis(
                 _runtime_scope("report:writer", "report", "Writing final report"),
                 audit_scope(stage="finalization"),
             ):
-                result = cast(Any, report_crew.kickoff())
+                result = cast("Any", report_crew.kickoff())
             if result.pydantic is None:
+                msg = "Report writer produced no typed VulnerabilityReport"
                 raise RuntimeError(
-                    "Report writer produced no typed VulnerabilityReport"
+                    msg,
                 )
         # Pin standalone findings to their source candidates, then gate the set.
         with _runtime_scope(
-            "finalization:reconcile", "finalization", "Reconciling standalone findings"
+            "finalization:reconcile", "finalization", "Reconciling standalone findings",
         ):
             _reconcile_standalone_findings(result.pydantic, all_assessments)
         with _runtime_scope(
@@ -1963,7 +1994,7 @@ def run_analysis(
         finalization_metrics = {
             "elapsed_seconds": time.monotonic() - finalization_started,
             "tool_calls": max(
-                0, get_tool_call_count() - finalization_tool_calls_before
+                0, get_tool_call_count() - finalization_tool_calls_before,
             ),
             "prompt_tokens": result.token_usage.prompt_tokens,
             "completion_tokens": result.token_usage.completion_tokens,
@@ -2022,7 +2053,7 @@ def run_analysis(
                 tool_diagnostics=tool_diagnostics,
             )
         with _runtime_scope(
-            "finalization:quality", "finalization", "Scoring report quality"
+            "finalization:quality", "finalization", "Scoring report quality",
         ):
             finalize_quality(
                 result.pydantic,
@@ -2078,8 +2109,9 @@ def _preflight_check(mcp: "MCPConnection") -> None:
     missing_binql = required_binql - binql_names
     if missing_binql:
         missing = ", ".join(sorted(missing_binql))
+        msg = f"BinQL MCP missing required tools: {missing}"
         raise RuntimeError(
-            f"BinQL MCP missing required tools: {missing}"
+            msg,
         )
     diff_names = {tool.name for tool in mcp.diff_tools}
     required_diff = {
@@ -2090,7 +2122,8 @@ def _preflight_check(mcp: "MCPConnection") -> None:
     missing_diff = required_diff - diff_names
     if missing_diff:
         missing = ", ".join(sorted(missing_diff))
-        raise RuntimeError(f"Diff MCP missing required tools: {missing}")
+        msg = f"Diff MCP missing required tools: {missing}"
+        raise RuntimeError(msg)
 
     logger.info(
         "Pre-flight OK: binql_tools=%d",
@@ -2100,7 +2133,6 @@ def _preflight_check(mcp: "MCPConnection") -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     """Build the parser shared by the Rich CLI and structured backend."""
-
     parser = argparse.ArgumentParser(
         description="vDentify - Multi-agent binary patch analysis",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -2205,7 +2237,6 @@ def execute(
     runtime: RuntimeOptions | None = None,
 ) -> ExecutionResult:
     """Execute preprocessing and analysis without terminating the process."""
-
     runtime = runtime or RuntimeOptions()
 
     # Apply log_level from config if available
@@ -2263,8 +2294,9 @@ def execute(
                 skip_docker=args.skip_preprocessing,
             )
     except (OSError, ValueError, subprocess.CalledProcessError, RuntimeError) as e:
-        logger.error("Preprocessing failed: %s", e)
-        raise ExecutionError(f"Preprocessing failed: {e}") from e
+        logger.exception("Preprocessing failed")
+        msg = f"Preprocessing failed: {e}"
+        raise ExecutionError(msg) from e
 
     phase1_elapsed = time.time() - phase1_start
     logger.info("[Phase 1] Complete (%.2fs)", phase1_elapsed)
@@ -2290,14 +2322,15 @@ def execute(
                 binql_port=mcp_binql_port,
             ):
                 logger.error("Failed to start MCP servers. Start manually: make docker-up")
+                msg = "Failed to start MCP servers. Start manually: make docker-up"
                 raise ExecutionError(
-                    "Failed to start MCP servers. Start manually: make docker-up"
+                    msg,
                 )
         mcp_startup_elapsed = time.time() - mcp_startup_started
 
     # Phase 2: Multi-agent analysis
     logger.info("=" * 60)
-    logger.info("[Phase 2] Multi-Agent Analysis")
+    logger.info("[Phase 2] Staged Agent Analysis")
     logger.info("=" * 60)
     phase2_start = time.time()
 
@@ -2315,8 +2348,10 @@ def execute(
         logger.info("Analysis interrupted by user")
         raise
     except Exception as e:
-        logger.error("Analysis failed: %s", e, exc_info=args.verbose)
-        raise ExecutionError(f"Analysis failed: {e}") from e
+        # exc_info is deliberate: the traceback appears only under --verbose.
+        logger.exception("Analysis failed")
+        msg = f"Analysis failed: {e}"
+        raise ExecutionError(msg) from e
 
     phase2_elapsed = time.time() - phase2_start
     logger.info("[Phase 2] Complete (%.2fs)", phase2_elapsed)
@@ -2368,25 +2403,26 @@ def execute(
             from vdentify.report_formatter import extract_report_data
 
             report_data = extract_report_data(result)
-            with open(args.output_json, "w") as f:
+            with Path(args.output_json).open("w") as f:
                 json.dump(report_data or {"result": str(result)}, f, indent=2)
             logger.info("Report saved to %s", args.output_json)
-        except OSError as e:
-            logger.error("Failed to write report to %s: %s", args.output_json, e)
+        except OSError:
+            logger.exception("Failed to write report to %s", args.output_json)
 
     return ExecutionResult(result=result, elapsed_seconds=total_elapsed)
 
 
 def main() -> None:
     """Run the traditional Rich CLI and translate failures into exit codes."""
-
     args = build_parser().parse_args()
     try:
         execute(args, RuntimeOptions())
     except KeyboardInterrupt:
         raise SystemExit(130) from None
     except ExecutionError as error:
-        logger.error("%s", error)
+        # A handled, explained failure. The traceback belongs in the log only
+        # when the user asked for it, which --verbose already controls.
+        logger.exception("command failed")
         raise SystemExit(error.exit_code) from error
 
 

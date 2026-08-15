@@ -23,30 +23,50 @@ def _output_root() -> Path:
     return Path(os.environ.get("VDENTIFY_OUTPUT_ROOT", "/data/output")).resolve()
 
 
-def _validated_artifact_path(value: str, *, expected_suffix: str) -> str:
-    """Resolve an existing analysis artifact confined to the output root."""
+def _validated_artifact_path(
+    value: str,
+    *,
+    expected_suffix: str,
+    expected_role: str = "",
+) -> str:
+    """Resolve an existing analysis artifact confined to the output root.
+
+    ``expected_role`` additionally requires a BinExport to be the one the
+    preprocessor wrote for that side. Location, suffix, and existence alone let
+    any BinExport under the output root stand in for any other, so passing the
+    after-side export as the primary silently inverted the whole analysis —
+    every added check read as removed and every removal as an addition — while
+    every path check passed and nothing in the result said which side was which.
+    """
     path = Path(value)
     if not path.is_absolute():
-        raise ValueError(f"artifact path must be absolute, got {value!r}")
+        msg = f"artifact path must be absolute, got {value!r}"
+        raise ValueError(msg)
     resolved = path.resolve()
     try:
         resolved.relative_to(_output_root())
     except ValueError as error:
-        raise ValueError(f"artifact path escapes output root: {value!r}") from error
+        msg = f"artifact path escapes output root: {value!r}"
+        raise ValueError(msg) from error
     if resolved.suffix != expected_suffix:
-        raise ValueError(
-            f"expected a {expected_suffix} artifact, got {resolved.name!r}"
-        )
+        msg = f"expected a {expected_suffix} artifact, got {resolved.name!r}"
+        raise ValueError(msg)
     if not resolved.is_file():
-        raise ValueError(f"artifact file does not exist: {resolved}")
+        msg = f"artifact file does not exist: {resolved}"
+        raise ValueError(msg)
+    if expected_role:
+        role_dir = (_output_root() / "inputs" / expected_role).resolve()
+        if resolved.parent != role_dir:
+            msg = f"expected the {expected_role}-side artifact under {role_dir}, got {resolved}"
+            raise ValueError(msg)
     return str(resolved)
 
 
 def _readiness_error() -> str | None:
     """Return why the Diff service is not ready, or ``None`` when ready."""
     try:
-        import bindiff.file  # noqa: F401
-        import binexport  # noqa: F401
+        import bindiff.file  # noqa: F401  availability probe
+        import binexport  # noqa: F401  availability probe
     except ImportError as error:
         return f"required Python dependency is unavailable: {error.name}"
 
@@ -112,14 +132,13 @@ def get_diff_summary(diff_path: str) -> str:
 
     Returns:
         JSON string with similarity, confidence, matched/unmatched function counts.
+
     """
     from bindiff.file import BindiffFile
 
     logger.info("Tool call: get_diff_summary(diff_path=%s)", diff_path)
     try:
-        diff = BindiffFile(
-            _validated_artifact_path(diff_path, expected_suffix=".BinDiff")
-        )
+        diff = BindiffFile(_validated_artifact_path(diff_path, expected_suffix=".BinDiff"))
         summary = {
             "similarity": diff.similarity,
             "confidence": diff.confidence,
@@ -127,11 +146,15 @@ def get_diff_summary(diff_path: str) -> str:
             "unmatched_primary": diff.unmatched_primary_count,
             "unmatched_secondary": diff.unmatched_secondary_count,
         }
-        logger.info("get_diff_summary: similarity=%.4f, confidence=%.4f, matched=%d",
-                     summary["similarity"], summary["confidence"], summary["matched_functions"])
+        logger.info(
+            "get_diff_summary: similarity=%.4f, confidence=%.4f, matched=%d",
+            summary["similarity"],
+            summary["confidence"],
+            summary["matched_functions"],
+        )
         return json.dumps({"status": "success", "summary": summary})
     except Exception as e:
-        logger.error("get_diff_summary failed: %s", e)
+        logger.exception("get_diff_summary failed")
         return json.dumps({"status": "failure", "error": str(e)})
 
 
@@ -160,6 +183,7 @@ def list_matched_functions(
 
     Returns:
         JSON string with matched function pairs and their metrics.
+
     """
     from bindiff.file import BindiffFile
     from binexport import ProgramBinExport
@@ -169,29 +193,32 @@ def list_matched_functions(
     if min_confidence is None:
         min_confidence = 0.0
     logger.info(
-        "Tool call: list_matched_functions(diff_path=%s, count=%s, min_confidence=%.3f, max_similarity=%.6f)",
+        "Tool call: list_matched_functions(diff_path=%s, count=%s, min_confidence=%.3f, "
+        "max_similarity=%.6f)",
         diff_path,
         count,
         min_confidence,
         max_similarity,
     )
     try:
-        diff = BindiffFile(
-            _validated_artifact_path(diff_path, expected_suffix=".BinDiff")
-        )
+        diff = BindiffFile(_validated_artifact_path(diff_path, expected_suffix=".BinDiff"))
         primary_prog = ProgramBinExport(
             _validated_artifact_path(
-                primary_export_path, expected_suffix=".BinExport"
-            )
+                primary_export_path,
+                expected_suffix=".BinExport",
+                expected_role="before",
+            ),
         )
         secondary_prog = ProgramBinExport(
             _validated_artifact_path(
-                secondary_export_path, expected_suffix=".BinExport"
-            )
+                secondary_export_path,
+                expected_suffix=".BinExport",
+                expected_role="after",
+            ),
         )
 
         sorted_matches: list[FunctionMatch] = sorted(
-            cast(list[FunctionMatch], diff.function_matches),
+            cast("list[FunctionMatch]", diff.function_matches),
             key=_candidate_order_key,
         )
 
@@ -210,19 +237,21 @@ def list_matched_functions(
             except KeyError:
                 continue
 
-            results.append({
-                "primary_name": primary_func.name,
-                "primary_address": hex(match.address1),
-                "secondary_name": secondary_func.name,
-                "secondary_address": hex(match.address2),
-                "similarity": match.similarity,
-                "confidence": match.confidence,
-            })
+            results.append(
+                {
+                    "primary_name": primary_func.name,
+                    "primary_address": hex(match.address1),
+                    "secondary_name": secondary_func.name,
+                    "secondary_address": hex(match.address2),
+                    "similarity": match.similarity,
+                    "confidence": match.confidence,
+                },
+            )
 
         logger.info("list_matched_functions: returning %d matches", len(results))
         return json.dumps({"status": "success", "matched_functions": results})
     except Exception as e:
-        logger.error("list_matched_functions failed: %s", e)
+        logger.exception("list_matched_functions failed")
         return json.dumps({"status": "failure", "error": str(e)})
 
 
@@ -243,24 +272,27 @@ def list_unmatched_functions(
 
     Returns:
         JSON string with unmatched functions from both primary and secondary binaries.
+
     """
     from bindiff.file import BindiffFile
     from binexport import ProgramBinExport
 
     logger.info("Tool call: list_unmatched_functions(diff_path=%s, count=%s)", diff_path, count)
     try:
-        diff = BindiffFile(
-            _validated_artifact_path(diff_path, expected_suffix=".BinDiff")
-        )
+        diff = BindiffFile(_validated_artifact_path(diff_path, expected_suffix=".BinDiff"))
         primary_prog = ProgramBinExport(
             _validated_artifact_path(
-                primary_export_path, expected_suffix=".BinExport"
-            )
+                primary_export_path,
+                expected_suffix=".BinExport",
+                expected_role="before",
+            ),
         )
         secondary_prog = ProgramBinExport(
             _validated_artifact_path(
-                secondary_export_path, expected_suffix=".BinExport"
-            )
+                secondary_export_path,
+                expected_suffix=".BinExport",
+                expected_role="after",
+            ),
         )
 
         all_primary_addrs = set(primary_prog.keys())
@@ -287,15 +319,20 @@ def list_unmatched_functions(
             func = secondary_prog[addr]
             secondary_unmatched.append({"name": func.name, "address": hex(addr)})
 
-        logger.info("list_unmatched_functions: primary=%d, secondary=%d",
-                     len(primary_unmatched), len(secondary_unmatched))
-        return json.dumps({
-            "status": "success",
-            "primary_unmatched": primary_unmatched,
-            "secondary_unmatched": secondary_unmatched,
-        })
+        logger.info(
+            "list_unmatched_functions: primary=%d, secondary=%d",
+            len(primary_unmatched),
+            len(secondary_unmatched),
+        )
+        return json.dumps(
+            {
+                "status": "success",
+                "primary_unmatched": primary_unmatched,
+                "secondary_unmatched": secondary_unmatched,
+            },
+        )
     except Exception as e:
-        logger.error("list_unmatched_functions failed: %s", e)
+        logger.exception("list_unmatched_functions failed")
         return json.dumps({"status": "failure", "error": str(e)})
 
 
@@ -306,7 +343,7 @@ async def health_check(request: Request) -> PlainTextResponse:
     return PlainTextResponse("OK")
 
 
-def main():
+def main() -> None:
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",

@@ -47,7 +47,7 @@ def test_instruction_uses_precede_its_definitions():
         [
             _access("new-definition", "definition"),
             _access("same-instruction-use", "use"),
-        ]
+        ],
     )
 
     assert len(edges) == 1
@@ -61,7 +61,7 @@ def test_all_definitions_at_nearest_instruction_reach_use():
         [
             _access("definition-1", "definition"),
             _access("definition-2", "definition"),
-        ]
+        ],
     )
 
     edges = builder.process_instruction([_access("use", "use")])

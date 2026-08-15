@@ -70,7 +70,7 @@ def test_scoring_uses_function_and_cwe_evidence(monkeypatch, tmp_path: Path) -> 
     case = _case()
     workspace.case_build_dir(case.case_id).mkdir(parents=True)
     (workspace.case_build_dir(case.case_id) / "oracle.json").write_text(
-        _oracle(case.case_id).model_dump_json(), encoding="utf-8"
+        _oracle(case.case_id).model_dump_json(), encoding="utf-8",
     )
     (workspace.case_run_dir(case.case_id)).mkdir(parents=True)
     (workspace.case_run_dir(case.case_id) / "run.json").write_text(
@@ -84,7 +84,7 @@ def test_scoring_uses_function_and_cwe_evidence(monkeypatch, tmp_path: Path) -> 
                 function_address="0x1000",
                 cwe_id="CWE-787",
                 verified=True,
-            )
+            ),
         ],
         analysis_diagnostics=[],
     )
@@ -95,7 +95,7 @@ def test_scoring_uses_function_and_cwe_evidence(monkeypatch, tmp_path: Path) -> 
                 primary_address="0x1000",
                 secondary_name="vulnerable",
                 secondary_address="0x1000",
-            )
+            ),
         ],
         unmatched_functions=[],
     )
@@ -150,7 +150,7 @@ def test_load_outputs_reads_isolated_analysis_artifacts(tmp_path: Path) -> None:
 
 
 def test_negative_case_counts_reported_finding_as_false_positive(
-    monkeypatch, tmp_path: Path
+    monkeypatch, tmp_path: Path,
 ) -> None:
     workspace = BenchmarkWorkspace(tmp_path)
     workspace.ensure()
@@ -172,7 +172,7 @@ def test_negative_case_counts_reported_finding_as_false_positive(
                 function_address="0x1000",
                 cwe_id="",
                 verified=False,
-            )
+            ),
         ],
         analysis_diagnostics=[],
     )
@@ -188,14 +188,14 @@ def test_negative_case_counts_reported_finding_as_false_positive(
 
 
 def test_positive_case_uses_case_level_confusion_units(
-    monkeypatch, tmp_path: Path
+    monkeypatch, tmp_path: Path,
 ) -> None:
     workspace = BenchmarkWorkspace(tmp_path)
     workspace.ensure()
     case = _case("8" * 16)
     workspace.case_build_dir(case.case_id).mkdir(parents=True)
     (workspace.case_build_dir(case.case_id) / "oracle.json").write_text(
-        _oracle(case.case_id).model_dump_json(), encoding="utf-8"
+        _oracle(case.case_id).model_dump_json(), encoding="utf-8",
     )
     workspace.case_run_dir(case.case_id).mkdir(parents=True)
     (workspace.case_run_dir(case.case_id) / "run.json").write_text(
@@ -209,7 +209,7 @@ def test_positive_case_uses_case_level_confusion_units(
                 function_address="",
                 cwe_id="CWE-787",
                 verified=False,
-            )
+            ),
         ],
         analysis_diagnostics=[],
     )
@@ -299,7 +299,7 @@ def test_no_verified_findings_has_undefined_accuracy(tmp_path: Path) -> None:
 
 
 def test_evaluate_isolates_scoring_failure_per_case(
-    monkeypatch, tmp_path: Path
+    monkeypatch, tmp_path: Path,
 ) -> None:
     workspace = BenchmarkWorkspace(tmp_path)
     workspace.ensure()
@@ -315,7 +315,7 @@ def test_evaluate_isolates_scoring_failure_per_case(
 
     monkeypatch.setattr(
         "vdentify.benchmark.scoring.get_cwe_taxonomy",
-        lambda: object(),
+        object,
     )
     monkeypatch.setattr(
         "vdentify.benchmark.scoring.load_cases",

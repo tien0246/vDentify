@@ -87,7 +87,7 @@ def test_diagnostic_message_has_larger_limit() -> None:
 def test_scope_context_nests_and_restores() -> None:
     assert current_event_context().run_id is None
     with event_scope(
-        run_id="run-1", scope_id="candidate-selection", group=EventGroup.SYSTEM
+        run_id="run-1", scope_id="candidate-selection", group=EventGroup.SYSTEM,
     ):
         assert current_event_context().parent_scope_id is None
         with event_scope(scope_id="candidate:abc:investigation:r1", candidate_id="abc"):

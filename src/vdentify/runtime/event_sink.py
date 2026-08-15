@@ -51,7 +51,8 @@ class _SequencedEventSink(EventSink):
     def emit(self, event: EventEnvelope) -> None:
         with self._lock:
             if self._closed:
-                raise RuntimeError("event sink is closed")
+                msg = "event sink is closed"
+                raise RuntimeError(msg)
             self._sequence += 1
             sequenced = event.model_copy(update={"sequence": self._sequence})
             line = json.dumps(
@@ -95,7 +96,6 @@ class JsonlEventSink(_SequencedEventSink):
     @classmethod
     def for_output(cls, output_dir: Path) -> JsonlEventSink:
         """Create the required ``<output>/audit/tui-events.jsonl`` sink."""
-
         return cls(output_dir / "audit" / "tui-events.jsonl")
 
     def _write_serialized(self, line: str) -> None:
@@ -126,9 +126,11 @@ class CompositeEventSink(_SequencedEventSink):
 
     def __init__(self, *sinks: EventSink) -> None:
         if not sinks:
-            raise ValueError("a composite event sink requires at least one sink")
+            msg = "a composite event sink requires at least one sink"
+            raise ValueError(msg)
         if any(not isinstance(sink, _SequencedEventSink) for sink in sinks):
-            raise TypeError("composite children must be built-in sequenced event sinks")
+            msg = "composite children must be built-in sequenced event sinks"
+            raise TypeError(msg)
         super().__init__()
         self._sinks = sinks
 
@@ -137,7 +139,8 @@ class CompositeEventSink(_SequencedEventSink):
             assert isinstance(sink, _SequencedEventSink)
             with sink._lock:
                 if sink._closed:
-                    raise RuntimeError("composite child event sink is closed")
+                    msg = "composite child event sink is closed"
+                    raise RuntimeError(msg)
                 sink._write_serialized(line)
 
     def _close_resource(self) -> None:
@@ -152,25 +155,23 @@ _SINK_CONFIGURED = False
 
 def configure_event_sink(sink: EventSink) -> None:
     """Configure the process sink once for an analysis run."""
-
     global _EVENT_SINK, _SINK_CONFIGURED
     with _SINK_LOCK:
         if _SINK_CONFIGURED:
-            raise RuntimeError("event sink is already configured")
+            msg = "event sink is already configured"
+            raise RuntimeError(msg)
         _EVENT_SINK = sink
         _SINK_CONFIGURED = True
 
 
 def get_event_sink() -> EventSink:
     """Return the configured sink, or a no-op sink before configuration."""
-
     with _SINK_LOCK:
         return _EVENT_SINK
 
 
 def reset_event_sink() -> None:
     """Close the current sink and restore a fresh no-op sink."""
-
     global _EVENT_SINK, _SINK_CONFIGURED
     with _SINK_LOCK:
         _EVENT_SINK.close()
@@ -188,10 +189,10 @@ def emit_event(
     data: dict[str, Any] | None = None,
 ) -> EventEnvelope:
     """Build an event from the active context and send it to the global sink."""
-
     context = current_event_context()
     if context.run_id is None or context.scope_id is None or context.group is None:
-        raise RuntimeError("run_id, scope_id, and group are required to emit an event")
+        msg = "run_id, scope_id, and group are required to emit an event"
+        raise RuntimeError(msg)
     event = EventEnvelope(
         run_id=context.run_id,
         scope_id=context.scope_id,

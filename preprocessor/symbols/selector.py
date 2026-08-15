@@ -133,7 +133,7 @@ def _application_order(
         sorted(
             selections,
             key=lambda item: (-item.confidence, item.probe.candidate.identifier),
-        )
+        ),
     )
 
 
@@ -160,7 +160,7 @@ def select_signatures(
     selections: list[SignatureSelection] = []
     for library_artifact in sorted(grouped):
         candidates_for_artifact = tuple(
-            sorted(grouped[library_artifact], key=lambda item: item.identifier)
+            sorted(grouped[library_artifact], key=lambda item: item.identifier),
         )
         selection = _select_artifact(identity, candidates_for_artifact, probe)
         if selection is not None:

@@ -13,8 +13,10 @@ RUN apt-get -o Acquire::Retries=5 \
 
 # Install CodeQL CLI
 ARG CODEQL_VERSION=2.25.0
+ARG CODEQL_SHA256=8b899fd6cee6d87bd9847b6444b055e3aa061ff30ec56025e5946a117de6a361
 RUN mkdir -p /opt/codeql && \
     wget -q "https://github.com/github/codeql-cli-binaries/releases/download/v${CODEQL_VERSION}/codeql-linux64.zip" -O /tmp/codeql.zip && \
+    echo "${CODEQL_SHA256}  /tmp/codeql.zip" | sha256sum -c - && \
     unzip -q /tmp/codeql.zip -d /opt/ && \
     rm /tmp/codeql.zip
 

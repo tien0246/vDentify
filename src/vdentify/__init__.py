@@ -1,4 +1,4 @@
-"""vDentify - AI-powered multi-agent binary patch analysis for vulnerability discovery."""
+"""vDentify - evidence-gated staged LLM analysis of binary patches."""
 
 import os
 

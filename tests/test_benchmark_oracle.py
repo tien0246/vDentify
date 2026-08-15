@@ -11,7 +11,7 @@ from __future__ import annotations
 import shutil
 import subprocess
 import sys
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -31,6 +31,9 @@ from vdentify.benchmark.oracle import (
     strip_binary,
     verify_stripped,
 )
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 # --- Source path resolution ---
 
@@ -181,7 +184,7 @@ def test_zero_extent_rows_contribute_no_range() -> None:
 
 def test_every_produced_range_is_non_empty() -> None:
     ranges = coalesce_ranges(
-        [(0x1000, 0x1000), (0x1004, 0x1008), (0x1008, 0x1008)], FUNCTIONS
+        [(0x1000, 0x1000), (0x1004, 0x1008), (0x1008, 0x1008)], FUNCTIONS,
     )
     assert all(entry.end > entry.start for entry in ranges)
 
@@ -351,10 +354,10 @@ def test_changed_lines_resolve_into_the_changed_function(built_pair) -> None:
     changes = parse_unified_diff(PATCH_DIFF)
 
     before_oracle = extract_oracle(
-        before, role="before", changed_lines=changed_lines_by_path(changes, "before")
+        before, role="before", changed_lines=changed_lines_by_path(changes, "before"),
     )
     after_oracle = extract_oracle(
-        after, role="after", changed_lines=changed_lines_by_path(changes, "after")
+        after, role="after", changed_lines=changed_lines_by_path(changes, "after"),
     )
 
     assert before_oracle.patch_reaches_binary
@@ -370,7 +373,7 @@ def test_changed_ranges_lie_inside_their_reported_function(built_pair) -> None:
     before, _ = built_pair
     changes = parse_unified_diff(PATCH_DIFF)
     oracle = extract_oracle(
-        before, role="before", changed_lines=changed_lines_by_path(changes, "before")
+        before, role="before", changed_lines=changed_lines_by_path(changes, "before"),
     )
 
     by_name = {entry.name: entry for entry in oracle.functions}
@@ -392,7 +395,7 @@ def test_a_bare_diff_path_resolves_against_an_absolute_dwarf_path(built_pair) ->
     """
     before, _ = built_pair
     oracle = extract_oracle(
-        before, role="before", changed_lines={"target.c": frozenset({10})}
+        before, role="before", changed_lines={"target.c": frozenset({10})},
     )
 
     assert oracle.unresolved_paths == ()
@@ -406,7 +409,7 @@ def test_the_compiler_reports_the_unit_language(built_pair) -> None:
     before, _ = built_pair
     changes = parse_unified_diff(PATCH_DIFF)
     oracle = extract_oracle(
-        before, role="before", changed_lines=changed_lines_by_path(changes, "before")
+        before, role="before", changed_lines=changed_lines_by_path(changes, "before"),
     )
     assert oracle.source_language == "c"
 
@@ -415,7 +418,7 @@ def test_the_compiler_reports_the_unit_language(built_pair) -> None:
 def test_a_source_path_absent_from_the_build_is_reported_unresolved(built_pair) -> None:
     before, _ = built_pair
     oracle = extract_oracle(
-        before, role="before", changed_lines={"src/never_compiled.c": frozenset({1})}
+        before, role="before", changed_lines={"src/never_compiled.c": frozenset({1})},
     )
 
     assert oracle.unresolved_paths == ("src/never_compiled.c",)
@@ -434,7 +437,7 @@ def test_a_compiled_file_whose_lines_emit_no_code_is_uncovered_not_unresolved(
     """
     before, _ = built_pair
     oracle = extract_oracle(
-        before, role="before", changed_lines={"target.c": frozenset({100000})}
+        before, role="before", changed_lines={"target.c": frozenset({100000})},
     )
 
     assert oracle.changed_ranges == ()
@@ -446,7 +449,7 @@ def test_a_compiled_file_whose_lines_emit_no_code_is_uncovered_not_unresolved(
 def test_a_file_absent_from_the_binary_is_unresolved_not_uncovered(built_pair) -> None:
     before, _ = built_pair
     oracle = extract_oracle(
-        before, role="before", changed_lines={"src/never_built.c": frozenset({1})}
+        before, role="before", changed_lines={"src/never_built.c": frozenset({1})},
     )
 
     assert oracle.unresolved_paths == ("src/never_built.c",)
@@ -475,12 +478,12 @@ def test_stripping_preserves_text_and_removes_metadata(built_pair, tmp_path: Pat
 
 @requires_elf_toolchain
 def test_oracle_addresses_still_resolve_against_the_stripped_text(
-    built_pair, tmp_path: Path
+    built_pair, tmp_path: Path,
 ) -> None:
     before, _ = built_pair
     changes = parse_unified_diff(PATCH_DIFF)
     oracle = extract_oracle(
-        before, role="before", changed_lines=changed_lines_by_path(changes, "before")
+        before, role="before", changed_lines=changed_lines_by_path(changes, "before"),
     )
 
     stripped = tmp_path / "stripped" / "target"
@@ -504,7 +507,7 @@ def test_an_uninstrumented_build_reports_no_sanitizer(built_pair) -> None:
 
 
 @pytest.mark.skipif(
-    _compiler() is None, reason="needs a Linux toolchain that emits ELF"
+    _compiler() is None, reason="needs a Linux toolchain that emits ELF",
 )
 def test_an_address_sanitized_build_is_detected(tmp_path: Path) -> None:
     from vdentify.benchmark.oracle import detect_sanitizers
@@ -530,7 +533,7 @@ def test_an_address_sanitized_build_is_detected(tmp_path: Path) -> None:
 
 @requires_elf_toolchain
 def test_sanitizer_detection_needs_an_unstripped_binary(
-    built_pair, tmp_path: Path
+    built_pair, tmp_path: Path,
 ) -> None:
     from vdentify.benchmark.oracle import detect_sanitizers
 

@@ -11,10 +11,29 @@ from vdentify.preprocessing.artifacts import PreprocessingArtifacts
 from vdentify.preprocessing.cache import (
     compute_binary_hash,
     compute_contract_fingerprint,
-    get_cache_key,
     is_cached,
     write_cache_manifest,
 )
+
+
+def _docker_run_calls(mock_run):
+    """The `docker run` invocations, excluding the image-inspect cache lookup."""
+    return [
+        call for call in mock_run.call_args_list
+        if len(call[0]) and "run" in call[0][0]
+    ]
+
+
+def _create_source_archive(output_dir: Path) -> None:
+    """Archive one binary per side, as the extractor does.
+
+    ``read_memory`` resolves every address through this copy, so artifacts
+    without it cannot answer a memory question.
+    """
+    for role in ("before", "after"):
+        archive = output_dir / "inputs" / role / "source-archive"
+        archive.mkdir(parents=True, exist_ok=True)
+        (archive / "target").write_bytes(b"\x7fELF")
 
 
 def _create_codeql_database(path: Path) -> None:
@@ -55,21 +74,6 @@ class TestComputeBinaryHash:
         assert len(h) == len("sha256:") + 64
 
 
-class TestGetCacheKey:
-    """Test combined cache key generation."""
-
-    def test_key_format(self, tmp_path):
-        v = tmp_path / "v"
-        p = tmp_path / "p"
-        v.write_bytes(b"vuln")
-        p.write_bytes(b"patched")
-        key = get_cache_key(v, p)
-        assert "+" in key
-        parts = key.split("+")
-        assert len(parts) == 2
-        assert all(part.startswith("sha256:") for part in parts)
-
-
 class TestPreprocessingArtifacts:
     """Test artifact path resolution and completeness check."""
 
@@ -78,9 +82,10 @@ class TestPreprocessingArtifacts:
         after = tmp_path / "inputs" / "after"
         before.mkdir(parents=True)
         after.mkdir()
-        (before / "target.BinExport").touch()
-        (after / "target.BinExport").touch()
+        (before / "target.BinExport").write_bytes(b"BE")
+        (after / "target.BinExport").write_bytes(b"BE")
         _create_codeql_database(tmp_path / "codeql-db")
+        _create_source_archive(tmp_path)
         (tmp_path / "diff.BinDiff").write_bytes(b"diff")
 
         arts = PreprocessingArtifacts(tmp_path)
@@ -97,8 +102,8 @@ class TestPreprocessingArtifacts:
         after = tmp_path / "inputs" / "after"
         before.mkdir(parents=True)
         after.mkdir()
-        (before / "target.BinExport").touch()
-        (after / "target.BinExport").touch()
+        (before / "target.BinExport").write_bytes(b"BE")
+        (after / "target.BinExport").write_bytes(b"BE")
         _create_codeql_database(tmp_path / "codeql-db")
         (tmp_path / "codeql-db" / "db-binary" / "binary.dbscheme.stats").unlink()
         (tmp_path / "diff.BinDiff").write_bytes(b"diff")
@@ -111,12 +116,56 @@ class TestPreprocessingArtifacts:
         after = tmp_path / "inputs" / "after"
         before.mkdir(parents=True)
         after.mkdir()
-        (before / "target.BinExport").touch()
-        (after / "target.BinExport").touch()
+        (before / "target.BinExport").write_bytes(b"BE")
+        (after / "target.BinExport").write_bytes(b"BE")
         _create_codeql_database(tmp_path / "codeql-db")
         (tmp_path / "diff.BinDiff").touch()
 
         assert not PreprocessingArtifacts(tmp_path).is_complete()
+
+    def test_artifacts_without_the_source_archive_are_not_complete(self, tmp_path):
+        """BinQL resolves every read_memory address through the archived binary.
+
+        Without it the artifacts read as complete while the run cannot answer a
+        single memory question, and the failure surfaces mid-analysis as
+        "archived binary does not exist" rather than as incomplete
+        preprocessing.
+        """
+        before = tmp_path / "inputs" / "before"
+        after = tmp_path / "inputs" / "after"
+        before.mkdir(parents=True)
+        after.mkdir()
+        (before / "target.BinExport").write_bytes(b"BE")
+        (after / "target.BinExport").write_bytes(b"BE")
+        _create_codeql_database(tmp_path / "codeql-db")
+        (tmp_path / "diff.BinDiff").write_bytes(b"diff")
+
+        assert not PreprocessingArtifacts(tmp_path).is_complete()
+
+        _create_source_archive(tmp_path)
+        assert PreprocessingArtifacts(tmp_path).is_complete()
+
+    def test_a_zero_byte_binexport_is_not_a_complete_artifact(self, tmp_path):
+        """An empty export is an export that began and did not finish.
+
+        The diff and the CodeQL database are already judged by size here. An
+        empty export was accepted as present, so the pair read as complete,
+        preprocessing was skipped as cached, and the failure surfaced later as
+        an unreadable artifact rather than as the truncated build it is.
+        """
+        before = tmp_path / "inputs" / "before"
+        after = tmp_path / "inputs" / "after"
+        before.mkdir(parents=True)
+        after.mkdir()
+        (before / "target.BinExport").touch()
+        (after / "target.BinExport").write_bytes(b"BE")
+        _create_codeql_database(tmp_path / "codeql-db")
+        (tmp_path / "diff.BinDiff").write_bytes(b"BD")
+
+        artifacts = PreprocessingArtifacts(tmp_path)
+
+        assert artifacts.before_binexport is None
+        assert not artifacts.is_complete()
 
     def test_is_incomplete_missing_binexport(self, tmp_path):
         (tmp_path / "inputs" / "before").mkdir(parents=True)
@@ -132,8 +181,8 @@ class TestPreprocessingArtifacts:
         after = tmp_path / "inputs" / "after"
         before.mkdir(parents=True)
         after.mkdir()
-        (before / "target.BinExport").touch()
-        (after / "target.BinExport").touch()
+        (before / "target.BinExport").write_bytes(b"BE")
+        (after / "target.BinExport").write_bytes(b"BE")
         _create_codeql_database(tmp_path / "codeql-db")
         # No diff.BinDiff
 
@@ -149,8 +198,8 @@ class TestPreprocessingArtifacts:
         after = tmp_path / "inputs" / "after"
         before.mkdir(parents=True)
         after.mkdir()
-        (before / "target.BinExport").touch()
-        (after / "target.BinExport").touch()
+        (before / "target.BinExport").write_bytes(b"BE")
+        (after / "target.BinExport").write_bytes(b"BE")
         (tmp_path / "codeql-db").mkdir()
         (tmp_path / "diff.BinDiff").touch()
 
@@ -161,8 +210,8 @@ class TestPreprocessingArtifacts:
         after = tmp_path / "inputs" / "after"
         before.mkdir(parents=True)
         after.mkdir()
-        (before / "target.BinExport").touch()
-        (after / "target.BinExport").touch()
+        (before / "target.BinExport").write_bytes(b"BE")
+        (after / "target.BinExport").write_bytes(b"BE")
         _create_codeql_database(tmp_path / "codeql-db")
         (tmp_path / "codeql-db" / "db-binary" / "binary.dbscheme").write_text("")
         (tmp_path / "diff.BinDiff").touch()
@@ -178,15 +227,15 @@ class TestPreprocessingArtifacts:
         before = tmp_path / "inputs" / "before"
         before.mkdir(parents=True)
         export = before / "test.BinExport"
-        export.touch()
+        export.write_bytes(b"BE")
         arts = PreprocessingArtifacts(tmp_path)
         assert arts.before_binexport == export
 
     def test_multiple_binexports_are_rejected_as_ambiguous(self, tmp_path):
         before = tmp_path / "inputs" / "before"
         before.mkdir(parents=True)
-        (before / "old.BinExport").touch()
-        (before / "new.BinExport").touch()
+        (before / "old.BinExport").write_bytes(b"BE")
+        (before / "new.BinExport").write_bytes(b"BE")
 
         with pytest.raises(RuntimeError, match="Multiple BinExport artifacts"):
             _ = PreprocessingArtifacts(tmp_path).before_binexport
@@ -269,6 +318,38 @@ class TestCacheRoundTrip:
         )
 
         assert first == second
+
+    def test_build_residue_does_not_change_the_contract(self, tmp_path):
+        """Nothing about the contract changed, so the fingerprint must not.
+
+        ``rglob`` swept in ``__pycache__`` and ``.DS_Store``, which differ
+        between machines and between runs on one machine. Each spurious change
+        reports a changed producer contract, and that costs a full
+        re-extraction.
+        """
+        root = tmp_path / "checkout"
+        (root / "producer").mkdir(parents=True)
+        (root / "producer" / "extract.py").write_text("produce()\n")
+
+        before = compute_contract_fingerprint(root, ("producer",))
+
+        (root / "producer" / "__pycache__").mkdir()
+        (root / "producer" / "__pycache__" / "extract.cpython-313.pyc").write_bytes(
+            b"\x00compiled",
+        )
+        (root / "producer" / ".DS_Store").write_bytes(b"\x00finder")
+
+        assert compute_contract_fingerprint(root, ("producer",)) == before
+
+    def test_the_symbol_stage_is_part_of_the_contract(self):
+        """It is copied into the image and runs during extraction.
+
+        Absent from the asset list, an edit to signature application was served
+        from cache against artifacts the previous version had produced.
+        """
+        from vdentify.preprocessing.cache import PREPROCESSING_CONTRACT_ASSETS
+
+        assert "preprocessor/symbols" in PREPROCESSING_CONTRACT_ASSETS
 
     def test_cache_invalidates_when_contract_asset_changes(self, tmp_path):
         v = tmp_path / "v"
@@ -358,7 +439,7 @@ def test_signature_database_is_owned_by_repository():
     from vdentify.preprocessing.docker import SIGNATURE_DATABASE_ROOT
 
     repository_root = Path(__file__).resolve().parents[1]
-    assert SIGNATURE_DATABASE_ROOT == repository_root / "signatures"
+    assert repository_root / "signatures" == SIGNATURE_DATABASE_ROOT
     assert (SIGNATURE_DATABASE_ROOT / "catalog.json").is_file()
 
 
@@ -372,7 +453,7 @@ class TestRunPreprocessingWithCache:
         (signatures / "catalog.json").write_text("{}", encoding="utf-8")
         (signatures / "library_1.0_amd64.sig").write_bytes(b"signature")
         monkeypatch.setattr(
-            "vdentify.preprocessing.docker.SIGNATURE_DATABASE_ROOT", signatures
+            "vdentify.preprocessing.docker.SIGNATURE_DATABASE_ROOT", signatures,
         )
         monkeypatch.setattr(
             "vdentify.preprocessing.docker._signature_database_hash",
@@ -384,9 +465,9 @@ class TestRunPreprocessingWithCache:
         from vdentify.preprocessing import run_preprocessing
 
         run_preprocessing(
-            Path("/tmp/v"), Path("/tmp/p"), Path("/tmp/out"), skip_docker=True
+            Path("/tmp/v"), Path("/tmp/p"), Path("/tmp/out"), skip_docker=True,
         )
-        mock_run.assert_not_called()
+        assert _docker_run_calls(mock_run) == []
 
     @patch("vdentify.preprocessing.docker.subprocess.run")
     def test_cached_skips_docker(self, mock_run, tmp_path):
@@ -406,6 +487,8 @@ class TestRunPreprocessingWithCache:
             p,
             config={
                 "docker_image": "vdentify-preprocessor",
+                # No daemon under test, so the lookup yields the empty ID.
+                "docker_image_id": "",
                 "docker_platform": "linux/amd64",
                 "signature_database": "sha256:test-signature-database",
             },
@@ -414,13 +497,14 @@ class TestRunPreprocessingWithCache:
         after_dir = out / "inputs" / "after"
         before_dir.mkdir(parents=True)
         after_dir.mkdir(parents=True)
-        (before_dir / "target.BinExport").touch()
-        (after_dir / "target.BinExport").touch()
+        (before_dir / "target.BinExport").write_bytes(b"BE")
+        (after_dir / "target.BinExport").write_bytes(b"BE")
         _create_codeql_database(out / "codeql-db")
+        _create_source_archive(out)
         (out / "diff.BinDiff").write_bytes(b"diff")
 
         run_preprocessing(v, p, out)
-        mock_run.assert_not_called()
+        assert _docker_run_calls(mock_run) == []
 
     @patch("vdentify.preprocessing.docker.subprocess.run")
     def test_force_bypasses_cache(self, mock_run, tmp_path):
@@ -439,6 +523,8 @@ class TestRunPreprocessingWithCache:
             p,
             config={
                 "docker_image": "vdentify-preprocessor",
+                # No daemon under test, so the lookup yields the empty ID.
+                "docker_image_id": "",
                 "docker_platform": "linux/amd64",
                 "signature_database": "sha256:test-signature-database",
             },
@@ -447,16 +533,16 @@ class TestRunPreprocessingWithCache:
         after_dir = out / "inputs" / "after"
         before_dir.mkdir(parents=True)
         after_dir.mkdir(parents=True)
-        (before_dir / "target.BinExport").touch()
-        (after_dir / "target.BinExport").touch()
+        (before_dir / "target.BinExport").write_bytes(b"BE")
+        (after_dir / "target.BinExport").write_bytes(b"BE")
         _create_codeql_database(out / "codeql-db")
         (out / "diff.BinDiff").touch()
 
         mock_run.return_value = subprocess.CompletedProcess(
-            args=[], returncode=0, stdout="", stderr=""
+            args=[], returncode=0, stdout="", stderr="",
         )
         run_preprocessing(v, p, out, force=True)
-        mock_run.assert_called_once()
+        assert len(_docker_run_calls(mock_run)) == 1
         assert not (out / "inputs" / "before" / "target.BinExport").exists()
         assert not (out / "inputs" / "after" / "target.BinExport").exists()
         assert not (out / "diff.BinDiff").exists()
@@ -472,11 +558,11 @@ class TestRunPreprocessingWithCache:
         output = tmp_path / "output"
         (output / "vuln").mkdir(parents=True)
         (output / "patched").mkdir()
-        (output / "vuln" / "stale.BinExport").touch()
-        (output / "patched" / "stale.BinExport").touch()
+        (output / "vuln" / "stale.BinExport").write_bytes(b"BE")
+        (output / "patched" / "stale.BinExport").write_bytes(b"BE")
         (output / "diff.BinDiff").touch()
         mock_run.return_value = subprocess.CompletedProcess(
-            args=[], returncode=0, stdout="", stderr=""
+            args=[], returncode=0, stdout="", stderr="",
         )
 
         run_preprocessing(vuln, patched, output)
@@ -490,7 +576,7 @@ class TestRunPreprocessingWithCache:
         from vdentify.preprocessing import run_preprocessing
 
         mock_run.return_value = subprocess.CompletedProcess(
-            args=[], returncode=0, stdout="", stderr=""
+            args=[], returncode=0, stdout="", stderr="",
         )
         vuln = tmp_path / "vuln"
         patched = tmp_path / "patched"
@@ -501,19 +587,19 @@ class TestRunPreprocessingWithCache:
 
         command = mock_run.call_args.args[0]
         assert command[:6] == [
-            "docker", "run", "--rm", "--platform", "linux/amd64", "--name"
+            "docker", "run", "--rm", "--platform", "linux/amd64", "--name",
         ]
         assert f"{tmp_path.resolve()}:/data/input:ro" in command
         assert f"{(tmp_path / 'output').resolve()}:/data/output" in command
 
     @patch("vdentify.preprocessing.docker.subprocess.run")
     def test_signature_database_is_mounted_read_only(
-        self, mock_run, tmp_path, monkeypatch
+        self, mock_run, tmp_path, monkeypatch,
     ):
         from vdentify.preprocessing import run_preprocessing
 
         mock_run.return_value = subprocess.CompletedProcess(
-            args=[], returncode=0, stdout="", stderr=""
+            args=[], returncode=0, stdout="", stderr="",
         )
         before = tmp_path / "before"
         after = tmp_path / "after"
@@ -524,7 +610,7 @@ class TestRunPreprocessingWithCache:
         (signatures / "catalog.json").write_text("{}", encoding="utf-8")
         (signatures / "library_1.0_amd64.sig").write_bytes(b"signature")
         monkeypatch.setattr(
-            "vdentify.preprocessing.docker.SIGNATURE_DATABASE_ROOT", signatures
+            "vdentify.preprocessing.docker.SIGNATURE_DATABASE_ROOT", signatures,
         )
 
         run_preprocessing(before, after, tmp_path / "output")
@@ -553,7 +639,7 @@ class TestRunPreprocessingWithCache:
         from vdentify.preprocessing import run_preprocessing
 
         mock_run.return_value = subprocess.CompletedProcess(
-            args=[], returncode=0, stdout="", stderr=""
+            args=[], returncode=0, stdout="", stderr="",
         )
         vuln_dir = tmp_path / "vulnerable builds"
         patched_dir = tmp_path / "patched builds"
@@ -570,7 +656,7 @@ class TestRunPreprocessingWithCache:
         assert output.is_dir()
         command = mock_run.call_args.args[0]
         assert command[:6] == [
-            "docker", "run", "--rm", "--platform", "linux/amd64", "--name"
+            "docker", "run", "--rm", "--platform", "linux/amd64", "--name",
         ]
         assert f"{vuln_dir.resolve()}:/data/input_before:ro" in command
         assert f"{patched_dir.resolve()}:/data/input_after:ro" in command
@@ -586,6 +672,8 @@ class TestRunPreprocessingWithCache:
         vuln.write_bytes(b"vulnerable")
         patched.write_bytes(b"patched")
         mock_run.side_effect = [
+            # The image-ID lookup that builds the cache key runs first.
+            subprocess.CompletedProcess(args=[], returncode=0, stdout="sha256:img"),
             KeyboardInterrupt,
             subprocess.CompletedProcess(args=[], returncode=0),
         ]
@@ -593,8 +681,8 @@ class TestRunPreprocessingWithCache:
         with pytest.raises(KeyboardInterrupt):
             run_preprocessing(vuln, patched, tmp_path / "output")
 
-        run_command = mock_run.call_args_list[0].args[0]
-        cleanup_command = mock_run.call_args_list[1].args[0]
+        run_command = mock_run.call_args_list[1].args[0]
+        cleanup_command = mock_run.call_args_list[2].args[0]
         container_name = run_command[run_command.index("--name") + 1]
         assert cleanup_command == ["docker", "rm", "-f", container_name]
 
@@ -608,7 +696,7 @@ class TestRunPreprocessingWithCache:
         after.write_bytes(b"after")
         stderr = "initial log\n" + ("progress\n" * 500) + "fatal importer error"
         mock_run.return_value = subprocess.CompletedProcess(
-            args=[], returncode=1, stdout="", stderr=stderr
+            args=[], returncode=1, stdout="", stderr=stderr,
         )
 
         with pytest.raises(RuntimeError, match="fatal importer error"):
@@ -618,7 +706,7 @@ class TestRunPreprocessingWithCache:
 class TestStartMCPServers:
     @patch("vdentify.preprocessing.docker.subprocess.run")
     def test_passes_resolved_output_dir_to_compose(
-        self, mock_run, tmp_path
+        self, mock_run, tmp_path,
     ):
         from vdentify.preprocessing import start_mcp_servers
 
@@ -629,7 +717,7 @@ class TestStartMCPServers:
         assert start_mcp_servers(compose, output_dir=output) is True
 
         assert mock_run.call_args.kwargs["env"]["VDENTIFY_OUTPUT_DIR"] == str(
-            output.resolve()
+            output.resolve(),
         )
 
     @patch("vdentify.preprocessing.docker.subprocess.run")
@@ -663,7 +751,7 @@ class TestStartMCPServers:
 
     @patch("vdentify.preprocessing.docker.subprocess.run")
     def test_server_source_changes_reach_the_started_containers(
-        self, mock_run, tmp_path
+        self, mock_run, tmp_path,
     ):
         """Compose reuses a per-project image until told to rebuild.
 
@@ -685,7 +773,7 @@ class TestStartMCPServers:
 
     @patch("vdentify.preprocessing.docker.subprocess.run")
     def test_mcp_memory_is_half_the_preprocessing_limit(
-        self, mock_run, monkeypatch, tmp_path
+        self, mock_run, monkeypatch, tmp_path,
     ):
         from vdentify.preprocessing import start_mcp_servers
 
@@ -696,3 +784,44 @@ class TestStartMCPServers:
         assert start_mcp_servers(compose, output_dir=tmp_path / "case")
 
         assert mock_run.call_args.kwargs["env"]["VDENTIFY_MCP_MEMORY_MB"] == "6000"
+
+
+class TestImageIdentityInCacheKey:
+    """A tag is mutable; the artifacts a rebuild produces are not the same."""
+
+    @patch("vdentify.preprocessing.docker.subprocess.run")
+    def test_a_rebuilt_image_is_a_cache_miss(self, mock_run, tmp_path):
+        """Recording only the tag let a new fingerprint land on old artifacts.
+
+        Source changes, the image is not rebuilt, the run executes the old
+        image and then writes the new source's fingerprint — so the next run
+        hits the cache and reuses artifacts the current source never produced.
+        """
+        from vdentify.preprocessing.cache import is_cached, write_cache_manifest
+
+        vuln = tmp_path / "v"
+        patched = tmp_path / "p"
+        vuln.write_bytes(b"vuln")
+        patched.write_bytes(b"patched")
+        out = tmp_path / "output"
+        out.mkdir()
+
+        config = {"docker_image": "vdentify-preprocessor", "docker_image_id": "sha256:old"}
+        write_cache_manifest(out, vuln, patched, config=config)
+
+        assert is_cached(out, vuln, patched, config=config)
+        assert not is_cached(
+            out,
+            vuln,
+            patched,
+            config={**config, "docker_image_id": "sha256:rebuilt"},
+        )
+
+    @patch("vdentify.preprocessing.docker.subprocess.run")
+    def test_an_unavailable_daemon_yields_an_empty_id(self, mock_run, tmp_path):
+        """Refusing to compute a key would turn a missing cache into a failed run."""
+        from vdentify.preprocessing.docker import _docker_image_id
+
+        mock_run.side_effect = OSError("no docker")
+
+        assert _docker_image_id("vdentify-preprocessor") == ""

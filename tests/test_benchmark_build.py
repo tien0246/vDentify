@@ -26,7 +26,7 @@ def test_harness_annotations_are_removed_without_case_specific_rules() -> None:
 
 
 def test_select_artifact_uses_an_elf_with_changed_functions(
-    monkeypatch, tmp_path: Path
+    monkeypatch, tmp_path: Path,
 ) -> None:
     case = BenchmarkCase(
         case_id="a" * 16,
@@ -56,7 +56,7 @@ def test_select_artifact_uses_an_elf_with_changed_functions(
         source_language="unknown",
     )
     mapped = empty.model_copy(
-        update={"changed_functions": ("changed",), "source_language": "c"}
+        update={"changed_functions": ("changed",), "source_language": "c"},
     )
     monkeypatch.setattr(
         "vdentify.benchmark.build._elf_artifacts",
@@ -78,7 +78,7 @@ def test_select_artifact_uses_an_elf_with_changed_functions(
 
 
 def test_select_artifact_accepts_a_unique_symbol_hint(
-    monkeypatch, tmp_path: Path
+    monkeypatch, tmp_path: Path,
 ) -> None:
     case = BenchmarkCase(
         case_id="a" * 16,
@@ -150,7 +150,7 @@ def test_oracle_pair_accepts_the_same_exact_symbol_hint() -> None:
         update={
             "role": "after",
             "unstripped_sha256": "sha256:" + "3" * 64,
-        }
+        },
     )
 
     _validate_oracle_pair_provenance(before, after)
@@ -193,7 +193,7 @@ def test_patch_lines_are_parsed_as_structured_before_after_ranges() -> None:
         "@@ -10,2 +10,3 @@\n"
         "-old\n"
         "+new\n"
-        "+extra\n"
+        "+extra\n",
     )
     assert before["src/parser.c"] == frozenset({10})
     assert after["src/parser.c"] == frozenset({10, 11})
@@ -221,7 +221,7 @@ def test_source_locations_are_preserved_for_oracle_mapping() -> None:
 
 
 def test_harness_build_preserves_tooling_compiler_environment(
-    monkeypatch, tmp_path: Path
+    monkeypatch, tmp_path: Path,
 ) -> None:
     workspace = BenchmarkWorkspace(tmp_path / "workspace")
     workspace.ensure()
@@ -256,10 +256,10 @@ def test_harness_build_preserves_tooling_compiler_environment(
         return SimpleNamespace(stdout="", stderr="", returncode=0)
 
     monkeypatch.setattr(
-        "vdentify.benchmark.build._ensure_tooling", lambda *_args: tooling
+        "vdentify.benchmark.build._ensure_tooling", lambda *_args: tooling,
     )
     monkeypatch.setattr(
-        "vdentify.benchmark.build._helper_supports_option", lambda *_args: True
+        "vdentify.benchmark.build._helper_supports_option", lambda *_args: True,
     )
     monkeypatch.setattr("vdentify.benchmark.build._run", run)
 
@@ -281,7 +281,7 @@ def test_harness_build_preserves_tooling_compiler_environment(
 
 
 def test_failed_strip_validation_does_not_publish_binary_pair(
-    monkeypatch, tmp_path: Path
+    monkeypatch, tmp_path: Path,
 ) -> None:
     workspace = BenchmarkWorkspace(tmp_path)
     workspace.ensure()
@@ -351,9 +351,9 @@ def test_failed_strip_validation_does_not_publish_binary_pair(
             update={
                 "role": "after",
                 "text": section.model_copy(
-                    update={"sha256": "sha256:" + "3" * 64}
+                    update={"sha256": "sha256:" + "3" * 64},
                 ),
-            }
+            },
         )
 
     monkeypatch.setattr("vdentify.benchmark.build._prepare_sources", prepare)

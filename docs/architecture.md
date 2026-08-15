@@ -1,6 +1,6 @@
 # Architecture Overview
 
-vDentify is a multi-agent AI system for **1-day binary patch vulnerability analysis**. It analyzes two ELF x86_64 binaries (vulnerable and patched versions) to localize exploitable vulnerabilities in the unpatched binary. No hardcoded binary-specific knowledge is used - works for any target.
+vDentify is a staged LLM pipeline for **1-day binary patch vulnerability analysis**. It analyzes two ELF x86_64 binaries (vulnerable and patched versions) to localize exploitable vulnerabilities in the unpatched binary. No hardcoded binary-specific knowledge is used - works for any target.
 
 ## System Architecture
 
@@ -261,7 +261,7 @@ vdentify/
 │   │   └── models.py                # Pydantic output models
 │   ├── config/
 │   │   └── llm_config.py            # Multi-backend LLM configuration
-│   ├── agents/                      # CrewAI multi-agent pipeline
+│   ├── agents/                      # CrewAI staged-agent pipeline
 │   │   ├── candidate_analyst.py     # Candidate investigation + classification
 │   │   ├── candidate_pipeline.py    # Per-candidate state machine
 │   │   ├── analysis_loop.py         # Deterministic finalization + quality scoring

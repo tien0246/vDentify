@@ -19,10 +19,10 @@ _DIFF_GIT = re.compile(r"^diff --git ")
 _OLD_FILE = re.compile(r"^--- (?:a/)?(.*?)(?:\t.*)?$")
 _NEW_FILE = re.compile(r"^\+\+\+ (?:b/)?(.*?)(?:\t.*)?$")
 _HUNK = re.compile(
-    r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?: (.*))?$"
+    r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?: (.*))?$",
 )
 _C_FUNCTION = re.compile(
-    r"^(?!\s*#).*?\b([A-Za-z_][A-Za-z0-9_]*)\s*\("
+    r"^(?!\s*#).*?\b([A-Za-z_][A-Za-z0-9_]*)\s*\(",
 )
 
 _DEV_NULL = "/dev/null"
@@ -70,8 +70,12 @@ class _FileAccumulator:
     def finish(self) -> FileChange | None:
         assert (
             self.before_lines is not None
-            and self.after_lines is not None
-            and self.function_hints is not None
+        )
+        assert (
+            self.after_lines is not None
+        )
+        assert (
+            self.function_hints is not None
         )
         if not self.before_lines and not self.after_lines:
             return None
@@ -107,7 +111,7 @@ def _split_lines(text: str) -> list[str]:
 
 
 def parse_unified_diff(text: str) -> tuple[FileChange, ...]:
-    """Parse a unified diff into per-file changed line numbers.
+    r"""Parse a unified diff into per-file changed line numbers.
 
     Two rules keep patch content from being read as structure. Inside a hunk,
     only lines prefixed ``' '``, ``'-'``, ``'+'``, or ``'\\'`` are body, so a
@@ -191,7 +195,8 @@ def parse_unified_diff(text: str) -> tuple[FileChange, ...]:
 
         if current is None:
             continue
-        assert current.before_lines is not None and current.after_lines is not None
+        assert current.before_lines is not None
+        assert current.after_lines is not None
 
         if raw.startswith("\\"):
             # "\ No newline at end of file" annotates the previous line and is
@@ -218,11 +223,12 @@ def parse_unified_diff(text: str) -> tuple[FileChange, ...]:
 
 
 def changed_lines_by_path(
-    changes: tuple[FileChange, ...], role: str
+    changes: tuple[FileChange, ...], role: str,
 ) -> dict[str, frozenset[int]]:
     """Collapse per-file changes into ``path -> changed lines`` for one side."""
     if role not in ("before", "after"):
-        raise ValueError(f"role must be before or after, got {role!r}")
+        msg = f"role must be before or after, got {role!r}"
+        raise ValueError(msg)
 
     result: dict[str, set[int]] = {}
     for change in changes:

@@ -69,7 +69,8 @@ def cwe_catalog_path() -> Path:
         if candidate.is_file():
             return candidate
         current = current.parent
-    raise CweCatalogError("Unable to locate knowledge/cwe-catalog.json")
+    msg = "Unable to locate knowledge/cwe-catalog.json"
+    raise CweCatalogError(msg)
 
 
 class CweTaxonomy:
@@ -79,11 +80,12 @@ class CweTaxonomy:
         catalog_path = path or cwe_catalog_path()
         try:
             catalog = _CweCatalog.model_validate_json(
-                catalog_path.read_text(encoding="utf-8")
+                catalog_path.read_text(encoding="utf-8"),
             )
         except (OSError, ValueError) as error:
+            msg = f"Unable to load CWE catalog {catalog_path}: {error}"
             raise CweCatalogError(
-                f"Unable to load CWE catalog {catalog_path}: {error}"
+                msg,
             ) from error
 
         self.path = catalog_path

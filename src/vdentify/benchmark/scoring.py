@@ -58,10 +58,10 @@ def _ranked_functions(result: DiffCheckResult, oracle: CaseOracle) -> tuple[str,
     ranked = []
     for candidate in result.candidate_functions:
         name = _function_name(
-            candidate.primary_name, candidate.primary_address, oracle
-        ) or _function_name(
-            candidate.secondary_name, candidate.secondary_address, oracle
-        )
+            candidate.primary_name,
+            candidate.primary_address,
+            oracle,
+        ) or _function_name(candidate.secondary_name, candidate.secondary_address, oracle)
         if name and name not in ranked:
             ranked.append(name)
     for unmatched in result.unmatched_functions:
@@ -79,7 +79,8 @@ def _load_run(workspace: BenchmarkWorkspace, case: BenchmarkCase) -> RunRecord |
 
 
 def _load_outputs(
-    workspace: BenchmarkWorkspace, case: BenchmarkCase
+    workspace: BenchmarkWorkspace,
+    case: BenchmarkCase,
 ) -> tuple[VulnerabilityReport, DiffCheckResult]:
     run_dir = workspace.case_run_dir(case.case_id)
     report_path = run_dir / "report.json"
@@ -87,7 +88,8 @@ def _load_outputs(
     if not candidates_path.is_file():
         candidates_path = run_dir / "diff-candidates.json"
     if not report_path.is_file() or not candidates_path.is_file():
-        raise ScoringError(f"{case.case_id} has incomplete analysis output")
+        msg = f"{case.case_id} has incomplete analysis output"
+        raise ScoringError(msg)
     return (
         VulnerabilityReport.model_validate_json(report_path.read_text(encoding="utf-8")),
         DiffCheckResult.model_validate_json(candidates_path.read_text(encoding="utf-8")),
@@ -139,12 +141,8 @@ def score_case(
         matched = []
         unmatched = []
         for finding in report.findings:
-            function = _function_name(
-                finding.function_name, finding.function_address, oracle
-            )
-            (matched if function in expected_functions else unmatched).append(
-                finding
-            )
+            function = _function_name(finding.function_name, finding.function_address, oracle)
+            (matched if function in expected_functions else unmatched).append(finding)
 
     detected = bool(matched) if case.kind == "vulnerability" else bool(report.findings)
     expected_cwes = set(case.expected_cwes)
@@ -153,16 +151,11 @@ def score_case(
     cwe_fp = len(predicted_cwes - expected_cwes)
     cwe_fn = len(expected_cwes - predicted_cwes)
 
-    expected_families = {
-        family for cwe in expected_cwes for family in taxonomy.families(cwe)
-    }
-    predicted_families = {
-        family for cwe in predicted_cwes for family in taxonomy.families(cwe)
-    }
+    expected_families = {family for cwe in expected_cwes for family in taxonomy.families(cwe)}
+    predicted_families = {family for cwe in predicted_cwes for family in taxonomy.families(cwe)}
     verified = [finding for finding in report.findings if finding.verified]
     agent_errors = sum(
-        diagnostic.category.value == "agent_error"
-        for diagnostic in report.analysis_diagnostics
+        diagnostic.category.value == "agent_error" for diagnostic in report.analysis_diagnostics
     )
     limitations = sum(
         diagnostic.category.value == "pipeline_limitation"
@@ -235,18 +228,13 @@ def _wilson_interval(successes: int, total: int) -> dict[str, float] | None:
     center = (proportion + z * z / (2 * total)) / denominator
     margin = (
         z
-        * math.sqrt(
-            proportion * (1 - proportion) / total
-            + z * z / (4 * total * total)
-        )
+        * math.sqrt(proportion * (1 - proportion) / total + z * z / (4 * total * total))
         / denominator
     )
     return {"low": max(0.0, center - margin), "high": min(1.0, center + margin)}
 
 
-def aggregate_scores(
-    workspace: BenchmarkWorkspace, scores: list[CaseScore]
-) -> dict[str, object]:
+def aggregate_scores(workspace: BenchmarkWorkspace, scores: list[CaseScore]) -> dict[str, object]:
     tp = sum(score.true_positive for score in scores)
     fp = sum(score.false_positive for score in scores)
     fn = sum(score.false_negative for score in scores)
@@ -257,20 +245,14 @@ def aggregate_scores(
     family_tp = sum(score.family_true_positive for score in scores)
     family_fp = sum(score.family_false_positive for score in scores)
     family_fn = sum(score.family_false_negative for score in scores)
-    mcc_denominator = math.sqrt(
-        (tp + fp) * (tp + fn) * (tn + fp) * (tn + fn)
-    )
+    mcc_denominator = math.sqrt((tp + fp) * (tp + fn) * (tn + fp) * (tn + fn))
     completed = [score for score in scores if score.completed]
     build_records = load_build_records(workspace)
     successful_builds = [record for record in build_records if record.ok]
     run_records = [
-        run
-        for case in load_cases(workspace)
-        if (run := _load_run(workspace, case)) is not None
+        run for case in load_cases(workspace) if (run := _load_run(workspace, case)) is not None
     ]
-    preprocessing_attempts = [
-        run for run in run_records if run.status != "missing_build"
-    ]
+    preprocessing_attempts = [run for run in run_records if run.status != "missing_build"]
     mapping_total = 0
     mapping_mapped = 0
     mapping_covered = 0
@@ -304,9 +286,7 @@ def aggregate_scores(
         field: sum(getattr(score.performance, field) for score in completed)
         for field in performance_fields
     }
-    summary = DatasetSummary.model_validate_json(
-        workspace.summary_path.read_text(encoding="utf-8")
-    )
+    summary = DatasetSummary.model_validate_json(workspace.summary_path.read_text(encoding="utf-8"))
     return {
         "dataset": summary.model_dump(mode="json"),
         "execution": {
@@ -326,9 +306,7 @@ def aggregate_scores(
             "function_covered_source_paths": mapping_function_covered,
             "source_mapping_rate": _ratio(mapping_mapped, mapping_total),
             "instruction_coverage": _ratio(mapping_covered, mapping_total),
-            "source_to_function_coverage": _ratio(
-                mapping_function_covered, mapping_total
-            ),
+            "source_to_function_coverage": _ratio(mapping_function_covered, mapping_total),
         },
         "pipeline": {
             "attempted_cases": len(preprocessing_attempts),
@@ -339,9 +317,7 @@ def aggregate_scores(
                 sum(run.preprocessing_success for run in preprocessing_attempts),
                 len(preprocessing_attempts),
             ),
-            "binary_diff_successes": sum(
-                run.binary_diff_success for run in preprocessing_attempts
-            ),
+            "binary_diff_successes": sum(run.binary_diff_success for run in preprocessing_attempts),
             "binary_diff_success_rate": _ratio(
                 sum(run.binary_diff_success for run in preprocessing_attempts),
                 len(preprocessing_attempts),
@@ -364,18 +340,11 @@ def aggregate_scores(
         },
         "localization": {
             "positive_cases": sum(
-                score.completed and score.kind == "vulnerability"
-                for score in scores
+                score.completed and score.kind == "vulnerability" for score in scores
             ),
-            "recall_at_1": _mean(
-                scores, "recall_at_1", kind="vulnerability"
-            ),
-            "recall_at_5": _mean(
-                scores, "recall_at_5", kind="vulnerability"
-            ),
-            "recall_at_10": _mean(
-                scores, "recall_at_10", kind="vulnerability"
-            ),
+            "recall_at_1": _mean(scores, "recall_at_1", kind="vulnerability"),
+            "recall_at_5": _mean(scores, "recall_at_5", kind="vulnerability"),
+            "recall_at_10": _mean(scores, "recall_at_10", kind="vulnerability"),
             "mrr": _mean(scores, "reciprocal_rank", kind="vulnerability"),
         },
         "classification": {
@@ -398,9 +367,7 @@ def aggregate_scores(
                 else None
             ),
             "agent_errors": sum(score.agent_errors for score in scores),
-            "pipeline_limitations": sum(
-                score.pipeline_limitations for score in scores
-            ),
+            "pipeline_limitations": sum(score.pipeline_limitations for score in scores),
         },
         "performance_totals": performance,
     }
@@ -441,68 +408,65 @@ def write_report(workspace: BenchmarkWorkspace) -> dict[str, object]:
     ]
     report = aggregate_scores(workspace, scores)
     workspace.report_json_path.write_text(
-        json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        json.dumps(report, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
     )
-    detection = cast(dict[str, float], report["detection"])
-    localization = cast(dict[str, float], report["localization"])
-    classification = cast(dict[str, float], report["classification"])
-    execution = cast(dict[str, float], report["execution"])
-    build = cast(dict[str, float], report["build"])
-    pipeline = cast(dict[str, float], report["pipeline"])
+    detection = cast("dict[str, float]", report["detection"])
+    localization = cast("dict[str, float]", report["localization"])
+    classification = cast("dict[str, float]", report["classification"])
+    execution = cast("dict[str, float]", report["execution"])
+    build = cast("dict[str, float]", report["build"])
+    pipeline = cast("dict[str, float]", report["pipeline"])
     specificity_interval = _format_interval(
         cast(
-            dict[str, float] | None,
-            cast(dict[str, object], report["detection"]).get(
-                "specificity_ci_95"
-            ),
-        )
+            "dict[str, float] | None",
+            cast("dict[str, object]", report["detection"]).get("specificity_ci_95"),
+        ),
     )
     false_positive_interval = _format_interval(
         cast(
-            dict[str, float] | None,
-            cast(dict[str, object], report["detection"]).get(
-                "false_positive_rate_ci_95"
-            ),
-        )
+            "dict[str, float] | None",
+            cast("dict[str, object]", report["detection"]).get("false_positive_rate_ci_95"),
+        ),
     )
     markdown = f"""# vDentify AIxCC C/C++ Benchmark
 
 ## Execution
 
-- Cases: {execution['scored_cases']}
-- Completed: {execution['completed_cases']}
-- Failed: {execution['failed_cases']}
+- Cases: {execution["scored_cases"]}
+- Completed: {execution["completed_cases"]}
+- Failed: {execution["failed_cases"]}
 
 ## Build And Pipeline
 
-- Build success: {build['successful_cases']}/{build['attempted_cases']} ({build['success_rate']:.4f})
-- Preprocessing success: {pipeline['preprocessing_successes']}/{pipeline['attempted_cases']} ({pipeline['preprocessing_success_rate']:.4f})
-- BinDiff success: {pipeline['binary_diff_successes']}/{pipeline['attempted_cases']} ({pipeline['binary_diff_success_rate']:.4f})
-- Source-to-function coverage: {build['source_to_function_coverage']:.4f}
+- Build success: {build["successful_cases"]}/{build["attempted_cases"]} ({build["success_rate"]:.4f})
+- Preprocessing success: {pipeline["preprocessing_successes"]}/{pipeline["attempted_cases"]} ({pipeline["preprocessing_success_rate"]:.4f})
+- BinDiff success: {pipeline["binary_diff_successes"]}/{pipeline["attempted_cases"]} ({pipeline["binary_diff_success_rate"]:.4f})
+- Source-to-function coverage: {build["source_to_function_coverage"]:.4f}
 
 ## Detection
 
-- Precision: {detection['precision']:.4f}
-- Recall: {detection['recall']:.4f}
-- F1: {detection['f1']:.4f}
-- Specificity: {detection['specificity']:.4f}
+- Precision: {detection["precision"]:.4f}
+- Recall: {detection["recall"]:.4f}
+- F1: {detection["f1"]:.4f}
+- Specificity: {detection["specificity"]:.4f}
 - Specificity 95% CI: {specificity_interval}
-- False-positive rate: {detection['false_positive_rate']:.4f}
+- False-positive rate: {detection["false_positive_rate"]:.4f}
 - False-positive rate 95% CI: {false_positive_interval}
-- Negative cases: {detection['negative_cases']}
-- MCC: {detection['mcc']:.4f}
+- Negative cases: {detection["negative_cases"]}
+- MCC: {detection["mcc"]:.4f}
 
 ## Localization
 
-- Recall@1: {localization['recall_at_1']:.4f}
-- Recall@5: {localization['recall_at_5']:.4f}
-- Recall@10: {localization['recall_at_10']:.4f}
-- MRR: {localization['mrr']:.4f}
+- Recall@1: {localization["recall_at_1"]:.4f}
+- Recall@5: {localization["recall_at_5"]:.4f}
+- Recall@10: {localization["recall_at_10"]:.4f}
+- MRR: {localization["mrr"]:.4f}
 
 ## Classification
 
-- CWE F1: {classification['cwe_f1']:.4f}
-- CWE family F1: {classification['family_f1']:.4f}
+- CWE F1: {classification["cwe_f1"]:.4f}
+- CWE family F1: {classification["family_f1"]:.4f}
 """
     workspace.report_markdown_path.write_text(markdown, encoding="utf-8")
     return report

@@ -117,6 +117,7 @@ def test_llm_usage_includes_every_completed_call():
 
 class _FakeAgent:
     """Fake Agent that accepts any kwargs without Pydantic validation."""
+
     def __init__(self, **kwargs):
         for k, v in kwargs.items():
             setattr(self, k, v)

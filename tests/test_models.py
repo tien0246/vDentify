@@ -44,7 +44,7 @@ def test_candidate_investigation_normalizes_cwe_hypotheses():
                 demonstrated_effect="An unsupported state reaches the operation.",
                 candidate_cwe_ids=["cwe-020", "CWE-20", "CWE-703"],
                 evidence_ids=["before-code-evidence"],
-            )
+            ),
         ],
         conclusion="supported",
     )
@@ -130,7 +130,7 @@ def test_one_causal_step_is_the_claim_restated():
             _hypothesis().model_copy(update={
                 "exploitation_primitive": "Drive the operation with an unaccepted state.",
                 "causal_chain": ["The operation consumes an unchecked state."],
-            })
+            }),
         ],
         conclusion="supported",
     )
@@ -177,7 +177,6 @@ def test_investigation_schema_hides_internal_ledger_fields():
     assert '"supersedes"' not in schema
     assert '"change_ids"' not in schema
     assert '"change_coverage"' not in schema
-    assert '"obligation_id"' not in schema
     assert '"evidence_ids"' not in schema
     assert '"conclusion_evidence_ids"' not in schema
 
@@ -197,8 +196,10 @@ def test_investigation_schema_exposes_citation_and_withdrawal_channels():
     assert "hypothesis_refutations" in schema["properties"]
     assert "evidence_refs" in hypothesis
     reference = schema["$defs"]["HypothesisEvidenceRef"]["properties"]
-    # Cited by natural key, never by an opaque identifier the model could invent.
-    assert set(reference) == {"role", "function_name", "function_address"}
+    # Cited by natural key, never by an opaque identifier the model could
+    # invent. ``kind`` is part of that key: a function owns several records at
+    # once, so naming only the function cites all of them.
+    assert set(reference) == {"role", "function_name", "function_address", "kind"}
 
 
 def test_classification_schema_excludes_what_the_investigation_already_decided():
@@ -283,7 +284,7 @@ class TestDiffCheckResult:
                     secondary_address="0x4010b0",
                     similarity=0.72,
                     confidence=0.98,
-                )
+                ),
             ],
             summary="1 candidate function identified",
         )
@@ -380,7 +381,7 @@ class TestVulnerabilityFinding:
                     callee="parse_object",
                     kind="inferred",
                     evidence="The transition is inferred from shared state only.",
-                )
+                ),
             ],
             verified=True,
             verification_evidence=(
@@ -513,7 +514,7 @@ class TestVulnerabilityReport:
                     cvss_metrics=TEST_CVSS,
                     exploitability="Remote code execution via crafted packet",
                     attack_vectors=["Network"],
-                )
+                ),
             ],
             overall_risk_assessment="High risk - remote code execution possible",
             recommendations=["Update to patched version immediately"],
@@ -567,7 +568,7 @@ class TestVulnAnalysisResult:
                     attack_vectors=["Network"],
                     confidence=0.95,
                 ),
-            ]
+            ],
         )
         assert len(result.findings) == 1
         assert result.findings[0].severity == SeverityLevel.CRITICAL

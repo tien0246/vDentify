@@ -18,6 +18,14 @@ tests/
 benchmark/
 signatures/
 *.md
+dataset/
+dist/
+build/
+tui/
+paper/
+report/
+thesis/
+.venv*/
 !preprocessor/**
 !schemas/**
 !ql/**

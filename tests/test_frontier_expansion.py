@@ -69,8 +69,8 @@ def test_selects_changed_neighbor_and_patched_only_function():
                 _matched("0x1000", "parse"),
                 _matched("0x2000", "helper"),
                 _matched("0x3000", "unrelated"),
-            ]
-        )
+            ],
+        ),
     ]
     binql_tools = [
         _callees_tool(
@@ -80,8 +80,8 @@ def test_selects_changed_neighbor_and_patched_only_function():
                     "caller_address": "0x1000",
                     "callee": "helper",
                     "callee_address": "0x2000",
-                }
-            ]
+                },
+            ],
         ),
         _callers_tool([]),
     ]
@@ -95,7 +95,7 @@ def test_selects_changed_neighbor_and_patched_only_function():
         binql_tools=binql_tools,
         seed_addresses=["0x1000"],
         unmatched_functions=unmatched,
-        visited_addresses={"0x1000"},
+        visited_addresses={("before", "0x1000")},
         **_kwargs(),
     )
 
@@ -105,7 +105,7 @@ def test_selects_changed_neighbor_and_patched_only_function():
 
 def test_skips_visited_and_non_neighbor_functions():
     diff_tools = [
-        _matched_list_tool([_matched("0x1000", "parse"), _matched("0x2000", "helper")])
+        _matched_list_tool([_matched("0x1000", "parse"), _matched("0x2000", "helper")]),
     ]
     binql_tools = [
         _callees_tool(
@@ -115,8 +115,8 @@ def test_skips_visited_and_non_neighbor_functions():
                     "caller_address": "0x1000",
                     "callee": "helper",
                     "callee_address": "0x2000",
-                }
-            ]
+                },
+            ],
         ),
         _callers_tool([]),
     ]
@@ -127,12 +127,50 @@ def test_skips_visited_and_non_neighbor_functions():
         binql_tools=binql_tools,
         seed_addresses=["0x1000"],
         unmatched_functions=[],
-        visited_addresses={"0x1000", "0x2000"},
+        visited_addresses={("before", "0x1000"), ("before", "0x2000")},
         **_kwargs(),
     )
 
     assert candidate_functions == []
     assert new_unmatched == []
+
+
+def test_a_before_side_address_does_not_suppress_the_after_side_one():
+    """The two binaries address independently, and they overlap heavily.
+
+    A patched-only function is an after-binary address; the analysed candidates
+    that fill this set contribute before-binary addresses too. Keyed by address
+    alone, a before-side function at 0x9000 silently removed an unrelated
+    newly added function at after-side 0x9000 from the frontier — exactly the
+    kind of added check the expansion exists to find.
+    """
+    candidate_functions, new_unmatched = discover_frontier_functions(
+        diff_tools=[_matched_list_tool([_matched("0x1000", "parse")])],
+        binql_tools=[_callees_tool([]), _callers_tool([])],
+        seed_addresses=["0x1000"],
+        unmatched_functions=[
+            UnmatchedFunction(name="new_check", address="0x9000", binary="patched"),
+        ],
+        visited_addresses={("before", "0x1000"), ("before", "0x9000")},
+        **_kwargs(),
+    )
+
+    assert candidate_functions == []
+    assert [u.name for u in new_unmatched] == ["new_check"]
+
+    # The same address on the side it actually belongs to still suppresses it.
+    _, already_seen = discover_frontier_functions(
+        diff_tools=[_matched_list_tool([_matched("0x1000", "parse")])],
+        binql_tools=[_callees_tool([]), _callers_tool([])],
+        seed_addresses=["0x1000"],
+        unmatched_functions=[
+            UnmatchedFunction(name="new_check", address="0x9000", binary="patched"),
+        ],
+        visited_addresses={("after", "0x9000")},
+        **_kwargs(),
+    )
+
+    assert already_seen == []
 
 
 def test_max_new_zero_returns_empty():
@@ -141,7 +179,7 @@ def test_max_new_zero_returns_empty():
         binql_tools=[_callees_tool([]), _callers_tool([])],
         seed_addresses=["0x1000"],
         unmatched_functions=[
-            UnmatchedFunction(name="new_check", address="0x9000", binary="patched")
+            UnmatchedFunction(name="new_check", address="0x9000", binary="patched"),
         ],
         visited_addresses=set(),
         max_new=0,
@@ -172,7 +210,7 @@ def _batch_responder(kwargs):
                 "similarity": 0.0,
                 "confidence": 1.0,
                 "changed_evidence": ["function"],
-            }
+            },
         ],
     }
 
@@ -205,7 +243,7 @@ def test_missing_call_neighbor_tool_raises():
             binql_tools=[_callees_tool([])],  # get_callers absent
             seed_addresses=["0x1000"],
             unmatched_functions=[],
-            visited_addresses={"0x1000"},
+            visited_addresses={("before", "0x1000")},
             **_kwargs(),
         )
 
@@ -218,7 +256,7 @@ def test_failed_neighbor_query_raises_instead_of_empty_frontier():
             binql_tools=[_callers_tool([]), failing],
             seed_addresses=["0x1000"],
             unmatched_functions=[],
-            visited_addresses={"0x1000"},
+            visited_addresses={("before", "0x1000")},
             **_kwargs(),
         )
 
@@ -252,7 +290,7 @@ def test_neighbors_selected_in_numeric_address_order():
         binql_tools=[_callees_tool(edges), _callers_tool([])],
         seed_addresses=["0x1000"],
         unmatched_functions=[],
-        visited_addresses={"0x1000"},
+        visited_addresses={("before", "0x1000")},
         max_new=1,
         **_kwargs(),
     )
@@ -290,13 +328,13 @@ def test_neighbor_required_by_more_seed_edges_has_priority():
         binql_tools=[_callees_tool(edges), _callers_tool([])],
         seed_addresses=["0x1000", "0x1100"],
         unmatched_functions=[],
-        visited_addresses={"0x1000", "0x1100"},
+        visited_addresses={("before", "0x1000"), ("before", "0x1100")},
         max_new=1,
         **_kwargs(),
     )
 
     assert [candidate.primary_name for candidate in candidate_functions] == [
-        "shared_dependency"
+        "shared_dependency",
     ]
 
 
@@ -316,7 +354,7 @@ def test_max_new_caps_total_selection():
         binql_tools=[_callees_tool(edges), _callers_tool([])],
         seed_addresses=["0x1000"],
         unmatched_functions=[],
-        visited_addresses={"0x1000"},
+        visited_addresses={("before", "0x1000")},
         max_new=2,
         **_kwargs(),
     )

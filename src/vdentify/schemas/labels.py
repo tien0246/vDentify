@@ -89,7 +89,7 @@ def classifiable(revision: HypothesisRevision) -> bool:
     return bool(
         revision.evidence_ids
         and revision.exploitation_primitive
-        and len(revision.causal_chain) >= CAUSAL_CHAIN_MIN_STEPS
+        and len(revision.causal_chain) >= CAUSAL_CHAIN_MIN_STEPS,
     )
 
 

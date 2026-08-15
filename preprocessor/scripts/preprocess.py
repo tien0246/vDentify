@@ -60,14 +60,14 @@ def _hand_back_ownership(output_dir: Path) -> None:
     mount = output_dir.stat()
     for directory, subdirectories, files in os.walk(output_dir, followlinks=False):
         for name in (*subdirectories, *files):
-            path = os.path.join(directory, name)
+            path = str(Path(directory) / name)
             entry = os.lstat(path)
             if entry.st_uid == mount.st_uid and entry.st_gid == mount.st_gid:
                 continue
             os.chown(path, mount.st_uid, mount.st_gid, follow_symlinks=False)
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(
         description="Binary preprocessing pipeline for vDentify",
     )
@@ -100,10 +100,10 @@ def main():
     output_dir = Path(args.output)
 
     if not before_binary.exists():
-        logger.error(f"Before binary not found: {before_binary}")
+        logger.error("Before binary not found: %s", before_binary)
         sys.exit(1)
     if not after_binary.exists():
-        logger.error(f"After binary not found: {after_binary}")
+        logger.error("After binary not found: %s", after_binary)
         sys.exit(1)
     if not (SIGNATURE_DATABASE_ROOT / "catalog.json").is_file():
         logger.error(
@@ -138,9 +138,9 @@ def _preprocess(before_binary: Path, after_binary: Path, output_dir: Path) -> No
     total_start = time.time()
     logger.info("=" * 60)
     logger.info("vDentify Preprocessing Pipeline")
-    logger.info(f"  Before: {before_binary}")
-    logger.info(f"  After:  {after_binary}")
-    logger.info(f"  Output:     {output_dir}")
+    logger.info("  Before: %s", before_binary)
+    logger.info("  After:  %s", after_binary)
+    logger.info("  Output:     %s", output_dir)
     logger.info("=" * 60)
 
     # Each binary still gets an isolated IDA database session. Running those
@@ -216,8 +216,8 @@ def _preprocess(before_binary: Path, after_binary: Path, output_dir: Path) -> No
 
     total_elapsed = time.time() - total_start
     logger.info("=" * 60)
-    logger.info(f"Preprocessing complete in {total_elapsed:.2f}s")
-    logger.info(f"Output directory: {output_dir}")
+    logger.info("Preprocessing complete in %.2fs", total_elapsed)
+    logger.info("Output directory: %s", output_dir)
     logger.info("=" * 60)
 
 

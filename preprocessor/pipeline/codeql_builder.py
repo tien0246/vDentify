@@ -40,7 +40,8 @@ def _positive_resource_value(name: str) -> int | None:
         return None
     parsed = int(value)
     if parsed <= 0:
-        raise ValueError(f"{name} must be a positive integer")
+        msg = f"{name} must be a positive integer"
+        raise ValueError(msg)
     return parsed
 
 
@@ -67,7 +68,7 @@ def _codeql_resource_args(output_db_path: Path) -> list[str]:
     ram_mb = _positive_resource_value("VDENTIFY_CODEQL_RAM_MB")
     if ram_mb is None:
         ram_mb = int(
-            _available_memory_bytes() * CODEQL_MEMORY_FRACTION / (1024 * 1024)
+            _available_memory_bytes() * CODEQL_MEMORY_FRACTION / (1024 * 1024),
         )
     free_disk_mb = shutil.disk_usage(output_db_path.parent).free // (1024 * 1024)
     disk_cache_mb = _positive_resource_value("VDENTIFY_CODEQL_DISK_CACHE_MB")
@@ -109,19 +110,23 @@ def build_codeql_database(
 
     Raises:
         RuntimeError: If database construction fails.
+
     """
     if not inputs:
-        raise ValueError("At least one CodeQL input is required")
+        msg = "At least one CodeQL input is required"
+        raise ValueError(msg)
 
     roles = [item.role for item in inputs]
     if len(roles) != len(set(roles)):
-        raise ValueError(f"CodeQL input roles must be unique: {roles}")
+        msg = f"CodeQL input roles must be unique: {roles}"
+        raise ValueError(msg)
 
     search_path = os.getenv("CODEQL_SEARCH_PATH", str(CODEQL_PACK_DIR))
 
     dbscheme_path = Path(search_path) / "binary" / "binary.dbscheme"
     if not dbscheme_path.exists():
-        raise RuntimeError(f"binary.dbscheme not found at {dbscheme_path}")
+        msg = f"binary.dbscheme not found at {dbscheme_path}"
+        raise RuntimeError(msg)
 
     logger.info(
         "Building shared CodeQL database for roles %s -> %s",
@@ -152,7 +157,7 @@ def build_codeql_database(
             db_src_archive = output_db_path / "src"
             for item in inputs:
                 if item.source_archive_dir.exists() and any(
-                    item.source_archive_dir.iterdir()
+                    item.source_archive_dir.iterdir(),
                 ):
                     destination = db_src_archive / item.role
                     logger.info(
@@ -195,12 +200,16 @@ def build_codeql_database(
             ])
 
     except subprocess.CalledProcessError as e:
-        raise RuntimeError(
+        msg = (
             f"CodeQL database build failed: cmd={e.cmd}, "
             f"stdout={e.stdout}, stderr={e.stderr}"
+        )
+        raise RuntimeError(
+            msg,
         ) from e
     except Exception as e:
-        raise RuntimeError(f"CodeQL database build failed: {e}") from e
+        msg = f"CodeQL database build failed: {e}"
+        raise RuntimeError(msg) from e
 
     elapsed = time.time() - start_time
     logger.info("Shared CodeQL database build took %.2fs", elapsed)
@@ -210,7 +219,7 @@ def build_codeql_database(
 
 def _run_codeql_cmd(cmd: list[str]) -> subprocess.CompletedProcess:
     """Run a CodeQL CLI command with error handling."""
-    logger.debug(f"Running: {' '.join(cmd)}")
+    logger.debug("Running: %s", " ".join(cmd))
     result = subprocess.run(
         cmd,
         capture_output=True,
@@ -218,5 +227,5 @@ def _run_codeql_cmd(cmd: list[str]) -> subprocess.CompletedProcess:
         check=True,
     )
     if result.stdout:
-        logger.debug(f"stdout: {result.stdout}")
+        logger.debug("stdout: %s", result.stdout)
     return result

@@ -1,8 +1,10 @@
 # vDentify Documentation
 
-**AI-Powered Multi-Agent Binary Patch Vulnerability Analysis**
+**Evidence-Gated Binary Patch Vulnerability Analysis**
 
 vDentify analyzes two ELF x86_64 binaries (vulnerable and patched versions) to localize and classify exploitable vulnerabilities in the unpatched binary. Deterministic BinDiff selection and evidence gathering seed three LLM stages assembled with CrewAI: per-candidate investigation, per-candidate classification, and one evidence report crew.
+
+The stages are a pipeline, not a negotiation. Each hands the next a validated Pydantic model — `CandidateInvestigation` → `CandidateAssessment` → `VulnerabilityReport` — and deterministic gates decide what passes between them. Two of the three crews hold a single agent running a single task, every agent is constructed with `allow_delegation=False`, and `candidate_concurrency` defaults to 1; where concurrency is enabled it replicates one agent across candidates rather than having different agents collaborate. Only the report crew runs two agents in sequence.
 
 ---
 

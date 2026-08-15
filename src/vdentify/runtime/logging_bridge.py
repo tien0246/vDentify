@@ -53,7 +53,6 @@ class ScopedEventLogHandler(logging.Handler):
 
 def install_scoped_logging_bridge() -> None:
     """Attach the bridge once to the ``vdentify`` logger hierarchy."""
-
     logger = logging.getLogger(_BRIDGED_LOGGER_NAME)
     if any(isinstance(handler, ScopedEventLogHandler) for handler in logger.handlers):
         return

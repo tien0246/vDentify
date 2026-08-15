@@ -11,7 +11,7 @@ from preprocessor.pipeline.bindiff import run_bindiff
 
 def test_bindiff_requires_output_artifact(monkeypatch, tmp_path):
     fake_bindiff = SimpleNamespace(
-        from_binexport_files=lambda *args: SimpleNamespace()
+        from_binexport_files=lambda *args: SimpleNamespace(),
     )
     monkeypatch.setitem(sys.modules, "bindiff", SimpleNamespace(BinDiff=fake_bindiff))
 

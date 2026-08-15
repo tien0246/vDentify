@@ -7,11 +7,12 @@ logger = logging.getLogger(__name__)
 
 class BasicBlockExtractor(BaseExtractor):
     """Extracts basic block information."""
-    def extract(self):
+
+    def extract(self) -> None:
         from ida_domain.flowchart import FlowChart, FlowChartFlags
-        logger.info(f"Extracting basic blocks from {self.source_file}")
+        logger.info("Extracting basic blocks from %s", self.source_file)
         for func in self.iter_functions():
-            func_id_str = self.eid('func', func.start_ea)
+            func_id_str = self.eid("func", func.start_ea)
             func_id = self.trap.define_label(func_id_str)
 
             flowchart = FlowChart(self.db, func, flags=FlowChartFlags.NOEXT)
@@ -19,12 +20,12 @@ class BasicBlockExtractor(BaseExtractor):
                 block for block in flowchart
                 if any(
                     start <= block.start_ea < end
-                    for start, end in self.context['executable_segments']
+                    for start, end in self.context["executable_segments"]
                 )
             ]
             block_ids = {}
             for bb in blocks:
-                bb_id_str = self.eid('bb', func.start_ea, bb.start_ea)
+                bb_id_str = self.eid("bb", func.start_ea, bb.start_ea)
                 bb_id = self.trap.define_label(bb_id_str)
                 block_ids[bb.start_ea] = bb_id
 
@@ -37,10 +38,10 @@ class BasicBlockExtractor(BaseExtractor):
                 if block_instructions is not None:
                     instruction_index = 0
                     for instruction in block_instructions:
-                        if instruction.ea not in self.context['instruction_addresses']:
+                        if instruction.ea not in self.context["instruction_addresses"]:
                             continue
                         instruction_id = self.trap.define_label(
-                            self.eid("insn", instruction.ea)
+                            self.eid("insn", instruction.ea),
                         )
                         self.trap.write_tuple(
                             "basic_block_instructions",
@@ -58,10 +59,10 @@ class BasicBlockExtractor(BaseExtractor):
                 for succ in bb.succs():
                     if succ.start_ea not in block_ids:
                         continue
-                    succ_id_str = self.eid('bb', func.start_ea, succ.start_ea)
+                    succ_id_str = self.eid("bb", func.start_ea, succ.start_ea)
                     succ_id = self.trap.define_label(succ_id_str)
 
-                    successor_id_str = self.eid('succ', func.start_ea, bb.start_ea, succ.start_ea)
+                    successor_id_str = self.eid("succ", func.start_ea, bb.start_ea, succ.start_ea)
                     successor_id = self.trap.define_label(successor_id_str)
 
                     self.trap.write_tuple("basic_block_successors", successor_id, bb_id, succ_id)

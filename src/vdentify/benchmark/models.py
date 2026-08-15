@@ -121,6 +121,11 @@ class BuildRecord(BaseModel):
 
     case_id: str
     ok: bool
+    #: Identity of the case this record was produced from. A successful build
+    #: was reused whenever build.json existed, so editing a case's commits or
+    #: patch left the old binaries in place and every later stage silently
+    #: analysed the previous definition.
+    case_digest: str = ""
     before_sha256: str = ""
     after_sha256: str = ""
     before_unstripped_sha256: str = ""

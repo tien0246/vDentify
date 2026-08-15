@@ -70,6 +70,7 @@ def _kv(key: str, value: str, key_width: int = 18) -> str:
 
 # ── Data extraction ─────────────────────────────────────────────────────
 
+
 def extract_report_data(result: Any) -> dict:
     """Pull structured data out of whatever representation carries the report.
 
@@ -84,23 +85,50 @@ def extract_report_data(result: Any) -> dict:
     restated this chain and could drift from it.
     """
     if hasattr(result, "pydantic") and result.pydantic is not None:
-        return cast(dict, result.pydantic.model_dump())
+        return _with_renderable_findings(cast("dict", result.pydantic.model_dump()))
     if hasattr(result, "json_dict") and result.json_dict:
-        return cast(dict, result.json_dict)
+        return _with_renderable_findings(cast("dict", result.json_dict))
     if hasattr(result, "raw") and result.raw:
         import json as _json
+
         try:
-            return cast(dict, _json.loads(result.raw))
+            return _with_renderable_findings(cast("dict", _json.loads(result.raw)))
         except (ValueError, TypeError):
             pass
     if hasattr(result, "model_dump"):
-        return cast(dict, result.model_dump())
+        return _with_renderable_findings(cast("dict", result.model_dump()))
     if isinstance(result, dict):
-        return result
+        return _with_renderable_findings(result)
     return {}
 
 
+def _with_renderable_findings(data: dict) -> dict:
+    """Keep only findings this module can read, and say how many it dropped.
+
+    Every renderer below calls ``finding.get(...)``. Two of the branches above
+    parse whatever the model emitted, so a findings entry is not guaranteed to be
+    an object — a list there raised ``AttributeError`` and took down the display
+    of an analysis that had already completed. This is the external boundary
+    AGENTS.md allows shape checks at.
+
+    A dropped entry is counted rather than ignored: the terminal display is not
+    the report of record, but silently showing fewer findings than were produced
+    would misrepresent the run.
+    """
+    findings = data.get("findings")
+    if not isinstance(findings, list):
+        return data
+    renderable = [finding for finding in findings if isinstance(finding, dict)]
+    if len(renderable) == len(findings):
+        return data
+    adjusted = dict(data)
+    adjusted["findings"] = renderable
+    adjusted["unrenderable_findings"] = len(findings) - len(renderable)
+    return adjusted
+
+
 # ── Section renderers ───────────────────────────────────────────────────
+
 
 def _render_header(console: Console, data: dict, elapsed: float | None) -> None:
     meta_cols = []
@@ -111,8 +139,10 @@ def _render_header(console: Console, data: dict, elapsed: float | None) -> None:
         suspected = [finding for finding in findings if not finding.get("verified", False)]
         meta_cols.append(
             f"[bold green]{len(confirmed)} confirmed[/bold green] · "
-            f"[bold yellow]{len(suspected)} suspected[/bold yellow]"
+            f"[bold yellow]{len(suspected)} suspected[/bold yellow]",
         )
+        if dropped := data.get("unrenderable_findings", 0):
+            meta_cols.append(f"[red]{dropped} not displayable[/red]")
         sevs = [_sev(f.get("severity", "info")) for f in confirmed]
         crit = sevs.count("critical")
         high = sevs.count("high")
@@ -135,17 +165,19 @@ def _render_header(console: Console, data: dict, elapsed: float | None) -> None:
     subtitle = "  │  ".join(meta_cols) if meta_cols else ""
 
     console.print()
-    console.print(Panel(
-        Group(
-            Text.from_markup(
-                "[bold bright_white]vDentify Analysis Report[/bold bright_white]",
-                justify="center",
+    console.print(
+        Panel(
+            Group(
+                Text.from_markup(
+                    "[bold bright_white]vDentify Analysis Report[/bold bright_white]",
+                    justify="center",
+                ),
+                Text.from_markup(subtitle, justify="center") if subtitle else Text(""),
             ),
-            Text.from_markup(subtitle, justify="center") if subtitle else Text(""),
+            border_style="bright_cyan",
+            padding=(1, 4),
         ),
-        border_style="bright_cyan",
-        padding=(1, 4),
-    ))
+    )
 
 
 def _render_summary(console: Console, data: dict) -> None:
@@ -153,13 +185,15 @@ def _render_summary(console: Console, data: dict) -> None:
     if not summary:
         return
     console.print()
-    console.print(Panel(
-        summary,
-        title="[bold]📋 Executive Summary[/bold]",
-        title_align="left",
-        border_style="bright_cyan",
-        padding=(1, 2),
-    ))
+    console.print(
+        Panel(
+            summary,
+            title="[bold]📋 Executive Summary[/bold]",
+            title_align="left",
+            border_style="bright_cyan",
+            padding=(1, 2),
+        ),
+    )
 
 
 def _render_binary_info(console: Console, data: dict) -> None:
@@ -167,13 +201,15 @@ def _render_binary_info(console: Console, data: dict) -> None:
     if not binary_info:
         return
     console.print()
-    console.print(Panel(
-        binary_info,
-        title="[bold]🔍 Binary Information[/bold]",
-        title_align="left",
-        border_style="dim",
-        padding=(0, 2),
-    ))
+    console.print(
+        Panel(
+            binary_info,
+            title="[bold]🔍 Binary Information[/bold]",
+            title_align="left",
+            border_style="dim",
+            padding=(0, 2),
+        ),
+    )
 
 
 def _render_findings_table(console: Console, findings: list[dict], title: str) -> None:
@@ -247,7 +283,9 @@ def _render_finding_detail(console: Console, i: int, f: dict) -> None:
         lines.append(_kv("CWE", f"[bold]{escape(cwe)}[/bold]"))
     cvss = f.get("cvss_estimate", 0)
     if isinstance(cvss, (int, float)):
-        lines.append(_kv("CVSS Score", f"[{_cvss_color(cvss)}]{cvss:.1f}/10.0[/{_cvss_color(cvss)}]"))
+        lines.append(
+            _kv("CVSS Score", f"[{_cvss_color(cvss)}]{cvss:.1f}/10.0[/{_cvss_color(cvss)}]"),
+        )
 
     feature = f.get("feature_context", "")
     if feature:
@@ -278,9 +316,20 @@ def _render_finding_detail(console: Console, i: int, f: dict) -> None:
     if source or sink:
         lines.append("")
         if source:
-            lines.append(_kv("Source (input)", f"[bright_green]{escape(source)}[/bright_green] [dim]← attacker data enters[/dim]"))
+            lines.append(
+                _kv(
+                    "Source (input)",
+                    f"[bright_green]{escape(source)}[/bright_green] [dim]← attacker data "
+                    f"enters[/dim]",
+                ),
+            )
         if sink:
-            lines.append(_kv("Sink (danger)", f"[bright_red]{escape(sink)}[/bright_red] [dim]← vulnerable operation[/dim]"))
+            lines.append(
+                _kv(
+                    "Sink (danger)",
+                    f"[bright_red]{escape(sink)}[/bright_red] [dim]← vulnerable operation[/dim]",
+                ),
+            )
 
     # Exploitability
     exploit = f.get("exploitability", "")
@@ -291,8 +340,7 @@ def _render_finding_detail(console: Console, i: int, f: dict) -> None:
         if exploit:
             lines.append(f"    {escape(exploit)}")
         if vectors:
-            for v in vectors:
-                lines.append(f"    [dim]•[/dim] {escape(v)}")
+            lines.extend(f"    [dim]•[/dim] {escape(v)}" for v in vectors)
 
     # Patch description
     patch = f.get("patch_description") or {}
@@ -317,13 +365,15 @@ def _render_finding_detail(console: Console, i: int, f: dict) -> None:
     title = f"[{color}]{icon} #{i}  {escape(func)}  —  {escape(vuln)}[/{color}]"
 
     console.print()
-    console.print(Panel(
-        "\n".join(lines),
-        title=title,
-        title_align="left",
-        border_style=color,
-        padding=(1, 1),
-    ))
+    console.print(
+        Panel(
+            "\n".join(lines),
+            title=title,
+            title_align="left",
+            border_style=color,
+            padding=(1, 1),
+        ),
+    )
 
 
 def _render_risk(console: Console, data: dict) -> None:
@@ -331,13 +381,15 @@ def _render_risk(console: Console, data: dict) -> None:
     if not risk:
         return
     console.print()
-    console.print(Panel(
-        risk,
-        title="[bold]⚠️  Overall Risk Assessment[/bold]",
-        title_align="left",
-        border_style="yellow",
-        padding=(1, 2),
-    ))
+    console.print(
+        Panel(
+            risk,
+            title="[bold]⚠️  Overall Risk Assessment[/bold]",
+            title_align="left",
+            border_style="yellow",
+            padding=(1, 2),
+        ),
+    )
 
 
 def _render_recommendations(console: Console, data: dict) -> None:
@@ -348,13 +400,15 @@ def _render_recommendations(console: Console, data: dict) -> None:
     for i, r in enumerate(recs, 1):
         lines.append(f"  [bold bright_white]{i}.[/bold bright_white] {escape(r)}")
     console.print()
-    console.print(Panel(
-        "\n".join(lines),
-        title="[bold]✅ Recommendations[/bold]",
-        title_align="left",
-        border_style="green",
-        padding=(1, 2),
-    ))
+    console.print(
+        Panel(
+            "\n".join(lines),
+            title="[bold]✅ Recommendations[/bold]",
+            title_align="left",
+            border_style="green",
+            padding=(1, 2),
+        ),
+    )
 
 
 def _render_usage(console: Console, execution_metrics: dict | None) -> None:
@@ -381,28 +435,28 @@ def _render_usage(console: Console, execution_metrics: dict | None) -> None:
     for label, value in rows:
         table.add_row(label, value)
     console.print()
-    console.print(Panel(
-        table,
-        title="[bold]LLM Usage[/bold]",
-        title_align="left",
-        border_style="bright_blue",
-        padding=(0, 1),
-    ))
+    console.print(
+        Panel(
+            table,
+            title="[bold]LLM Usage[/bold]",
+            title_align="left",
+            border_style="bright_blue",
+            padding=(0, 1),
+        ),
+    )
 
 
 def _render_footer(console: Console, elapsed: float | None) -> None:
     if elapsed:
         mins, secs = divmod(elapsed, 60)
-        if mins >= 1:
-            time_str = f"{int(mins)}m {secs:.1f}s"
-        else:
-            time_str = f"{elapsed:.1f}s"
+        time_str = f"{int(mins)}m {secs:.1f}s" if mins >= 1 else f"{elapsed:.1f}s"
         console.print()
         console.print(Rule(f"[dim]completed in {time_str}[/dim]", style="dim"))
     console.print()
 
 
 # ── Public API ──────────────────────────────────────────────────────────
+
 
 def format_report(
     result: Any,

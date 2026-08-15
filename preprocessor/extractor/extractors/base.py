@@ -22,7 +22,8 @@ class TypeKind(IntEnum):
 
 class BaseExtractor:
     """Base class for extractors."""
-    def __init__(self, db, trap, source_file, context):
+
+    def __init__(self, db, trap, source_file, context) -> None:
         self.db = db
         self.trap = trap
         self.source_file = source_file
@@ -35,7 +36,7 @@ class BaseExtractor:
         self.xrefs = self.db.xrefs
         self.imports = self.db.imports
 
-    def eid(self, kind, *parts):
+    def eid(self, kind, *parts) -> tuple:
         return (self.source_file, kind, *parts)
 
     def function_at(self, address):
@@ -48,7 +49,8 @@ class BaseExtractor:
         for address in sorted(self.context["function_addresses"]):
             function = self.functions.get_at(address)
             if function is None:
-                raise RuntimeError(f"Function disappeared at {address:#x}")
+                msg = f"Function disappeared at {address:#x}"
+                raise RuntimeError(msg)
             yield function
 
     def address_id(self, address):
@@ -56,12 +58,12 @@ class BaseExtractor:
             return 0
 
         address_id, is_new = self.trap.define_label_once(
-            self.eid("address", address)
+            self.eid("address", address),
         )
         if is_new:
             canonical_value = f"0x{address:016x}"
             self.trap.write_tuple(
-                "addresses", address_id, self.context['file_id'], canonical_value
+                "addresses", address_id, self.context["file_id"], canonical_value,
             )
         return address_id
 
@@ -81,22 +83,22 @@ class BaseExtractor:
             size = self._safe_size(details.size)
 
         entity_id, is_new = self.trap.define_label_once(
-            self.eid('type', type_key)
+            self.eid("type", type_key),
         )
         if not is_new:
             return entity_id
         self.trap.write_tuple(
-            "types", entity_id, self.context['file_id'], name, spelling,
-            kind.value, size
+            "types", entity_id, self.context["file_id"], name, spelling,
+            kind.value, size,
         )
         if details is not None:
             self._write_type_details(
-                entity_id, type_key, type_info, kind, details
+                entity_id, type_key, type_info, kind, details,
             )
         return entity_id
 
     @staticmethod
-    def _safe_size(size):
+    def _safe_size(size) -> int:
         return size if 0 <= size <= 0x7fffffff else -1
 
     @staticmethod
@@ -109,10 +111,10 @@ class BaseExtractor:
         for part in serialized:
             if part is not None:
                 digest.update(part)
-            digest.update(b'\0')
+            digest.update(b"\0")
         return digest.hexdigest()
 
-    def _write_type_details(self, entity_id, type_key, type_info, kind, details):
+    def _write_type_details(self, entity_id, type_key, type_info, kind, details) -> None:
         attributes = details.attributes
         self.trap.write_tuple(
             "type_qualifiers",
@@ -125,7 +127,7 @@ class BaseExtractor:
             target = self.db.types.get_pointed_type(type_info)
             if target is not None and not target.empty():
                 self.trap.write_tuple(
-                    "pointer_type_targets", entity_id, self.type_id(target)
+                    "pointer_type_targets", entity_id, self.type_id(target),
                 )
         elif kind == TypeKind.ARRAY and details.array is not None:
             element_type = type_info.get_array_element()
@@ -143,8 +145,8 @@ class BaseExtractor:
             for argument in self.db.types.get_func_arguments(type_info):
                 parameter_id = self.trap.define_label(
                     self.eid(
-                        'function_type_parameter', type_key, argument.index
-                    )
+                        "function_type_parameter", type_key, argument.index,
+                    ),
                 )
                 self.trap.write_tuple(
                     "function_type_parameters", parameter_id, entity_id,
@@ -153,7 +155,7 @@ class BaseExtractor:
         elif kind in (TypeKind.STRUCT, TypeKind.UNION) and details.udt is not None:
             for index, member in enumerate(self.db.types.get_udt_members(type_info)):
                 member_id = self.trap.define_label(
-                    self.eid('type_member', type_key, index)
+                    self.eid("type_member", type_key, index),
                 )
                 self.trap.write_tuple(
                     "type_members", member_id, entity_id, index, member.name,
@@ -168,7 +170,7 @@ class BaseExtractor:
         elif kind == TypeKind.ENUM and details.enum is not None:
             for index, member in enumerate(self.db.types.get_enum_members(type_info)):
                 member_id = self.trap.define_label(
-                    self.eid('enum_member', type_key, index)
+                    self.eid("enum_member", type_key, index),
                 )
                 self.trap.write_tuple(
                     "enum_members", member_id, entity_id, index,
@@ -196,5 +198,6 @@ class BaseExtractor:
             TypeKind.OTHER,
         )
 
-    def extract(self):
-        raise NotImplementedError("Subclasses must implement this method.")
+    def extract(self) -> None:
+        msg = "Subclasses must implement this method."
+        raise NotImplementedError(msg)

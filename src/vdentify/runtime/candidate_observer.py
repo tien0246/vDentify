@@ -66,10 +66,10 @@ class EventCandidatePipelineObserver:
         }[request.kind]
 
     def scope_id(
-        self, candidate_id: str, stage: str, round_number: int
+        self, candidate_id: str, stage: str, round_number: int,
     ) -> str:
         candidate_scope = build_scope_id(
-            "candidate", candidate_id, stage, f"r{round_number}"
+            "candidate", candidate_id, stage, f"r{round_number}",
         )
         if self.frontier_round is None:
             return candidate_scope
@@ -83,7 +83,7 @@ class EventCandidatePipelineObserver:
         )
 
     def _scope(
-        self, candidate: FunctionEvidencePair, stage: str, round_number: int
+        self, candidate: FunctionEvidencePair, stage: str, round_number: int,
     ):
         return event_scope(
             run_id=self.run_id,
@@ -97,7 +97,7 @@ class EventCandidatePipelineObserver:
         )
 
     def _ensure_created(
-        self, candidate: FunctionEvidencePair, stage: str, round_number: int
+        self, candidate: FunctionEvidencePair, stage: str, round_number: int,
     ) -> None:
         scope_id = self.scope_id(candidate.candidate_id, stage, round_number)
         with self._lock:
@@ -172,7 +172,7 @@ class EventCandidatePipelineObserver:
         with self._scope(candidate, "work-orders", round_number):
             failure_count = 0
             for result, (operation_id, started_at) in zip(
-                results, operations, strict=True
+                results, operations, strict=True,
             ):
                 tool_name = self._work_order_tool_name(result.request)
                 failed = result.payload.get("status") != "success"
@@ -242,11 +242,11 @@ class EventCandidatePipelineObserver:
     ) -> list[tuple[str, float]]:
         with self._lock:
             return self._work_order_operations.pop(
-                (candidate.candidate_id, round_number), []
+                (candidate.candidate_id, round_number), [],
             )
 
     def analysis_started(
-        self, candidate: FunctionEvidencePair, round_number: int
+        self, candidate: FunctionEvidencePair, round_number: int,
     ) -> None:
         self._ensure_created(candidate, "investigation", round_number)
         with self._scope(candidate, "investigation", round_number):
@@ -309,7 +309,7 @@ class EventCandidatePipelineObserver:
             )
 
     def candidate_failed(
-        self, candidate: FunctionEvidencePair, category: str, reason: str
+        self, candidate: FunctionEvidencePair, category: str, reason: str,
     ) -> None:
         with self._lock:
             round_number = self._rounds.get(candidate.candidate_id, 1)
@@ -331,7 +331,7 @@ class EventCandidatePipelineObserver:
             )
 
     def checkpoint_ready(
-        self, candidate: FunctionEvidencePair, round_number: int, assessment_path: str
+        self, candidate: FunctionEvidencePair, round_number: int, assessment_path: str,
     ) -> None:
         """Tell the frontend this candidate's own checkpoint files are ready.
 

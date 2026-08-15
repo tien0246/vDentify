@@ -8,8 +8,8 @@ authors = [
     {name = "Hoang Anh Hung", email = "anhhung04@proton.me"},
 ]
 dependencies = [
-    "crewai[anthropic]>=1.15.12,<1.16",
-    "crewai-tools[mcp]>=1.15.12,<1.16",
+    "crewai[anthropic]>=1.15.16,<1.16",
+    "crewai-tools[mcp]>=1.15.16,<1.16",
     "fastmcp>=2.0.0",
     "openai>=1.68.0",
     "pydantic>=2.9.0",
@@ -59,6 +59,14 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/vdentify"]
 
+# The CWE catalog is data the library reads at import time, not a repository
+# convenience: without it every classification stage fails on an installed
+# wheel, because the resolver walks up from the package directory and finds no
+# checkout above site-packages. Shipping it beside the package is what makes
+# that walk succeed on the first step.
+[tool.hatch.build.targets.wheel.force-include]
+"knowledge" = "vdentify/knowledge"
+
 [tool.black]
 line-length = 100
 target-version = ["py312"]
@@ -68,23 +76,133 @@ line-length = 100
 target-version = "py312"
 
 [tool.ruff.lint]
+# Every rule ruff ships. What is excluded below is excluded because the rule
+# contradicts a choice this project made deliberately, and each entry says which
+# choice — so a rule arriving in a future ruff release is enforced by default.
+select = ["ALL"]
 ignore = [
-    "E741",
-    # BLE001 (blind `except Exception`). Every occurrence is an isolation
-    # boundary where narrowing would be a regression, not a fix: an MCP tool
-    # handler answering `{"status": "failure"}` instead of killing the server, a
-    # per-candidate worker failing one candidate instead of the run, a benchmark
-    # case recording ok=false, a logging handler that must not raise from inside
-    # logging. Each names an unbounded failure surface - CodeQL, IDA, a gateway,
-    # a model response - so an exception list would only list the failures seen
-    # so far. What makes it safe is that every one records the failure: a log
-    # line, a failure payload, pipeline state, or an error propagated to waiters.
-    # Review a new handler against that, not against the exception type.
+    # --- Import placement ---
+    # PLC0415: imports inside functions are load-bearing. CrewAI, IDA, and CodeQL
+    # clients are expensive or unavailable at import time, and several modules
+    # must stay importable without them.
+    "PLC0415",
+    # E402: the same reason at module scope, where an import follows a guard.
+    "E402",
+    # TC001/TC002/TC003: moving imports into TYPE_CHECKING blocks breaks Pydantic,
+    # which resolves annotations at runtime to build models. Applying this family
+    # in bulk broke 260 tests; the names are needed at runtime, not only to type.
+    "TC001",
+    "TC002",
+    "TC003",
+
+    # --- Documentation and typing surface ---
+    # D1xx: docstrings are required where they carry a reason, which this
+    # codebase writes at length. Mandating one per public symbol would add
+    # several hundred restatements of the symbol's own name and bury them.
+    "D100", "D101", "D102", "D103", "D104", "D105", "D107",
+    # ANN001/ANN202/ANN201/ANN204/ANN205: the unannotated parameters are almost
+    # all `ida_domain` objects in the extractors, whose types exist only inside
+    # the preprocessing container.
+    "ANN001", "ANN201", "ANN202", "ANN204", "ANN205",
+    # ANN401: `Any` is the honest type at the external boundaries — raw MCP
+    # payloads, CrewAI outputs, and untyped SDK responses.
+    "ANN401",
+    # ANN002/ANN003: *args and **kwargs on the wrappers that forward another
+    # library's call unchanged. Typing them would restate that library's
+    # signature and go stale against it.
+    "ANN002", "ANN003",
+    # SLF001: reaching into a private attribute of CrewAI, ida_domain, or
+    # BinDiff. These are the libraries whose internals this project instruments;
+    # each site is an external boundary, not a shortcut around our own API.
+    "SLF001",
+    # D401: docstring mood. Many summaries here begin "Whether ..." or "One ...",
+    # which describe what a predicate answers rather than commanding it.
+    "D401",
+    # S101: asserts that state an invariant the type checker cannot, in code
+    # paths where a violation is a programming error rather than input.
+    "S101",
+
+    # --- Deliberate runtime behaviour ---
+    # S603/S607: every subprocess call runs a known tool (docker, codeql, git,
+    # ida) with a list argv and no shell. Absolute paths would break the
+    # container images, which resolve these on PATH.
+    "S603", "S607",
+    # PLW0603: module-level singletons (the CodeQL runtime, the audit sink, the
+    # query cache) are process-wide by design and are guarded by locks.
+    "PLW0603",
+    # BLE001: each blind except is an isolation boundary that records the failure
+    # rather than swallowing it. Narrowing would turn an unbounded external
+    # failure surface into a list of the failures seen so far.
     "BLE001",
+    # TRY003/EM101/EM102: exception messages name the values that failed, so they
+    # are written at the raise site rather than routed through subclasses.
+    "TRY003", "EM101", "EM102",
+    # TRY301: raising inside `try` is how a guard reports a failure the same
+    # handler already converts to a typed error.
+    "TRY301",
+    # T201: the CLI and the preprocessing entry points print to stdout; that is
+    # their interface.
+    "T201",
+    # PLR2004: thresholds and byte widths read better inline than as constants
+    # named after their own value.
+    "PLR2004",
+    # FBT001/FBT002/FBT003: boolean flags are part of existing CLI and tool
+    # contracts, and the positional calls pass them to those same signatures.
+    "FBT001", "FBT002", "FBT003",
+    # ARG001/ARG002: protocol conformance. Observers, health-check handlers, and
+    # framework callbacks receive a signature they do not need every parameter
+    # of; dropping one would stop them satisfying the interface.
+    "ARG001", "ARG002",
+    # TRY300: a `return` at the end of `try` is the success path. Moving it to
+    # `else` splits one outcome across two blocks for no reader's benefit.
+    "TRY300",
+    # N818: these names read as the condition they report -- MappingAmbiguous,
+    # SourceMappingUnsupported -- and are raised and caught by name.
+    "N818",
+    # S310/S314: URL and XML handling in the offline signature and catalog
+    # tooling, which fetches from pinned GitHub release URLs and parses the
+    # documents it just downloaded. Neither reads untrusted input at runtime.
+    "S310", "S314",
+    # PLW2901: rebinding the loop variable is how these loops narrow a value in
+    # place -- normalising a request, canonicalising an address -- and naming a
+    # second variable per step would say less.
+    "PLW2901",
+    # D205/D404/D417: docstring shape. Summaries here often need the line to
+    # state a condition, and the parameter names they omit are the ones the
+    # signature already explains.
+    "D205", "D404", "D417", "D106",
+    # C901/PLR09xx: complexity thresholds flag shape. Reducing them is the
+    # outstanding split of `candidate_pipeline`, not a lint fix.
+    "C901", "PLR0911", "PLR0912", "PLR0913", "PLR0915", "PLR0917",
+    # CPY001: this project ships no copyright headers.
+    "CPY001",
+    # COM812/ISC001: conflict with the formatter's own line joining.
+    "COM812",
+    # D213 contradicts D212, which this codebase follows: a multi-line summary
+    # starts on the opening line. Ruff warns on every run until one is chosen.
+    "D213",
+    # D203 contradicts D211, likewise: no blank line before a class docstring.
+    "D203",
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/*" = ["F811", "E402"]
+# Tests assert, reach into private contracts deliberately (most of this
+# pipeline's behaviour is internal), and use literals as data. Stand-ins
+# implement signatures they do not need every parameter of.
+"tests/*" = ["S101", "SLF001", "ARG", "N806", "PT011", "INP001", "S108", "F811"]
+# The extractors run only inside the preprocessing container and hold IDA
+# handles; SLF001 there is reaching into `ida_domain` internals, which is the
+# only way to read what the extractor needs.
+"preprocessor/*" = ["SLF001", "S108"]
+# The signature tooling shells out to build FLIRT databases and prints progress.
+"tools/*" = ["S108"]
+# E501 inside a triple-quoted string cannot be suppressed per line -- the marker
+# would become part of the string. These three hold text whose exact width is
+# the point: the analyst prompt, the rendered benchmark report, and a verbatim
+# libtool fixture.
+"src/vdentify/agents/crew.py" = ["E501"]
+"src/vdentify/benchmark/scoring.py" = ["E501"]
+"tests/test_signature_catalog_tool.py" = ["E501"]
 
 [tool.mypy]
 python_version = "3.12"

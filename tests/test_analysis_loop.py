@@ -46,9 +46,7 @@ def _make_entry(
     exploitation_primitive: str = "",
 ) -> VulnerabilityReportEntry:
     resolved_chain = (
-        call_chain
-        if call_chain is not None
-        else ["recv", "parse", "test_func", "memcpy"]
+        call_chain if call_chain is not None else ["recv", "parse", "test_func", "memcpy"]
     )
     edge_evidence = []
     if verified:
@@ -103,15 +101,17 @@ def _observed_edges(entry: VulnerabilityReportEntry):
 
 
 def _observed_flow(entry: VulnerabilityReportEntry):
-    return frozenset({
-        (
-            "before",
-            entry.function_name,
-            entry.function_address,
-            entry.source_instruction_address,
-            entry.sink_instruction_address,
-        ),
-    })
+    return frozenset(
+        {
+            (
+                "before",
+                entry.function_name,
+                entry.function_address,
+                entry.source_instruction_address,
+                entry.sink_instruction_address,
+            ),
+        },
+    )
 
 
 def _make_report(
@@ -139,14 +139,24 @@ class TestQualityScoring:
         assert qs.findings_count == 0
 
     def test_good_report_scores_high(self):
-        report = _make_report(findings=[
-            _make_entry(confidence=0.9, verified=True,
-                       verification_evidence="memcpy(buf, src, len) with buf=256 and unchecked len",
-                       exploitation_primitive="Stack buffer overflow via unchecked memcpy length"),
-            _make_entry(func_name="func2", vuln_type="UAF", confidence=0.85, verified=True,
-                       verification_evidence="free(ptr) at line 15, ptr->fd at line 42",
-                       exploitation_primitive="Use-after-free on heap object via dangling pointer"),
-        ])
+        report = _make_report(
+            findings=[
+                _make_entry(
+                    confidence=0.9,
+                    verified=True,
+                    verification_evidence="memcpy(buf, src, len) with buf=256 and unchecked len",
+                    exploitation_primitive="Stack buffer overflow via unchecked memcpy length",
+                ),
+                _make_entry(
+                    func_name="func2",
+                    vuln_type="UAF",
+                    confidence=0.85,
+                    verified=True,
+                    verification_evidence="free(ptr) at line 15, ptr->fd at line 42",
+                    exploitation_primitive="Use-after-free on heap object via dangling pointer",
+                ),
+            ],
+        )
         qs = score_report(report)
         assert qs.score > 0.7
         assert qs.findings_count == 2
@@ -169,10 +179,17 @@ class TestQualityScoring:
         assert score.has_verification == 1.0
 
     def test_low_confidence_scores_lower(self):
-        report = _make_report(findings=[
-            _make_entry(confidence=0.3, call_chain=[], source=None, sink=None,
-                       root_cause="unclear — needs more analysis and investigation"),
-        ])
+        report = _make_report(
+            findings=[
+                _make_entry(
+                    confidence=0.3,
+                    call_chain=[],
+                    source=None,
+                    sink=None,
+                    root_cause="unclear — needs more analysis and investigation",
+                ),
+            ],
+        )
         qs = score_report(report)
         # Even with some completeness, low confidence drags score down
         good_report = _make_report(findings=[_make_entry(confidence=0.9)])
@@ -265,9 +282,7 @@ class TestQualityScoring:
         )
         report = _make_report(findings=[entry])
 
-        path_downgraded, data_flow_downgraded = _enforce_tool_provenance(
-            report, frozenset()
-        )
+        path_downgraded, data_flow_downgraded = _enforce_tool_provenance(report, frozenset())
 
         assert path_downgraded == 1
         assert data_flow_downgraded == 1
@@ -289,7 +304,9 @@ class TestQualityScoring:
         observed = _observed_edges(entry)
 
         path_downgraded, data_flow_downgraded = _enforce_tool_provenance(
-            report, observed, _observed_flow(entry)
+            report,
+            observed,
+            _observed_flow(entry),
         )
         assert path_downgraded == 0
         assert data_flow_downgraded == 0
@@ -309,12 +326,12 @@ class TestToolEvidenceRegistry:
             "verify_call_chain",
             '{"status":"success","role":"before","edges":['
             '{"caller":"parse","caller_address":"0x1000",'
-            '"callee":"consume","callee_address":"0x1100","verified":true}]}'
+            '"callee":"consume","callee_address":"0x1100","verified":true}]}',
         )
 
-        assert get_verified_direct_edges() == frozenset({
-            ("before", "parse", "0x1000", "consume", "0x1100")
-        })
+        assert get_verified_direct_edges() == frozenset(
+            {("before", "parse", "0x1000", "consume", "0x1100")},
+        )
 
     def test_records_only_verified_edges_from_ordered_chain(self):
         from vdentify.agents.llm_hooks import (
@@ -348,9 +365,9 @@ class TestToolEvidenceRegistry:
             },
         )
 
-        assert get_verified_direct_edges() == frozenset({
-            ("before", "entry", "0x1000", "parse", "0x1100")
-        })
+        assert get_verified_direct_edges() == frozenset(
+            {("before", "entry", "0x1000", "parse", "0x1100")},
+        )
 
     def test_ignores_edges_from_other_tools(self):
         from vdentify.agents.llm_hooks import (
@@ -380,27 +397,36 @@ class TestToolEvidenceRegistry:
             {"role": "unknown", "function_name_or_address": "parse"},
         )
 
-        assert get_tool_diagnostics() == ((
-            "agent_error",
-            "invalid_input_role",
+        assert get_tool_diagnostics() == (
             (
-                "The agent called get_pseudocode with role='unknown'; "
-                "the allowed values are 'before' and 'after'."
+                "agent_error",
+                "invalid_input_role",
+                (
+                    "The agent called get_pseudocode with role='unknown'; "
+                    "the allowed values are 'before' and 'after'."
+                ),
             ),
-        ),)
+        )
 
     def test_verified_findings_score_higher(self):
         """Verified findings should score significantly higher than unverified."""
-        unverified_report = _make_report(findings=[
-            _make_entry(confidence=0.9),
-        ])
-        verified_report = _make_report(findings=[
-            _make_entry(
-                confidence=0.9,
-                verified=True,
-                verification_evidence="memcpy(buf, src, len) where buf is 256 bytes and len is unchecked",
-            ),
-        ])
+        unverified_report = _make_report(
+            findings=[
+                _make_entry(confidence=0.9),
+            ],
+        )
+        verified_report = _make_report(
+            findings=[
+                _make_entry(
+                    confidence=0.9,
+                    verified=True,
+                    verification_evidence=(
+                        "memcpy(buf, src, len) where buf is 256 bytes "
+                        "and len is unchecked"
+                    ),
+                ),
+            ],
+        )
         qs_unverified = score_report(unverified_report)
         qs_verified = score_report(verified_report)
         assert qs_verified.score > qs_unverified.score
@@ -409,17 +435,19 @@ class TestToolEvidenceRegistry:
 
     def test_partial_verification(self):
         """Reports with some verified and some unverified findings."""
-        report = _make_report(findings=[
-            _make_entry(
-                func_name="f1",
-                verified=True,
-                verification_evidence=(
-                    "Confirmed the missing bounds check in vulnerable code and "
-                    "the corresponding check in patched code"
+        report = _make_report(
+            findings=[
+                _make_entry(
+                    func_name="f1",
+                    verified=True,
+                    verification_evidence=(
+                        "Confirmed the missing bounds check in vulnerable code and "
+                        "the corresponding check in patched code"
+                    ),
                 ),
-            ),
-            _make_entry(func_name="f2", vuln_type="UAF", verified=False),
-        ])
+                _make_entry(func_name="f2", vuln_type="UAF", verified=False),
+            ],
+        )
         qs = score_report(report)
         assert qs.has_verification == 0.5
 
@@ -498,3 +526,63 @@ class TestFinalizeResult:
         assert result.pydantic is report
         assert result.json_dict == report.model_dump(mode="json")
         assert result.raw == report.model_dump_json()
+
+
+class TestIndirectTransitionProvenance:
+    """Only a direct transition can be corroborated by recorded call edges."""
+
+    def test_a_callback_step_prevents_corroborated_verification(self):
+        """`inferred` was rejected and the other indirect kinds were not.
+
+        A chain of A -> B direct (verified) and B -> C callback (unverified)
+        passed as corroborated, while the step that completed it rested on the
+        model's reading alone.
+        """
+        entry = _make_entry(
+            verified=True,
+            verification_evidence=("CodeQL confirmed the changed construct and every direct edge"),
+            exploitation_primitive="Statically inferred controlled write primitive",
+        )
+        entry.edge_evidence[-1] = CallEdgeEvidence(
+            caller=entry.edge_evidence[-1].caller,
+            callee=entry.edge_evidence[-1].callee,
+            kind="callback",
+            evidence="The handler pointer is installed by the registration table.",
+        )
+        report = _make_report(findings=[entry])
+
+        path_downgraded, _ = _enforce_tool_provenance(
+            report,
+            _observed_edges(entry),
+            _observed_flow(entry),
+        )
+
+        assert path_downgraded == 1
+        assert entry.verified is False
+
+    def test_a_withdrawn_flow_claim_also_withdraws_the_verification(self):
+        """The two used to disagree.
+
+        `verified` was judged before the flow claim was stripped, so a finding
+        kept verified=True and a verification_evidence sentence describing a
+        value reaching a write, while the source and sink that sentence refers
+        to had just been removed for having no recorded flow.
+        """
+        entry = _make_entry(
+            verified=True,
+            verification_evidence=("The value from 0x10 reaches the unsafe write at 0x20 directly"),
+            exploitation_primitive="Statically inferred controlled write primitive",
+        )
+        report = _make_report(findings=[entry])
+
+        path_downgraded, data_flow_downgraded = _enforce_tool_provenance(
+            report,
+            _observed_edges(entry),
+            frozenset(),  # no recorded value flow at all
+        )
+
+        assert data_flow_downgraded == 1
+        assert entry.source_function is None
+        assert path_downgraded == 1
+        assert entry.verified is False
+        assert entry.verification_evidence == ""

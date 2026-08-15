@@ -19,7 +19,7 @@ def _input(tmp_path: Path, role: str) -> CodeQLInput:
     source_dir.mkdir()
     binary = root / "binary"
     binary.write_bytes(role.encode())
-    (trap_dir / f"{role}.trap").write_text("files(1, \"binary\")\n")
+    (trap_dir / f"{role}.trap").write_text('files(1, "binary")\n')
     (source_dir / "binary").write_bytes(role.encode())
     return CodeQLInput(role, binary, trap_dir, source_dir)
 
@@ -30,7 +30,7 @@ def _input(tmp_path: Path, role: str) -> CodeQLInput:
 )
 @patch("preprocessor.pipeline.codeql_builder._run_codeql_cmd")
 def test_imports_all_roles_once_into_shared_dataset(
-    run_codeql, resource_args, monkeypatch, tmp_path
+    run_codeql, resource_args, monkeypatch, tmp_path,
 ):
     inputs = (_input(tmp_path, "before"), _input(tmp_path, "after"))
     output = tmp_path / "codeql-db"

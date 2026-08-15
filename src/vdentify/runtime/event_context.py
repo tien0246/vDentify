@@ -54,14 +54,12 @@ _EVENT_CONTEXT: ContextVar[EventContext] = ContextVar(
 
 def current_event_context() -> EventContext:
     """Return the immutable context active in the current task or thread."""
-
     return _EVENT_CONTEXT.get()
 
 
 @contextmanager
 def event_scope(**fields: Unpack[EventScopeFields]) -> Iterator[EventContext]:
     """Temporarily overlay event metadata, preserving outer scope values."""
-
     current = current_event_context()
     if "scope_id" in fields and "parent_scope_id" not in fields:
         fields["parent_scope_id"] = current.scope_id

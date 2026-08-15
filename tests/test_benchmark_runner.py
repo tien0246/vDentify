@@ -38,14 +38,14 @@ def test_run_stage_supports_parallel_processes(monkeypatch, tmp_path: Path) -> N
     lock = threading.Lock()
 
     monkeypatch.setattr(
-        "vdentify.benchmark.runner._validate_ports", lambda *_args: None
+        "vdentify.benchmark.runner._validate_ports", lambda *_args: None,
     )
     monkeypatch.setattr(
         "vdentify.benchmark.runner._case_resources",
         lambda *_args, **_kwargs: (4096, 2867, 1024),
     )
     monkeypatch.setattr(
-        "vdentify.benchmark.runner.stop_mcp_servers", lambda **_kwargs: True
+        "vdentify.benchmark.runner.stop_mcp_servers", lambda **_kwargs: True,
     )
 
     def fake_run_case(_workspace, case, *, runtime, **_kwargs):
@@ -61,15 +61,19 @@ def test_run_stage_supports_parallel_processes(monkeypatch, tmp_path: Path) -> N
     records = run_cases(workspace, cases, jobs=2)
 
     assert [record.case_id for record in records] == [case.case_id for case in cases]
-    assert {item[0] for item in observed} == {
-        "vdentify-benchmark-0",
-        "vdentify-benchmark-1",
-    }
+    # The project name carries a workspace fingerprint: the slot number alone is
+    # not unique across processes, so two benchmark runs on one machine both
+    # claimed slot 0 and each stopped the other's containers.
+    projects = {item[0] for item in observed}
+    assert len(projects) == 2
+    assert all(project.startswith("vdentify-benchmark-") for project in projects)
+    assert {project.rsplit("-", 1)[1] for project in projects} == {"0", "1"}
+    assert len({project.rsplit("-", 1)[0] for project in projects}) == 1
     assert len({item[1:] for item in observed}) == 2
 
 
 def test_codeql_gets_the_whole_lane_not_a_fraction(
-    monkeypatch, tmp_path: Path
+    monkeypatch, tmp_path: Path,
 ) -> None:
     """A 6 GiB lane must give CodeQL 6 GiB.
 
@@ -79,14 +83,14 @@ def test_codeql_gets_the_whole_lane_not_a_fraction(
     workspace = BenchmarkWorkspace(tmp_path)
     workspace.ensure()
     monkeypatch.setattr(
-        "vdentify.benchmark.runner._docker_memory_mb", lambda: 24_000
+        "vdentify.benchmark.runner._docker_memory_mb", lambda: 24_000,
     )
 
     derived_memory, derived_codeql, _ = _case_resources(workspace, jobs=2)
     assert (derived_memory, derived_codeql) == (10_800, 10_800)
 
     stated_memory, stated_codeql, _ = _case_resources(
-        workspace, jobs=16, case_memory_mb=6144
+        workspace, jobs=16, case_memory_mb=6144,
     )
     assert (stated_memory, stated_codeql) == (6144, 6144)
 
@@ -96,7 +100,7 @@ def test_lane_below_the_floor_is_rejected(monkeypatch, tmp_path: Path) -> None:
     workspace = BenchmarkWorkspace(tmp_path)
     workspace.ensure()
     monkeypatch.setattr(
-        "vdentify.benchmark.runner._docker_memory_mb", lambda: 24_000
+        "vdentify.benchmark.runner._docker_memory_mb", lambda: 24_000,
     )
 
     with pytest.raises(ValueError, match="below the 4096 MiB floor"):
@@ -122,7 +126,7 @@ def test_runner_reads_full_pipeline_metrics(tmp_path: Path) -> None:
                     "completion_tokens": 25,
                     "total_tokens": 125,
                 },
-            }
+            },
         ),
         encoding="utf-8",
     )
@@ -155,7 +159,7 @@ def test_runner_requires_oracle_and_successful_build_record(tmp_path: Path) -> N
 
 
 def test_run_case_passes_isolated_endpoints_and_resource_budget(
-    monkeypatch, tmp_path: Path
+    monkeypatch, tmp_path: Path,
 ) -> None:
     workspace = BenchmarkWorkspace(tmp_path)
     workspace.ensure()
@@ -212,7 +216,7 @@ def test_run_case_passes_isolated_endpoints_and_resource_budget(
 
 
 def test_run_case_skips_completed_analysis_by_default(
-    monkeypatch, tmp_path: Path
+    monkeypatch, tmp_path: Path,
 ) -> None:
     workspace = BenchmarkWorkspace(tmp_path)
     workspace.ensure()
@@ -251,7 +255,7 @@ def test_run_case_skips_completed_analysis_by_default(
 
 
 def test_run_case_reruns_completed_analysis_with_skip_preprocessing(
-    monkeypatch, tmp_path: Path
+    monkeypatch, tmp_path: Path,
 ) -> None:
     workspace = BenchmarkWorkspace(tmp_path)
     workspace.ensure()
@@ -299,7 +303,7 @@ def test_run_case_reruns_completed_analysis_with_skip_preprocessing(
 
 
 def test_run_case_reruns_analysis_and_rebuilds_incomplete_preprocessing(
-    monkeypatch, tmp_path: Path
+    monkeypatch, tmp_path: Path,
 ) -> None:
     workspace = BenchmarkWorkspace(tmp_path)
     workspace.ensure()
@@ -345,7 +349,7 @@ def test_run_case_reruns_analysis_and_rebuilds_incomplete_preprocessing(
 
 
 def test_run_case_force_rebuilds_preprocessing(
-    monkeypatch, tmp_path: Path
+    monkeypatch, tmp_path: Path,
 ) -> None:
     workspace = BenchmarkWorkspace(tmp_path)
     workspace.ensure()
@@ -385,7 +389,7 @@ def test_run_case_force_rebuilds_preprocessing(
 
 
 def test_interrupting_a_batch_takes_away_the_containers_it_left_running(
-    monkeypatch, tmp_path: Path
+    monkeypatch, tmp_path: Path,
 ) -> None:
     """A worker blocked on ``docker run`` never sees the interrupt itself.
 
@@ -417,7 +421,7 @@ def test_interrupting_a_batch_takes_away_the_containers_it_left_running(
 
 
 def test_force_reports_artifacts_it_cannot_delete_instead_of_rebuilding_over_them(
-    monkeypatch, tmp_path: Path
+    monkeypatch, tmp_path: Path,
 ) -> None:
     """A container writes artifacts as another account; the rebuild must stop.
 
@@ -460,7 +464,7 @@ def test_force_reports_artifacts_it_cannot_delete_instead_of_rebuilding_over_the
 
 
 def test_run_case_preprocesses_when_artifacts_are_incomplete(
-    monkeypatch, tmp_path: Path
+    monkeypatch, tmp_path: Path,
 ) -> None:
     workspace = BenchmarkWorkspace(tmp_path)
     workspace.ensure()

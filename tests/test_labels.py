@@ -207,7 +207,7 @@ def test_classifiable_needs_evidence_a_primitive_and_ordered_steps():
     assert not classifiable(_revision("no-primitive-id", primitive=""))
     assert not classifiable(_revision("one-step-id", steps=1))
     assert not classifiable(
-        _revision("no-evidence-id").model_copy(update={"evidence_ids": []})
+        _revision("no-evidence-id").model_copy(update={"evidence_ids": []}),
     )
 
 

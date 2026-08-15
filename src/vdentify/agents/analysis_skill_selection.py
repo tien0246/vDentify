@@ -123,10 +123,12 @@ _ACTIVATION_RULES = (
 def _frontmatter_and_body(text: str, path: Path) -> tuple[dict[str, object], str]:
     match = re.match(r"\A---\s*\n(.*?)\n---\s*\n(.*)\Z", text, re.DOTALL)
     if match is None:
-        raise ValueError(f"Analysis skill has no YAML frontmatter: {path}")
+        msg = f"Analysis skill has no YAML frontmatter: {path}"
+        raise ValueError(msg)
     frontmatter = yaml.safe_load(match.group(1))
     if not isinstance(frontmatter, dict):
-        raise TypeError(f"Analysis skill frontmatter is not a mapping: {path}")
+        msg = f"Analysis skill frontmatter is not a mapping: {path}"
+        raise TypeError(msg)
     return frontmatter, match.group(2).strip()
 
 
@@ -145,11 +147,13 @@ def analysis_skill_catalog() -> dict[str, AnalysisSkillDefinition]:
         identifier = str(frontmatter.get("name", ""))
         description = str(frontmatter.get("description", ""))
         if identifier != path.parent.name:
+            msg = f"Analysis skill name {identifier!r} does not match {path.parent.name!r}"
             raise ValueError(
-                f"Analysis skill name {identifier!r} does not match {path.parent.name!r}"
+                msg,
             )
         if not description or not body:
-            raise ValueError(f"Analysis skill is missing description or instructions: {path}")
+            msg = f"Analysis skill is missing description or instructions: {path}"
+            raise ValueError(msg)
         references_dir = path.parent / "references"
         references = tuple(
             item
@@ -191,7 +195,7 @@ def _candidate_signal_profiles(
                 signals=before | after,
                 added_signals=after - before,
                 removed_signals=before - after,
-            )
+            ),
         )
     return tuple(profiles)
 
@@ -208,12 +212,13 @@ def select_analysis_skill_ids(
             rule.skill_id
             for rule in _ACTIVATION_RULES
             if any(rule.matches(profile, work_order_kinds) for profile in profiles)
-        )
+        ),
     )
     catalog = analysis_skill_catalog()
     unknown = sorted(set(selected) - set(catalog))
     if unknown:
-        raise RuntimeError(f"Skill selector references unknown skills: {', '.join(unknown)}")
+        msg = f"Skill selector references unknown skills: {', '.join(unknown)}"
+        raise RuntimeError(msg)
     return selected
 
 
@@ -227,12 +232,13 @@ def selected_skill_provenance(
         try:
             definition = catalog[skill_id]
         except KeyError as error:
-            raise ValueError(f"Unknown analysis skill: {skill_id}") from error
+            msg = f"Unknown analysis skill: {skill_id}"
+            raise ValueError(msg) from error
         records.append(
             AnalysisSkillProvenance(
                 skill_id=skill_id,
                 content_digest=definition.content_digest,
-            )
+            ),
         )
     return tuple(records)
 

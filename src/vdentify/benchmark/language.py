@@ -42,7 +42,7 @@ CPP_SUFFIXES = frozenset(
         ".ipp",
         ".tcc",
         ".tpp",
-    }
+    },
 )
 
 # DWARF DW_AT_language constants. Values come from the DWARF specification.
@@ -53,7 +53,7 @@ DW_LANG_C_FAMILY = frozenset(
         0x000C,  # C99
         0x001D,  # C11
         0x002C,  # C17
-    }
+    },
 )
 DW_LANG_CPP_FAMILY = frozenset(
     {
@@ -63,7 +63,7 @@ DW_LANG_CPP_FAMILY = frozenset(
         0x0021,  # C++14
         0x002A,  # C++17
         0x002B,  # C++20
-    }
+    },
 )
 
 

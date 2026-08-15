@@ -245,7 +245,7 @@ class TestFormatReportEdgeCases:
                 "completion_tokens": 180_139,
                 "reasoning_tokens": 12_345,
                 "total_tokens": 1_410_265,
-            }
+            },
         }
 
         output = _capture_report(data, elapsed=42.5, execution_metrics=metrics)
@@ -345,4 +345,32 @@ class TestFormatReportEdgeCases:
         data = _make_report_data(findings=[finding])
         # Should not raise
         output = _capture_report(data)
+        assert "processCommand" in output
+
+
+class TestMalformedFindings:
+    """Two extraction branches parse whatever the model emitted."""
+
+    def test_a_finding_that_is_not_an_object_does_not_break_the_display(self):
+        """Every renderer calls ``finding.get(...)``.
+
+        A list where an object was expected raised AttributeError and took down
+        the display of an analysis that had already finished its work.
+        """
+        data = _make_report_data(
+            findings=[_make_finding(), ["not", "an", "object"]],
+            total_findings=2,
+        )
+
+        output = _capture_report(data)
+
+        assert "processCommand" in output
+        assert "not displayable" in output
+
+    def test_a_raw_json_payload_with_a_malformed_finding_still_renders(self):
+        data = _make_report_data(findings=[_make_finding(), "a bare string"])
+        result = SimpleNamespace(pydantic=None, json_dict=None, raw=json.dumps(data))
+
+        output = _capture_report(result)
+
         assert "processCommand" in output

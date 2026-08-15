@@ -56,7 +56,7 @@ def test_frontier_scope_contains_frontier_round(tmp_path):
     configure_event_sink(StdoutEventSink(stream))
     try:
         observer = EventCandidatePipelineObserver(
-            run_id="run", pipeline_group="frontier", frontier_round=2
+            run_id="run", pipeline_group="frontier", frontier_round=2,
         )
         pipeline = CandidatePipeline(
             [_candidate()],
@@ -94,7 +94,7 @@ def test_targeted_work_orders_emit_paired_tool_operations(tmp_path):
             observer=observer,
             pipeline_group="initial",
             work_order_executor=lambda requests: [
-                TargetedEvidence(request=requests[0], payload={"status": "success"})
+                TargetedEvidence(request=requests[0], payload={"status": "success"}),
             ],
         )
 
@@ -199,7 +199,7 @@ def test_structured_tool_failure_is_visible_without_aborting_candidate(tmp_path)
                             "remediation": ["Withdraw unsupported value-flow claims."],
                         },
                     },
-                )
+                ),
             ],
         )
 
@@ -222,5 +222,5 @@ def test_structured_tool_failure_is_visible_without_aborting_candidate(tmp_path)
     assert operation["message"] == "microcode status is missing"
     payload = json.loads(operation["data"]["result_preview"])
     assert payload["failure"]["remediation"] == [
-        "Withdraw unsupported value-flow claims."
+        "Withdraw unsupported value-flow claims.",
     ]

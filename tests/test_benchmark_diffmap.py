@@ -84,11 +84,11 @@ def test_function_hints_are_collected_across_hunks() -> None:
 @@ -20 +20 @@ int write_body(buf_t *b)
 -old();
 +new();
-"""
+""",
     )
 
     assert changed_function_hints(changes) == frozenset(
-        {"read_header", "write_body"}
+        {"read_header", "write_body"},
     )
 
 
@@ -100,7 +100,7 @@ def test_function_hint_uses_the_declared_function_not_a_callback_parameter() -> 
 @@ -20 +20 @@ static int visit(int (*callback)(void))
 -old();
 +new();
-"""
+""",
     )
 
     assert changed_function_hints(changes) == frozenset({"visit"})

@@ -359,7 +359,6 @@ def _agent_max_iterations() -> int:
 
 def _agent_verbose() -> bool:
     """Disable CrewAI console rendering in the dedicated structured process."""
-
     if os.environ.get("VDENTIFY_STRUCTURED_RUNTIME") == "1":
         return False
     return bool(get_config_value("agent_verbose", True))
@@ -382,9 +381,7 @@ def _task_completion_callback(output: Any) -> None:
             "task_name": task_name,
             "agent_role": str(agent_name),
             "output_type": (
-                type(pydantic_output).__name__
-                if pydantic_output is not None
-                else "raw"
+                type(pydantic_output).__name__ if pydantic_output is not None else "raw"
             ),
         },
     )
@@ -564,13 +561,8 @@ def _investigation_label_check(
                 )
 
         named_hypotheses = [
-            hypothesis.refines
-            for hypothesis in typed.weakness_hypotheses
-            if hypothesis.refines
-        ] + [
-            refutation.hypothesis_label
-            for refutation in typed.hypothesis_refutations
-        ]
+            hypothesis.refines for hypothesis in typed.weakness_hypotheses if hypothesis.refines
+        ] + [refutation.hypothesis_label for refutation in typed.hypothesis_refutations]
         unknown = unknown_labels(hypothesis_labels, named_hypotheses)
         if unknown:
             return (
@@ -606,14 +598,6 @@ def _investigation_label_check(
                     f"{len(unnamed)} hypothesis(es) named none, starting with: "
                     f"{unnamed[0][:120]}"
                 )
-        # A chain that reaches an operation and a scope that does not cover it is
-        # the failure this catches. One measured round wrote a chain ending
-        # "reaches memcpy followed by terminator and, in pattern mode, marker
-        # writes" and proposed only an input-validation record, so the stage that
-        # selects the classification could report only the parser; across six
-        # archived attempts on that candidate the write record never once entered
-        # scope. The answer is added to candidate_cwe_ids by the record itself, so
-        # what this costs when it fires is one retry, not a round.
         unanswered = [
             hypothesis.causal_chain[-1]
             for hypothesis in typed.weakness_hypotheses
@@ -643,10 +627,7 @@ def _classification_label_check(
         unknown = unknown_labels(
             hypothesis_labels,
             [finding.hypothesis_label for finding in typed.findings]
-            + [
-                adjudication.hypothesis_label
-                for adjudication in typed.cwe_adjudications
-            ],
+            + [adjudication.hypothesis_label for adjudication in typed.cwe_adjudications],
         )
         if unknown:
             return (
@@ -666,8 +647,7 @@ def _classification_label_check(
         # was not available as the reason.
         if supported_labels:
             answered = {finding.hypothesis_label for finding in typed.findings} | {
-                adjudication.hypothesis_label
-                for adjudication in typed.cwe_adjudications
+                adjudication.hypothesis_label for adjudication in typed.cwe_adjudications
             }
             silent = sorted(
                 f"{label} (proposed {', '.join(records)})"
@@ -685,9 +665,7 @@ def _classification_label_check(
                 )
 
         unlabelled = [
-            finding.cwe_id
-            for finding in typed.findings
-            if not finding.hypothesis_label
+            finding.cwe_id for finding in typed.findings if not finding.hypothesis_label
         ] + [
             adjudication.selected_cwe_id
             for adjudication in typed.cwe_adjudications
@@ -710,11 +688,9 @@ def _classification_label_check(
             is_taxonomy_pillar,
         )
 
-        pillars = sorted({
-            finding.cwe_id
-            for finding in typed.findings
-            if is_taxonomy_pillar(finding.cwe_id)
-        })
+        pillars = sorted(
+            {finding.cwe_id for finding in typed.findings if is_taxonomy_pillar(finding.cwe_id)}
+        )
         if pillars:
             return (
                 f"These records are Pillar abstractions: {', '.join(pillars)}. A "
@@ -725,11 +701,13 @@ def _classification_label_check(
                 "hypothesis and say which recorded fact no listed record matches."
             )
 
-        unmappable = sorted({
-            finding.cwe_id
-            for finding in typed.findings
-            if is_discouraged_taxonomy_mapping(finding.cwe_id)
-        })
+        unmappable = sorted(
+            {
+                finding.cwe_id
+                for finding in typed.findings
+                if is_discouraged_taxonomy_mapping(finding.cwe_id)
+            }
+        )
         if unmappable:
             return (
                 f"MITRE marks these records as not to be used when mapping a real "
@@ -751,9 +729,7 @@ def create_candidate_investigation_crew(
     prior_hypotheses: tuple[Any, ...] = (),
     selected_skill_ids: tuple[str, ...] = (),
 ) -> tuple[Crew, Task]:
-    """Investigate one candidate and propose taxonomy hypotheses without findings.
-
-    """
+    """Investigate one candidate and propose taxonomy hypotheses without findings."""
     from crewai import Crew, Process, Task
 
     from vdentify.agents.candidate_analyst import create_candidate_analyst
@@ -772,9 +748,7 @@ def create_candidate_investigation_crew(
     )
     prior_labels = hypothesis_labels(prior_hypotheses)
     # The ledger is append-only, so a claim's standing is its latest revision.
-    latest_action = {
-        hypothesis.hypothesis_id: hypothesis.action for hypothesis in prior_hypotheses
-    }
+    latest_action = {hypothesis.hypothesis_id: hypothesis.action for hypothesis in prior_hypotheses}
     refuted_labels = {
         label: digest
         for label, digest in prior_labels.items()
@@ -791,10 +765,13 @@ def create_candidate_investigation_crew(
                 "exploitation_primitive": hypothesis.exploitation_primitive,
                 "demonstrated_effect": hypothesis.demonstrated_effect,
                 "causal_chain": hypothesis.causal_chain,
+                # Shown beside the chain because the round is required to answer
+                # it. Omitting it left every prior claim looking like one that
+                # never had to, and the model reproduced that shape.
+                "chain_terminal_cwe_id": hypothesis.chain_terminal_cwe_id,
                 "candidate_cwe_ids": hypothesis.candidate_cwe_ids,
                 "evidence_refs": [
-                    reference.model_dump(mode="json")
-                    for reference in hypothesis.evidence_refs
+                    reference.model_dump(mode="json") for reference in hypothesis.evidence_refs
                 ],
                 "uncertainty": hypothesis.uncertainty,
             }
@@ -806,7 +783,8 @@ def create_candidate_investigation_crew(
         description=INVESTIGATION_TASK_TEMPLATE.format(
             scope_block=candidate_scope_block(evidence),
             evidence_json=json.dumps(
-                _labelled_evidence_context(evidence, change_labels), sort_keys=True
+                _labelled_evidence_context(evidence, change_labels),
+                sort_keys=True,
             ),
             work_order_json=work_order_json,
             prior_hypothesis_json=prior_hypothesis_json,
@@ -817,15 +795,19 @@ def create_candidate_investigation_crew(
                 else "This candidate carries no semantic change units."
             ),
             selected_skill_line=(
-                "Deterministic structural evidence selected these candidate-local "
-                f"analysis procedures: {', '.join(selected_skill_ids)}. Each is "
-                "offered by name and description only; load one through the skill "
-                "loader to read it, and load it before supporting a hypothesis in "
-                "the family it covers."
+                "Deterministic structural evidence supports these candidate-local "
+                f"analysis procedures: {', '.join(selected_skill_ids)}. Load one "
+                "through the skill loader before supporting a hypothesis in the "
+                "family it covers. The rest of the catalog stays loadable: this "
+                "names where the structure points, not the only procedure that "
+                "may apply."
                 if selected_skill_ids
                 else (
-                    "No specialized procedure satisfied its deterministic activation "
-                    "predicate. Use the generic investigation contract only."
+                    "No procedure satisfied its deterministic activation predicate, "
+                    "so structural evidence points nowhere in particular. The "
+                    "catalog is still offered by name and description; load one "
+                    "through the skill loader if the evidence puts this candidate "
+                    "in the family it covers."
                 )
             ),
         ),
@@ -838,7 +820,9 @@ def create_candidate_investigation_crew(
         guardrail=_typed_output_guardrail(
             "CandidateInvestigation",
             _investigation_label_check(
-                prior_labels, change_labels, refuted_labels
+                prior_labels,
+                change_labels,
+                refuted_labels,
             ),
             model=CandidateInvestigation,
             agent=analyst,
@@ -876,11 +860,9 @@ def create_candidate_classification_crew(
         max_iter=_agent_max_iterations(),
         verbose=_agent_verbose(),
     )
-    recorded_labels = hypothesis_labels([
-        hypothesis
-        for hypothesis in investigation.weakness_hypotheses
-        if classifiable(hypothesis)
-    ])
+    recorded_labels = hypothesis_labels(
+        [hypothesis for hypothesis in investigation.weakness_hypotheses if classifiable(hypothesis)]
+    )
     change_labels = change_label_map(evidence.change_units)
     # What each retained hypothesis proposed, keyed by the label the task enumerates,
     # so the guardrail can tell a hypothesis nothing answered from one the classifier
@@ -898,7 +880,8 @@ def create_candidate_classification_crew(
             scope_block=candidate_scope_block(evidence),
             evidence_json=json.dumps(
                 _labelled_evidence_context(
-                    _classification_evidence(evidence), change_labels
+                    _classification_evidence(evidence),
+                    change_labels,
                 ),
                 sort_keys=True,
             ),
@@ -954,9 +937,7 @@ def _labelled_evidence_context(
     full sha256 digests and are dropped.
     """
     context = model_context_without_identifiers(evidence)
-    labels_by_change_id = {
-        change_id: label for label, change_id in change_labels.items()
-    }
+    labels_by_change_id = {change_id: label for label, change_id in change_labels.items()}
     for unit in context.get("change_units", []):
         unit["label"] = labels_by_change_id.get(unit.pop("change_id", ""), "")
         unit.pop("fingerprint", None)
@@ -995,13 +976,14 @@ def _classification_evidence(evidence: Any) -> Any:
                 item.model_copy(
                     update={
                         "payload": _classification_evidence_manifest(
-                            item.request.model_dump(mode="json"), item.payload
-                        )
-                    }
+                            item.request.model_dump(mode="json"),
+                            item.payload,
+                        ),
+                    },
                 )
                 for item in evidence.targeted_evidence
-            ]
-        }
+            ],
+        },
     )
 
 
@@ -1077,6 +1059,7 @@ def _classification_evidence_manifest(request: dict[str, Any], payload: dict) ->
 
 def _classification_value_flow_edge(edge: dict) -> dict:
     """Retain the typed relation, not rendered operand or instruction text."""
+
     def endpoint(value: object) -> dict:
         if not isinstance(value, dict):
             return {}
@@ -1113,8 +1096,7 @@ def _mergeable_group_block(groups: list[list[tuple[str, str]]]) -> str:
     if not groups:
         return "  (none — every finding must stay standalone)"
     return "\n".join(
-        f"  group {index}: "
-        + ", ".join(f"{name} at {address}" for name, address in group)
+        f"  group {index}: " + ", ".join(f"{name} at {address}" for name, address in group)
         for index, group in enumerate(groups, start=1)
     )
 
@@ -1160,7 +1142,8 @@ def create_evidence_report_crew(
     )
     bundle = CandidateAssessmentBundle(assessments=assessments)
     bundle_json = json.dumps(
-        model_context_without_identifiers(bundle), sort_keys=True
+        model_context_without_identifiers(bundle),
+        sort_keys=True,
     )
     group_block = _mergeable_group_block(mergeable_groups or [])
     correlation_task = Task(
@@ -1219,11 +1202,7 @@ describe it as confirmed, or aggregate it into confirmed risk.
     )
     if not correlate:
         pass_through = VulnAnalysisResult(
-            findings=[
-                finding
-                for assessment in assessments
-                for finding in assessment.findings
-            ]
+            findings=[finding for assessment in assessments for finding in assessment.findings],
         )
         pass_through_context = model_context_without_identifiers(pass_through)
         correlation_task.output = TaskOutput(
@@ -1234,23 +1213,20 @@ describe it as confirmed, or aggregate it into confirmed risk.
             agent="Deterministic Correlation Pass-Through",
         )
     deep_result = DeepAnalysisResult(
-        analyses=[
-            analysis for assessment in assessments for analysis in assessment.analyses
-        ],
+        analyses=[analysis for assessment in assessments for analysis in assessment.analyses],
         total_functions_explored=len(assessments),
     )
     report_task = create_report_writing_task(
         report_agent,
         correlation_task,
         deep_analysis_json=json.dumps(
-            model_context_without_identifiers(deep_result), sort_keys=True
+            model_context_without_identifiers(deep_result),
+            sort_keys=True,
         ),
         diff_check_json=diff_result.model_dump_json(),
     )
     return Crew(
-        agents=(
-            [correlation_agent, report_agent] if correlate else [report_agent]
-        ),
+        agents=([correlation_agent, report_agent] if correlate else [report_agent]),
         tasks=[correlation_task, report_task] if correlate else [report_task],
         process=Process.sequential,
         verbose=False,

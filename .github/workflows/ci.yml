@@ -6,8 +6,14 @@ on:
   pull_request:
     branches: [main]
 
+env:
+  # Kept in step with preprocessor/Dockerfile and mcp_servers/binql/Dockerfile,
+  # so CI compiles the QL pack against the CodeQL the images ship.
+  CODEQL_VERSION: "2.25.0"
+  CODEQL_SHA256: "8b899fd6cee6d87bd9847b6444b055e3aa061ff30ec56025e5946a117de6a361"
+
 jobs:
-  test:
+  check:
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -16,13 +22,34 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v5
+      # Every Makefile target runs through `uv run`, so installing with pip left
+      # CI resolving dependencies a second way and ignoring uv.lock entirely.
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
         with:
-          python-version: ${{ matrix.python-version }}
+          enable-cache: true
 
+      - name: Set up Python ${{ matrix.python-version }}
+        run: uv python install ${{ matrix.python-version }}
+
+      # --locked fails if uv.lock is stale rather than silently resolving
+      # something else, which is the whole point of committing the lock.
       - name: Install dependencies
-        run: pip install -e ".[dev]"
+        run: uv sync --extra dev --locked
+
+      # tests/test_ql_pack_compile_contract.py asserts the CLI is on PATH. It was
+      # never installed, so the QL pack's only compile check could not run.
+      - name: Install CodeQL CLI
+        run: |
+          set -euo pipefail
+          curl -sSL -o /tmp/codeql.zip \
+            "https://github.com/github/codeql-cli-binaries/releases/download/v${CODEQL_VERSION}/codeql-linux64.zip"
+          echo "${CODEQL_SHA256}  /tmp/codeql.zip" | sha256sum -c -
+          unzip -q /tmp/codeql.zip -d /opt
+          echo "/opt/codeql" >> "$GITHUB_PATH"
+
+      - name: Verify CodeQL is available
+        run: codeql version --format=terse
 
       - name: Lint
         run: make lint
@@ -32,3 +59,28 @@ jobs:
 
       - name: Run tests
         run: make test
+
+      # A wheel that cannot be built or imported is a release failure the test
+      # suite cannot see: it exercises the source tree, never the artifact.
+      - name: Build wheel
+        run: uv build --wheel
+
+      - name: Smoke-test the wheel
+        run: |
+          set -euo pipefail
+          uv venv /tmp/wheel-env
+          uv pip install --python /tmp/wheel-env/bin/python dist/*.whl
+          /tmp/wheel-env/bin/python - <<'PY'
+          # The catalog is data the library reads at import time, and the skills
+          # are files it discovers on disk; both live outside `src/vdentify` in a
+          # checkout, so only an installed wheel proves they ship.
+          from vdentify.agents.analysis_skill_selection import analysis_skill_catalog
+          from vdentify.cwe_taxonomy import get_cwe_taxonomy
+
+          assert get_cwe_taxonomy().record("CWE-416") is not None
+          assert len(analysis_skill_catalog()) > 0
+          print("wheel imports cleanly")
+          PY
+
+      - name: Reject whitespace errors
+        run: git diff --check "${{ github.event.pull_request.base.sha || 'HEAD~1' }}" HEAD

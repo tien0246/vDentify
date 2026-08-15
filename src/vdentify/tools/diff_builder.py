@@ -56,7 +56,8 @@ def build_deterministic_candidate_seed_from_mcp(
     tools_by_name = {tool.name: tool for tool in diff_tools}
     list_tool = tools_by_name.get("list_matched_functions")
     if list_tool is None:
-        raise RuntimeError("list_matched_functions tool is not available")
+        msg = "list_matched_functions tool is not available"
+        raise RuntimeError(msg)
 
     raw = call_tool(
         list_tool,
@@ -129,14 +130,15 @@ def build_deterministic_diff_result_from_mcp(
 
     # Get diff summary for total_functions
     summary_tool = next(
-        (tool for tool in diff_tools if tool.name == "get_diff_summary"), None
+        (tool for tool in diff_tools if tool.name == "get_diff_summary"), None,
     )
     if summary_tool is None:
-        raise RuntimeError("get_diff_summary tool is required")
+        msg = "get_diff_summary tool is required"
+        raise RuntimeError(msg)
     summary_payload = parse_json_payload(call_tool(summary_tool, diff_path=diff_path))
     if summary_payload.get("status") != "success":
         raise RuntimeError(
-            summary_payload.get("error", "Diff MCP summary query failed")
+            summary_payload.get("error", "Diff MCP summary query failed"),
         )
     total_functions = summary_payload["summary"]["matched_functions"]
 
@@ -200,7 +202,8 @@ def build_unmatched_functions_from_mcp(
         None,
     )
     if unmatched_tool is None:
-        raise RuntimeError("list_unmatched_functions tool is required")
+        msg = "list_unmatched_functions tool is required"
+        raise RuntimeError(msg)
     payload = parse_json_payload(call_tool(
         unmatched_tool,
         diff_path=diff_path,
@@ -210,17 +213,20 @@ def build_unmatched_functions_from_mcp(
     ))
     if payload.get("status") != "success":
         raise RuntimeError(payload.get("error", "Diff MCP unmatched query failed"))
-    unmatched_funcs: list[UnmatchedFunction] = []
-    for f in payload.get("primary_unmatched", []):
-        unmatched_funcs.append(UnmatchedFunction(
+    unmatched_funcs: list[UnmatchedFunction] = [
+        UnmatchedFunction(
             name=f.get("name", ""),
             address=f.get("address", "0x0"),
             binary="vulnerable",
-        ))
-    for f in payload.get("secondary_unmatched", []):
-        unmatched_funcs.append(UnmatchedFunction(
+        )
+        for f in payload.get("primary_unmatched", [])
+    ]
+    unmatched_funcs.extend(
+        UnmatchedFunction(
             name=f.get("name", ""),
             address=f.get("address", "0x0"),
             binary="patched",
-        ))
+        )
+        for f in payload.get("secondary_unmatched", [])
+    )
     return unmatched_funcs

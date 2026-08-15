@@ -17,16 +17,6 @@ class BinaryInput extends @binary_input {
   string toString() { result = this.getRole() + ":" + this.getFile().getName() }
 }
 
-class Location extends @location {
-  Location() { locations(this, _, _, _, _, _) }
-  File getFile() { locations(this, result, _, _, _, _) }
-  int getStartLine() { locations(this, _, result, _, _, _) }
-  int getStartColumn() { locations(this, _, _, result, _, _) }
-  int getEndLine() { locations(this, _, _, _, result, _) }
-  int getEndColumn() { locations(this, _, _, _, _, result) }
-  string toString() { result = this.getFile().getName() + ":" + this.getStartLine() }
-}
-
 class Address extends @address {
   Address() { addresses(this, _, _) }
   File getFile() { addresses(this, result, _) }

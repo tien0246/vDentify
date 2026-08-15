@@ -26,10 +26,25 @@ def _is_codeql_database(path: Path) -> bool:
 
 
 def _single_binexport(directory: Path) -> Path | None:
-    exports = sorted(directory.glob("*.BinExport"))
+    """Return the one usable BinExport in a role directory, or ``None``.
+
+    An empty file is an export that began and did not finish, exactly as an
+    empty ``.BinDiff`` is, and both the diff and the CodeQL database are already
+    judged by size here. A zero-byte export was accepted as present, so the pair
+    read as complete, preprocessing was skipped as cached, and the failure
+    surfaced later as an unreadable artifact — which reads as an analysis fault
+    rather than the truncated build it is. Treating it as absent re-runs the
+    step that produces it.
+    """
+    exports = sorted(
+        path
+        for path in directory.glob("*.BinExport")
+        if path.is_file() and path.stat().st_size > 0
+    )
     if len(exports) > 1:
         names = ", ".join(path.name for path in exports)
-        raise RuntimeError(f"Multiple BinExport artifacts under {directory}: {names}")
+        msg = f"Multiple BinExport artifacts under {directory}: {names}"
+        raise RuntimeError(msg)
     return exports[0] if exports else None
 
 
@@ -65,6 +80,21 @@ class PreprocessingArtifacts:
     def codeql_db(self) -> Path:
         return self.output_dir / "codeql-db"
 
+    def source_archive(self, role: str) -> Path:
+        """Where the archived copy of one side's binary lives.
+
+        ``read_memory`` resolves every address through this copy, so a run whose
+        archive is missing answers no memory question at all.
+        """
+        return self.inputs_dir / role / "source-archive"
+
+    def _archived_binary_present(self, role: str) -> bool:
+        archive = self.source_archive(role)
+        return archive.is_dir() and any(
+            path.is_file() and path.stat().st_size > 0
+            for path in archive.rglob("*")
+        )
+
     @property
     def diff_file(self) -> Path:
         return self.output_dir / "diff.BinDiff"
@@ -80,6 +110,13 @@ class PreprocessingArtifacts:
             # to apply the same standard or it hands the analysis a stub.
             and self.diff_file.is_file()
             and self.diff_file.stat().st_size > 0
+            # BinQL resolves every read_memory address through the archived
+            # binary. Without it the artifacts read as complete while the run
+            # cannot answer a single memory question, and the failure surfaces
+            # mid-analysis as "archived binary does not exist" rather than as
+            # the incomplete preprocessing it is.
+            and self._archived_binary_present("before")
+            and self._archived_binary_present("after")
         )
 
     def summary(self) -> str:

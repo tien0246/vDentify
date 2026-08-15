@@ -44,7 +44,7 @@ class QualityScore:
     has_call_chains: float = 0.0     # fraction with non-empty call_chain
     has_root_cause: float = 0.0      # fraction with root_cause > 20 chars
     has_verification: float = 0.0    # fraction with verified=True
-    score: float = 0.0               # composite 0.0–1.0
+    score: float = 0.0               # composite 0.0-1.0
 
 
 def score_report(
@@ -123,7 +123,12 @@ def _has_corroborated_verification(
         return bool(referenced_ids) and referenced_ids.issubset(static_evidence_ids)
     if not _has_supported_call_chain(finding):
         return False
-    if any(edge.kind == "inferred" for edge in finding.edge_evidence):
+    # Only a direct transition can be corroborated here: the provenance this
+    # compares against is recorded call edges. `inferred` was rejected and the
+    # other indirect kinds were not, so a chain of A -> B direct (verified) and
+    # B -> C callback (unverified) passed as corroborated while the step that
+    # completed it rested on the model's reading alone.
+    if any(edge.kind != "direct" for edge in finding.edge_evidence):
         return False
     if verified_direct_edges is None:
         return True
@@ -169,15 +174,12 @@ def _enforce_tool_provenance(
     path_downgraded = 0
     data_flow_downgraded = 0
     for finding in report.findings:
-        if finding.verified and not _has_corroborated_verification(
-            finding,
-            verified_direct_edges,
-            static_evidence_ids,
-        ):
-            finding.verified = False
-            finding.verification_evidence = ""
-            path_downgraded += 1
-
+        # The flow claim is settled first. Judging `verified` before stripping it
+        # left the two disagreeing: the finding kept verified=True and a
+        # verification_evidence sentence describing a value reaching a write,
+        # while the source and sink that sentence refers to had just been removed
+        # for having no recorded flow.
+        flow_withdrawn = False
         if finding.source_function or finding.sink_function:
             source = finding.source_instruction_address or ""
             sink = finding.sink_instruction_address or ""
@@ -190,10 +192,23 @@ def _enforce_tool_provenance(
             )
             if not source or not sink or required_path not in value_flow_paths:
                 data_flow_downgraded += 1
+                flow_withdrawn = True
                 finding.source_function = None
                 finding.sink_function = None
                 finding.source_instruction_address = None
                 finding.sink_instruction_address = None
+
+        if finding.verified and (
+            flow_withdrawn
+            or not _has_corroborated_verification(
+                finding,
+                verified_direct_edges,
+                static_evidence_ids,
+            )
+        ):
+            finding.verified = False
+            finding.verification_evidence = ""
+            path_downgraded += 1
 
     diagnostics = list(report.analysis_diagnostics)
     diagnostic_codes = {diagnostic.code for diagnostic in diagnostics}
@@ -233,7 +248,7 @@ def _has_supported_call_chain(finding: Any) -> bool:
     if len(finding.edge_evidence) != len(finding.call_chain) - 1:
         return False
 
-    expected_pairs = list(zip(finding.call_chain, finding.call_chain[1:]))
+    expected_pairs = list(zip(finding.call_chain, finding.call_chain[1:], strict=False))
     actual_pairs = [(edge.caller, edge.callee) for edge in finding.edge_evidence]
     return actual_pairs == expected_pairs
 

@@ -24,7 +24,7 @@ from vdentify.cwe_taxonomy import (
     ],
 )
 def test_canonical_cwe_id_normalizes_syntax_only(
-    value: str, expected: str
+    value: str, expected: str,
 ) -> None:
     assert canonical_cwe_id(value) == expected
 

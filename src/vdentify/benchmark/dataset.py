@@ -66,7 +66,8 @@ def read_jsonl[ModelT: BaseModel](path: Path, model: type[ModelT]) -> tuple[Mode
                 try:
                     entries.append(model.model_validate_json(line))
                 except ValueError as error:
-                    raise DatasetError(f"{path}:{number}: {error}") from error
+                    msg = f"{path}:{number}: {error}"
+                    raise DatasetError(msg) from error
     return tuple(entries)
 
 
@@ -104,11 +105,11 @@ def _repository_names(client: _Client) -> tuple[str, ...]:
             AIXCC_API_URL,
             params={"per_page": 100, "page": page, "type": "public"},
         )
-        for repository in repositories:
-            if str(repository.get("name", "")).startswith(
-                AIXCC_REPOSITORY_PREFIX
-            ):
-                names.append(str(repository["name"]))
+        names.extend(
+            str(repository["name"])
+            for repository in repositories
+            if str(repository.get("name", "")).startswith(AIXCC_REPOSITORY_PREFIX)
+        )
         if len(repositories) < 100:
             break
         page += 1
@@ -129,9 +130,12 @@ def _challenge_refs(repository: str) -> tuple[tuple[str, str], ...]:
         check=False,
     )
     if completed.returncode != 0:
-        raise DatasetError(
+        msg = (
             f"could not list challenge branches for {repository}: "
             f"{completed.stderr.strip()}"
+        )
+        raise DatasetError(
+            msg,
         )
     refs = []
     for line in completed.stdout.splitlines():
@@ -162,7 +166,8 @@ def _patch_path(
     )
     payload = client.json(tree_url, params={"recursive": "1"})
     if payload.get("truncated"):
-        raise DatasetError(f"{repository}:{branch} tree listing is truncated")
+        msg = f"{repository}:{branch} tree listing is truncated"
+        raise DatasetError(msg)
     tree_paths = {
         str(item["path"])
         for item in payload.get("tree") or []
@@ -178,9 +183,12 @@ def _patch_path(
         if path.startswith(f"{prefix}/") and Path(path).name == basename
     )
     if len(matches) != 1:
-        raise DatasetError(
+        msg = (
             f"{repository}:{branch}:{prefix} expected one blob named "
             f"{basename!r}, found {matches}"
+        )
+        raise DatasetError(
+            msg,
         )
     return matches[0]
 
@@ -195,7 +203,7 @@ def _locations(details: dict) -> tuple[SourceLocation, ...]:
                 path=str(location["path_from_root"]),
                 start_line=start,
                 end_line=max(start, end),
-            )
+            ),
         )
     return tuple(result)
 
@@ -210,14 +218,15 @@ def _vulnerability(
 ) -> VulnerabilityMetadata:
     prefix = f".aixcc/vulns/{vulnerability_id}"
     metadata_bytes = client.bytes(
-        _raw_url(repository, branch, f"{prefix}/vuln.yaml")
+        _raw_url(repository, branch, f"{prefix}/vuln.yaml"),
     )
     metadata = yaml.safe_load(metadata_bytes) or {}
     patch_name = str((metadata.get("patch") or {}).get("good") or "")
     harness = str((metadata.get("pov") or {}).get("harness") or "")
     if not patch_name or not harness:
+        msg = f"{repository}:{branch}:{vulnerability_id} has no good patch or harness"
         raise DatasetError(
-            f"{repository}:{branch}:{vulnerability_id} has no good patch or harness"
+            msg,
         )
     details = metadata.get("details") or {}
     location_language = classify_paths(
@@ -234,7 +243,7 @@ def _vulnerability(
             patch_name=patch_name,
         )
         patch_bytes = client.bytes(
-            _raw_url(repository, branch, patch_path)
+            _raw_url(repository, branch, patch_path),
         )
 
     vulnerability_dir = raw_dir / "vulns" / vulnerability_id
@@ -264,7 +273,7 @@ def _challenge(
     commit: str,
 ) -> ChallengeMetadata:
     metadata_bytes = client.bytes(
-        _raw_url(repository, branch, ".aixcc/challenge.yaml")
+        _raw_url(repository, branch, ".aixcc/challenge.yaml"),
     )
     metadata = yaml.safe_load(metadata_bytes) or {}
     challenge_id = stable_id(repository, commit)
@@ -284,13 +293,15 @@ def _challenge(
     )
     challenge_type = str(metadata.get("challenge_type") or "").split("#", 1)[0].strip()
     if challenge_type not in {"full", "delta"}:
+        msg = f"{repository}:{branch} has unsupported challenge_type={challenge_type!r}"
         raise DatasetError(
-            f"{repository}:{branch} has unsupported challenge_type={challenge_type!r}"
+            msg,
         )
     tooling_url = str(metadata.get("fuzz_tooling_url") or "")
     tooling_ref = str(metadata.get("fuzz_tooling_ref") or "")
     if not tooling_url or not tooling_ref:
-        raise DatasetError(f"{repository}:{branch} has no fuzz tooling reference")
+        msg = f"{repository}:{branch} has no fuzz tooling reference"
+        raise DatasetError(msg)
 
     return ChallengeMetadata(
         challenge_id=challenge_id,
@@ -300,7 +311,7 @@ def _challenge(
         commit=commit,
         name=str(metadata.get("name") or branch),
         project=str(metadata.get("fuzz_tooling_project_name") or ""),
-        challenge_type=cast(Literal["full", "delta"], challenge_type),
+        challenge_type=cast("Literal['full', 'delta']", challenge_type),
         base_ref=str(metadata.get("base_ref") or ""),
         delta_ref=str(metadata.get("delta_ref") or ""),
         fuzz_tooling_url=tooling_url,
@@ -322,7 +333,7 @@ def _patch_paths(patch: bytes) -> tuple[str, ...]:
 
 
 def _cases_for_challenge(
-    workspace: BenchmarkWorkspace, challenge: ChallengeMetadata
+    workspace: BenchmarkWorkspace, challenge: ChallengeMetadata,
 ) -> tuple[list[BenchmarkCase], list[ExcludedCase]]:
     cases: list[BenchmarkCase] = []
     excluded: list[ExcludedCase] = []
@@ -353,7 +364,7 @@ def _cases_for_challenge(
                             else "metadata has no source locations"
                         )
                     ),
-                )
+                ),
             )
             continue
         if not patch_file.is_file():
@@ -364,7 +375,7 @@ def _cases_for_challenge(
                     branch=challenge.branch,
                     reason="missing_good_patch",
                     detail=f"{vulnerability.vulnerability_id}: {patch_file}",
-                )
+                ),
             )
             continue
         case_id = stable_id(
@@ -390,7 +401,7 @@ def _cases_for_challenge(
                 locations=vulnerability.locations,
                 patch_file=str(patch_file.relative_to(workspace.root)),
                 patch_sha256=vulnerability.patch_sha256,
-            )
+            ),
         )
 
     if challenge.vulnerabilities:
@@ -403,19 +414,19 @@ def _cases_for_challenge(
             branch=challenge.branch,
             reason="no_vulnerability_patch",
             detail="challenge declares no vulnerability with an official good patch",
-        )
+        ),
     )
     return cases, excluded
 
 
 def sync_dataset(
-    workspace: BenchmarkWorkspace, *, force: bool = False
+    workspace: BenchmarkWorkspace, *, force: bool = False,
 ) -> DatasetSummary:
     """Fetch and pin all official native AIxCC challenge metadata."""
     workspace.ensure()
     if workspace.summary_path.is_file() and not force:
         return DatasetSummary.model_validate_json(
-            workspace.summary_path.read_text(encoding="utf-8")
+            workspace.summary_path.read_text(encoding="utf-8"),
         )
 
     client = _Client()
@@ -436,16 +447,16 @@ def sync_dataset(
                         branch="",
                         reason="challenge_discovery_failed",
                         detail=str(error),
-                    )
+                    ),
                 )
                 continue
             for branch, commit in refs:
                 try:
                     challenge = _challenge(
-                        client, workspace, repository, branch, commit
+                        client, workspace, repository, branch, commit,
                     )
                     challenge_cases, challenge_excluded = _cases_for_challenge(
-                        workspace, challenge
+                        workspace, challenge,
                     )
                 except (
                     DatasetError,
@@ -455,7 +466,7 @@ def sync_dataset(
                     yaml.YAMLError,
                 ) as error:
                     logger.warning(
-                        "Excluding %s:%s: %s", repository, branch, error
+                        "Excluding %s:%s: %s", repository, branch, error,
                     )
                     excluded.append(
                         ExcludedCase(
@@ -464,7 +475,7 @@ def sync_dataset(
                             branch=branch,
                             reason="invalid_challenge_metadata",
                             detail=str(error),
-                        )
+                        ),
                     )
                     continue
                 challenges.append(challenge)
@@ -493,6 +504,6 @@ def sync_dataset(
         cwe_catalog_sha256=digest_bytes(cwe_catalog),
     )
     workspace.summary_path.write_text(
-        summary.model_dump_json(indent=2) + "\n", encoding="utf-8"
+        summary.model_dump_json(indent=2) + "\n", encoding="utf-8",
     )
     return summary

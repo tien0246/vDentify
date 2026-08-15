@@ -58,7 +58,7 @@ def _read_json_rpc_message(stream: IO[bytes]) -> dict[str, object] | None:
     message = json.loads(payload)
     if not isinstance(message, dict):
         raise CodeQLServerError("CodeQL query server returned a non-object JSON-RPC message")
-    return cast(dict[str, object], message)
+    return cast("dict[str, object]", message)
 
 
 def _read_nul_message(stream: IO[bytes]) -> bytes | None:
@@ -88,7 +88,7 @@ class _PersistentProcess:
     def _start_process(self) -> subprocess.Popen[bytes]:
         with self._lifecycle_lock:
             if self.is_running:
-                return cast(subprocess.Popen[bytes], self._process)
+                return cast("subprocess.Popen[bytes]", self._process)
             logger.info("Starting persistent %s: %s", self._name, " ".join(self._command))
             self._stderr_lines.clear()
             process = subprocess.Popen(
@@ -177,7 +177,7 @@ class QueryServerClient(_PersistentProcess):
 
     def request(self, method: str, body: dict[str, object]) -> object:
         self.start()
-        process = cast(subprocess.Popen[bytes], self._process)
+        process = cast("subprocess.Popen[bytes]", self._process)
         stdin = process.stdin
         if stdin is None:
             raise CodeQLServerError("CodeQL query server stdin is unavailable")
@@ -208,7 +208,7 @@ class QueryServerClient(_PersistentProcess):
 
     def register_database(self, database_path: Path) -> None:
         result = self.request(
-            "evaluation/registerDatabases", {"databases": [str(database_path)]}
+            "evaluation/registerDatabases", {"databases": [str(database_path)]},
         )
         if not isinstance(result, dict):
             raise CodeQLServerError("Database registration returned an invalid result")
@@ -347,7 +347,7 @@ class PersistentCodeQLRuntime:
                 return
             if self._database_path is not None and self._database_path != database:
                 raise CodeQLServerError(
-                    "A persistent BinQL server cannot switch databases during its lifetime"
+                    "A persistent BinQL server cannot switch databases during its lifetime",
                 )
             query_server_was_running = self._query_server.is_running
             self._query_server.start()
@@ -367,7 +367,7 @@ class PersistentCodeQLRuntime:
                     f"--dbscheme={dbscheme}",
                     f"--search-path={self._query_server.search_path}",
                     query_path,
-                ]
+                ],
             )
         except CodeQLServerError as error:
             message = str(error)
@@ -378,7 +378,7 @@ class PersistentCodeQLRuntime:
     def execute_query(self, database_path: str, query_path: str, output_path: str) -> None:
         self.start(database_path)
         self._query_server.run_query(
-            Path(database_path), Path(query_path), Path(output_path)
+            Path(database_path), Path(query_path), Path(output_path),
         )
 
     def decode_json(self, bqrs_path: str) -> str:

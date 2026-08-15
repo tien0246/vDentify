@@ -36,10 +36,10 @@ def _challenge(*, vulnerabilities=(), challenge_type="delta") -> ChallengeMetada
 
 def test_case_identity_is_data_driven_and_stable() -> None:
     assert stable_id("repo", "commit", "harness") == stable_id(
-        "repo", "commit", "harness"
+        "repo", "commit", "harness",
     )
     assert stable_id("repo", "commit", "harness") != stable_id(
-        "repo", "commit", "other"
+        "repo", "commit", "other",
     )
 
 
@@ -56,7 +56,7 @@ def test_full_without_vulnerabilities_is_excluded(tmp_path: Path) -> None:
     workspace = BenchmarkWorkspace(tmp_path)
     workspace.ensure()
     cases, excluded = _cases_for_challenge(
-        workspace, _challenge(challenge_type="full")
+        workspace, _challenge(challenge_type="full"),
     )
     assert not cases
     assert excluded[0].reason == "no_vulnerability_patch"
@@ -124,7 +124,7 @@ def test_patch_path_resolves_nested_blob_without_case_specific_rules() -> None:
                     {
                         "type": "blob",
                         "path": ".aixcc/vulns/example/patches/good_patch.diff",
-                    }
+                    },
                 ],
             }
 

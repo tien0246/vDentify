@@ -30,15 +30,6 @@ flirt_signature_applications(
 
 sourceLocationPrefix(string prefix : string ref);
 
-locations(
-  unique int id: @location,
-  int file: @file ref,
-  int begin_line: int ref,
-  int begin_column: int ref,
-  int end_line: int ref,
-  int end_column: int ref
-);
-
 #keyset[file, value]
 addresses(
   unique int id: @address,
@@ -122,12 +113,6 @@ instruction_flow_breaks(
 #keyset[instruction]
 indirect_instructions(
   int instruction: @instruction ref
-);
-
-#keyset[instruction]
-instruction_locations(
-  int instruction: @instruction ref,
-  int location: @location ref
 );
 
 #keyset[instruction, op_index]
@@ -250,12 +235,6 @@ function_analysis_status(
   string message: string ref
 );
 
-#keyset[code]
-decompiled_code_locations(
-  int code: @decompiled_code ref,
-  int location: @location ref
-);
-
 #keyset[node]
 #keyset[function, item_index]
 pseudocode_node_info(
@@ -268,12 +247,6 @@ pseudocode_node_info(
 pseudocode_node_addresses(
   int node: @pseudocode_node ref,
   int address: @address ref
-);
-
-#keyset[node]
-pseudocode_node_locations(
-  int node: @pseudocode_node ref,
-  int location: @location ref
 );
 
 pseudocode_instructions(
@@ -830,11 +803,6 @@ microcode_call_instructions(
 
 #keyset[instruction]
 microcode_jump_instructions(
-  int instruction: @microcode_instruction ref
-);
-
-#keyset[instruction]
-microcode_top_level_instructions(
   int instruction: @microcode_instruction ref
 );
 

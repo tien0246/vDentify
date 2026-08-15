@@ -59,7 +59,10 @@ def test_no_event_emitted_outside_any_scope() -> None:
     token = llm_hooks._llm_operation_context.set("call-1")
     try:
         llm_hooks._emit_stream_progress(
-            "hello", llm_hooks._stream_previews, llm_hooks._stream_chunk_counts, "stream_preview",
+            "hello",
+            llm_hooks._stream_previews,
+            llm_hooks._stream_chunk_counts,
+            "stream_preview",
         )
     finally:
         llm_hooks._llm_operation_context.reset(token)
@@ -72,7 +75,10 @@ def test_no_event_emitted_without_an_active_call_id() -> None:
     with event_scope(run_id="run-1", scope_id="run", group=EventGroup.SYSTEM):
         # _llm_operation_context defaults to None when no LLM call is active.
         llm_hooks._emit_stream_progress(
-            "hello", llm_hooks._stream_previews, llm_hooks._stream_chunk_counts, "stream_preview",
+            "hello",
+            llm_hooks._stream_previews,
+            llm_hooks._stream_chunk_counts,
+            "stream_preview",
         )
     assert sink.events == []
 
@@ -97,7 +103,11 @@ def test_throttles_emission_to_every_n_chunks() -> None:
             )
             assert sink.events == []
             _feed_chunks(
-                "x", 1, llm_hooks._stream_previews, llm_hooks._stream_chunk_counts, "stream_preview",
+                "x",
+                1,
+                llm_hooks._stream_previews,
+                llm_hooks._stream_chunk_counts,
+                "stream_preview",
             )
         finally:
             llm_hooks._llm_operation_context.reset(token)
@@ -293,9 +303,7 @@ def test_wrapped_call_arguments_names_values_a_later_crewai_release_may_reorder(
 
     signature = inspect.signature(reference)
 
-    positional = llm_hooks._wrapped_call_arguments(
-        signature, ("self", "answer", "llm_call"), {}
-    )
+    positional = llm_hooks._wrapped_call_arguments(signature, ("self", "answer", "llm_call"), {})
     assert positional["response"] == "answer"
     assert positional["call_type"] == "llm_call"
     assert "usage" not in positional
@@ -316,7 +324,7 @@ def test_wrapped_call_arguments_falls_back_to_keywords_on_an_unbindable_call() -
         return None
 
     bound = llm_hooks._wrapped_call_arguments(
-        inspect.signature(reference), ("self", "answer"), {"unexpected": 1}
+        inspect.signature(reference), ("self", "answer"), {"unexpected": 1},
     )
     assert bound == {"unexpected": 1}
 
@@ -348,3 +356,63 @@ def test_emit_wrappers_accept_any_argument_list_crewai_declares() -> None:
     finally:
         for name, original in originals.items():
             setattr(BaseLLM, name, original)
+
+
+class TestAuditSecrecy:
+    """The audit holds whole prompts, tool output, and reasoning traces."""
+
+    @pytest.mark.parametrize(
+        ("raw", "expected_absent"),
+        [
+            ("Authorization: Bearer abc123def456xyz", "abc123def456xyz"),
+            ("x-api-key: sk_live_9f8e7d6c5b4a3210", "sk_live_9f8e7d6c5b4a3210"),
+            ("https://user:hunter2@api.example.com/v1", "hunter2"),
+            ("client_secret=topsecretvalue&grant_type=x", "topsecretvalue"),
+            ("https://api.example.com/v1?api_key=ABCDEF123456", "ABCDEF123456"),
+        ],
+    )
+    def test_credentials_carried_in_free_text_are_removed(self, raw, expected_absent):
+        """Each of these reaches the log by an ordinary route.
+
+        A base URL with userinfo, an endpoint whose key rides in the query
+        string, a gateway authenticating with ``x-api-key``, an OAuth exchange —
+        none of which the earlier bearer-and-``sk-`` pair matched.
+        """
+        redacted = llm_hooks._redact_audit_string(raw)
+
+        assert expected_absent not in redacted
+        assert "REDACTED" in redacted
+
+    def test_ordinary_text_is_left_alone(self):
+        assert (
+            llm_hooks._redact_audit_string("sub_22EF30 frees buf then reads it")
+            == "sub_22EF30 frees buf then reads it"
+        )
+
+    @pytest.mark.parametrize(
+        "field",
+        ["x-api-key", "client_secret", "openai_api_key", "X-Api-Key"],
+    )
+    def test_a_credential_field_is_redacted_whatever_the_sdk_calls_it(self, field):
+        """``api_key`` was redacted while these were written verbatim.
+
+        They are the header and the OAuth field this project's own gateways
+        actually use, so the spelling that got through was the common one.
+        """
+        redacted = llm_hooks._audit_value({field: "top-secret"})
+
+        assert redacted[field] == "[REDACTED]"
+
+    def test_an_ordinary_field_is_left_alone(self):
+        assert llm_hooks._audit_value({"note": "sub_22EF30 frees buf"}) == {
+            "note": "sub_22EF30 frees buf",
+        }
+
+    def test_the_audit_directory_and_files_are_owner_only(self, tmp_path):
+        """Whole prompts and tool output were written world-readable."""
+        llm_hooks.configure_audit(tmp_path)
+        llm_hooks._write_audit("api.jsonl", "test", detail="x")
+
+        audit_dir = tmp_path / "audit"
+        assert audit_dir.stat().st_mode & 0o077 == 0
+        assert (audit_dir / "api.jsonl").stat().st_mode & 0o077 == 0

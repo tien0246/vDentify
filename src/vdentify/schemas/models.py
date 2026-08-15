@@ -10,8 +10,8 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from enum import Enum
-from typing import Literal
+from enum import StrEnum
+from typing import Literal, Self
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
@@ -68,7 +68,7 @@ class UnmatchedFunction(BaseModel):
     name: str = Field(description="Function name")
     address: str = Field(description="Hex address")
     binary: Literal["vulnerable", "patched"] = Field(
-        description="Binary side containing the function"
+        description="Binary side containing the function",
     )
 
 
@@ -77,7 +77,7 @@ class DiffCheckResult(BaseModel):
 
     total_functions: int = Field(description="Total matched functions in diff")
     candidate_functions: list[CandidateFunction] = Field(
-        description="Prioritized candidate functions sorted by security relevance"
+        description="Prioritized candidate functions sorted by security relevance",
     )
     unmatched_functions: list[UnmatchedFunction] = Field(
         default_factory=list,
@@ -308,7 +308,6 @@ class EvidenceRequest(BaseModel):
     length: int | None = Field(default=None, ge=1, le=4096)
     reason: str = Field(min_length=10)
     related_functions: list[str] = Field(default_factory=list)
-    obligation_id: SkipJsonSchema[str] = ""
 
 
 class TargetedEvidence(BaseModel):
@@ -353,6 +352,16 @@ class HypothesisEvidenceRef(BaseModel):
         default="",
         description="Hex address of that function, when known",
     )
+    kind: str = Field(
+        default="",
+        description=(
+            "Which record of that function is cited -- pseudocode, type_context, "
+            "call_chain, value_flow, and so on. A function usually owns several "
+            "at once, so a citation without this names all of them and lets "
+            "evidence unrelated to the claim stand behind it. Leave empty only "
+            "when the claim genuinely rests on every record of the function"
+        ),
+    )
 
 
 class HypothesisRefutation(BaseModel):
@@ -380,6 +389,13 @@ class HypothesisRefutation(BaseModel):
     )
 
 
+#: Six, not five: five proposals plus the record for the operation the chain ends
+#: at, which :meth:`WeaknessHypothesis.scope_covers_the_chain_terminal` adds when
+#: the model left it out. Shared by the answer and the ledger entry it becomes, so
+#: a record the one accepts is never a record the other refuses.
+MAX_CANDIDATE_CWE_IDS = 6
+
+
 class HypothesisRevision(BaseModel):
     """One immutable update to an evidence-derived weakness hypothesis."""
 
@@ -390,18 +406,21 @@ class HypothesisRevision(BaseModel):
     exploitation_primitive: str = Field(default="")
     demonstrated_effect: str = Field(min_length=5)
     causal_chain: list[str] = Field(default_factory=list)
-    # Six, not five: a hypothesis carries its own five proposals plus the record
-    # for the operation its chain ends at, which the subclass adds when the model
-    # left it out. A ledger entry that could not hold the sixth would reject the
-    # revision that made the scope cover the chain.
-    candidate_cwe_ids: list[str] = Field(min_length=1, max_length=6)
+    # Travels with the chain. A ledger entry that dropped it carried the chain
+    # forward with the answer missing, so the next round was asked for an answer
+    # its own history showed nobody gave: five blocked rounds out of five.
+    chain_terminal_cwe_id: str = Field(default="")
+    candidate_cwe_ids: list[str] = Field(
+        min_length=1,
+        max_length=MAX_CANDIDATE_CWE_IDS,
+    )
     change_ids: list[str] = Field(default_factory=list)
     evidence_refs: list[HypothesisEvidenceRef] = Field(default_factory=list)
     evidence_ids: SkipJsonSchema[list[str]] = Field(default_factory=list)
     uncertainty: str = ""
 
 
-class CandidateState(str, Enum):
+class CandidateState(StrEnum):
     PENDING = "pending"
     CONTEXT_READY = "context_ready"
     INVESTIGATING = "investigating"
@@ -443,16 +462,25 @@ class CandidateWorkState(BaseModel):
     failure_reason: str = ""
     metrics: CandidateRunMetrics = Field(default_factory=CandidateRunMetrics)
     verified_direct_edges: list[tuple[str, str, str, str, str]] = Field(
-        default_factory=list
+        default_factory=list,
     )
     value_flow_paths: list[tuple[str, str, str, str, str]] = Field(
-        default_factory=list
+        default_factory=list,
+    )
+    value_flow_absences: list[tuple[str, str, str, str]] = Field(
+        default_factory=list,
+        description=(
+            "Instruction pairs the def-use query answered by reporting no direct "
+            "same-block edge, keyed by role, function address, source, and sink. "
+            "The query is deterministic over a fixed database, so asking again "
+            "returns the same answer: the pair is settled, not still open"
+        ),
     )
     failure_category: Literal["", "agent_error", "pipeline_limitation"] = ""
     hypothesis_ledger: list[HypothesisRevision] = Field(default_factory=list)
     evidence_ids: list[str] = Field(default_factory=list)
     selected_analysis_skills: list[AnalysisSkillProvenance] = Field(
-        default_factory=list
+        default_factory=list,
     )
     gate_rejections: list[str] = Field(
         default_factory=list,
@@ -462,7 +490,6 @@ class CandidateWorkState(BaseModel):
             "own last answer failed on instead of being asked the same question again"
         ),
     )
-    progress_digest: str = ""
     negative_review_rounds: int = Field(
         default=0,
         ge=0,
@@ -482,6 +509,13 @@ class CallEdgeEvidence(BaseModel):
 
     caller: str
     callee: str
+    #: Addresses identify the two functions; names do not. Two functions can
+    #: share a name at different addresses, and a transition recorded by name
+    #: alone matched provenance belonging to the other one. Optional because a
+    #: claim that omits them is still checkable — the pipeline then requires the
+    #: names to resolve to exactly one recorded edge.
+    caller_address: str = ""
+    callee_address: str = ""
     kind: str = Field(
         description=(
             "Transition kind: direct, callback, interpreter_dispatch, or inferred"
@@ -532,7 +566,7 @@ class DeepAnalysisEntry(BaseModel):
         description=(
             "Evidence-backed interpretation of the change without a duplicate "
             "security disposition"
-        )
+        ),
     )
     interesting_patterns: list[str] = Field(default_factory=list)
     summary: str = Field(default="")
@@ -548,7 +582,7 @@ class DeepAnalysisResult(BaseModel):
 # --- Vulnerability Analysis Agent Output ---
 
 
-class SeverityLevel(str, Enum):
+class SeverityLevel(StrEnum):
     """CVSS-aligned severity levels."""
 
     CRITICAL = "critical"
@@ -640,7 +674,7 @@ class WeaknessHypothesis(HypothesisRevision):
     )
     candidate_cwe_ids: list[str] = Field(
         min_length=1,
-        max_length=6,
+        max_length=MAX_CANDIDATE_CWE_IDS,
         description=(
             "Plausible CWE identifiers to compare after evidence analysis; these are "
             "hypotheses, not final classifications. They scope the taxonomy the next "
@@ -677,7 +711,8 @@ class WeaknessHypothesis(HypothesisRevision):
         deduplicated: list[str] = []
         for value in values:
             if re.fullmatch(CHANGE_LABEL_PATTERN, value) is None:
-                raise ValueError(f"Invalid semantic change label: {value!r}")
+                msg = f"Invalid semantic change label: {value!r}"
+                raise ValueError(msg)
             if value not in deduplicated:
                 deduplicated.append(value)
         return deduplicated
@@ -700,7 +735,8 @@ class WeaknessHypothesis(HypothesisRevision):
         for value in values:
             match = re.fullmatch(r"CWE-0*([0-9]+)", value, flags=re.IGNORECASE)
             if match is None:
-                raise ValueError(f"Invalid CWE hypothesis: {value!r}")
+                msg = f"Invalid CWE hypothesis: {value!r}"
+                raise ValueError(msg)
             canonical = f"CWE-{int(match.group(1))}"
             if canonical not in normalized:
                 normalized.append(canonical)
@@ -737,11 +773,22 @@ class WeaknessHypothesis(HypothesisRevision):
             return self
         match = re.fullmatch(r"CWE-0*([0-9]+)", terminal, flags=re.IGNORECASE)
         if match is None:
-            raise ValueError(f"Invalid chain terminal CWE: {terminal!r}")
+            msg = f"Invalid chain terminal CWE: {terminal!r}"
+            raise ValueError(msg)
         canonical = f"CWE-{int(match.group(1))}"
         self.chain_terminal_cwe_id = canonical
         if canonical not in self.candidate_cwe_ids:
-            self.candidate_cwe_ids = [*self.candidate_cwe_ids, canonical]
+            # Appending runs after field validation, so the cap the field states
+            # does not apply to what this leaves behind: a full list plus a
+            # terminal produced a seventh entry that the ledger record — same
+            # cap, no validator to grow it — then refused outright, losing the
+            # whole hypothesis. The terminal is the entry the next round is
+            # required to answer for, so the oldest proposal past the cap yields
+            # to it rather than the record being rejected.
+            self.candidate_cwe_ids = [
+                *self.candidate_cwe_ids[: MAX_CANDIDATE_CWE_IDS - 1],
+                canonical,
+            ]
         return self
 
     @model_validator(mode="after")
@@ -839,10 +886,11 @@ class CandidateInvestigation(BaseModel):
         if contradictory:
             raise ValueError(
                 "a hypothesis cannot be refuted and retained in one round: "
-                + ", ".join(contradictory)
+                + ", ".join(contradictory),
             )
         if len(refuted) != len(self.hypothesis_refutations):
-            raise ValueError("hypothesis_refutations contains duplicate labels")
+            msg = "hypothesis_refutations contains duplicate labels"
+            raise ValueError(msg)
         return self
 
 
@@ -858,18 +906,19 @@ class CorrelatedComponent(BaseModel):
     function_name: str
     function_address: str
     vulnerability_type: str = Field(
-        min_length=3, description="Vulnerability type of the subsumed candidate finding"
+        min_length=3, description="Vulnerability type of the subsumed candidate finding",
     )
     cwe_id: str = Field(description="CWE of the subsumed candidate finding")
     verified: bool = Field(
-        default=False, description="Verification state of the subsumed candidate finding"
+        default=False, description="Verification state of the subsumed candidate finding",
     )
 
     @field_validator("cwe_id")
     @classmethod
     def validate_cwe_format(cls, v: str) -> str:
         if not re.match(r"^CWE-\d{1,5}$", v):
-            raise ValueError(f"Invalid CWE format: {v!r} (expected CWE-NNN)")
+            msg = f"Invalid CWE format: {v!r} (expected CWE-NNN)"
+            raise ValueError(msg)
         return v
 
 
@@ -900,7 +949,7 @@ class VulnerabilityFinding(BaseModel):
     )
     severity: SeverityLevel
     cvss_estimate: float = Field(
-        ge=0.0, le=10.0, description="Estimated CVSS 3.1 base score"
+        ge=0.0, le=10.0, description="Estimated CVSS 3.1 base score",
     )
     cvss_metrics: CVSS31Metrics = Field(
         description="CVSS 3.1 metrics used for deterministic score calculation",
@@ -910,10 +959,10 @@ class VulnerabilityFinding(BaseModel):
         description="Demonstrated effect, feasible primitive, and remaining uncertainty",
     )
     attack_vectors: list[str] = Field(
-        min_length=1, description="Potential attack vectors"
+        min_length=1, description="Potential attack vectors",
     )
     confidence: float = Field(
-        ge=0.0, le=1.0, description="Agent confidence in this classification"
+        ge=0.0, le=1.0, description="Agent confidence in this classification",
     )
     source_function: str | None = Field(
         default=None,
@@ -1010,17 +1059,18 @@ class VulnerabilityFinding(BaseModel):
     @classmethod
     def validate_cwe_format(cls, v: str) -> str:
         if not re.match(r"^CWE-\d{1,5}$", v):
-            raise ValueError(f"Invalid CWE format: {v!r} (expected CWE-NNN)")
+            msg = f"Invalid CWE format: {v!r} (expected CWE-NNN)"
+            raise ValueError(msg)
         return v
 
     @model_validator(mode="after")
-    def validate_exploitation_evidence(self):
+    def validate_exploitation_evidence(self) -> Self:
         if self.verified:
             if len(self.verification_evidence) < MIN_VERIFICATION_EVIDENCE_CHARS:
                 self.verified = False
                 return self
             if self.call_chain:
-                expected = list(zip(self.call_chain, self.call_chain[1:]))
+                expected = list(zip(self.call_chain, self.call_chain[1:], strict=False))
                 actual = [(edge.caller, edge.callee) for edge in self.edge_evidence]
                 if len(expected) == 0 or actual != expected or any(
                     edge.kind == "inferred" for edge in self.edge_evidence
@@ -1064,20 +1114,23 @@ class CweAdjudication(BaseModel):
     @classmethod
     def validate_selected_cwe_id(cls, value: str) -> str:
         if re.fullmatch(r"CWE-\d{1,5}", value) is None:
-            raise ValueError("CWE adjudication IDs must use CWE-NNN format")
+            msg = "CWE adjudication IDs must use CWE-NNN format"
+            raise ValueError(msg)
         return value
 
     @field_validator("rejected_cwe_ids")
     @classmethod
     def validate_rejected_cwe_ids(cls, values: list[str]) -> list[str]:
         if any(re.fullmatch(r"CWE-\d{1,5}", value) is None for value in values):
-            raise ValueError("CWE adjudication IDs must use CWE-NNN format")
+            msg = "CWE adjudication IDs must use CWE-NNN format"
+            raise ValueError(msg)
         return values
 
     @model_validator(mode="after")
     def validate_distinct_alternatives(self) -> CweAdjudication:
         if self.selected_cwe_id in self.rejected_cwe_ids:
-            raise ValueError("Selected CWE cannot also be a rejected alternative")
+            msg = "Selected CWE cannot also be a rejected alternative"
+            raise ValueError(msg)
         return self
 
 
@@ -1092,7 +1145,7 @@ class CandidateAssessment(BaseModel):
     # Carried through from the investigation, never authored by the classifier:
     # withdrawing a hypothesis is an evidence decision, not a taxonomy decision.
     hypothesis_refutations: SkipJsonSchema[list[HypothesisRefutation]] = Field(
-        default_factory=list
+        default_factory=list,
     )
     conclusion: Literal["supported", "rejected", "unresolved"] = "unresolved"
     conclusion_reason: str = ""
@@ -1146,7 +1199,7 @@ class PatchDescription(BaseModel):
 
     what_changed: str = Field(description="Summary of the code change")
     how_it_fixes: str = Field(
-        description="How the patch addresses the vulnerability"
+        description="How the patch addresses the vulnerability",
     )
 
 
@@ -1249,11 +1302,12 @@ class VulnerabilityReportEntry(BaseModel):
     @classmethod
     def validate_cwe_format(cls, v: str) -> str:
         if not re.match(r"^CWE-\d{1,5}$", v):
-            raise ValueError(f"Invalid CWE format: {v!r} (expected CWE-NNN)")
+            msg = f"Invalid CWE format: {v!r} (expected CWE-NNN)"
+            raise ValueError(msg)
         return v
 
     @model_validator(mode="after")
-    def validate_exploitation_evidence(self):
+    def validate_exploitation_evidence(self) -> Self:
         """Downgrade an unsupported ``verified`` claim instead of rejecting the report.
 
         This mirrors :meth:`VulnerabilityFinding.validate_exploitation_evidence`
@@ -1269,7 +1323,7 @@ class VulnerabilityReportEntry(BaseModel):
                 self.verified = False
                 return self
             if self.call_chain:
-                expected = list(zip(self.call_chain, self.call_chain[1:]))
+                expected = list(zip(self.call_chain, self.call_chain[1:], strict=False))
                 actual = [(edge.caller, edge.callee) for edge in self.edge_evidence]
                 if len(expected) == 0 or actual != expected or any(
                     edge.kind == "inferred" for edge in self.edge_evidence
@@ -1280,7 +1334,7 @@ class VulnerabilityReportEntry(BaseModel):
         return self
 
 
-class DiagnosticCategory(str, Enum):
+class DiagnosticCategory(StrEnum):
     """Origin of an analysis diagnostic."""
 
     AGENT_ERROR = "agent_error"
@@ -1307,7 +1361,7 @@ class VulnerabilityReport(BaseModel):
     """Structured report completed by deterministic provenance and quality gates."""
 
     executive_summary: str = Field(
-        description="High-level summary of all findings"
+        description="High-level summary of all findings",
     )
     binary_info: str = Field(description="Target binary metadata")
     total_findings: int

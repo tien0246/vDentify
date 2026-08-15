@@ -38,7 +38,7 @@ def test_success_stdout_is_ndjson_and_writes_tui_result(monkeypatch, tmp_path, c
         structured_backend,
         "execute",
         lambda args, runtime: ExecutionResult(
-            result=SimpleNamespace(pydantic=_report()), elapsed_seconds=1.25
+            result=SimpleNamespace(pydantic=_report()), elapsed_seconds=1.25,
         ),
     )
 
@@ -62,6 +62,8 @@ def test_failure_emits_failed_event_and_uses_stderr(monkeypatch, tmp_path, capsy
     from vdentify.runtime import structured_backend
 
     def fail(args, runtime):
+        # The subject of this test: stray library output must reach stderr so it
+        # cannot corrupt the NDJSON event stream on stdout.
         print("library chatter")
         raise RuntimeError("boom")
 

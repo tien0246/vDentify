@@ -38,6 +38,29 @@ def _remove_stale_artifacts(output_dir: Path) -> None:
         artifact.unlink(missing_ok=True)
 
 
+def _docker_image_id(docker_image: str) -> str:
+    """Return the content ID of the image that will run, or ``""`` if unknown.
+
+    An unknown ID is recorded as the empty string rather than raised on: the
+    caller may legitimately have no daemon yet, and refusing to compute a cache
+    key would turn a missing optimisation into a failed run. It still differs
+    from any real ID, so it cannot make a stale artifact look fresh.
+    """
+    try:
+        result = subprocess.run(
+            ["docker", "image", "inspect", "--format", "{{.Id}}", docker_image],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    if result.returncode != 0:
+        return ""
+    return result.stdout.strip()
+
+
 def _signature_database_hash(root: Path) -> str:
     digest = hashlib.sha256()
     files = sorted(
@@ -47,7 +70,8 @@ def _signature_database_hash(root: Path) -> str:
         and (path.suffix.casefold() == ".sig" or path.name == "catalog.json")
     )
     if not any(path.suffix.casefold() == ".sig" for path in files):
-        raise ValueError(f"Signature database contains no .sig files: {root}")
+        msg = f"Signature database contains no .sig files: {root}"
+        raise ValueError(msg)
     for path in files:
         digest.update(path.relative_to(root).as_posix().encode("utf-8"))
         digest.update(b"\0")
@@ -75,6 +99,7 @@ def run_preprocessing(
         docker_image: Docker image name for the preprocessor.
         skip_docker: Skip Docker preprocessing (use pre-computed outputs).
         force: Force re-run even if cached results exist.
+
     """
     if skip_docker:
         logger.info("Skipping Docker preprocessing (--skip-preprocessing)")
@@ -83,15 +108,40 @@ def run_preprocessing(
     before_path = before_path.resolve()
     after_path = after_path.resolve()
     output_dir = output_dir.resolve()
+    # The output directory is cleared of a previous pair's artifacts below, and
+    # that clearing removes whole subtrees including ``vuln`` and ``patched``. An
+    # input stored inside it is therefore deleted before the container that was
+    # meant to read it starts — the binary under analysis, destroyed by the run
+    # analysing it. Refusing is the only safe answer: the deletion cannot be
+    # narrowed without leaving a previous pair's artifacts behind.
+    for role, path in (("vulnerable", before_path), ("patched", after_path)):
+        if path == output_dir or path.is_relative_to(output_dir):
+            msg = (
+                f"The {role} binary {path} is inside the output directory "
+                f"{output_dir}, which preprocessing clears before it runs. "
+                "Keep inputs outside the output directory."
+            )
+            raise ValueError(
+                msg,
+            )
     signature_database_root = SIGNATURE_DATABASE_ROOT.resolve()
     if not (signature_database_root / "catalog.json").is_file():
-        raise FileNotFoundError(
+        msg = (
             f"Signature database catalog not found: "
             f"{signature_database_root / 'catalog.json'}"
+        )
+        raise FileNotFoundError(
+            msg,
         )
     output_dir.mkdir(parents=True, exist_ok=True)
     cache_config = {
         "docker_image": docker_image,
+        # The tag is mutable: rebuilding under the same name produces different
+        # artifacts while the fingerprint stays put. Recording the image's own
+        # ID means a rebuilt image is a cache miss, which is what stops a
+        # fingerprint computed from new source being written over artifacts an
+        # older image produced.
+        "docker_image_id": _docker_image_id(docker_image),
         "docker_platform": PREPROCESSOR_PLATFORM,
         "signature_database": _signature_database_hash(signature_database_root),
     }
@@ -183,9 +233,12 @@ def run_preprocessing(
             _output_excerpt(result.stderr or ""),
         )
         failure_output = result.stderr or result.stdout or "no output"
-        raise RuntimeError(
+        msg = (
             f"Preprocessing failed (exit {result.returncode}): "
             f"{_output_excerpt(failure_output, 1000)}"
+        )
+        raise RuntimeError(
+            msg,
         )
 
     # Write cache manifest after successful run
@@ -214,8 +267,10 @@ def start_mcp_servers(
         project_name: Optional isolated Compose project name.
         diff_port: Host port for the Diff MCP server.
         binql_port: Host port for the BinQL MCP server.
+
     Returns:
         True if servers started successfully.
+
     """
     compose_file = docker_compose_file or Path("docker-compose.yml")
     if not compose_file.exists():
@@ -225,12 +280,12 @@ def start_mcp_servers(
     logger.info("Starting MCP servers via docker-compose...")
     compose_env = os.environ.copy()
     compose_env["VDENTIFY_OUTPUT_DIR"] = str(
-        (output_dir or Path("output")).expanduser().resolve()
+        (output_dir or Path("output")).expanduser().resolve(),
     )
     compose_env["VDENTIFY_MCP_DIFF_PORT"] = str(diff_port)
     compose_env["VDENTIFY_MCP_BINQL_PORT"] = str(binql_port)
     preprocess_memory_mb = int(
-        os.getenv("VDENTIFY_PREPROCESS_MEMORY_MB", "16384")
+        os.getenv("VDENTIFY_PREPROCESS_MEMORY_MB", "16384"),
     )
     compose_env["VDENTIFY_MCP_MEMORY_MB"] = str(preprocess_memory_mb // 2)
     command = ["docker", "compose", "-f", str(compose_file)]
@@ -255,7 +310,7 @@ def start_mcp_servers(
         logger.info("All MCP servers are healthy")
         return True
     except subprocess.CalledProcessError as e:
-        logger.error("Failed to start MCP servers: %s", e.stderr)
+        logger.exception("Failed to start MCP servers: %s", e.stderr)
         return False
 
 

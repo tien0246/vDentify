@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import json
 import logging
 import os
@@ -81,11 +83,14 @@ def _case_resources(
     if not case_memory_mb:
         case_memory_mb = int(_docker_memory_mb() * 0.90) // jobs
     if case_memory_mb < MINIMUM_CASE_MEMORY_MB:
-        raise ValueError(
+        msg = (
             f"{case_memory_mb} MiB per lane is below the "
             f"{MINIMUM_CASE_MEMORY_MB} MiB floor; lower "
             "VDENTIFY_BENCHMARK_CONCURRENCY or set "
             "VDENTIFY_BENCHMARK_CASE_MEMORY_MB"
+        )
+        raise ValueError(
+            msg,
         )
     free_disk_mb = shutil.disk_usage(workspace.root).free // (1024 * 1024)
     codeql_disk_cache_mb = max(1024, int(free_disk_mb * 0.50) // jobs)
@@ -95,15 +100,17 @@ def _case_resources(
 def _validate_ports(base_port: int, jobs: int) -> None:
     last_port = base_port + jobs * 2 - 1
     if base_port < 1024 or last_port > 65535:
+        msg = f"benchmark MCP port range {base_port}-{last_port} is invalid"
         raise ValueError(
-            f"benchmark MCP port range {base_port}-{last_port} is invalid"
+            msg,
         )
     for port in range(base_port, last_port + 1):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
             try:
                 listener.bind(("127.0.0.1", port))
             except OSError as error:
-                raise ValueError(f"benchmark MCP port {port} is unavailable") from error
+                msg = f"benchmark MCP port {port} is unavailable"
+                raise ValueError(msg) from error
 
 
 def _directory_size(path: Path) -> int:
@@ -148,10 +155,10 @@ def _performance(path: Path, disk_bytes: int) -> PerformanceRecord:
     usage = payload.get("llm_usage") or {}
     return PerformanceRecord(
         preprocessing_seconds=float(
-            phases.get("preprocessing_seconds", 0.0) or 0.0
+            phases.get("preprocessing_seconds", 0.0) or 0.0,
         ),
         analysis_seconds=float(
-            phases.get("analysis_seconds", 0.0) or 0.0
+            phases.get("analysis_seconds", 0.0) or 0.0,
         ),
         llm_calls=int(usage.get("calls", 0) or 0),
         tool_calls=int(totals.get("tool_calls", 0) or 0),
@@ -177,10 +184,12 @@ def run_case(
 ) -> RunRecord:
     """Run one case using the model and endpoint configured in ``.env``."""
     if force and (skip_preprocessing or rerun_analysis):
-        raise ValueError("force cannot be combined with another run mode")
+        msg = "force cannot be combined with another run mode"
+        raise ValueError(msg)
     if skip_preprocessing and rerun_analysis:
+        msg = "skip_preprocessing and rerun_analysis cannot be used together"
         raise ValueError(
-            "skip_preprocessing and rerun_analysis cannot be used together"
+            msg,
         )
     build_dir = workspace.case_build_dir(case.case_id)
     before = build_dir / "before"
@@ -192,7 +201,7 @@ def run_case(
     existing_record: RunRecord | None = None
     if record_path.is_file():
         existing_record = RunRecord.model_validate_json(
-            record_path.read_text(encoding="utf-8")
+            record_path.read_text(encoding="utf-8"),
         )
     build_record_path = build_dir / "build.json"
     oracle_path = build_dir / "oracle.json"
@@ -216,16 +225,37 @@ def run_case(
             detail="validated build artifacts or oracle are missing",
         )
         record_path.write_text(
-            record.model_dump_json(indent=2) + "\n", encoding="utf-8"
+            record.model_dump_json(indent=2) + "\n", encoding="utf-8",
         )
         return record
 
+    # A completed run was reused whatever had changed since, so switching the
+    # model and re-running the benchmark silently reported the previous model's
+    # results. The record already carries the model it ran under; comparing it
+    # against the configured one makes a model change a re-run rather than a
+    # cache hit. An empty value on either side means "unknown", which is not
+    # evidence of a mismatch.
+    configured_model = os.environ.get("VDENTIFY_LLM_MODEL", "")
+    model_changed = bool(
+        configured_model
+        and existing_record is not None
+        and existing_record.model
+        and existing_record.model != configured_model,
+    )
+    if model_changed and existing_record is not None:
+        logger.info(
+            "Re-running %s: recorded model %s differs from configured %s",
+            case.case_id,
+            existing_record.model,
+            configured_model,
+        )
     if (
         existing_record is not None
         and existing_record.status == "complete"
         and not force
         and not skip_preprocessing
         and not rerun_analysis
+        and not model_changed
     ):
         logger.info("Skipping completed case %s", case.case_id)
         return existing_record
@@ -250,7 +280,7 @@ def run_case(
             )
             run_dir.mkdir(parents=True, exist_ok=True)
             record_path.write_text(
-                record.model_dump_json(indent=2) + "\n", encoding="utf-8"
+                record.model_dump_json(indent=2) + "\n", encoding="utf-8",
             )
             return record
         preprocessing_ready = False
@@ -289,7 +319,7 @@ def run_case(
         )
         run_dir.mkdir(parents=True, exist_ok=True)
         record_path.write_text(
-            record.model_dump_json(indent=2) + "\n", encoding="utf-8"
+            record.model_dump_json(indent=2) + "\n", encoding="utf-8",
         )
         return record
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -327,7 +357,7 @@ def run_case(
             "VDENTIFY_PREPROCESS_MEMORY_MB": str(runtime.preprocess_memory_mb),
             "VDENTIFY_CODEQL_RAM_MB": str(runtime.codeql_ram_mb),
             "VDENTIFY_CODEQL_DISK_CACHE_MB": str(
-                runtime.codeql_disk_cache_mb
+                runtime.codeql_disk_cache_mb,
             ),
         })
     started = time.monotonic()
@@ -356,14 +386,12 @@ def run_case(
     metrics_path = analysis_dir / "analysis-metrics.json"
     model = ""
     if metrics_path.is_file():
-        try:
+        with contextlib.suppress(OSError, ValueError):
             model = str(json.loads(metrics_path.read_text(encoding="utf-8")).get("model") or "")
-        except (OSError, ValueError):
-            pass
     try:
         preprocessing_success = artifacts.is_complete()
-    except RuntimeError as error:
-        logger.error("Invalid preprocessing artifacts for %s: %s", case.case_id, error)
+    except RuntimeError:
+        logger.exception("Invalid preprocessing artifacts for %s", case.case_id)
         preprocessing_success = False
     binary_diff_success = (
         artifacts.diff_file.is_file() and artifacts.diff_file.stat().st_size > 0
@@ -406,12 +434,20 @@ def run_cases(
 ) -> tuple[RunRecord, ...]:
     """Run cases concurrently with isolated Compose projects and MCP ports."""
     if jobs < 1:
-        raise ValueError("benchmark run jobs must be at least 1")
+        msg = "benchmark run jobs must be at least 1"
+        raise ValueError(msg)
     if not cases:
         return ()
+    # The slot number alone is not unique across processes: two benchmark runs
+    # on one machine both claim slot 0 and each stops the other's containers.
+    # The workspace is what distinguishes them, so its identity joins the name.
+    project_prefix = (
+        "vdentify-benchmark-"
+        + hashlib.sha256(str(workspace.root.resolve()).encode("utf-8")).hexdigest()[:8]
+    )
     active_jobs = min(jobs, len(cases))
     for slot in range(active_jobs):
-        stop_mcp_servers(project_name=f"vdentify-benchmark-{slot}")
+        stop_mcp_servers(project_name=f"{project_prefix}-{slot}")
     _validate_ports(mcp_base_port, active_jobs)
     case_memory_mb, codeql_ram_mb, codeql_disk_cache_mb = _case_resources(
         workspace,
@@ -435,7 +471,7 @@ def run_cases(
     def execute_case(case: BenchmarkCase) -> RunRecord:
         slot = slots.get()
         runtime = CaseRuntime(
-            compose_project=f"vdentify-benchmark-{slot}",
+            compose_project=f"{project_prefix}-{slot}",
             diff_port=mcp_base_port + slot * 2,
             binql_port=mcp_base_port + slot * 2 + 1,
             preprocess_memory_mb=case_memory_mb,
