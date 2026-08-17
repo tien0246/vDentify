@@ -14,6 +14,15 @@ For a hypothesis using this procedure, establish every proof obligation separate
    value rather than a copy whose relationship to it is unestablished.
 3. Establish the span. Show where the entry is added and where it is removed, and that
    the two bracket a region of execution rather than sitting on unrelated paths.
+
+A managed root registry may itself require bounded backing storage. Do not reject a
+managed-reachability interpretation merely because the registry has a cursor, an
+end/capacity value, or a growth routine. When one compared side stores a produced
+reference into a tagged entry, advances a longer-lived cursor before an execution span,
+and restores that cursor after the span, evaluate the registry, span, and reclamation
+obligations before treating the change as a bounds-only guard. This shape activates the
+questions; it does not establish that the registry is scanned or that reclamation occurs.
+
 4. Show from the operation's body or runtime contract that it can trigger collection,
    scanning, or reclamation in the runtime that consumes the registry. Allocation in the
    same runtime is not sufficient by itself, and neither is the operation's position in

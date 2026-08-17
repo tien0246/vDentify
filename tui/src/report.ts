@@ -16,6 +16,7 @@ export interface PatchDescriptionView {
 
 export interface FindingView {
   severity: Severity
+  analysisStatus: "supported" | "unresolved"
   functionName: string
   functionAddress?: string
   vulnerabilityType?: string
@@ -80,6 +81,7 @@ function normalizeFinding(value: unknown): FindingView | undefined {
   const patch = record(finding.patch_description)
   return {
     severity: severityOf(finding.severity),
+    analysisStatus: finding.analysis_status === "supported" ? "supported" : "unresolved",
     functionName: str(finding.function_name) ?? "?",
     functionAddress: str(finding.function_address),
     vulnerabilityType: str(finding.vulnerability_type),

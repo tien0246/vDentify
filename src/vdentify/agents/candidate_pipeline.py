@@ -35,10 +35,11 @@ from vdentify.schemas.models import (
     HypothesisRevision,
     TargetedEvidence,
     VulnerabilityFinding,
+    WeaknessHypothesis,
 )
 from vdentify.tools.codeql_builder import _canonical_address
 
-_RequestKey = tuple[str, str, str, tuple[str, ...], str, str, str, int | None]
+_RequestKey = tuple[str, str, str, tuple[str, ...], str, str, str, int | None, int | None]
 
 _IDENTITY_LABEL_SEPARATOR = re.compile(r"\s*[/|]\s*")
 _IDENTITY_ROLE_ANNOTATION = re.compile(r"\((?:before|after)\)", re.IGNORECASE)
@@ -364,6 +365,9 @@ def _prose_addresses(text: str) -> frozenset[int]:
 UNREAD_FUNCTION_ORDER_LIMIT = 3
 """Body requests derived per round for functions a claim names but never read."""
 
+UNRESOLVED_CALLEE_DEPTH_LIMIT = 2
+"""Maximum resolved-callee rings explored for one unresolved hypothesis frontier."""
+
 
 def _prose_function_selectors(
     text: str,
@@ -502,14 +506,6 @@ class CandidateAnalysisCall:
     makes the retry a correction rather than another draw.
     """
     prior_hypotheses: tuple[HypothesisRevision, ...] = ()
-    established_hypotheses: tuple[HypothesisRevision, ...] = ()
-    """Every reading the run has established, whatever this round is shown.
-
-    ``prior_hypotheses`` is where the investigation starts from and is withheld
-    when starting there could only produce agreement. This is the full ledger,
-    so a reading an earlier round established still reaches classification when
-    the current round drew a different one.
-    """
 
 
 CandidateAnalyzer = Callable[
@@ -1208,10 +1204,7 @@ class CandidatePipeline:
                             gate_rejections=tuple(state.gate_rejections),
                             prior_hypotheses=self._priors_for_round(
                                 state,
-                                round_index,
-                                self.max_evidence_rounds,
                             ),
-                            established_hypotheses=tuple(state.hypothesis_ledger),
                         ),
                     )
                 except Exception as error:
@@ -1358,16 +1351,40 @@ class CandidatePipeline:
                     # from a conclusion: one measured candidate read a non-adjacent
                     # runtime helper's body and then spent three findingless rounds
                     # never asking whether that helper runs inside the changed span.
+                    managed_orders = self._managed_reachability_orders(
+                        candidate,
+                        assessment,
+                        state,
+                    )
+                    callee_frontier = self._unresolved_callee_frontier_orders(
+                        candidate,
+                        assessment,
+                        state,
+                    )
+                    managed_frontier = bool(managed_orders or callee_frontier) and any(
+                        skill.skill_id == "managed-reachability-root"
+                        for skill in state.selected_analysis_skills
+                    )
                     pending = self._dedupe_requests(
-                        list(assessment.evidence_requests)
+                        (managed_orders + callee_frontier if managed_frontier else [])
+                        + list(assessment.evidence_requests)
                         + self._unread_function_orders(candidate, assessment, state)
-                        + self._reachability_orders(
-                            candidate,
-                            assessment,
-                            state,
+                        + ([] if managed_frontier else managed_orders + callee_frontier)
+                        + (
+                            []
+                            if managed_frontier
+                            else self._reachability_orders(
+                                candidate,
+                                assessment,
+                                state,
+                            )
                         )
                         + self._unsettled_extent_orders(candidate, assessment, state)
-                        + self._unexamined_call_orders(candidate, assessment, state),
+                        + (
+                            []
+                            if callee_frontier
+                            else self._unexamined_call_orders(candidate, assessment, state)
+                        ),
                         candidate,
                     )
                     pending = _prune_dead_selectors(pending, state)
@@ -1384,7 +1401,7 @@ class CandidatePipeline:
                                 candidate,
                                 state,
                             )
-                            + self._unread_rejection_callee_orders(
+                            + self._unresolved_callee_frontier_orders(
                                 candidate,
                                 assessment,
                                 state,
@@ -1472,6 +1489,10 @@ class CandidatePipeline:
                     # verified, and the gap stays visible in the finding.
                     reversal = (
                         state.negative_review_rounds > 0
+                        or any(
+                            hypothesis.evidence_status == "unresolved"
+                            for hypothesis in assessment.weakness_hypotheses
+                        )
                         or bool(self._refuted_flow_findings(assessment, state))
                         or bool(self._unprovable_transitions(assessment))
                     )
@@ -1491,18 +1512,42 @@ class CandidatePipeline:
                 # and also emitted one request of its own kept the request and
                 # silently dropped the obligation, and the function it assigned
                 # behaviour to stayed unread for the rest of the run.
+                managed_orders = self._managed_reachability_orders(
+                    candidate,
+                    assessment,
+                    state,
+                )
+                callee_frontier = self._unresolved_callee_frontier_orders(
+                    candidate,
+                    assessment,
+                    state,
+                )
+                managed_frontier = bool(managed_orders or callee_frontier) and any(
+                    skill.skill_id == "managed-reachability-root"
+                    for skill in state.selected_analysis_skills
+                )
                 pending = self._dedupe_requests(
-                    list(assessment.evidence_requests)
+                    (managed_orders + callee_frontier if managed_frontier else [])
+                    + list(assessment.evidence_requests)
                     + provenance_requests
                     + self._unread_function_orders(candidate, assessment, state)
-                    + self._reachability_orders(
-                        candidate,
-                        assessment,
-                        state,
+                    + ([] if managed_frontier else managed_orders + callee_frontier)
+                    + (
+                        []
+                        if managed_frontier
+                        else self._reachability_orders(
+                            candidate,
+                            assessment,
+                            state,
+                        )
                     )
                     + self._unsettled_caller_orders(candidate, assessment, state)
                     + self._unsettled_extent_orders(candidate, assessment, state)
-                    + self._unexamined_call_orders(candidate, assessment, state),
+                    + (
+                        []
+                        if callee_frontier
+                        else self._unexamined_call_orders(candidate, assessment, state)
+                    ),
                     candidate,
                 )
                 pending = _prune_dead_selectors(pending, state)
@@ -1543,9 +1588,10 @@ class CandidatePipeline:
                     state,
                 ):
                     self._set_state(candidate, state, CandidateState.SUPPORTED)
-                    state.failure_category = ""
-                    state.failure_reason = ""
-                    state.evidence_requests = []
+                    state.failure_category = "pipeline_limitation"
+                    state.failure_reason = (
+                        "Evidence budget exhausted with unresolved proof obligations"
+                    )
                 else:
                     self._fail_candidate(
                         candidate,
@@ -1586,7 +1632,11 @@ class CandidatePipeline:
         limitations = tuple(
             (
                 "pipeline_limitation",
-                "candidate_evidence_insufficient",
+                (
+                    "evidence_budget_exhausted"
+                    if state.failure_reason.startswith("Evidence budget exhausted")
+                    else "candidate_evidence_insufficient"
+                ),
                 f"Candidate {state.candidate_id}: {state.failure_reason}",
             )
             for state in self.states.values()
@@ -1692,6 +1742,47 @@ class CandidatePipeline:
         # half-recorded: the caller was told the round failed and retried it,
         # against a ledger already carrying part of the answer it was retrying.
         pending_revisions: list[HypothesisRevision] = []
+
+        selected_procedures = {
+            skill.skill_id for skill in state.selected_analysis_skills
+        }
+        claimed_procedures = {
+            procedure_id
+            for hypothesis in assessment.weakness_hypotheses
+            for procedure_id in hypothesis.procedure_ids
+        }
+        refuted_procedures = {
+            refutation.procedure_id
+            for refutation in assessment.procedure_refutations
+        }
+        unknown_procedures = sorted(
+            (claimed_procedures | refuted_procedures) - selected_procedures,
+        )
+        if unknown_procedures:
+            return "Round references unselected analysis procedures: " + ", ".join(
+                unknown_procedures,
+            )
+        uncovered_procedures = sorted(
+            selected_procedures - claimed_procedures - refuted_procedures,
+        )
+        if uncovered_procedures:
+            return "Round did not evaluate selected analysis procedures: " + ", ".join(
+                uncovered_procedures,
+            )
+        for procedure_refutation in assessment.procedure_refutations:
+            unknown_evidence = sorted(
+                set(procedure_refutation.evidence_ids) - available_evidence,
+            )
+            if unknown_evidence:
+                return (
+                    f"Procedure refutation {procedure_refutation.procedure_id} references "
+                    f"unknown evidence IDs: {', '.join(unknown_evidence)}"
+                )
+            if not procedure_refutation.evidence_ids:
+                return (
+                    f"Procedure refutation {procedure_refutation.procedure_id} "
+                    "cites no evidence"
+                )
 
         # Withdrawals are recorded before this round's retained hypotheses so a
         # refutation can only target a claim that already exists in the ledger.
@@ -1802,6 +1893,21 @@ class CandidatePipeline:
                         f"Finding CWE {finding.cwe_id} disagrees with adjudication "
                         f"{adjudication.selected_cwe_id}"
                     )
+                finding.analysis_status = finding_hypothesis.evidence_status
+                terminal = finding_hypothesis.chain_terminal_cwe_id
+                if (
+                    finding_hypothesis.evidence_status == "supported"
+                    and terminal
+                    and adjudication.selected_cwe_id != terminal
+                    and not CandidatePipeline._is_more_specific_cwe(
+                        adjudication.selected_cwe_id,
+                        terminal,
+                    )
+                ):
+                    return (
+                        f"Supported hypothesis terminal is {terminal}, but classification "
+                        f"selected {adjudication.selected_cwe_id}"
+                    )
                 chain_cwe_ids = {link.cwe_id for link in adjudication.cwe_chain}
                 expected_rejections = (
                     set(finding_hypothesis.candidate_cwe_ids)
@@ -1910,7 +2016,7 @@ class CandidatePipeline:
     def _finding_rank(
         finding: VulnerabilityFinding,
         chain_terminal_cwe_id: str = "",
-    ) -> tuple[int, int, int, int, float]:
+    ) -> tuple[int, int, int, int, int, float]:
         """Order competing readings of one change by how well each is established.
 
         Locality used to lead this tuple, which made it lexicographically decisive:
@@ -1942,6 +2048,7 @@ class CandidatePipeline:
         )
         terminal = chain_terminal_cwe_id.strip()
         return (
+            int(finding.analysis_status == "supported"),
             int(bool(finding.exploitation_primitive)),
             len(finding.ordered_evidence) + len(finding.edge_evidence),
             int(local_instruction_anchor),
@@ -1973,7 +2080,7 @@ class CandidatePipeline:
         }
         findings: dict[
             tuple[str, ...],
-            tuple[VulnerabilityFinding, CweAdjudication | None],
+            tuple[VulnerabilityFinding, CweAdjudication | None, WeaknessHypothesis | None],
         ] = {}
         assessments = (current,) if previous is None else (previous, current)
         for assessment in assessments:
@@ -1981,51 +2088,94 @@ class CandidatePipeline:
                 adjudication.hypothesis_id: adjudication
                 for adjudication in assessment.cwe_adjudications
             }
+            hypotheses = {
+                hypothesis.hypothesis_id: hypothesis
+                for hypothesis in assessment.weakness_hypotheses
+            }
             for finding in assessment.findings:
                 if finding.hypothesis_id in refuted:
                     continue
                 key = CandidatePipeline._finding_key(finding)
                 selected = findings.get(key)
+                finding_hypothesis = hypotheses.get(finding.hypothesis_id)
+                if finding_hypothesis is not None:
+                    finding.analysis_status = finding_hypothesis.evidence_status
                 if selected is None:
                     findings[key] = (
                         finding,
                         adjudications.get(finding.hypothesis_id),
+                        finding_hypothesis,
                     )
                     continue
-                selected_finding, _selected_adjudication = selected
-                # A different CWE for one unrefuted hypothesis is a competing
-                # taxonomy interpretation, not stronger code evidence. Preserve the
-                # accepted interpretation until an explicit refutation changes the
-                # underlying causal claim.
+                selected_finding, _selected_adjudication, selected_hypothesis = selected
                 if finding.cwe_id != selected_finding.cwe_id:
-                    continue
-                if CandidatePipeline._finding_rank(finding) > CandidatePipeline._finding_rank(
-                    selected_finding,
+                    old_status = (
+                        selected_hypothesis.evidence_status
+                        if selected_hypothesis is not None
+                        else "unresolved"
+                    )
+                    new_status = (
+                        finding_hypothesis.evidence_status
+                        if finding_hypothesis is not None
+                        else "unresolved"
+                    )
+                    newly_cited = bool(
+                        finding_hypothesis is not None
+                        and selected_hypothesis is not None
+                        and set(finding_hypothesis.evidence_ids)
+                        - set(selected_hypothesis.evidence_ids)
+                    )
+                    promotes_status = old_status == "unresolved" and new_status == "supported"
+                    specializes_with_evidence = (
+                        old_status == new_status == "supported"
+                        and newly_cited
+                        and CandidatePipeline._is_more_specific_cwe(
+                            finding.cwe_id,
+                            selected_finding.cwe_id,
+                        )
+                    )
+                    if not (promotes_status or specializes_with_evidence):
+                        continue
+                status_improved = bool(
+                    finding_hypothesis is not None
+                    and selected_hypothesis is not None
+                    and selected_hypothesis.evidence_status == "unresolved"
+                    and finding_hypothesis.evidence_status == "supported"
+                )
+                if status_improved or (
+                    finding.cwe_id != selected_finding.cwe_id
+                    or CandidatePipeline._finding_rank(finding)
+                    > CandidatePipeline._finding_rank(selected_finding)
                 ):
                     findings[key] = (
                         finding,
                         adjudications.get(finding.hypothesis_id),
+                        finding_hypothesis,
                     )
 
-        reportable: list[tuple[VulnerabilityFinding, CweAdjudication | None]] = []
+        reportable: list[
+            tuple[VulnerabilityFinding, CweAdjudication | None, WeaknessHypothesis | None]
+        ] = []
         sink_positions: dict[tuple[str, ...], int] = {}
-        for finding, adjudication in findings.values():
+        for finding, adjudication, hypothesis in findings.values():
             sink_key = CandidatePipeline._finding_sink_key(finding)
             if sink_key is None or sink_key not in sink_positions:
                 if sink_key is not None:
                     sink_positions[sink_key] = len(reportable)
-                reportable.append((finding, adjudication))
+                reportable.append((finding, adjudication, hypothesis))
                 continue
             position = sink_positions[sink_key]
-            sink_selected, _selected_adjudication = reportable[position]
+            sink_selected, _selected_adjudication, _selected_hypothesis = reportable[position]
             if CandidatePipeline._finding_rank(finding) > CandidatePipeline._finding_rank(
                 sink_selected,
             ):
-                reportable[position] = (finding, adjudication)
+                reportable[position] = (finding, adjudication, hypothesis)
 
-        merged_findings = [finding for finding, _adjudication in reportable]
+        merged_findings = [finding for finding, _adjudication, _hypothesis in reportable]
         merged_adjudications = [
-            adjudication for _finding, adjudication in reportable if adjudication is not None
+            adjudication
+            for _finding, adjudication, _hypothesis in reportable
+            if adjudication is not None
         ]
 
         return CandidateAssessment(
@@ -2034,6 +2184,8 @@ class CandidatePipeline:
             findings=merged_findings,
             evidence_requests=current.evidence_requests,
             weakness_hypotheses=current.weakness_hypotheses,
+            hypothesis_refutations=current.hypothesis_refutations,
+            procedure_refutations=current.procedure_refutations,
             conclusion=current.conclusion,
             conclusion_reason=current.conclusion_reason,
             conclusion_evidence_ids=current.conclusion_evidence_ids,
@@ -2177,6 +2329,8 @@ class CandidatePipeline:
         for index, finding in enumerate(assessment.findings):
             revision = latest.get(finding.hypothesis_id)
             adjudication = adjudications.get(finding.hypothesis_id)
+            if revision is not None:
+                finding.analysis_status = revision.evidence_status
             refuted = CandidatePipeline._refuted_address_claim(
                 finding,
                 transfer_targets,
@@ -2214,9 +2368,10 @@ class CandidatePipeline:
             else:
                 eligible.append((index, finding, revision))
 
-        # Pass 2 — one semantic change backs one finding. Competing interpretations of
-        # a single changed hunk are not two vulnerabilities, so the strongest claim
-        # takes the change and the rest are dropped. Resolving by _finding_rank rather
+        # Pass 2 — supported interpretations outrank unresolved ones. Rival unresolved
+        # interpretations of one changed hunk remain visible until evidence distinguishes
+        # them; pruning one merely because it was emitted second spends later rounds on
+        # the first syntactic fit. Resolving supported rivals by _finding_rank rather
         # than by position keeps this from turning on the order the model happened to
         # emit; the original index only breaks exact ties, so the result is stable.
         #
@@ -2280,6 +2435,25 @@ class CandidatePipeline:
                 here = access_sites(one)
                 there = access_sites(other)
                 return bool(here) and bool(there) and here.isdisjoint(there)
+
+            if (
+                incumbents
+                and finding.analysis_status == "unresolved"
+                and all(
+                    survivors[incumbent].analysis_status == "unresolved"
+                    for incumbent in incumbents
+                )
+            ):
+                survivors[index] = finding
+                for change_id in revision.change_ids:
+                    claimed_changes.setdefault(change_id, set()).add(index)
+                continue
+            if incumbents and finding.analysis_status == "unresolved":
+                dropped.append(
+                    f"{_label(finding)}: its semantic change already backs a "
+                    "supported finding",
+                )
+                continue
 
             if incumbents and all(
                 CandidatePipeline._is_chain_linked_cwe(
@@ -2938,41 +3112,13 @@ class CandidatePipeline:
     @staticmethod
     def _priors_for_round(
         state: CandidateWorkState,
-        round_index: int,
-        max_rounds: int,
     ) -> tuple[HypothesisRevision, ...]:
-        """Return the hypotheses the next investigation should start from.
-
-        Carrying them forward is what lets a round refine an earlier reading,
-        and it is the right default. It stops being right when the round can no
-        longer do anything but agree: the analyst is then re-reading its own
-        answer, and the rounds bought to explore the candidate are spent
-        confirming the first draw of it.
-
-        This applies only while the run holds a single reading. Once it holds
-        two, it is already weighing alternatives and the priors are what let a
-        round reconcile them; withholding them there would discard an established
-        alternative. With one reading, the priors are withheld after a restatement
-        or on the last round so the next investigation can provide an independent
-        reading without changing the candidate selection contract.
-
-        Withholding them costs nothing — the round was already going to run —
-        and loses nothing, because ``established_hypotheses`` still carries the
-        established reading into classification. Withholding without that
-        reconciliation would allow a later independent draw to replace an
-        evidence-backed earlier reading without comparison.
-        """
-        ledger = tuple(state.hypothesis_ledger)
-        if not ledger:
-            return ledger
-        if any(revision.action == "refute" for revision in ledger):
-            return ledger
-        if len({revision.hypothesis_id for revision in ledger}) > 1:
-            return ledger
-        restated = len(ledger) > 1
-        if restated or round_index + 1 >= max_rounds:
-            return ()
-        return ledger
+        """Return every latest non-refuted hypothesis for explicit refinement."""
+        return tuple(
+            revision
+            for revision in CandidatePipeline._latest_hypothesis_actions(state).values()
+            if revision.action != "refute"
+        )
 
     @staticmethod
     def _semantics_changed(candidate: FunctionEvidencePair) -> bool:
@@ -3309,6 +3455,7 @@ class CandidatePipeline:
                 role=CandidatePipeline._selector_role(candidate, selector),
                 function_name_or_address=origin,
                 related_functions=[selector],
+                max_depth=UNRESOLVED_CALLEE_DEPTH_LIMIT,
                 reason=(
                     f"The claim depends on what happens while this function runs, and "
                     f"{selector} is not one of its direct callees, so whether "
@@ -3317,6 +3464,98 @@ class CandidatePipeline:
             )
             for selector in ordered[:UNREAD_FUNCTION_ORDER_LIMIT]
         ]
+
+    @staticmethod
+    def _managed_reachability_orders(
+        candidate: FunctionEvidencePair,
+        assessment: CandidateAssessment,
+        state: CandidateWorkState,
+    ) -> list[EvidenceRequest]:
+        """Prioritize local value and call-graph facts for an unresolved root claim."""
+        if not any(
+            skill.skill_id == "managed-reachability-root"
+            for skill in state.selected_analysis_skills
+        ):
+            return []
+        hypotheses = [
+            hypothesis
+            for hypothesis in assessment.weakness_hypotheses
+            if hypothesis.evidence_status == "unresolved"
+            and "managed-reachability-root" in hypothesis.procedure_ids
+        ]
+        if not hypotheses:
+            return []
+
+        answered = {
+            (
+                evidence.request.kind,
+                evidence.request.role,
+                evidence.request.function_name_or_address.lower(),
+            )
+            for evidence in state.targeted_evidence
+            if _evidence_answered(evidence, evidence.request.kind)
+        }
+        sides = [
+            (side.role, side.function_address)
+            for side in (candidate.before, candidate.after)
+            if side is not None and side.function_address
+        ]
+        phases: tuple[
+            tuple[Literal["pseudocode", "def_use_summary", "callees"], str],
+            ...,
+        ] = (
+            (
+                "pseudocode",
+                (
+                    "Read the complete changed body before deciding what the tagged "
+                    "registry write and cursor span mean on this side."
+                ),
+            ),
+            (
+                "def_use_summary",
+                (
+                    "Identify the local storage relations connecting the produced value, "
+                    "registry entry, cursor update, and later operations."
+                ),
+            ),
+            (
+                "callees",
+                (
+                    "List resolved calls inside the registered span before deciding "
+                    "whether reclamation-capable behavior is reachable."
+                ),
+            ),
+        )
+        for kind, reason in phases:
+            requests = [
+                EvidenceRequest(
+                    kind=kind,
+                    role=role,
+                    function_name_or_address=selector,
+                    reason=reason,
+                )
+                for role, selector in sides
+                if (kind, role, selector.lower()) not in answered
+            ]
+            if requests:
+                return requests[:UNREAD_FUNCTION_ORDER_LIMIT]
+
+        priority = {
+            "pseudocode": 0,
+            "callees": 1,
+            "call_path": 2,
+        }
+        return sorted(
+            (
+                request
+                for hypothesis in hypotheses
+                for request in hypothesis.frontier_requests
+            ),
+            key=lambda request: (
+                priority.get(request.kind, 3),
+                CandidatePipeline._request_key(request),
+            ),
+        )[:UNREAD_FUNCTION_ORDER_LIMIT]
 
     @staticmethod
     def _unread_function_orders(
@@ -3626,7 +3865,7 @@ class CandidatePipeline:
         unestablished — with no rule able to ask.
 
         This is the caller-side twin of
-        :meth:`_unread_rejection_callee_orders`. Each round takes one step: a caller
+        :meth:`_unresolved_callee_frontier_orders`. Each round takes one step: a caller
         named by a retained caller listing gets its body ordered, and a caller whose
         body was already read gets its own callers listed. Nothing here reads prose;
         the frontier comes from the tool payloads the run retained.
@@ -3712,115 +3951,165 @@ class CandidatePipeline:
         return orders[:UNREAD_FUNCTION_ORDER_LIMIT]
 
     @staticmethod
-    def _unread_rejection_callee_orders(
+    def _unresolved_callee_frontier_orders(
         candidate: FunctionEvidencePair,
         assessment: CandidateAssessment,
         state: CandidateWorkState,
     ) -> list[EvidenceRequest]:
-        """Request bodies a rejection cites a function for, and the callees it hides.
+        """Expand unresolved claims through a bounded, side-aware callee frontier.
 
-        A rejection is a negative existential: it says the span it examined contains
-        no operation of the kind the refuted hypothesis needed. That claim closes
-        over callees — a span is only free of an operation if everything reachable in
-        it is. :meth:`_unread_function_orders` already holds an asserting claim to
-        the body-evidence rule the analyst is given, but a denying claim was held to
-        nothing, so a rejection could rest on "this callee only allocates" while that
-        callee's own callee, the one that reaches the operation, was never read. One
-        measured candidate refuted a correct hypothesis exactly there, naming the
-        unread function in its reasoning and then guessing its behaviour.
-
-        The closure is bounded by the claim's own citations: only functions the
-        rejection names are expanded, only through bodies this run already retained,
-        and only one level out. Nothing here reads the refuted hypothesis, so a
-        rejection that cites no function produces no order.
-
-        A rejection that names no function at all is still not free. The patch itself
-        changed which helpers the function calls, and a claim that the change is
-        benign rests on what those helpers do, so the callees the diff added or
-        removed are ordered whether or not the prose spells them out. One measured
-        candidate rejected a real weakness while writing that "the changed helper
-        calls cannot be assigned semantics, ownership, extent, or downstream memory
-        effects from call references alone" — it said exactly what it lacked, named
-        none of them, and the run held a callee listing it had never read a body
-        from.
-
-        These orders delay a rejection while rounds remain; they never block one.
-        :meth:`_negative_review_is_blocked` still decides that from
-        :meth:`_negative_review_requirements` alone, so a body the tools cannot
-        produce settles its request and stops costing rounds rather than turning a
-        legitimately non-security candidate into a lost one.
+        The frontier starts from helpers named by unresolved hypotheses and from
+        helpers added or removed by the patch. It reads at most three bodies per
+        round and expands at most two resolved-callee rings. Rejections use the same
+        closure because excluding an operation also depends on what cited helpers
+        can reach.
         """
-        if assessment.conclusion != "rejected":
+        unresolved = [
+            hypothesis
+            for hypothesis in assessment.weakness_hypotheses
+            if hypothesis.evidence_status == "unresolved"
+        ]
+        if not unresolved and assessment.conclusion != "rejected":
             return []
 
-        bodies: dict[str, str] = {}
-        already: set[str] = set()
+        bodies: set[tuple[str, str]] = set()
+        callee_payloads: dict[tuple[str, str], dict] = {}
         for evidence in state.targeted_evidence:
-            if evidence.request.kind != "pseudocode":
-                continue
-            code = evidence.payload.get("code")
-            for key in (
-                evidence.request.function_name_or_address,
-                str(evidence.payload.get("function_name") or ""),
-                str(evidence.payload.get("function_address") or ""),
-            ):
-                if not key:
-                    continue
-                already.add(key.lower())
-                if isinstance(code, str):
-                    bodies[key.lower()] = code
-        for side in (candidate.before, candidate.after):
-            if side is not None:
-                already.add(side.function_name.lower())
-                already.add(side.function_address.lower())
+            key = (
+                evidence.request.role,
+                evidence.request.function_name_or_address.lower(),
+            )
+            if _evidence_answered(evidence, "pseudocode"):
+                bodies.add(key)
+                for payload_key in ("function_name", "function_address"):
+                    value = str(evidence.payload.get(payload_key) or "").lower()
+                    if value:
+                        bodies.add((evidence.request.role, value))
+            elif _evidence_answered(evidence, "callees"):
+                callee_payloads[key] = evidence.payload
 
-        text = " ".join(
-            [assessment.conclusion_reason]
-            + [refutation.reason for refutation in assessment.hypothesis_refutations],
-        )
-        ordered: list[tuple[str, str]] = []
-        seen: set[str] = set()
+        seeds: list[tuple[Literal["before", "after"], str]] = []
+        seen_seeds: set[tuple[str, str]] = set()
 
-        def remember(selector: str, reason: str) -> None:
-            if selector.lower() in already or selector in seen:
+        def add_seed(role: Literal["before", "after"], selector: str) -> None:
+            key = (role, selector.lower())
+            if not selector or key in seen_seeds:
                 return
-            seen.add(selector)
-            ordered.append((selector, reason))
+            seen_seeds.add(key)
+            seeds.append((role, selector))
 
         known_functions = _candidate_known_functions(candidate)
-        for cited in _prose_function_selectors(text, known_functions):
-            remember(
-                cited,
-                f"The rejection assigns behaviour to {cited} without body evidence "
-                "for that function.",
-            )
-            body = bodies.get(cited.lower())
-            if body is None:
-                continue
-            for callee in _prose_function_selectors(body, known_functions):
-                if callee.lower() == cited.lower():
-                    continue
-                remember(
-                    callee,
-                    f"The rejection rests on what {cited} can reach, and {cited} "
-                    f"calls {callee}, whose body this run never read.",
+        for hypothesis in unresolved:
+            text = " ".join([
+                hypothesis.invariant,
+                hypothesis.causal_operation,
+                hypothesis.demonstrated_effect,
+                hypothesis.uncertainty,
+                *hypothesis.causal_chain,
+            ])
+            for selector in _prose_function_selectors(text, known_functions):
+                add_seed(CandidatePipeline._selector_role(candidate, selector), selector)
+        rejection_text = " ".join(
+            [assessment.conclusion_reason]
+            + [refutation.reason for refutation in assessment.hypothesis_refutations]
+        )
+        for selector in _prose_function_selectors(rejection_text, known_functions):
+            add_seed(CandidatePipeline._selector_role(candidate, selector), selector)
+        for selector in candidate.removed_callees:
+            add_seed("before", selector)
+        for selector in candidate.added_callees:
+            add_seed("after", selector)
+
+        unread_seeds = [
+            (role, selector)
+            for role, selector in seeds
+            if (role, selector.lower()) not in bodies
+        ]
+        if unread_seeds:
+            return [
+                EvidenceRequest(
+                    kind="pseudocode",
+                    role=role,
+                    function_name_or_address=selector,
+                    reason=(
+                        "An unresolved hypothesis frontier depends on this changed or "
+                        "cited helper, whose body has not been inspected on this side."
+                    ),
                 )
+                for role, selector in unread_seeds[:UNREAD_FUNCTION_ORDER_LIMIT]
+            ]
 
-        for changed in list(candidate.added_callees) + list(candidate.removed_callees):
-            remember(
-                changed,
-                f"The patch changed the call to {changed}, so a rejection rests on "
-                "what that helper does, which no body evidence establishes.",
-            )
+        frontier = [(role, selector) for role, selector in seeds]
+        discovered = list(frontier)
+        for _depth in range(UNRESOLVED_CALLEE_DEPTH_LIMIT):
+            next_frontier: list[tuple[Literal["before", "after"], str]] = []
+            missing_listings: list[tuple[Literal["before", "after"], str]] = []
+            for role, selector in frontier:
+                payload = callee_payloads.get((role, selector.lower()))
+                if payload is None:
+                    missing_listings.append((role, selector))
+                    continue
+                for edge in payload.get("edges", []):
+                    callee = str(edge.get("callee") or edge.get("callee_address") or "")
+                    key = (role, callee.lower())
+                    if not callee or key in {
+                        (known_role, known_selector.lower())
+                        for known_role, known_selector in discovered
+                    }:
+                        continue
+                    next_frontier.append((role, callee))
+                    discovered.append((role, callee))
+            if missing_listings:
+                return [
+                    EvidenceRequest(
+                        kind="callees",
+                        role=role,
+                        function_name_or_address=selector,
+                        reason=(
+                            "The unresolved helper body is available, but the "
+                            "operations reachable through its resolved callees are not."
+                        ),
+                    )
+                    for role, selector in missing_listings[:UNREAD_FUNCTION_ORDER_LIMIT]
+                ]
+            unread_next = [
+                (role, selector)
+                for role, selector in next_frontier
+                if (role, selector.lower()) not in bodies
+            ]
+            if unread_next:
+                return [
+                    EvidenceRequest(
+                        kind="pseudocode",
+                        role=role,
+                        function_name_or_address=selector,
+                        reason=(
+                            "This resolved callee lies within the bounded frontier of an "
+                            "unresolved hypothesis and its body may settle the missing edge."
+                        ),
+                    )
+                    for role, selector in unread_next[:UNREAD_FUNCTION_ORDER_LIMIT]
+                ]
+            frontier = next_frontier
+            if not frontier:
+                break
 
+        unread_children = [
+            (role, selector)
+            for role, selector in discovered[len(seeds):]
+            if (role, selector.lower()) not in bodies
+        ]
         return [
             EvidenceRequest(
                 kind="pseudocode",
-                role=CandidatePipeline._selector_role(candidate, selector),
+                role=role,
                 function_name_or_address=selector,
-                reason=reason,
+                reason=(
+                    "This resolved callee lies within the bounded frontier of an "
+                    "unresolved hypothesis and its body may settle the missing edge."
+                ),
             )
-            for selector, reason in ordered[:UNREAD_FUNCTION_ORDER_LIMIT]
+            for role, selector in unread_children[:UNREAD_FUNCTION_ORDER_LIMIT]
         ]
 
     @staticmethod
@@ -4055,6 +4344,7 @@ class CandidatePipeline:
             request.source_instruction_address,
             request.sink_instruction_address,
             request.length,
+            request.max_depth,
         )
 
     def _checkpoint(self) -> None:

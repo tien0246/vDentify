@@ -37,16 +37,13 @@ def analysis_skill_contract() -> dict[str, str]:
 
 
 def _crewai_skills(skill_ids: Iterable[str]) -> list:
-    """Offer the whole catalog at metadata disclosure, selected or not.
+    """Offer the catalog while pre-activating deterministically selected skills.
 
-    CrewAI skills are progressive. ``discover_skills`` returns them at METADATA
-    level — name and description only — and ``Agent.set_skills`` preserves that
-    level for pre-loaded skills, then attaches a loader tool so the procedure the
-    analyst actually reaches for is the only one that enters the prompt. Calling
-    ``activate_skill`` here instead promoted every selected procedure to
-    INSTRUCTIONS, which CrewAI renders into the prompt on every execution: the
-    contract that a procedure is disclosed when it is chosen was replaced by four
-    full procedures in every round's context.
+    CrewAI discovery returns METADATA-level skills and ``Agent.set_skills`` preserves
+    their disclosure levels. The deterministic selector has already established that
+    selected procedures are relevant enough to evaluate, so those skills are promoted
+    to INSTRUCTIONS before agent construction. Unselected procedures remain discoverable
+    metadata and can still be loaded when later evidence makes one relevant.
 
     Attaching only the selected procedures made the rest unreachable. Six of the
     fifteen have an activation rule — the signal vocabulary is ten generic CTree
@@ -56,10 +53,9 @@ def _crewai_skills(skill_ids: Iterable[str]) -> list:
     pointing at an answer. Selection is what structural evidence supports, stated
     in the prompt; it is not a decision that nothing else applies.
 
-    ``skill_ids`` is still validated here because a selector naming a procedure
-    the catalog does not hold is a defect wherever the list is later read.
+    A selector naming a procedure the catalog does not hold is a pipeline defect.
     """
-    from crewai.skills import discover_skills
+    from crewai.skills import activate_skill, discover_skills
 
     selected = set(skill_ids)
     discovered = {
@@ -70,7 +66,12 @@ def _crewai_skills(skill_ids: Iterable[str]) -> list:
     if unknown:
         msg = f"Unknown analysis skills: {', '.join(unknown)}"
         raise ValueError(msg)
-    return [discovered[skill_id] for skill_id in sorted(discovered)]
+    return [
+        activate_skill(discovered[skill_id])
+        if skill_id in selected
+        else discovered[skill_id]
+        for skill_id in sorted(discovered)
+    ]
 
 
 FUNCTION_BODY_EVIDENCE_RULE = (
@@ -95,32 +96,16 @@ CANDIDATE_ANALYST_GOAL = (
 CANDIDATE_ANALYST_BACKSTORY = (
     "You analyze one candidate at a time. Compare the before side with the after side "
     "without assuming that either side is vulnerable, fixed, or security-relevant. "
-    "Treat added, removed, and modified operations as evidence whose semantics and "
-    "effect must be established before drawing a conclusion. "
-    "Diff hunks and graph deltas are "
-    "primary evidence. Full pseudocode remains outside the prompt. Use "
-    "get_pseudocode to retrieve the complete body when it resolves a concrete "
-    "question, get_function_types for declared type, width, storage, and signature "
-    "parameter position, list_local_def_use_edges to find which instruction pairs one "
-    "storage location connects, check_local_microcode_def_use to confirm one such "
-    "pair, and verify_call_chain for an ordered reachability chain. "
-    "get_function_types establishes no external influence, structure field identity, "
-    "ownership, lifetime, or alias relationship; establish those from the operations "
-    "themselves. Treat only assembly_direct_xref provenance "
-    "as direct machine-level verification; preserve Hex-Rays-only edges as "
-    "weaker resolved evidence. Resolve address-like constants with read_memory "
-    "and get_address_references. Request get_assembly_diff only when the "
-    "pseudocode delta is absent or ambiguous. Prefer bounded microcode for "
-    "transformed operations when available, but use assembly when Hex-Rays "
-    "analysis failed or exact machine semantics matter. An unavailable, unsupported, or "
-    "empty def-use result is an evidence limitation, not proof that no flow exists. "
-    "A def-use edge is local to one block: it does not join across blocks, resolve a "
-    "memory alias, or relate an argument to a callee parameter. "
-    "Tool failures include structured reasons and remediation. Correct a retryable "
-    "request when possible, and revise claims that depend on unavailable evidence. "
-    "Never infer value flow from call adjacency. "
+    "Treat changed operations as observations whose identity, ordering, semantics, and "
+    "effect must be established. Use each tool only for the relation its description "
+    "guarantees; no call, control-flow, or local def-use edge proves a stronger "
+    "semantic relation. Tool unavailability and bounded negative results are evidence "
+    "gaps, not proof of absence. Request only evidence that closes a named gap, and "
+    "preserve uncertainty when no available representation closes it. "
     f"{FUNCTION_BODY_EVIDENCE_RULE} "
-    "All conclusions must be derived from static binary evidence."
+    "Keep competing selected procedures separate until their distinguishing proof "
+    "obligations are resolved. All conclusions must be derived from static binary "
+    "evidence."
 )
 
 

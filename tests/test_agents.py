@@ -129,6 +129,10 @@ def test_active_security_prompts_do_not_embed_cwe_decision_tables():
         create_candidate_analyst,
         create_candidate_classifier,
     )
+    from vdentify.agents.crew import (
+        CLASSIFICATION_TASK_TEMPLATE,
+        INVESTIGATION_TASK_TEMPLATE,
+    )
     from vdentify.agents.tasks.report_writing_task import DESCRIPTION as REPORT_TASK
 
     with (
@@ -138,7 +142,10 @@ def test_active_security_prompts_do_not_embed_cwe_decision_tables():
         analyst = create_candidate_analyst([], max_iter=10, verbose=False)
         classifier = create_candidate_classifier(max_iter=10, verbose=False)
 
-    prompts = f"{analyst.backstory}\n{classifier.backstory}\n{REPORT_TASK}"
+    prompts = (
+        f"{analyst.backstory}\n{classifier.backstory}\n"
+        f"{INVESTIGATION_TASK_TEMPLATE}\n{CLASSIFICATION_TASK_TEMPLATE}\n{REPORT_TASK}"
+    )
     assert re.search(r"CWE-\d+", prompts) is None
     assert "KNOWLEDGE BASE" not in prompts
     assert FUNCTION_BODY_EVIDENCE_RULE in analyst.backstory

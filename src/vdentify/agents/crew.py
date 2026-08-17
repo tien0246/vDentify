@@ -65,184 +65,76 @@ DEEP_ANALYSIS_TOOLS = {
 
 
 INVESTIGATION_TASK_TEMPLATE = """\
-Investigate exactly the one candidate described here.
+Investigate exactly one candidate function pair.
 
-This candidate is one function pair and nothing else:
+Scope:
 {scope_block}
-Set function_name and function_address on every record you emit to one of those
-identities, copied verbatim. Never combine the two sides into a single label, and never
-emit a record for a caller, callee, or neighbouring function — name those in the
-reasoning text instead.
+Use only these function identities for emitted records. Callers, callees, and helpers
+may support reasoning but are not additional candidate records.
 
-Deterministic compact evidence for this candidate, as a FunctionEvidencePair:
+Deterministic candidate evidence:
 {evidence_json}
 
-Determine whether the supplied FunctionEvidencePair changes a security-relevant
-invariant. Changed hunks are evidence; omitted code is unknown. Focus on the concrete
-operation, object, value, state, ordering, before behavior, after behavior, and
-demonstrated effect. Do not classify the CWE in this stage, and do not assume that the
-candidate contains a weakness.
+Start from structured_diff_hunks when present. They identify changed CTree operations;
+omitted code remains unknown. Read additional representations only to close a named
+semantic gap, following each tool's own description and bounds.
 
-When structured_diff_hunks are present, start with them. They are deterministic
-CTree statement and condition roots, with the generating instruction address on each
-line. They identify the local operations that actually changed. Their operand spelling
-is normalized across the pair, so a local named differently on each side is the same
-local; call get_pseudocode only to resolve syntax the projection does not retain, and
-read the retrieved body for meaning rather than for its variable names. Do not inspect a
-callee's complete body merely because it appears in a changed statement. Request a
-callee only for a specific missing semantic fact, such as the extent it accesses or the
-meaning of a returned value.
+Patch direction is before to after, but neither side is presumed vulnerable, fixed, or
+security-relevant. An operation present only on one side establishes behavior only for
+that side. An after-only storage or capacity operation cannot by itself prove a
+before-side weakness; keep patch mechanics separate until the before-side violated
+operation and effect are established.
 
-Patch direction is before to after. Determine from evidence whether the change fixes a
-weakness, changes behavior without security impact, or remains semantically ambiguous.
-Treat added, removed, and reordered operations as observations whose semantics must be
-established. Do not assume that an after-only operation is remediation, that the before
-side violates an invariant, or that the root cause is an unconstrained operand.
-
-Use broad invariant families only to generate alternatives to test. The analysis procedures
-are selected before this task from deterministic structural evidence. Unselected procedures
-are unavailable and must not be reconstructed from familiarity. Selection says only that a
-procedure may be relevant; it is not evidence that its invariant is violated.
+The selected procedures are competing investigation lenses, not conclusions or a menu
+from which to choose the first plausible one:
 {selected_skill_line}
+Evaluate every pre-activated procedure whose required objects and operations occur in
+the changed region. Compare their distinguishing semantic obligations when syntax fits
+more than one. A storage structure may be capacity-managed while serving another
+semantic role; a capacity check alone does not make bounds management the invariant.
 
-For each plausible family, identify the relevant object, value, state, ordering, or
-operation and test the semantic relationships required by that hypothesis. When a
-computed value is claimed to affect another operation, follow that exact value to the
-operation and establish how it is consumed. When an ordering or state transition is
-claimed, establish the ordered events and the identity that connects them. Do not infer
-semantics from operation names, categories, syntactic shapes, or familiar patch
-patterns. Establish every claimed semantic relationship from the available
-representation.
+Reason from these core principles:
+- Establish the relevant object or value identity, operation, ordering, side, and
+  demonstrated effect. Follow the exact value to the operation claimed to consume it.
+- Evidence for a call edge, local def-use edge, or control-flow path proves only that
+  relation. It does not prove aliasing, attacker control, runtime execution, or impact.
+- Do not infer semantics from names, familiar patch shapes, constants, or operation
+  categories. Tool unavailability and bounded negative results are not negative proof.
+- Identify object extent only for hypotheses whose semantics depend on an extent.
+- Keep rival unresolved explanations until evidence distinguishes them. Supported
+  hypotheses outrank unresolved rivals; refutation requires contradictory evidence.
+- A concrete operation plus a plausible invariant relationship may remain unresolved.
+  Preserve established steps and state each missing semantic edge explicitly.
 
-When a hypothesis depends on an object's extent, identify the allocation, buffer, field,
-or region involved and establish its size where evidence permits. Do not require an
-extent claim for hypotheses whose semantics do not depend on memory boundaries.
-
-Evidence carries this, not inference. A call edge or a def-use edge is provenance for the
-step, not proof of attacker control or runtime impact, and a consumer no evidence names
-is not a consumer. Where the chain runs out, record what is missing in uncertainty and
-report the step you did reach. A missing required semantic edge leaves the hypothesis
-unresolved and must not be promoted to an observed event or a supported conclusion.
-
-Several invariant families can fit the same instruction shape. Choose between them from
-the changed behavior and the demonstrated effect on the relevant side, not from a
-familiar code pattern or function name. Test each candidate family against the relevant
-operands, control-flow branch, object extent, and any later operation that consumes the
-value.
-Retain an unresolved hypothesis only when evidence supports at least one concrete
-operation and one candidate invariant relationship. Pattern similarity alone is
-insufficient. Mark the missing evidence in uncertainty rather than treating absence of
-a result as a refutation. Unresolved is not refuted.
-
-Use tools only to answer a named evidence gap. get_pseudocode returns the complete
-pseudocode body. Use type and microcode evidence when pseudocode does not establish the
-required object, memory, state, ownership, or value semantics.
-Use assembly only when pseudocode is absent or ambiguous. Call adjacency proves
-reachability, not value flow. When a hypothesis turns on whether some operation can run
-during another — whether a state change, a release, a reclamation, or a callback is
-reachable from the changed function — decide it with find_call_path rather than
-assuming it either way; get_callees answers one hop and verify_call_chain only checks a
-chain you already guessed. A path it does not find is bounded by resolved edges and by
-max_depth, so record that as an open question, not as an established negative. The
-def-use tools establish one local relation each:
-summarize_local_def_use_edges names every storage location a function's relation
-covers, which is how to choose one instead of paging an arbitrary slice of thousands
-of edges; list_local_def_use_edges then shows which instruction pairs one storage
-location connects inside a block, and check_local_microcode_def_use confirms one such
-pair. None of them joins edges across blocks or resolves a memory alias. list_call_arguments lists every call a
-function makes and, for those the decompiler lowered with a typed signature, what each
-one passes by position and which local definitions reach it; the argument position
-there is the parameter position in the callee. A work order supplies the index alone, with argument_detail
-"not_requested"; call it yourself with callee_name_contains set to the callee the
-claim depends on to see what that call receives. Read its argument_detail field
-first:
-an ordinary call to a library or local function is reported as "absent" with no
-arguments, which means the representation lacks them, never that the call passes
-nothing. An argument with no reaching definition listed is one defined outside the
-block, not one that is unconstrained. Where arguments are absent, what a call receives
-has to be established from the body or the microcode instead. An unavailable tool result is not negative evidence.
-
-Targeted work orders the deterministic gate placed to produce this round's
-targeted_evidence. Each reason states the question its result was fetched to answer;
-answer it or record why the result cannot:
+Work orders already executed for this round:
 {work_order_json}
+Use their results to answer the stated questions or preserve the remaining gap.
 
-Hypothesis history from earlier rounds, including terminal refutations. Each entry
-carries the label you use to refer to that claim:
+Standing non-refuted hypotheses from earlier rounds:
 {prior_hypothesis_json}
+Re-derive each claim from current evidence. Continue the same causal claim with refines;
+emit a new hypothesis only for a materially different claim. Withdraw a prior claim
+only through hypothesis_refutations backed by contradictory evidence.
 
-An entry whose action is refute is terminal history. Do not retain or reintroduce that
-claim. A materially different causal claim is a new hypothesis, not a refinement.
+Return CandidateInvestigation according to its schema. In particular:
+- Account for every pre-activated procedure through procedure_ids on a hypothesis or an
+  evidence-backed procedure_refutations entry.
+- Every unresolved hypothesis must provide executable frontier_requests for its own
+  missing edges. A supported hypothesis must have every required semantic edge closed.
+- Cite only evidence each hypothesis actually uses. The pipeline resolves natural-key
+  citations and rejects fabricated identifiers.
+- Associate hypotheses with the semantic changes they explain:
+  {change_label_line}
+  Rival unresolved hypotheses may share a change; distinct established layers of one
+  causal chain belong in one hypothesis.
+- candidate_cwe_ids are retrieval hypotheses, not final classifications. Do not assign
+  a final CWE or severity in this stage.
 
-First complete the DeepAnalysisEntry without assigning a final CWE or severity, or
-VulnerabilityFinding. Emit zero or more WeaknessHypothesis records, using one record per
-distinct causal primitive. Retain a hypothesis as unresolved when evidence establishes a
-concrete operation and a candidate invariant relationship but stops short of a required
-causal edge. In that record, keep only the steps reached, name the missing edge in
-uncertainty, and request the smallest evidence item that could resolve it. Emit no
-hypothesis only when the evidence establishes neither a causal weakness nor that minimum
-operation-and-invariant relationship.
-
-A hypothesis is read as established only while it carries exploitation_primitive and a
-causal_chain of two or more ordered steps, so a round holding only hypotheses without
-them is recorded as unresolved. Write the steps the evidence does establish. A step it
-stops short of does not empty the chain: name that step in uncertainty and keep the ones
-you reached, because a claim whose last step is unproven is still a claim, reported with
-its verification state and its gap. Leave both empty only for a hypothesis you are
-proposing to test rather than putting forward.
-
-Cite the evidence each hypothesis actually rests on in its evidence_refs, naming the
-side and function of every tool or code record you relied on. The changed function
-bodies are attributed automatically, so list only the additional records. A hypothesis
-that cites another hypothesis' evidence claims support it does not have. Never create
-or copy an opaque evidence identifier; the pipeline resolves your citations.
-
-Name the semantic changes each hypothesis explains in its change_labels, using the
-labels from the candidate's change_units. Name only the changes whose operation the
-claim actually accounts for. Two hypotheses that name the same change are competing
-readings of one edit and only the better-supported one is kept, so a claim about a
-different edit must name that edit instead.
-{change_label_line}
-
-To continue a claim from the history — including when you refine its wording — set
-refines to that claim's label. Leave refines empty for a claim you propose here for
-the first time. When this round's evidence contradicts an earlier claim, withdraw it:
-add a hypothesis_refutations entry naming its label and the record that disproves it,
-and omit it from weakness_hypotheses. Withdrawing drops every finding classified from
-it, so refute only on contradicting evidence — an absent exploit, a missing tool
-result, or a merely weaker-looking claim is not a contradiction. A claim cannot be both
-refuted and continued in the same round.
-
-Alternative CWE IDs belong to one hypothesis and are retrieval keys only.
-
-When the established causal chain contains semantically distinct weakness layers,
-preserve them in one hypothesis rather than splitting them into competing hypotheses
-for the same change. Two hypotheses naming one semantic change are rival readings of
-that edit and only the better-supported survives, so a chain emitted as several
-hypotheses arrives downstream as a single layer.
-
-In candidate_cwe_ids, include a plausible record for each demonstrated layer:
-the earliest invariant violation or invalid state, a distinct intermediate mechanism
-when one exists, and the operation the terminal demonstrated step performs. An input
-validation failure that produces an incorrect buffer-size calculation and then an
-out-of-bounds write keeps candidates for all three; do not collapse it to the earliest
-cause alone or the terminal effect alone. This does not mean every chain step needs a
-record: add one only when that step carries distinct weakness semantics.
-
-Set conclusion=supported only when at least one hypothesis has its causal primitive and
-every required semantic edge established. A hypothesis with a missing causal edge
-requires conclusion=unresolved and the smallest targeted evidence request that could
-resolve it. Set conclusion=rejected only when cited contradictory evidence establishes
-semantic equivalence, a non-security behavioral change, or that the before side upholds
-the invariant.
-
-The invariant is assessed on the before side, because that is the side a change can
-already have fixed. Your question is whether the before side violates it, not whether the
-after side introduces one. An after side that upholds the invariant is the shape both a
-fix and an unrelated rewrite leave behind, so it settles nothing on its own: it neither
-establishes a before-side weakness nor refutes one, and a change that narrows the
-accepted input set is not thereby a change with nothing to report. Absence of a
-demonstrated exploit is not a negative proof.
+Candidate conclusion is the aggregate of hypothesis evidence states: any supported
+hypothesis makes it supported; otherwise retained hypotheses or requests make it
+unresolved; no hypothesis and no request makes it rejected. Rejection requires cited
+evidence that establishes semantic equivalence, a non-security change, or that the
+claimed invariant is upheld.
 """
 """Static investigation instructions.
 
@@ -253,115 +145,54 @@ investigation was produced under.
 
 
 CLASSIFICATION_TASK_TEMPLATE = """\
-Classify exactly the one candidate described here.
+Classify exactly one investigated candidate.
 
-Deterministic compact evidence for this candidate, as a FunctionEvidencePair:
+Deterministic candidate evidence:
 {evidence_json}
 
-The completed investigation, as a CandidateInvestigation. Each recorded hypothesis
-carries the label you use to refer to it:
+Completed investigation with hypothesis labels:
 {investigation_json}
 
-The investigation was completed before taxonomy retrieval. Its analyses, hypotheses,
-and conclusion are already recorded and are not yours to restate or revise. Whether a
-hypothesis' causal primitive is established was decided there, by the stage holding the
-procedures and the tools to decide it. You do not re-decide it, and you do not withhold
-a classification because you would have asked for more evidence than that stage
-accepted. Your question is which taxonomy record the recorded invariant, causal
-operation, and demonstrated effect match. Compare each retained WeaknessHypothesis
-against only the relevant taxonomy neighborhood below:
-
+Scoped taxonomy reference:
 {cwe_reference}
 
-The taxonomy reference is not vulnerability evidence. Select a final CWE only when its
-definition and abstraction match the recorded invariant, causal operation, and
-demonstrated effect. Do not automatically prefer a child, parent, first candidate, or
-advisory label. Where two supplied records differ only by a condition the hypothesis
-establishes — the storage an object lives in, the direction of an access, the kind of
-value — select the record that condition matches, and do not descend to one whose extra
-condition the hypothesis leaves unestablished. Stopping at the more general record
-because the hypothesis proposed it reports less than the investigation established.
+The taxonomy reference is context, not vulnerability evidence. For each retained
+hypothesis, select the supplied reportable record whose definition and abstraction best
+match its invariant, causal operation, demonstrated effect, and established conditions.
+Do not prefer a child, parent, first candidate, or familiar operation shape without the
+condition that distinguishes it.
 
-One hypothesis may carry several independently meaningful weakness layers along one
-established causal chain. Classify those layers separately in cwe_chain: root_cause for
-the earliest demonstrated weakness that creates the invalid state, intermediate for a
-distinct demonstrated weakness that propagates or transforms that state, and impact for
-the most downstream demonstrated weakness the chain performs. Name the causal_chain step
-indexes each link classifies. Emit a link only for a layer the investigation
-demonstrated and whose semantics a supplied record names on its own; a hypothesis with
-one demonstrated layer carries no chain, and no layer is invented to fill a role.
+Evidence status controls proof completeness; it does not force taxonomy
+generalization. An unresolved execution, reachability, or provenance edge does not by
+itself justify replacing a specific weakness identity with its ancestor. Conversely, a
+record does not match when the hypothesis lacks a defining semantic condition that the
+record requires. Preserve the unresolved status attached by application code rather
+than inventing a different causal theory.
 
-selected_cwe_id is the most downstream demonstrated weakness — the impact link — not the
-root cause. Where the terminal operation has a supplied specialization whose required
-condition the hypothesis establishes, such as the storage the object lives in, select
-that specialization and make it the impact link. Where the chain's terminal step is not
-demonstrated, select the deepest layer the evidence does demonstrate and end the chain
-there: an established buffer-size miscalculation whose resulting access is unproven is
-classified as the miscalculation, not as the access.
+When one established causal chain contains distinct weakness layers, record them in
+cwe_chain from root cause toward the selected final layer. Roles are semantic positions,
+not mandatory slots. Emit only demonstrated layers, never put a retained chain layer in
+rejected_cwe_ids, and select the most downstream demonstrated reportable layer. Leave
+cwe_chain empty for a single-layer weakness.
 
-Prefer a record whose mapping the supplied taxonomy allows over a discouraged or
-prohibited one for the same layer. A discouraged record may still describe the
-ancestry, but it is not a reportable link.
+Do not select a Pillar or a record marked unsuitable for weakness mapping. A record not
+listed in candidate_cwe_ids remains eligible when it lies in the supplied scope and
+matches the established semantics more closely. If no supplied record matches, return
+no finding for that hypothesis and state the taxonomy gap; do not reopen investigation.
 
-Some records name a mechanism leading to a consequence rather than a weakness of their
-own. Such a record describes how a weakness arises, and cwe_chain already expresses that
-route: record the two layers separately in cwe_chain and select the impact, rather than
-selecting the one composite record that spans both. Select such a composite record only
-when no supplied records name its layers separately.
-
-Do not place a root_cause or intermediate record in rejected_cwe_ids merely because the
-impact record was selected. A record is rejected only when it is an alternative
-interpretation of the same causal layer that the evidence does not support.
-
-A record from the reference that is not one of the hypothesis' own candidate_cwe_ids is a
-legitimate choice when it matches the evidence more closely.
-If the supplied taxonomy records cannot support a classification, request the missing
-evidence or return no finding.
-
-Do not select a record whose abstraction is Pillar: a Pillar groups weaknesses and is not
-a reportable classification. Classification maps the recorded hypothesis to taxonomy; it
-does not reopen a semantic question the investigation already resolved. Select a record
-only when every semantic condition in its supplied taxonomy definition is supported by
-the recorded hypothesis. Do not substitute a different semantic theory merely because a
-stronger terminal event is absent: retain the recorded uncertainty.
-
-For a supported finding, describe the weakness on the side identified by the
-investigation rather than assuming that every before-side candidate is vulnerable.
-This candidate covers one function pair and nothing else:
+One-sided operation evidence remains one-sided. Do not use an after-only operation to
+classify a before-side weakness without an established before-side violated operation
+and effect. This candidate's valid identities are:
 {scope_block}
-Copy the identity for the side described by the investigation verbatim into each
-finding's function_name and function_address, and never combine the two sides into one
-label.
+Copy the identity for the side the hypothesis describes.
 
-When evidence spans value
-production and consumption, compare the taxonomy semantics at each established point.
-Select the abstraction that matches the recorded root cause and operation without
-assuming that the producer or consumer takes precedence. Order points along one causal
-chain only when the investigation establishes the connecting semantic or value-flow
-edges; otherwise preserve the ambiguity. A static call or value-flow edge is provenance
-for a step, not proof of taint, exploitability, or runtime impact, so do not extend the
-chain to an outcome the evidence does not establish.
-
-Emit one VulnerabilityFinding for each retained hypothesis a supplied taxonomy record
-matches. Set the finding's hypothesis_label to the label of the hypothesis that supports
-it. For every finding, emit one CweAdjudication
-carrying that same label, whose selected_cwe_id is compared against every alternative
-proposed by that hypothesis; list in rejected_cwe_ids every proposed record that is
-neither the selection nor a layer kept in cwe_chain.
-The valid labels are exactly: {hypothesis_label_line}
-Provenance is attached by the deterministic pipeline; do not create or copy opaque
-evidence identifiers.
-
-Return no finding for a retained hypothesis only when no supplied taxonomy record
-matches its recorded semantics — a taxonomy gap, not an evidence gap. Request evidence
-only for a gap a listed tool can close; a request no tool can answer returns nothing and
-spends the round, so state the limitation in the finding's uncertainty instead and
-classify what the recorded semantics do support.
-
-Assign severity conservatively from the demonstrated impact and recorded uncertainty.
-Do not infer deployment, reachability, privilege, or impact conditions absent evidence.
-Use ordered_evidence for local temporal or state sequences instead of inventing a
-source-to-sink chain.
+Return CandidateClassification according to its schema. Emit at most one finding and
+one CweAdjudication per retained hypothesis, using the same hypothesis label. Compare
+all proposed alternatives not retained in cwe_chain:
+{hypothesis_label_line}
+The pipeline attaches evidence provenance and analysis_status. Assign severity only
+from demonstrated impact and recorded uncertainty; do not infer deployment conditions,
+attacker control, or stronger runtime outcomes.
 
 {gate_rejection_line}
 """
@@ -569,10 +400,36 @@ def _investigation_label_check(
     hypothesis_labels: dict[str, str],
     change_labels: dict[str, str],
     refuted_labels: dict[str, str] | None = None,
+    selected_skill_ids: tuple[str, ...] = (),
 ):
     """Check every hypothesis label and semantic change label the analyst named."""
 
     def check(typed: Any) -> str:
+        selected = set(selected_skill_ids)
+        claimed_procedures = {
+            procedure_id
+            for hypothesis in typed.weakness_hypotheses
+            for procedure_id in getattr(hypothesis, "procedure_ids", ())
+        }
+        procedure_refutations = {
+            refutation.procedure_id
+            for refutation in getattr(typed, "procedure_refutations", ())
+        }
+        unknown_procedures = sorted(
+            (claimed_procedures | procedure_refutations) - selected,
+        )
+        if unknown_procedures:
+            return (
+                "These procedure IDs were not pre-activated for this candidate: "
+                + ", ".join(unknown_procedures)
+            )
+        uncovered = sorted(selected - claimed_procedures - procedure_refutations)
+        if uncovered:
+            return (
+                "Every pre-activated procedure must be evaluated by a hypothesis or "
+                "an evidence-backed procedure_refutations entry. Missing: "
+                + ", ".join(uncovered)
+            )
         # Reintroducing a refuted claim is a round-level failure downstream, and the
         # round is where the budget is: the check that catches it runs after the
         # round is spent, so on the last round the candidate ends in agent_error and
@@ -639,16 +496,29 @@ def _investigation_label_check(
         unanswered = [
             hypothesis.causal_chain[-1]
             for hypothesis in typed.weakness_hypotheses
-            if getattr(hypothesis, "causal_chain", None)
+            if getattr(hypothesis, "evidence_status", "unresolved") == "supported"
+            and getattr(hypothesis, "causal_chain", None)
             and not getattr(hypothesis, "chain_terminal_cwe_id", "")
         ]
         if unanswered:
             return (
-                "Every hypothesis whose causal_chain has steps must set "
-                "chain_terminal_cwe_id to the CWE for the operation its LAST step "
-                f"performs. {len(unanswered)} did not, starting with the step: "
-                f"{unanswered[0][:160]} — name the record for that operation "
-                "itself, not for the change that led to it."
+                "Every supported hypothesis whose causal_chain has steps must set "
+                "chain_terminal_cwe_id to the CWE whose weakness semantics its LAST "
+                f"step establishes. {len(unanswered)} did not, starting with the step: "
+                f"{unanswered[0][:160]} — name the established weakness, not merely "
+                "the operation opcode."
+            )
+        frontierless = [
+            hypothesis.invariant
+            for hypothesis in typed.weakness_hypotheses
+            if getattr(hypothesis, "evidence_status", "unresolved") == "unresolved"
+            and not getattr(hypothesis, "frontier_requests", ())
+        ]
+        if frontierless:
+            return (
+                "Every unresolved hypothesis must provide frontier_requests for its "
+                "missing semantic edges. The first frontierless hypothesis begins: "
+                f"{frontierless[0][:160]}"
             )
         return ""
 
@@ -678,11 +548,9 @@ def _classification_label_check(
         # that is the value the pipeline writes back once it has resolved the label.
         # Nothing the classifier produces may arrive already in that state.
         # A retained hypothesis owes a finding or an explicit taxonomy gap; the task
-        # says so, and nothing checked the direction. One measured candidate carried a
-        # supported hypothesis proposing CWE-787 and CWE-119, emitted no finding for
-        # it, and reported only the parser record from a sibling hypothesis — while
-        # both proposed records were in the supplied reference, so "no record matches"
-        # was not available as the reason.
+        # says so, and nothing checked the direction. A classifier once left a
+        # supported hypothesis unanswered even though its proposed records were in
+        # the supplied reference, so "no record matches" was not a valid reason.
         if supported_labels:
             answered = {finding.hypothesis_label for finding in typed.findings} | {
                 adjudication.hypothesis_label for adjudication in typed.cwe_adjudications
@@ -807,6 +675,12 @@ def create_candidate_investigation_crew(
                 # it. Omitting it left every prior claim looking like one that
                 # never had to, and the model reproduced that shape.
                 "chain_terminal_cwe_id": hypothesis.chain_terminal_cwe_id,
+                "evidence_status": hypothesis.evidence_status,
+                "frontier_requests": [
+                    request.model_dump(mode="json")
+                    for request in hypothesis.frontier_requests
+                ],
+                "procedure_ids": hypothesis.procedure_ids,
                 "candidate_cwe_ids": hypothesis.candidate_cwe_ids,
                 "evidence_refs": [
                     reference.model_dump(mode="json") for reference in hypothesis.evidence_refs
@@ -833,25 +707,27 @@ def create_candidate_investigation_crew(
                 else "This candidate carries no semantic change units."
             ),
             selected_skill_line=(
-                "Deterministic structural evidence supports these candidate-local "
-                f"analysis procedures: {', '.join(selected_skill_ids)}. Load one "
-                "through the skill loader before supporting a hypothesis in the "
-                "family it covers. The rest of the catalog stays loadable: this "
-                "names where the structure points, not the only procedure that "
-                "may apply."
+                "These candidate-local procedures are pre-activated: "
+                f"{', '.join(selected_skill_ids)}. Evaluate every selected procedure "
+                "whose required objects and operations are present in the changed "
+                "region. When several fit the same syntax, compare their distinguishing "
+                "semantic obligations before retaining a hypothesis. A storage "
+                "structure may be capacity-managed while serving another semantic "
+                "role; a capacity check alone does not make bounds management the "
+                "security invariant. The rest of the catalog remains available at "
+                "metadata level if later evidence identifies a different family."
                 if selected_skill_ids
                 else (
-                    "No procedure satisfied its deterministic activation predicate, "
-                    "so structural evidence points nowhere in particular. The "
-                    "catalog is still offered by name and description; load one "
-                    "through the skill loader if the evidence puts this candidate "
-                    "in the family it covers."
+                    "No procedure satisfied its deterministic activation predicate. "
+                    "Use the generic evidence contract; the catalog remains available "
+                    "at metadata level if later evidence identifies a specific family."
                 )
             ),
         ),
         expected_output=(
             "CandidateInvestigation with analyses, zero or more causal hypotheses, "
-            "targeted evidence requests, and one evidence-backed conclusion."
+            "procedure coverage, targeted evidence requests, and one evidence-backed "
+            "conclusion."
         ),
         agent=analyst,
         output_pydantic=CandidateInvestigation,
@@ -861,6 +737,7 @@ def create_candidate_investigation_crew(
                 prior_labels,
                 change_labels,
                 refuted_labels,
+                selected_skill_ids,
             ),
             model=CandidateInvestigation,
             agent=analyst,

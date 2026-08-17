@@ -162,6 +162,20 @@ def _bind_investigation_fields(
         hypothesis.evidence_ids = sorted(cited.union(body_ids))
         _backfill_evidence_refs(candidate, hypothesis)
 
+    for refutation in investigation.procedure_refutations:
+        refutation.evidence_ids = sorted({
+            evidence_id
+            for reference in refutation.evidence_refs
+            for evidence_id in _matching_evidence_ids(
+                candidate,
+                reference.role,
+                reference.function_name,
+                reference.function_address,
+                owned,
+                reference.kind,
+            )
+        })
+
     if investigation.conclusion == "rejected":
         investigation.conclusion_evidence_ids = list(owned_ids)
     elif investigation.conclusion == "supported":

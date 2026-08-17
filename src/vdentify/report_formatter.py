@@ -125,10 +125,15 @@ def _render_header(console: Console, data: dict, elapsed: float | None) -> None:
     findings = data.get("findings", [])
     total = data.get("total_findings", len(findings))
     if total:
-        meta_cols.append(f"[bold]{len(findings)} finding(s)[/bold]")
+        supported = [f for f in findings if f.get("analysis_status") == "supported"]
+        unresolved = [f for f in findings if f.get("analysis_status") != "supported"]
+        meta_cols.append(
+            f"[bold green]{len(supported)} supported[/bold green] · "
+            f"[bold yellow]{len(unresolved)} unresolved[/bold yellow]",
+        )
         if dropped := data.get("unrenderable_findings", 0):
             meta_cols.append(f"[red]{dropped} not displayable[/red]")
-        sevs = [_sev(f.get("severity", "info")) for f in findings]
+        sevs = [_sev(f.get("severity", "info")) for f in supported]
         crit = sevs.count("critical")
         high = sevs.count("high")
         med = sevs.count("medium")
@@ -292,6 +297,7 @@ def _render_finding_detail(console: Console, i: int, f: dict) -> None:
     feature = f.get("feature_context", "")
     if feature:
         lines.append(_kv("Feature", escape(feature)))
+    lines.append(_kv("Status", escape(str(f.get("analysis_status", "unresolved")))))
 
     # Separator
     lines.append("")

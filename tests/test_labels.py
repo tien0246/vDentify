@@ -60,6 +60,7 @@ def _change_unit(change_id: str) -> SemanticChangeUnit:
 
 def _hypothesis(**overrides) -> WeaknessHypothesis:
     fields = {
+        "evidence_status": "supported",
         "invariant": "The destination must stay inside its allocated object.",
         "causal_operation": "copies a caller-supplied length",
         "demonstrated_effect": "writes past the destination object",

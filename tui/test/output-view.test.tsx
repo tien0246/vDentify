@@ -87,7 +87,8 @@ test("shows finding and severity counts", async () => {
   destroy = () => setup.renderer.destroy()
   await setup.renderOnce()
   const frame = setup.captureCharFrame()
-  expect(frame).toContain("1 finding(s)")
+  expect(frame).toContain("0 supported")
+  expect(frame).toContain("1 unresolved")
   expect(frame).toContain("1 high")
 })
 

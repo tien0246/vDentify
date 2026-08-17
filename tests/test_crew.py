@@ -128,8 +128,8 @@ def test_investigation_task_does_not_presuppose_patch_security_direction():
     # Normalized because the template is hard-wrapped, so a phrase may span lines.
     template = " ".join(INVESTIGATION_TASK_TEMPLATE.lower().split())
     assert "patch direction is before to after" in template
-    assert "do not assume that the candidate contains a weakness" in template
-    assert "do not assume that an after-only operation is remediation" in template
+    assert "neither side is presumed vulnerable, fixed, or security-relevant" in template
+    assert "after-only storage or capacity operation cannot by itself prove" in template
     assert "before side is the vulnerable build" not in template
     assert "after side is the fixed build" not in template
     # No family-specific playbook: object lifetime is one procedure like any other.
@@ -137,7 +137,7 @@ def test_investigation_task_does_not_presuppose_patch_security_direction():
     assert "make reclamation possible" not in template
     assert "reclamation can be conditional" not in template
     # A missing tool result does not establish that an invariant family is impossible.
-    assert "unresolved is not refuted" in template
+    assert "refutation requires contradictory evidence" in template
     assert "paired publish/unpublish" not in template
     assert "allocation-time check" not in template
     assert "root set" not in template
@@ -163,16 +163,9 @@ def test_the_rejection_rule_names_the_side_the_invariant_is_assessed_on():
 
     template = " ".join(INVESTIGATION_TASK_TEMPLATE.split())
 
-    assert "that the before side upholds the invariant" in template
-    assert "The invariant is assessed on the before side" in template
-    assert "not whether the after side introduces one" in template
-    # Symmetric: a safe after side must not become evidence either way.
-    assert "it neither establishes a before-side weakness nor refutes one" in template
-    assert (
-        "narrows the accepted input set is not thereby a change with nothing to report" in template
-    )
-    # The existing guard against the opposite reflex has to survive.
-    assert "Do not assume that an after-only operation is remediation" in template
+    assert "before-side violated operation and effect are established" in template
+    assert "after-only storage or capacity operation cannot by itself prove" in template
+    assert "Rejection requires cited evidence" in template
 
 
 def test_investigation_task_keeps_ambiguous_families_evidence_driven():
@@ -180,11 +173,11 @@ def test_investigation_task_keeps_ambiguous_families_evidence_driven():
     from vdentify.agents.crew import INVESTIGATION_TASK_TEMPLATE
 
     template = " ".join(INVESTIGATION_TASK_TEMPLATE.lower().split())
-    assert "several invariant families can fit" in template
+    assert "competing investigation lenses" in template
     assert "demonstrated effect" in template
-    assert "unresolved is not refuted" in template
-    assert "pattern similarity alone is insufficient" in template
-    assert "missing required semantic edge" in template
+    assert "bounded negative results are not negative proof" in template
+    assert "rival unresolved explanations" in template
+    assert "missing semantic edge" in template
     assert "publish/unpublish" not in template
 
 
@@ -194,8 +187,33 @@ def test_investigation_task_starts_with_structured_changed_operations():
     template = " ".join(INVESTIGATION_TASK_TEMPLATE.lower().split())
 
     assert "structured_diff_hunks" in template
-    assert "ctree statement and condition roots" in template
-    assert "do not inspect a callee's complete body merely because" in template
+    assert "changed ctree operations" in template
+    assert "additional representations only to close a named semantic gap" in template
+
+
+def test_static_task_prompts_stay_within_their_context_budgets():
+    from vdentify.agents.candidate_analyst import CANDIDATE_ANALYST_BACKSTORY
+    from vdentify.agents.crew import (
+        CLASSIFICATION_TASK_TEMPLATE,
+        INVESTIGATION_TASK_TEMPLATE,
+    )
+
+    assert len(INVESTIGATION_TASK_TEMPLATE.split()) <= 900
+    assert len(CLASSIFICATION_TASK_TEMPLATE.split()) <= 600
+    assert len(CANDIDATE_ANALYST_BACKSTORY.split()) <= 250
+
+
+def test_investigation_task_does_not_duplicate_tool_descriptions():
+    from vdentify.agents.crew import INVESTIGATION_TASK_TEMPLATE
+
+    for tool_name in (
+        "find_call_path",
+        "get_callees",
+        "verify_call_chain",
+        "list_local_def_use_edges",
+        "list_call_arguments",
+    ):
+        assert tool_name not in INVESTIGATION_TASK_TEMPLATE
 
 
 def test_candidate_scope_block_lists_both_side_identities():
@@ -258,8 +276,8 @@ def test_the_skill_catalog_is_the_only_enumeration_of_invariant_families():
 
     template = " ".join(INVESTIGATION_TASK_TEMPLATE.lower().split())
 
-    assert "selected before this task from deterministic structural evidence" in template
-    assert "selection says only that a procedure may be relevant" in template
+    assert "competing investigation lenses" in template
+    assert "{selected_skill_line}" in template
     # Naming any single family in the task would make it the one the analyst reads
     # first, whether or not its procedure fits the evidence.
     for name in ANALYSIS_SKILL_NAMES:
@@ -309,15 +327,68 @@ def test_the_whole_procedure_catalog_reaches_the_candidate_analyst(monkeypatch):
     assert sorted(skill.frontmatter.name for skill in analyst.skills) == sorted(
         analysis_skill_catalog(),
     )
-    # CrewAI renders an INSTRUCTIONS-level skill into the prompt on every
-    # execution, so a procedure has to stay at METADATA and reach the prompt only
-    # when the analyst loads it. This asserted ``.instructions`` and so required
-    # the opposite.
     from crewai.skills.models import INSTRUCTIONS
 
-    assert all(skill.disclosure_level < INSTRUCTIONS for skill in analyst.skills)
+    levels = {
+        skill.frontmatter.name: skill.disclosure_level for skill in analyst.skills
+    }
+    assert levels["bounds-capacity-guard"] >= INSTRUCTIONS
+    assert all(
+        level < INSTRUCTIONS
+        for name, level in levels.items()
+        if name != "bounds-capacity-guard"
+    )
+    assert next(
+        skill for skill in analyst.skills
+        if skill.frontmatter.name == "bounds-capacity-guard"
+    ).instructions
     assert all(skill.frontmatter.description for skill in analyst.skills)
     assert not classifier.skills
+
+
+def test_selected_procedures_are_compared_without_a_loader_instruction(monkeypatch):
+    from vdentify.agents.crew import create_candidate_investigation_crew
+
+    _stub_agent_construction(monkeypatch)
+    selected = ("bounds-capacity-guard", "managed-reachability-root")
+    _crew, task = create_candidate_investigation_crew(
+        _labelled_candidate(),
+        (),
+        [],
+        (),
+        selected_skill_ids=selected,
+    )
+
+    assert "pre-activated" in task.description
+    assert "Evaluate every selected procedure" in task.description
+    assert "competing investigation lenses" in task.description
+    assert "Load one" not in task.description
+    assert "skill loader" not in task.description
+
+
+def test_every_selected_procedure_requires_a_hypothesis_or_refutation():
+    from vdentify.agents.crew import _investigation_label_check
+
+    check = _investigation_label_check(
+        {},
+        {},
+        selected_skill_ids=("managed-reachability-root",),
+    )
+    uncovered = SimpleNamespace(
+        weakness_hypotheses=[],
+        hypothesis_refutations=[],
+        procedure_refutations=[],
+    )
+    refuted = SimpleNamespace(
+        weakness_hypotheses=[],
+        hypothesis_refutations=[],
+        procedure_refutations=[
+            SimpleNamespace(procedure_id="managed-reachability-root"),
+        ],
+    )
+
+    assert "Missing: managed-reachability-root" in check(uncovered)
+    assert check(refuted) == ""
 
 
 def _stub_agent_construction(monkeypatch):
@@ -458,16 +529,9 @@ def test_classification_picks_the_record_a_established_condition_matches():
 
     template = " ".join(CLASSIFICATION_TASK_TEMPLATE.split())
 
-    assert "differ only by a condition the hypothesis establishes" in template
-    assert "the storage an object lives in" in template
-    assert (
-        "do not descend to one whose extra condition the hypothesis leaves unestablished"
-        in template
-    )
-    assert (
-        "because the hypothesis proposed it reports less than the investigation established"
-        in template
-    )
+    assert "condition that distinguishes it" in template
+    assert "definition and abstraction best match" in template
+    assert "lacks a defining semantic condition" in template
 
 
 def test_classification_splits_a_composite_record_into_chain_layers():
@@ -483,12 +547,9 @@ def test_classification_splits_a_composite_record_into_chain_layers():
 
     template = " ".join(CLASSIFICATION_TASK_TEMPLATE.split())
 
-    assert (
-        "name a mechanism leading to a consequence rather than a weakness of their own" in template
-    )
-    assert "record the two layers separately in cwe_chain" in template
-    # Not a blanket demotion: it stays selectable when the layers have no own records.
-    assert "only when no supplied records name its layers separately" in template
+    assert "distinct weakness layers" in template
+    assert "record them in cwe_chain" in template
+    assert "Roles are semantic positions, not mandatory slots" in template
 
 
 def test_classification_selects_the_most_downstream_demonstrated_weakness():
@@ -502,9 +563,8 @@ def test_classification_selects_the_most_downstream_demonstrated_weakness():
 
     template = " ".join(CLASSIFICATION_TASK_TEMPLATE.split())
 
-    assert "selected_cwe_id is the most downstream demonstrated weakness" in template
-    # Fail-closed: a terminal step the evidence did not reach cannot be selected.
-    assert "select the deepest layer the evidence does demonstrate" in template
+    assert "select the most downstream demonstrated reportable layer" in template
+    assert "Emit only demonstrated layers" in template
 
 
 def test_classification_keeps_chain_layers_out_of_the_rejected_alternatives():
@@ -513,10 +573,8 @@ def test_classification_keeps_chain_layers_out_of_the_rejected_alternatives():
 
     template = " ".join(CLASSIFICATION_TASK_TEMPLATE.split())
 
-    assert (
-        "Do not place a root_cause or intermediate record in rejected_cwe_ids" in template
-    )
-    assert "alternative interpretation of the same causal layer" in template
+    assert "never put a retained chain layer in rejected_cwe_ids" in template
+    assert "Compare all proposed alternatives not retained in cwe_chain" in template
 
 
 def test_investigation_keeps_distinct_chain_layers_in_one_hypothesis():
@@ -530,13 +588,8 @@ def test_investigation_keeps_distinct_chain_layers_in_one_hypothesis():
 
     template = " ".join(INVESTIGATION_TASK_TEMPLATE.split())
 
-    assert (
-        "preserve them in one hypothesis rather than splitting them into competing"
-        in template
-    )
-    assert "a distinct intermediate mechanism when one exists" in template
-    # Not an instruction to name a CWE for every step.
-    assert "only when that step carries distinct weakness semantics" in template
+    assert "distinct established layers of one causal chain belong in one hypothesis" in template
+    assert "Rival unresolved hypotheses may share a change" in template
 
 
 def test_bounds_asks_where_the_object_lives():
@@ -556,6 +609,7 @@ def test_classification_prompt_carries_labels_and_leaks_no_digest(monkeypatch):
     _stub_agent_construction(monkeypatch)
     candidate = _labelled_candidate()
     hypothesis = WeaknessHypothesis(
+        evidence_status="supported",
         invariant="The destination must stay inside its allocated object.",
         causal_operation="copies a caller-supplied length",
         demonstrated_effect="writes past the destination object",
@@ -584,7 +638,18 @@ def test_classification_prompt_carries_labels_and_leaks_no_digest(monkeypatch):
     ):
         assert digest not in task.description
     assert '"label": "H1"' in task.description
-    assert "The valid labels are exactly: H1" in task.description
+    assert "all proposed alternatives not retained in cwe_chain:\nH1" in task.description
+
+
+def test_unresolved_evidence_does_not_force_taxonomy_generalization():
+    from vdentify.agents.crew import CLASSIFICATION_TASK_TEMPLATE
+
+    template = " ".join(CLASSIFICATION_TASK_TEMPLATE.split())
+
+    assert "Evidence status controls proof completeness" in template
+    assert "does not force taxonomy generalization" in template
+    assert "unresolved execution, reachability, or provenance edge" in template
+    assert "lacks a defining semantic condition" in template
 
 
 def test_a_rejected_classification_is_restated_to_the_round_that_retries_it(monkeypatch):
@@ -605,6 +670,7 @@ def test_a_rejected_classification_is_restated_to_the_round_that_retries_it(monk
         analyses=[],
         weakness_hypotheses=[
             WeaknessHypothesis(
+                evidence_status="supported",
                 invariant="The destination must stay inside its allocated object.",
                 causal_operation="copies a caller-supplied length",
                 demonstrated_effect="writes past the destination object",
@@ -652,8 +718,10 @@ class TestChainTerminalScope:
         from vdentify.schemas.models import WeaknessHypothesis
 
         fields = {
+            "evidence_status": "supported",
             "invariant": "The destination must stay inside its allocated object.",
             "causal_operation": "copies a length derived from a divergent cursor",
+            "exploitation_primitive": "Write beyond the destination object extent.",
             "demonstrated_effect": "writes past the destination object",
             "causal_chain": [
                 "The guard compares the decoded length against a derived span.",
@@ -695,7 +763,7 @@ class TestChainTerminalScope:
         assert "chain_terminal_cwe_id" in message
         assert "memcpy" in message
 
-    def test_a_hypothesis_with_no_chain_yet_is_not_asked(self):
+    def test_an_unresolved_hypothesis_with_no_frontier_is_sent_back(self):
         from vdentify.agents.crew import _investigation_label_check
 
         check = _investigation_label_check({}, {})
@@ -704,8 +772,29 @@ class TestChainTerminalScope:
             hypothesis_refutations=[],
         )
 
-        # A record still gathering evidence cannot answer where its chain ends,
-        # and spending a retry on that question would buy nothing.
+        message = check(typed)
+
+        assert "frontier_requests" in message
+
+    def test_an_unresolved_hypothesis_with_a_frontier_is_accepted(self):
+        from vdentify.agents.crew import _investigation_label_check
+
+        check = _investigation_label_check({}, {})
+        typed = SimpleNamespace(
+            weakness_hypotheses=[
+                SimpleNamespace(
+                    invariant="The relationship remains unresolved.",
+                    refines="",
+                    evidence_status="unresolved",
+                    causal_chain=[],
+                    chain_terminal_cwe_id="",
+                    change_labels=[],
+                    frontier_requests=[object()],
+                ),
+            ],
+            hypothesis_refutations=[],
+        )
+
         assert check(typed) == ""
 
     def test_the_answer_survives_the_ledger_the_next_round_reads(self):
@@ -743,6 +832,7 @@ def test_an_incomplete_hypothesis_is_offered_no_classification_label(monkeypatch
         analyses=[],
         weakness_hypotheses=[
             WeaknessHypothesis(
+                evidence_status="supported",
                 invariant="The destination must stay inside its allocated object.",
                 causal_operation="copies a caller-supplied length",
                 demonstrated_effect="writes past the destination object",
@@ -755,7 +845,7 @@ def test_an_incomplete_hypothesis_is_offered_no_classification_label(monkeypatch
         candidate, investigation, "CWE-787: Out-of-bounds Write",
     )
 
-    assert "The valid labels are exactly: (none)" in task.description
+    assert "all proposed alternatives not retained in cwe_chain:\n(none)" in task.description
 
 
 def test_labelled_evidence_context_names_change_units_by_label_not_digest():
@@ -799,6 +889,7 @@ def test_labelled_investigation_context_names_each_hypothesis_by_label():
 
     def hypothesis(effect: str) -> WeaknessHypothesis:
         return WeaknessHypothesis(
+            evidence_status="supported",
             invariant="The destination must stay inside its allocated object.",
             causal_operation="copies a caller-supplied length",
             demonstrated_effect=effect,
@@ -888,7 +979,14 @@ def test_typed_output_guardrail_accepts_an_answer_whose_labels_all_resolve():
         _investigation_label_check({"H1": "digest-a"}, {"C1": "change-a"}),
     )
     output = _investigation_output(
-        hypotheses=[SimpleNamespace(refines="H1", change_labels=["C1"], invariant="i")],
+        hypotheses=[
+            SimpleNamespace(
+                refines="H1",
+                change_labels=["C1"],
+                invariant="i",
+                evidence_status="supported",
+            ),
+        ],
         refutations=[SimpleNamespace(hypothesis_label="H1")],
     )
 
@@ -1536,9 +1634,12 @@ def test_investigation_task_permits_an_empty_hypothesis_list():
 
     template = " ".join(INVESTIGATION_TASK_TEMPLATE.lower().split())
 
-    assert "emit zero or more weaknesshypothesis records" in template
-    assert "emit no hypothesis only when the evidence establishes neither" in template
-    assert "retain a hypothesis as unresolved" in template
+    assert "return candidateinvestigation according to its schema" in template
+    assert "no hypothesis and no request makes it rejected" in template
+    assert (
+        "a concrete operation plus a plausible invariant relationship may remain unresolved"
+        in template
+    )
     assert "emit one weaknesshypothesis per plausible causal primitive" not in template
 
 
@@ -1553,8 +1654,10 @@ def test_investigation_task_asks_for_object_extent_only_where_it_applies():
 
     template = " ".join(INVESTIGATION_TASK_TEMPLATE.lower().split())
 
-    assert "when a hypothesis depends on an object's extent" in template
-    assert "do not require an extent claim for hypotheses whose semantics do not" in (template)
+    assert (
+        "identify object extent only for hypotheses whose semantics depend on an extent"
+        in template
+    )
     assert "state the extent of the object the operation accesses" not in template
 
 
@@ -1564,7 +1667,7 @@ def test_investigation_task_generalizes_its_do_not_infer_rule():
 
     template = " ".join(INVESTIGATION_TASK_TEMPLATE.lower().split())
 
-    assert "do not infer semantics from operation names, categories, syntactic" in (template)
+    assert "do not infer semantics from names, familiar patch shapes, constants" in template
     for primed in ("ownership operation", "bookkeeping operation", "allocator, callback"):
         assert primed not in template
 
@@ -1684,8 +1787,8 @@ class TestAnalysisSkillObligations:
         bodies = _skill_bodies()
 
         for name in ("arithmetic-domain-consumer", "bounds-capacity-guard"):
-            assert "two genuinely separate primitives" in bodies[name], name
-            assert "one semantic change backs one finding" in bodies[name].lower(), name
+            assert "separate primitives" in bodies[name], name
+        assert "retain both as unresolved rivals" in bodies["bounds-capacity-guard"]
 
     def test_bounds_reachability_is_control_flow_not_attacker_reach(self):
         """Undefined "reachable" sent a run to callers hunting external influence.
@@ -1886,6 +1989,14 @@ class TestAddedFamilyObligations:
         body = _skill_bodies()["managed-reachability-root"]
 
         assert "not a side missing the record" in body
+
+    def test_managed_reachability_root_is_not_displaced_by_registry_capacity(self):
+        body = _skill_bodies()["managed-reachability-root"]
+
+        assert "may itself require bounded backing storage" in body
+        assert "cursor, an end/capacity value, or a growth routine" in body
+        assert "before treating the change as a bounds-only guard" in body
+        assert "does not establish that the registry is scanned" in body
 
 
 def test_a_pillar_classification_is_rejected_before_it_costs_an_evidence_round():

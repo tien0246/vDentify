@@ -19,6 +19,7 @@ describe("detectReport", () => {
           root_cause: "Missing length check before memcpy.",
           patch_description: { what_changed: "Added bounds check", how_it_fixes: "Prevents overflow" },
           severity: "critical",
+          analysis_status: "supported",
           exploitability: "Remotely exploitable via crafted input.",
           attack_vectors: ["network"],
           source_function: "recv_packet",
@@ -36,6 +37,7 @@ describe("detectReport", () => {
     expect(report!.findings).toHaveLength(1)
     const finding = report!.findings[0]!
     expect(finding.severity).toBe("critical")
+    expect(finding.analysisStatus).toBe("supported")
     expect(finding.functionName).toBe("parse_record")
     expect(finding.cweId).toBe("CWE-787")
     expect(finding.callChain).toEqual(["recv_packet", "parse_record", "memcpy"])

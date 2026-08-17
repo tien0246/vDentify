@@ -80,10 +80,24 @@ drift; a family present in one and absent from the other privileged whichever se
 analyst read first.
 
 CrewAI discloses each skill progressively: at agent setup the analyst sees only
-`<skill name="…">description</skill>` for each (about 255 characters apiece), and a
-loader tool fetches the obligations of the one it reaches for. A candidate's prompt
-therefore carries the catalog plus at most the procedures actually loaded, not every
-body.
+`<skill name="…">description</skill>` for unselected procedures. Procedures chosen by
+the deterministic selector are pre-activated at `INSTRUCTIONS` disclosure, so all of
+their proof obligations enter that candidate's context before analysis starts. The
+analyst evaluates every selected procedure whose required objects and operations are
+present and compares their distinguishing obligations; selection is not a menu from
+which it chooses the first plausible family. Unselected procedures remain loadable at
+metadata level when later evidence identifies another family.
+
+Coverage is typed rather than inferred from prose. Every selected procedure ID must
+appear in a hypothesis' `procedure_ids` or in an evidence-backed
+`procedure_refutations` entry. The deterministic round gate rejects omissions,
+unselected IDs, and refutations whose evidence references resolve to nothing.
+
+Prompt ownership is deliberate: the investigation task contains candidate scope,
+evidence, selected-procedure comparison, history, and output intent only. Tool-specific
+semantics live in MCP tool descriptions; field semantics live in Pydantic schemas; label,
+procedure-coverage, status, and provenance invariants live in guardrails. Regression
+tests cap the static investigation and classification templates at 900 and 600 words.
 
 Fifteen families are covered:
 
@@ -118,7 +132,7 @@ own proof obligations — one skill can support many taxonomy records, and class
 stays in stage ②. Where two families can hold one chain (a wrong computation reaching a
 memory access; a release repeated versus a use after release; an absent write versus a
 returned failure value), **both** procedures state the boundary, because the analyst may
-load only one of them.
+need to compare both rather than commit to the first syntactic fit.
 
 Concurrency arrived late for a reason worth recording: `authorization-state-precondition`
 originally claimed to cover locks, but establishing a precondition and holding one across
@@ -131,52 +145,21 @@ name and hexadecimal address as separate fields. A finding must copy one schedul
 identity; the scope gate rejects callers, callees, neighbouring candidates, and composite
 display labels rather than attempting to parse a model-generated identity string.
 
-`CandidatePipeline` fulfils outstanding evidence requests deterministically (via the
-BinQL work-order executor) and re-runs the stage for a bounded number of rounds
-(`max_evidence_rounds`, default 2). Because rounds refine one candidate, an
-agent-output error — a malformed identity, an unknown evidence reference, or a ledger
-violation — costs a round rather than the candidate: the pipeline records it and
-retries while rounds remain. On the final round, an assessment an earlier round already
-passed through every gate is retained and keeps the terminal state its own gates earn
-(`_retain_accepted_assessment`), with `failure_category` left at `agent_error` so the
-failed round still surfaces as a diagnostic. Only a candidate with nothing accepted
-becomes `agent_error`.
+`CandidatePipeline` fulfils outstanding evidence requests deterministically and
+runs bounded refinement rounds. When the budget is exhausted, an assessment that has
+already passed the finding gate remains reportable; exhausting refinement does not
+reverse evidence the run already accepted.
 
-Each round is normally given the hypothesis ledger, which is what lets it refine an
-earlier reading. When the ledger contains only one repeatedly supported reading, the
-next round may be given an independent starting point so the result is not determined
-by one earlier model response.
+Every round receives the latest non-refuted revision of every standing hypothesis.
+This lets the analyst continue the same causal claim through `refines=H<n>` instead
+of creating a second digest when new evidence changes its wording.
 
 The ledger reaches the analyst as labels (`H1`, `H2`, …), never as the content digests
-it is keyed on, and a refinement continues a claim by naming its label in `refines`
-rather than by reproducing an identifier. See "Labels" in
-[`schemas.md`](schemas.md) — no stage asks an agent to author or copy a pipeline
-identifier, because a mis-transcribed digest is indistinguishable from a different
-record and costs either a whole round or a silently dropped finding.
-
-`_priors_for_round` therefore withholds the ledger while the run holds a single
-never-refuted reading that a round has already restated, or on the last round, where
-restating is the one outcome that cannot improve on what is recorded. The investigation
-then draws independently, at no extra cost — the round was already going to run.
-
-An independent draw is reconciled with evidence-citing, non-refuted readings from the
-ledger. This preserves alternatives without turning a later response into an implicit
-replacement of earlier evidence. More rounds do not guarantee a better classification;
-each retained reading must still pass the deterministic evidence gates.
-
-A supported hypothesis that the taxonomy stage classifies nothing from is an
-agent-output shortfall, not a limit of the pipeline, so it costs a round like any other
-and the stage is asked again while rounds remain. Failing at once abandoned candidates
-with rounds still unused — one run gave up at round 2 of 5 while holding a supported
-`CWE-416` hypothesis, and the same hypothesis did classify on other attempts.
-
-Running out of rounds means refinement stopped, not that the findings are unsupported,
-so exhaustion applies the same terminal decision the in-loop exit applies: `supported`
-when the retained assessment satisfies `_supported_gate_satisfied`, `insufficient` only
-otherwise. Failing unconditionally there discarded classified findings — a round that
-classified a finding *and* asked one further question kept the loop going on the request,
-the rounds ran out, and an assessment that had passed every gate was reported as
-insufficient and excluded from the report.
+it is keyed on. The prompt asks for an independent re-derivation from current evidence:
+a prior is not presumed correct, but the same causal claim must refine its existing
+label. A materially different claim receives a new hypothesis; contradictory evidence
+uses the refutation channel. No later reconciliation step revives a hypothesis omitted
+from the current answer.
 
 A work order whose tool reports the record as **unobtainable** settles that request for
 good. `cli._evidence_failure_payload` normalizes every tool failure to
@@ -195,29 +178,16 @@ distinct from local def-use (`list_local_def_use_edges`,
 `check_local_microcode_def_use`); only assembly-verified edges count as
 direct machine-level transitions.
 
-`CandidateInvestigation.conclusion` is **derived, not declared**. The hypotheses and the
-evidence requests already fix the answer in three of the four cases: hypotheses with
-nothing left to ask is `supported`, no hypotheses with a request outstanding is
-`unresolved`, and neither is `rejected`. Only holding a hypothesis *while* still seeking
-evidence is a real judgement, so that is the one cell left to the analyst. Enforcing the
-stated label instead made the field's default (`unresolved`) the strictest option — it is
-the only value carrying a further obligation — so an analyst that finished with nothing to
-report and nothing left to ask emitted an object that could not validate at all. Because a
-schema violation surfaces as a call failure, the identical request was then retried until
-the candidate died rather than being recorded as a rejection. A dismissal whose
-`conclusion_reason` is shorter than `REJECTION_RATIONALE_MIN_CHARS` is downgraded to
-`unresolved` for the same reason: dismissal ends a candidate, so an unexplained one buys
-another round instead of standing, and raising would only repeat the same request.
+`CandidateInvestigation.conclusion` is derived from per-hypothesis
+`evidence_status`. If any hypothesis is `supported`, the candidate conclusion is
+`supported`; hypotheses whose required semantic edge is still missing keep the
+conclusion `unresolved` even when no remaining tool can answer the gap. With no
+hypothesis, an outstanding request is `unresolved` and no request is `rejected`.
 
-`supported` carries one further condition, and for the same reason. The finding gate keeps
-a finding only when its hypothesis cites evidence, names an `exploitation_primitive`, and
-carries at least `CAUSAL_CHAIN_MIN_STEPS` ordered `causal_chain` entries, while both of
-those fields default to empty. A supported conclusion without one such hypothesis
-therefore described a claim the report could not carry: the finding was classified and
-then discarded once the rounds ran out, leaving neither a finding nor anything left to
-ask. Such a conclusion is downgraded to `unresolved`, which buys the round that can supply
-the missing steps, and the fields stay optional so a hypothesis under test remains
-expressible.
+A hypothesis may be `supported` only when it cites evidence, names an
+`exploitation_primitive`, and carries at least `CAUSAL_CHAIN_MIN_STEPS` ordered
+steps. Missing structure downgrades that hypothesis to `unresolved`; absence of a
+request never upgrades it.
 
 The classification stage is offered a label only for a hypothesis satisfying that whole
 gate condition — `vdentify.schemas.labels.classifiable`. Guaranteeing one complete
@@ -279,10 +249,10 @@ value cannot also sit unchanged in the other side's evidence, because then it
 distinguishes nothing and cannot carry a before-side-only defect. A finding that states
 no address is untouched: an argument from structure is outside what an address check can
 speak to.
-One semantic change may back only one finding — two hypotheses over a single changed
-hunk are competing readings, not two vulnerabilities — so the strongest claim by
-`_finding_rank` takes the change and the others are dropped. Resolving by rank rather
-than by list position keeps the outcome independent of the order the model emitted.
+One semantic change may carry rival unresolved hypotheses until evidence distinguishes
+them. `evidence_status` leads `_finding_rank`: a supported reading displaces an
+unresolved rival, while supported rivals are resolved by evidence strength rather than
+list position. Distinct established layers of one causal chain remain one hypothesis.
 Which changes a hypothesis claims comes from its own `change_labels`. Every hypothesis
 used to be handed the candidate's whole change list, because nothing asked the analyst
 which change a claim explained, and this gate then read that as the first finding
@@ -294,6 +264,15 @@ merely shared a change id with a sibling, dropped the candidate to `insufficient
 took a well-supported finding down with it. Dropped findings are reported as
 agent-output diagnostics, and a round whose findings are *all* dropped is retried
 rather than read as evidence that the change is benign.
+
+Every unresolved hypothesis carries its own `frontier_requests`. The deterministic
+fallback expands cited and changed helpers side-by-side: read up to three helper bodies
+per round, list their resolved callees, read relevant children, and search bounded call
+paths to unresolved operations. Expansion is initially limited to two callee rings.
+When a managed-reachability procedure is selected, this body/call-graph frontier runs
+before the generic call-argument sweep. Exhausting the evidence-round budget preserves
+the unresolved finding and emits `evidence_budget_exhausted`; it does not erase the
+remaining requests.
 
 A candidate whose round concluded the change was not security relevant enters *negative
 review*: `_derive_negative_review_work_orders` schedules the evidence that would prove

@@ -26,6 +26,7 @@ def test_candidate_investigation_normalizes_cwe_hypotheses():
         analyses=[],
         weakness_hypotheses=[
             WeaknessHypothesis(
+                evidence_status="supported",
                 invariant="The state must remain within the accepted domain.",
                 causal_operation="The changed operation consumes an unchecked state.",
                 demonstrated_effect="An unsupported state reaches the operation.",
@@ -44,6 +45,7 @@ def test_candidate_investigation_normalizes_cwe_hypotheses():
 
 def _hypothesis() -> WeaknessHypothesis:
     return WeaknessHypothesis(
+        evidence_status="supported",
         invariant="The state must remain within the accepted domain.",
         causal_operation="The changed operation consumes an unchecked state.",
         demonstrated_effect="An unsupported state reaches the operation.",
@@ -73,6 +75,7 @@ def test_an_investigation_that_found_and_wants_nothing_is_a_rejection():
 def _established_hypothesis() -> WeaknessHypothesis:
     """A hypothesis carrying what a finding classified from it has to cite."""
     return _hypothesis().model_copy(update={
+        "evidence_status": "supported",
         "exploitation_primitive": "Drive the operation with an unaccepted state.",
         "causal_chain": [
             "The caller supplies a state the operation does not accept.",
@@ -104,6 +107,21 @@ def test_an_incomplete_hypothesis_cannot_carry_a_supported_conclusion():
         analyses=[],
         weakness_hypotheses=[_hypothesis()],
         conclusion="supported",
+    )
+
+    assert investigation.conclusion == "unresolved"
+
+
+def test_a_complete_but_unresolved_hypothesis_is_not_promoted_when_requests_end():
+    hypothesis = _established_hypothesis().model_copy(
+        update={"evidence_status": "unresolved"},
+    )
+
+    investigation = CandidateInvestigation(
+        candidate_id="candidate-1",
+        analyses=[],
+        weakness_hypotheses=[hypothesis],
+        evidence_requests=[],
     )
 
     assert investigation.conclusion == "unresolved"
@@ -809,7 +827,7 @@ def test_the_impact_link_is_the_selected_record():
     A chain naming one impact and a headline record naming another would report a
     weakness the chain never reached.
     """
-    with pytest.raises(ValidationError, match="impact"):
+    with pytest.raises(ValidationError, match="selected"):
         _chain_adjudication(selected_cwe_id="CWE-787")
 
 
@@ -869,8 +887,8 @@ def test_one_record_cannot_hold_two_places_in_the_chain():
         _chain_adjudication(cwe_chain=duplicated)
 
 
-def test_a_chain_naming_no_impact_cannot_stand():
-    """Without an impact link the chain never says which record was reported."""
+def test_a_chain_without_an_impact_selects_its_final_layer():
+    """Semantic roles are optional positions, not required slots."""
     from vdentify.schemas.models import CweChainLink
 
     rootless = [
@@ -882,8 +900,12 @@ def test_a_chain_naming_no_impact_cannot_stand():
         ),
     ]
 
-    with pytest.raises(ValidationError, match="impact"):
-        _chain_adjudication(cwe_chain=rootless)
+    adjudication = _chain_adjudication(
+        selected_cwe_id="CWE-1284",
+        cwe_chain=rootless,
+    )
+
+    assert adjudication.cwe_chain[-1].cwe_id == adjudication.selected_cwe_id
 
 
 def test_an_adjudication_without_a_chain_stays_valid():

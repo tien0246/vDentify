@@ -293,8 +293,14 @@ def _resolve_classification_labels(
 
     classification.candidate_id = candidate.candidate_id
     recorded_labels = hypothesis_labels(recorded_hypotheses)
+    hypotheses_by_id = {
+        hypothesis.hypothesis_id: hypothesis for hypothesis in recorded_hypotheses
+    }
     for finding in classification.findings:
         finding.hypothesis_id = recorded_labels.get(finding.hypothesis_label, "")
+        hypothesis = hypotheses_by_id.get(finding.hypothesis_id)
+        if hypothesis is not None:
+            finding.analysis_status = hypothesis.evidence_status
         finding.hypothesis_label = ""
     for adjudication in classification.cwe_adjudications:
         adjudication.hypothesis_id = recorded_labels.get(
@@ -306,54 +312,6 @@ def _resolve_classification_labels(
         for adjudication in classification.cwe_adjudications
         if adjudication.hypothesis_id
     ]
-
-
-def _reconciled_hypotheses(
-    current: list[Any],
-    retained: "tuple[Any, ...]",
-) -> list[Any]:
-    """Return this round's readings plus the established ones it left out.
-
-    A round given no priors draws independently, which is how the run reaches a
-    second reading of one change at all. Its output then replaces the previous
-    round's, so anything the earlier round established has to be put back or
-    breaking the anchoring simply trades one single sample for another.
-
-    Only non-refuted readings that cite evidence are carried forward — an uncited
-    one could not be classified from either round — and order puts the current draw
-    first so the stage reads this round's reasoning before the retained alternative.
-    """
-    from vdentify.schemas.models import WeaknessHypothesis
-
-    latest = {revision.hypothesis_id: revision for revision in retained}
-    refuted_ids = {
-        hypothesis_id
-        for hypothesis_id, revision in latest.items()
-        if revision.action == "refute"
-    }
-    seen = {
-        hypothesis.hypothesis_id
-        for hypothesis in current
-        if hypothesis.action != "refute"
-        and hypothesis.hypothesis_id not in refuted_ids
-    }
-    recovered: list[Any] = []
-    filtered_current = [
-        hypothesis
-        for hypothesis in current
-        if hypothesis.action != "refute"
-        and hypothesis.hypothesis_id not in refuted_ids
-    ]
-    for revision in latest.values():
-        if (
-            revision.action == "refute"
-            or revision.hypothesis_id in seen
-            or not revision.evidence_ids
-        ):
-            continue
-        seen.add(revision.hypothesis_id)
-        recovered.append(WeaknessHypothesis.model_validate(revision.model_dump()))
-    return [*filtered_current, *recovered]
 
 
 def _unfulfilled_evidence_requests(
@@ -483,6 +441,7 @@ _PRESERVED_REPORT_FIELDS = (
     "edge_evidence",
     "ordered_evidence",
     "confidence",
+    "analysis_status",
     "feature_context",
     "exploitation_primitive",
     "trigger_analysis",
@@ -959,6 +918,7 @@ def run_analysis(
                             if work_order.related_functions
                             else ""
                         ),
+                        max_depth=work_order.max_depth or 6,
                     )
                 elif work_order.kind == "assembly_diff":
                     paired_selector = work_order.paired_function_name_or_address.strip()
@@ -1183,20 +1143,18 @@ def run_analysis(
                 if hypothesis.hypothesis_id not in refuted_ids
             })
             investigation.weakness_hypotheses = list(retained_hypotheses.values())
+            investigation.evidence_requests = [
+                *investigation.evidence_requests,
+                *(
+                    request
+                    for hypothesis in investigation.weakness_hypotheses
+                    if hypothesis.evidence_status == "unresolved"
+                    for request in hypothesis.frontier_requests
+                ),
+            ]
             investigation.evidence_requests = _unfulfilled_evidence_requests(
                 investigation.evidence_requests,
                 candidate.targeted_evidence,
-            )
-            # A round that drew independently must not silently discard what an
-            # earlier round established: without this, breaking the analyst's
-            # anchoring simply let a later, worse draw overwrite a better one —
-            # observed replacing an evidence-backed proposal with an unrelated
-            # reading. Both non-refuted readings may reach the taxonomy stage,
-            # where the classifier must still select only the effect supported by
-            # concrete evidence.
-            investigation.weakness_hypotheses = _reconciled_hypotheses(
-                investigation.weakness_hypotheses,
-                call.established_hypotheses,
             )
             # The same predicate the classification task's label set is built from, so
             # the labels it offers and the list this resolves them against agree.
@@ -1220,6 +1178,7 @@ def run_analysis(
                         hypothesis_refutations=(
                             investigation.hypothesis_refutations
                         ),
+                        procedure_refutations=investigation.procedure_refutations,
                         conclusion=investigation.conclusion,
                         conclusion_reason=investigation.conclusion_reason,
                         conclusion_evidence_ids=(
@@ -1345,6 +1304,7 @@ def run_analysis(
                 cwe_adjudications=classification.cwe_adjudications,
                 weakness_hypotheses=investigation.weakness_hypotheses,
                 hypothesis_refutations=investigation.hypothesis_refutations,
+                procedure_refutations=investigation.procedure_refutations,
                 conclusion=investigation.conclusion,
                 conclusion_reason=investigation.conclusion_reason,
                 conclusion_evidence_ids=investigation.conclusion_evidence_ids,

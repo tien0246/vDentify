@@ -744,6 +744,7 @@ class TestReconcileReportFindings:
             "edge_evidence": [],
             "ordered_evidence": [],
             "confidence": 0.9,
+            "analysis_status": "unresolved",
             "feature_context": "",
             "exploitation_primitive": "",
             "trigger_analysis": "",
@@ -754,7 +755,11 @@ class TestReconcileReportFindings:
     def test_classified_fields_are_pinned_to_source(self):
         from vdentify.cli import _reconcile_report_findings
 
-        candidate = self._finding(root_cause="TRUE code-derived cause", confidence=0.7)
+        candidate = self._finding(
+            root_cause="TRUE code-derived cause",
+            confidence=0.7,
+            analysis_status="supported",
+        )
         # Same identity, but the report writer altered non-identity evidence fields.
         report_entry = self._finding(root_cause="LLM rewrote this", confidence=0.1)
         report = SimpleNamespace(findings=[report_entry])
@@ -763,6 +768,8 @@ class TestReconcileReportFindings:
 
         assert report_entry.root_cause == "TRUE code-derived cause"
         assert report_entry.confidence == 0.7
+        assert report_entry.analysis_status == "supported"
+
 
 class TestUnfulfilledEvidenceRequests:
     """The CLI filter must use the pipeline's complete-function request identity."""
@@ -845,6 +852,7 @@ class TestLabelResolution:
         from vdentify.schemas.models import WeaknessHypothesis
 
         fields = {
+            "evidence_status": "supported",
             "invariant": "The destination must stay inside its allocated object.",
             "causal_operation": "copies a caller-supplied length",
             "demonstrated_effect": "writes past the destination object",

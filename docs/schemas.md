@@ -165,6 +165,7 @@ way an agent obtains additional evidence.
 | `source_instruction_address` | `str` | `""` | Instruction the value flows from |
 | `sink_instruction_address` | `str` | `""` | Instruction the value flows to |
 | `length` | `int \| None` | `None`, `1 ≤ x ≤ 4096` | Byte length for memory reads |
+| `max_depth` | `int \| None` | `None`, `1 ≤ x ≤ 12` | Bound for call-path traversal |
 | `reason` | `str` | required, `min_length=10` | Why the evidence is needed |
 | `related_functions` | `list[str]` | `[]` | Ordered functions for chain queries |
 
@@ -274,13 +275,15 @@ The stage's `output_pydantic`.
 | `analyses` | `list[DeepAnalysisEntry]` | required | Per-function change analysis |
 | `weakness_hypotheses` | `list[WeaknessHypothesis]` | `[]` | Code-supported security concerns |
 | `hypothesis_refutations` | `list[HypothesisRefutation]` | `[]` | Earlier hypotheses this round's evidence contradicts |
+| `procedure_refutations` | `list[AnalysisProcedureRefutation]` | `[]` | Evidence-backed reasons selected procedures do not apply |
 | `evidence_requests` | `list[EvidenceRequest]` | `[]` | Gaps to fill before the next round |
 | `conclusion` | `Literal["supported","rejected","unresolved"]` | `"unresolved"` | Round outcome |
 | `conclusion_reason` | `str` | `""` | Rationale; `min_length=20` when `rejected` |
 
-`validate_conclusion` requires a hypothesis for `supported`, forbids hypotheses and
-evidence requests for `rejected`, requires an evidence request for `unresolved`, and
-rejects a round that both refutes a label and continues it through `refines`. The
+`validate_conclusion` aggregates `WeaknessHypothesis.evidence_status`: any supported
+hypothesis makes the conclusion supported; otherwise hypotheses or requests make it
+unresolved, and neither makes it rejected. It also rejects a round that both refutes a
+label and continues it through `refines`. The
 comparison runs in label space because that is the only space both sides share at parse
 time — comparing derived `hypothesis_id` values could not detect it at all, since
 refining a claim's text changes its content digest.
@@ -300,18 +303,21 @@ A candidate weakness awaiting taxonomy comparison. Subclass of `HypothesisRevisi
 | `hypothesis_id` | `str` | `""` (derived) | `SkipJsonSchema`; filled by `assign_hypothesis_id`, or taken from `refines` |
 | `refines` | `str` | `""` | Label of the earlier claim this continues; empty for a new claim |
 | `action` | `Literal["propose","support","refute"]` | `"support"` | Ledger action; pipeline-assigned, hidden from the model |
+| `evidence_status` | `Literal["supported","unresolved"]` | required | Whether every required semantic edge is established |
 | `invariant` | `str` | required, `min_length=10` | Security invariant the evidence may establish |
 | `causal_operation` | `str` | required, `min_length=5` | Operation that may violate the invariant |
 | `exploitation_primitive` | `str` | `""` | Capability established by static evidence; required for a classifiable claim |
 | `demonstrated_effect` | `str` | required, `min_length=5` | Effect the evidence supports |
 | `causal_chain` | `list[str]` | `[]` | Ordered steps from violation to effect; `CAUSAL_CHAIN_MIN_STEPS` for a classifiable claim |
-| `chain_terminal_cwe_id` | `str` | `""` | Record for the operation the last `causal_chain` step performs |
+| `chain_terminal_cwe_id` | `str` | `""` | Weakness semantics established by the final causal step; may be empty while unresolved |
 | `candidate_cwe_ids` | `list[str]` | required, 1–6 entries | Retrieval keys, not classifications |
 | `change_labels` | `list[str]` | `[]` | Labels of the change units this claim explains |
 | `change_ids` | `list[str]` | `[]` | `SkipJsonSchema`; resolved from `change_labels` |
 | `evidence_refs` | `list[HypothesisEvidenceRef]` | `[]` | Records this hypothesis relies on, cited by side and function |
 | `evidence_ids` | `list[str]` | `[]` | Resolved from `evidence_refs`; pipeline-assigned |
 | `uncertainty` | `str` | `""` | Evidence gap distinguishing the alternatives |
+| `frontier_requests` | `list[EvidenceRequest]` | `[]` | Executable requests for this unresolved hypothesis' missing semantic edges |
+| `procedure_ids` | `list[str]` | `[]` | Pre-activated procedures whose obligations this hypothesis evaluates |
 
 Validators:
 
@@ -321,10 +327,9 @@ Validators:
 - `validate_change_labels` (field validator) requires `C<n>` form and deduplicates.
 - `scope_covers_the_chain_terminal` (model validator) canonicalises
   `chain_terminal_cwe_id` and appends it to `candidate_cwe_ids` when it is absent, so
-  the record for the operation the chain ends at is always in the scope the
-  classification stage may select from. An empty answer is accepted here because the
-  same model restores checkpoints; `_investigation_label_check` is what asks the model
-  for it, and only once `causal_chain` has steps.
+  an established terminal record is always in the classification scope.
+- `supported_status_requires_a_complete_claim` downgrades a status to unresolved when
+  the exploitation primitive or minimum causal chain is missing.
 - `assign_hypothesis_id` (model validator) sets `hypothesis_id` to the first 24 hex
   characters of the sha256 of the canonical JSON of `{invariant, causal_operation,
   demonstrated_effect}`, so an unchanged claim keeps one identity across rounds. That
@@ -409,6 +414,7 @@ A classified finding.
 | `exploitability` | `str` | required, `min_length=5` | Effect, primitive, remaining uncertainty |
 | `attack_vectors` | `list[str]` | required, `min_length=1` | Attack vectors |
 | `confidence` | `float` | required, `0.0 ≤ x ≤ 1.0` | Agent confidence |
+| `analysis_status` | `Literal["supported","unresolved"]` | `"unresolved"` | `SkipJsonSchema`; copied from the classified hypothesis in Python |
 | `source_function` | `str \| None` | `None` | External influence entry point |
 | `sink_function` | `str \| None` | `None` | Operation where the effect occurs |
 | `call_chain` | `list[str]` | `[]` | Ordered reachability chain; not value-flow evidence |
@@ -442,7 +448,9 @@ The taxonomy decision for one hypothesis: `hypothesis_label` (resolved to
 `rejected_cwe_ids`, at least one supporting `evidence_id`, and a `rationale`
 (`min_length=20`). Both CWE fields must match `CWE-NNN` exactly, and
 `validate_distinct_alternatives` rejects a selected CWE that also appears in
-`rejected_cwe_ids`.
+`rejected_cwe_ids`. In a non-empty `cwe_chain`, root-cause and impact roles are
+optional semantic positions and may each appear at most once. The final link, or the
+impact link when present, must carry `selected_cwe_id`.
 
 ### `CallEdgeEvidence`
 
@@ -459,8 +467,8 @@ names resolve to exactly one recorded edge.
 
 Only `direct` transitions can be established by this pipeline —
 `verify_call_chain` resolves recorded call edges, and a callback, an interpreter
-dispatch, or an inferred step is not one. A finding carrying any other kind is
-reported as supported rather than verified.
+dispatch, or an inferred step is not one. A hypothesis depending on another kind
+remains unresolved unless separate evidence establishes that semantic transition.
 
 ### `StaticEvidenceStep`
 
@@ -508,6 +516,7 @@ One vulnerability in the final report.
 | `edge_evidence` | `list[CallEdgeEvidence]` | `[]` | Evidence per call-chain transition |
 | `ordered_evidence` | `list[StaticEvidenceStep]` | `[]` | Ordered static events |
 | `confidence` | `float \| None` | `None`, `0.0 ≤ x ≤ 1.0` | Agent confidence |
+| `analysis_status` | `Literal["supported","unresolved"]` | `"unresolved"` | `SkipJsonSchema`; re-pinned from the candidate finding |
 | `feature_context` | `str` | `""` | Affected subsystem |
 | `exploitation_primitive` | `str` | `""` | Exploitation primitive |
 | `trigger_analysis` | `str` | `""` | How to trigger from external input |

@@ -45,7 +45,7 @@ For a hypothesis using this procedure, establish every proof obligation separate
 Reachability in obligations 3 and 4 is control flow inside the changed function: a path its
 own branches admit and a value its own operations can produce. Whether an external input can
 drive that value is a question about exploitability, not about the extent, and it is recorded
-in uncertainty and in the verification state rather than gating the claim. Leaving the extent
+in uncertainty and analysis status rather than gating the claim. Leaving the extent
 claim unmade because no caller could be shown to supply the value reports the mechanism and
 withholds the violated invariant.
 5. Show that the after side's constraint — a comparison, clamp, or capacity check — dominates
@@ -65,9 +65,10 @@ Where the indexing value is produced by a changed computation, this procedure st
 hypothesis once the evidence establishes that the access leaves the extent: the extent is the
 violated invariant and the computation is a step in the causal chain. arithmetic-domain-consumer
 owns it only while the access stays inside the object and the defect is the value itself. Use
-both procedures only for two genuinely separate primitives, and never to split one
-cause-and-access claim into a pair — one semantic change backs one finding, so the pair competes
-and only one survives.
+both procedures for separate primitives. When the same syntax admits both readings and neither
+set of obligations is complete, retain both as unresolved rivals. Once one procedure is
+supported, it displaces an unresolved rival for the same primitive; do not split one established
+cause-and-access chain into duplicate findings.
 
 That competition is between two descriptions of one access. It does not apply to the distinct
 accesses obligation 2 requires a hypothesis for: those are separated by the instruction each

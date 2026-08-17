@@ -80,8 +80,8 @@ not proof of attacker control, so never describe either as demonstrated taint.
 
 4. RISK ASSESSMENT (overall_risk_assessment):
    Provide a holistic risk evaluation:
-   • Aggregate severity from the classified findings
-   • State material evidence gaps and uncertainty explicitly
+   • Aggregate severity from analysis_status=supported findings
+   • Discuss analysis_status=unresolved findings and their evidence gaps separately
    • Assess whether vulnerabilities can be chained for greater impact
    • Consider the attack surface (remote vs local, authenticated vs unauth)
    • Note any mitigating factors
@@ -101,7 +101,7 @@ not proof of attacker control, so never describe either as demonstrated taint.
 
 DATA INTEGRITY RULES:
 • NEVER fabricate data that wasn't provided by upstream agents
-• Function names, addresses, CWE IDs, and severity MUST exactly \
+• Function names, addresses, CWE IDs, severity, and analysis_status MUST exactly \
   match the VulnAnalysisResult findings
 • If the Vuln Analysis Agent found 0 vulnerabilities, the report should reflect \
   that with total_findings=0 and an appropriate executive summary

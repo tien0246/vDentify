@@ -1,4 +1,5 @@
 from vdentify.schemas.models import (
+    AnalysisProcedureRefutation,
     CandidateAssessment,
     CandidateClassification,
     CandidateFunction,
@@ -35,6 +36,7 @@ from vdentify.schemas.models import (
 )
 
 __all__ = [
+    "AnalysisProcedureRefutation",
     "CandidateAssessment",
     "CandidateClassification",
     "CandidateFunction",

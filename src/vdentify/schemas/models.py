@@ -297,6 +297,7 @@ class EvidenceRequest(BaseModel):
     source_instruction_address: str = ""
     sink_instruction_address: str = ""
     length: int | None = Field(default=None, ge=1, le=4096)
+    max_depth: int | None = Field(default=None, ge=1, le=12)
     reason: str = Field(min_length=10)
     related_functions: list[str] = Field(default_factory=list)
 
@@ -380,6 +381,15 @@ class HypothesisRefutation(BaseModel):
     )
 
 
+class AnalysisProcedureRefutation(BaseModel):
+    """Evidence-backed reason a selected analysis procedure does not apply."""
+
+    procedure_id: str = Field(pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+    reason: str = Field(min_length=20)
+    evidence_refs: list[HypothesisEvidenceRef] = Field(min_length=1)
+    evidence_ids: SkipJsonSchema[list[str]] = Field(default_factory=list)
+
+
 #: Six, not five: five proposals plus the record for the operation the chain ends
 #: at, which :meth:`WeaknessHypothesis.scope_covers_the_chain_terminal` adds when
 #: the model left it out. Shared by the answer and the ledger entry it becomes, so
@@ -392,6 +402,7 @@ class HypothesisRevision(BaseModel):
 
     hypothesis_id: str
     action: Literal["propose", "support", "refute"]
+    evidence_status: Literal["supported", "unresolved"] = "unresolved"
     invariant: str = Field(min_length=10)
     causal_operation: str = Field(min_length=5)
     exploitation_primitive: str = Field(default="")
@@ -409,6 +420,8 @@ class HypothesisRevision(BaseModel):
     evidence_refs: list[HypothesisEvidenceRef] = Field(default_factory=list)
     evidence_ids: SkipJsonSchema[list[str]] = Field(default_factory=list)
     uncertainty: str = ""
+    frontier_requests: list[EvidenceRequest] = Field(default_factory=list)
+    procedure_ids: list[str] = Field(default_factory=list)
 
 
 class CandidateState(StrEnum):
@@ -605,6 +618,13 @@ class WeaknessHypothesis(HypothesisRevision):
     # Re-emitting every field just to flip an action invited the model to alter
     # the text that derives hypothesis_id and so target the wrong hypothesis.
     action: SkipJsonSchema[Literal["propose", "support", "refute"]] = "support"
+    evidence_status: Literal["supported", "unresolved"] = Field(
+        description=(
+            "supported only when every semantic edge required by this hypothesis "
+            "is established; unresolved when a concrete operation and invariant "
+            "relationship exist but a required semantic edge remains missing"
+        ),
+    )
     invariant: str = Field(
         min_length=10,
         description="Security invariant that the before/after evidence may establish",
@@ -641,13 +661,10 @@ class WeaknessHypothesis(HypothesisRevision):
     chain_terminal_cwe_id: str = Field(
         default="",
         description=(
-            "The CWE identifier for the operation the LAST step of causal_chain "
-            "performs — that step alone, not the hypothesis as a whole and not the "
-            "change that led to it. A step performing a copy or store names an "
-            "out-of-bounds write record, a step reading past an extent names an "
-            "out-of-bounds read record, a step releasing or reusing a resource names "
-            "the corresponding lifetime record. Answer for the operation the step "
-            "describes even when an earlier step is the more interesting defect"
+            "The CWE whose weakness semantics are established by the LAST causal "
+            "step. Do not set it merely because the operation is a copy, store, read, "
+            "free, or dereference. Leave it empty for an unresolved hypothesis when "
+            "the terminal weakness condition itself is not established"
         ),
     )
     candidate_cwe_ids: list[str] = Field(
@@ -680,6 +697,21 @@ class WeaknessHypothesis(HypothesisRevision):
         description=(
             "Evidence gap this claim carries: a step the causal chain stops short of, "
             "or what would distinguish the proposed classifications"
+        ),
+    )
+    frontier_requests: list[EvidenceRequest] = Field(
+        default_factory=list,
+        description=(
+            "Executable evidence requests that address this unresolved hypothesis' "
+            "specific missing semantic edges. Leave empty only when evidence_status "
+            "is supported"
+        ),
+    )
+    procedure_ids: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Pre-activated analysis procedures whose proof obligations this "
+            "hypothesis evaluates"
         ),
     )
 
@@ -770,6 +802,15 @@ class WeaknessHypothesis(HypothesisRevision):
         return self
 
     @model_validator(mode="after")
+    def supported_status_requires_a_complete_claim(self) -> WeaknessHypothesis:
+        if self.evidence_status == "supported" and (
+            not self.exploitation_primitive
+            or len(self.causal_chain) < CAUSAL_CHAIN_MIN_STEPS
+        ):
+            self.evidence_status = "unresolved"
+        return self
+
+    @model_validator(mode="after")
     def assign_hypothesis_id(self) -> WeaknessHypothesis:
         if not self.hypothesis_id:
             encoded = json.dumps(
@@ -805,6 +846,7 @@ class CandidateInvestigation(BaseModel):
             "Withdrawing one drops it and every finding classified from it"
         ),
     )
+    procedure_refutations: list[AnalysisProcedureRefutation] = Field(default_factory=list)
     evidence_requests: list[EvidenceRequest] = Field(default_factory=list)
     conclusion: Literal["supported", "rejected", "unresolved"] = "unresolved"
     conclusion_reason: str = ""
@@ -822,12 +864,15 @@ class CandidateInvestigation(BaseModel):
         # died — three times per candidate in one benchmark case. Holding a
         # hypothesis while still seeking evidence is the one genuine judgement
         # here, so that is the only cell left to the analyst.
-        if not self.weakness_hypotheses:
-            self.conclusion = "unresolved" if self.evidence_requests else "rejected"
-        elif not self.evidence_requests:
+        if any(
+            hypothesis.evidence_status == "supported"
+            for hypothesis in self.weakness_hypotheses
+        ):
             self.conclusion = "supported"
-        elif self.conclusion == "rejected":
+        elif self.weakness_hypotheses or self.evidence_requests:
             self.conclusion = "unresolved"
+        else:
+            self.conclusion = "rejected"
         if self.conclusion == "supported" and not any(
             hypothesis.exploitation_primitive
             and len(hypothesis.causal_chain) >= CAUSAL_CHAIN_MIN_STEPS
@@ -908,6 +953,7 @@ class VulnerabilityFinding(BaseModel):
     confidence: float = Field(
         ge=0.0, le=1.0, description="Agent confidence in this classification",
     )
+    analysis_status: SkipJsonSchema[Literal["supported", "unresolved"]] = "unresolved"
     source_function: str | None = Field(
         default=None,
         description="Evidence-backed external influence entry point",
@@ -1088,8 +1134,8 @@ class CweAdjudication(BaseModel):
         default_factory=list,
         description=(
             "The weakness layers of one established causal chain, ordered from root "
-            "cause toward impact. Emit links only for layers whose semantics are "
-            "distinct and demonstrated; the impact link is the selected record, and "
+            "cause toward the selected layer. Emit links only for layers whose "
+            "semantics are distinct and demonstrated; the final link is the selected record, and "
             "an earlier link never invents a weakness the evidence did not establish. "
             "Leave empty for a hypothesis with a single demonstrated layer"
         ),
@@ -1136,12 +1182,17 @@ class CweAdjudication(BaseModel):
         if ranks != sorted(ranks):
             msg = "A causal chain is ordered from root cause toward impact"
             raise ValueError(msg)
+        roots = [link for link in self.cwe_chain if link.role == "root_cause"]
         impacts = [link for link in self.cwe_chain if link.role == "impact"]
-        if len(impacts) != 1:
-            msg = "A causal chain names exactly one impact layer"
+        if len(roots) > 1:
+            msg = "A causal chain names at most one root-cause layer"
             raise ValueError(msg)
-        if impacts[0].cwe_id != self.selected_cwe_id:
-            msg = "The impact layer of the causal chain is the selected CWE"
+        if len(impacts) > 1:
+            msg = "A causal chain names at most one impact layer"
+            raise ValueError(msg)
+        selected_layer = impacts[0] if impacts else self.cwe_chain[-1]
+        if selected_layer.cwe_id != self.selected_cwe_id:
+            msg = "The final selected layer of the causal chain is the selected CWE"
             raise ValueError(msg)
         rejected_layers = sorted(set(chain_ids) & set(self.rejected_cwe_ids))
         if rejected_layers:
@@ -1164,6 +1215,9 @@ class CandidateAssessment(BaseModel):
     # Carried through from the investigation, never authored by the classifier:
     # withdrawing a hypothesis is an evidence decision, not a taxonomy decision.
     hypothesis_refutations: SkipJsonSchema[list[HypothesisRefutation]] = Field(
+        default_factory=list,
+    )
+    procedure_refutations: SkipJsonSchema[list[AnalysisProcedureRefutation]] = Field(
         default_factory=list,
     )
     conclusion: Literal["supported", "rejected", "unresolved"] = "unresolved"
@@ -1267,6 +1321,7 @@ class VulnerabilityReportEntry(BaseModel):
         le=1.0,
         description="Agent confidence in this classification (0.0-1.0)",
     )
+    analysis_status: SkipJsonSchema[Literal["supported", "unresolved"]] = "unresolved"
     feature_context: str = Field(
         default="",
         description=(

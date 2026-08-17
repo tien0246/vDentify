@@ -4,6 +4,7 @@ import json
 import threading
 import time
 from types import SimpleNamespace
+from typing import Literal
 
 import pytest
 
@@ -13,6 +14,7 @@ from vdentify.agents.candidate_pipeline import (
     CandidatePipeline,
 )
 from vdentify.schemas.models import (
+    AnalysisSkillProvenance,
     CallEdgeEvidence,
     CandidateAssessment,
     CandidateInvestigation,
@@ -138,6 +140,7 @@ def _verified_with_flow_claim(
     candidate_id: str = "candidate-1",
 ) -> CandidateAssessment:
     hypothesis = WeaknessHypothesis(
+        evidence_status="supported",
         hypothesis_id="copy-overflow-hypothesis",
         invariant="The destination must remain within its allocated object.",
         causal_operation="A caller-controlled length reaches a fixed-size copy.",
@@ -441,18 +444,12 @@ def test_candidate_without_semantic_changes_is_never_blocked():
 
 
 class TestPriorsForRound:
-    """Rounds bought to explore a candidate must not all confirm one draw.
-
-    Across three measured runs of one candidate, every ledger revision was
-    ``support`` on a single hypothesis id carrying a byte-identical
-    demonstrated effect: six investigations, one reading, never an alternative.
-    """
-
     @staticmethod
     def _revision(hypothesis_id: str, action: str = "support") -> HypothesisRevision:
         return HypothesisRevision(
             hypothesis_id=hypothesis_id,
             action=action,
+            evidence_status="supported",
             invariant="The cursor must constrain every destination offset.",
             causal_operation="The cursor is narrowed before it is reused.",
             exploitation_primitive="Direct a later write to a wrapped offset.",
@@ -461,138 +458,32 @@ class TestPriorsForRound:
             evidence_ids=["before-code-evidence"],
         )
 
-    def test_a_round_that_only_agreed_with_itself_buys_a_fresh_draw(self):
+    def test_every_latest_standing_hypothesis_is_visible(self):
+        first = self._revision("H-1")
+        first_refined = first.model_copy(
+            update={"demonstrated_effect": "The write uses the narrowed cursor."},
+        )
+        second = self._revision("H-2")
         state = CandidateWorkState(
             candidate_id="candidate-1",
-            hypothesis_ledger=[self._revision("H-1"), self._revision("H-1")],
+            hypothesis_ledger=[first, second, first_refined],
         )
 
-        assert CandidatePipeline._priors_for_round(state, 0, 5) == ()
+        assert CandidatePipeline._priors_for_round(state) == (first_refined, second)
 
-    def test_two_maintained_readings_are_not_a_barren_round(self):
-        """A repeated id is not evidence of stagnation on its own.
-
-        Counting repeats across the whole ledger read a candidate that kept two
-        readings alive as barren every round and withheld its priors, which
-        turned a case that classified the exact expected record on every run
-        into one that classified a neighbour instead. The boundary of the last
-        round is what the question is actually about.
-        """
+    def test_a_refuted_hypothesis_is_not_visible(self):
+        standing = self._revision("H-1")
+        refuted = standing.model_copy(update={"action": "refute"})
         state = CandidateWorkState(
             candidate_id="candidate-1",
-            hypothesis_ledger=[
-                self._revision("H-1"),
-                self._revision("H-2"),
-                self._revision("H-1"),
-                self._revision("H-2"),
-            ],
+            hypothesis_ledger=[standing, refuted],
         )
 
-        assert CandidatePipeline._priors_for_round(state, 0, 5) == tuple(
-            state.hypothesis_ledger,
-        )
+        assert CandidatePipeline._priors_for_round(state) == ()
 
-    def test_a_round_that_added_a_reading_keeps_the_ledger(self):
-        state = CandidateWorkState(
-            candidate_id="candidate-1",
-            hypothesis_ledger=[
-                self._revision("H-1"),
-                self._revision("H-1"),
-                self._revision("H-2"),
-            ],
-        )
-
-        assert CandidatePipeline._priors_for_round(state, 0, 5) == tuple(
-            state.hypothesis_ledger,
-        )
-
-    def test_the_last_round_draws_again_rather_than_restate_one_reading(self):
-        """At the default budget of two rounds this is the only chance to fire.
-
-        Drawing on every round instead cost two to three times the tokens and
-        dislodged a candidate that had classified the exact expected record on
-        every run, so the trigger stays narrow.
-        """
-        state = CandidateWorkState(
-            candidate_id="candidate-1",
-            hypothesis_ledger=[self._revision("H-1")],
-        )
-
-        assert CandidatePipeline._priors_for_round(state, 1, 2) == ()
-
-    def test_two_readings_are_reconciled_rather_than_redrawn(self):
-        state = CandidateWorkState(
-            candidate_id="candidate-1",
-            hypothesis_ledger=[self._revision("H-1"), self._revision("H-2")],
-        )
-
-        assert CandidatePipeline._priors_for_round(state, 0, 5) == tuple(
-            state.hypothesis_ledger,
-        )
-
-    def test_a_refutation_is_progress_and_keeps_the_ledger(self):
-        """Overturning a reading is the ledger doing its job, not a barren round."""
-        state = CandidateWorkState(
-            candidate_id="candidate-1",
-            hypothesis_ledger=[
-                self._revision("H-1"),
-                self._revision("H-1", action="refute"),
-            ],
-        )
-
-        assert CandidatePipeline._priors_for_round(state, 0, 5) == tuple(
-            state.hypothesis_ledger,
-        )
-
-    def test_a_refuted_reading_is_not_reconciled_into_classification(self):
-        from vdentify.cli import _reconciled_hypotheses
-
-        drawn = self._revision("H-2")
-        refuted = self._revision("H-1", action="refute")
-
-        merged = _reconciled_hypotheses([drawn], (refuted,))
-
-        assert [hypothesis.hypothesis_id for hypothesis in merged] == ["H-2"]
-
-    def test_an_empty_ledger_has_nothing_to_withhold(self):
+    def test_an_empty_ledger_has_no_priors(self):
         state = CandidateWorkState(candidate_id="candidate-1")
-
-        assert CandidatePipeline._priors_for_round(state, 0, 5) == ()
-
-    def test_an_independent_draw_does_not_lose_the_established_reading(self):
-        """The two halves only work together.
-
-        Withholding priors is what produces a second reading; reconciling is
-        what stops the second from overwriting the first. Shipping the first
-        alone replaced a proposal naming the correct record's direct ancestor
-        with one sharing no ancestor at all.
-        """
-        from vdentify.cli import _reconciled_hypotheses
-
-        established = self._revision("H-1")
-        drawn = self._revision("H-2")
-
-        merged = _reconciled_hypotheses([drawn], (established,))
-
-        assert [h.hypothesis_id for h in merged] == ["H-2", "H-1"]
-
-    def test_a_reading_the_round_kept_is_not_duplicated(self):
-        from vdentify.cli import _reconciled_hypotheses
-
-        kept = self._revision("H-1")
-
-        assert [
-            h.hypothesis_id for h in _reconciled_hypotheses([kept], (kept,))
-        ] == ["H-1"]
-
-    def test_an_uncited_retained_reading_is_not_revived(self):
-        """Neither round could classify it, so carrying it forward adds noise."""
-        from vdentify.cli import _reconciled_hypotheses
-
-        uncited = self._revision("H-1")
-        uncited.evidence_ids = []
-
-        assert _reconciled_hypotheses([], (uncited,)) == []
+        assert CandidatePipeline._priors_for_round(state) == ()
 
 
 class TestContractDigest:
@@ -1432,7 +1323,12 @@ def test_rounds_exhausted_keeps_an_assessment_that_passed_every_gate(tmp_path):
     pipeline.run(analyze)
 
     assert state.state is CandidateState.SUPPORTED
-    assert state.failure_category == ""
+    assert state.failure_category == "pipeline_limitation"
+    assert state.evidence_requests
+    assert any(
+        code == "evidence_budget_exhausted"
+        for _category, code, _message in pipeline.diagnostics()
+    )
     assert pipeline.assessments[candidate.candidate_id].findings
 
 
@@ -1610,6 +1506,7 @@ def _supported_without_findings(
         findings=[],
         weakness_hypotheses=[
             WeaknessHypothesis(
+                evidence_status="supported",
                 hypothesis_id="lifetime-hypothesis",
                 invariant="A referenced object must stay valid across the parse.",
                 causal_operation="The value is held across a call that can reclaim it.",
@@ -1686,6 +1583,7 @@ def _claim_naming(text: str) -> CandidateAssessment:
         findings=[],
         weakness_hypotheses=[
             WeaknessHypothesis(
+                evidence_status="supported",
                 invariant="The accumulated count and the buffer offset must agree.",
                 causal_operation="The before side truncates the count to 16 bits.",
                 demonstrated_effect="The offset wraps while the allocation has grown.",
@@ -1876,6 +1774,7 @@ def test_a_claim_leaning_on_a_distant_function_asks_whether_it_can_run():
         (order.kind, order.function_name_or_address, tuple(order.related_functions))
         for order in orders
     ] == [("call_path", candidate.before.function_address, ("sub_BB2000",))]
+    assert orders[0].max_depth == 2
 
 
 def test_a_direct_callee_is_not_asked_about_because_adjacency_is_already_known():
@@ -1887,6 +1786,73 @@ def test_a_direct_callee_is_not_asked_about_because_adjacency_is_already_known()
         CandidatePipeline._reachability_orders(candidate, assessment, state)
         == []
     )
+
+
+def test_managed_reachability_orders_body_then_flow_then_callees():
+    candidate = _scoped_candidate("candidate-1")
+    assessment = _verified_with_flow_claim()
+    hypothesis = assessment.weakness_hypotheses[0]
+    hypothesis.evidence_status = "unresolved"
+    hypothesis.procedure_ids = ["managed-reachability-root"]
+    state = CandidateWorkState(
+        candidate_id="candidate-1",
+        selected_analysis_skills=[
+            AnalysisSkillProvenance(
+                skill_id="managed-reachability-root",
+                content_digest="0" * 64,
+            ),
+        ],
+    )
+
+    body_orders = CandidatePipeline._managed_reachability_orders(
+        candidate, assessment, state,
+    )
+    assert [order.kind for order in body_orders] == ["pseudocode", "pseudocode"]
+    assert {order.role for order in body_orders} == {"before", "after"}
+
+    state.targeted_evidence.extend(
+        TargetedEvidence(request=order, payload={"status": "success", "code": "body"})
+        for order in body_orders
+    )
+    flow_orders = CandidatePipeline._managed_reachability_orders(
+        candidate, assessment, state,
+    )
+    assert [order.kind for order in flow_orders] == [
+        "def_use_summary",
+        "def_use_summary",
+    ]
+
+    state.targeted_evidence.extend(
+        TargetedEvidence(request=order, payload={"status": "success", "rows": []})
+        for order in flow_orders
+    )
+    callee_orders = CandidatePipeline._managed_reachability_orders(
+        candidate, assessment, state,
+    )
+    assert [order.kind for order in callee_orders] == ["callees", "callees"]
+
+
+def test_round_must_cover_every_deterministically_selected_procedure(tmp_path):
+    candidate = _semantic_candidate()
+    pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
+    state = pipeline.states[candidate.candidate_id]
+    state.selected_analysis_skills = [
+        AnalysisSkillProvenance(
+            skill_id="managed-reachability-root",
+            content_digest="0" * 64,
+        ),
+    ]
+    assessment = _verified_with_flow_claim(candidate.candidate_id)
+
+    error = CandidatePipeline._merge_round_artifacts(candidate, state, assessment)
+    assert error == (
+        "Round did not evaluate selected analysis procedures: managed-reachability-root"
+    )
+
+    assessment.weakness_hypotheses[0].procedure_ids = [
+        "managed-reachability-root",
+    ]
+    assert CandidatePipeline._merge_round_artifacts(candidate, state, assessment) == ""
 
 
 def test_a_read_body_is_asked_about_even_when_the_claim_stopped_naming_it():
@@ -2115,15 +2081,41 @@ def _rejection(reason: str, conclusion: str = "rejected") -> CandidateAssessment
     )
 
 
-def _read_body(selector: str, code: str) -> TargetedEvidence:
+def _read_body(
+    selector: str,
+    code: str,
+    role: Literal["before", "after"] = "before",
+) -> TargetedEvidence:
     return TargetedEvidence(
         request=EvidenceRequest(
             kind="pseudocode",
-            role="before",
+            role=role,
             function_name_or_address=selector,
             reason="Read the body before assigning it a behaviour.",
         ),
         payload={"status": "success", "function_name": selector, "code": code},
+    )
+
+
+def _callee_evidence(
+    selector: str,
+    callees: tuple[str, ...],
+    role: Literal["before", "after"] = "before",
+) -> TargetedEvidence:
+    return TargetedEvidence(
+        request=EvidenceRequest(
+            kind="callees",
+            role=role,
+            function_name_or_address=selector,
+            reason="List the bounded resolved-callee frontier.",
+        ),
+        payload={
+            "status": "success",
+            "edges": [
+                {"caller": selector, "callee": callee}
+                for callee in callees
+            ],
+        },
     )
 
 
@@ -2135,7 +2127,7 @@ def test_a_rejection_naming_an_unread_function_derives_a_body_request():
     )
     state = CandidateWorkState(candidate_id="candidate-1")
 
-    orders = CandidatePipeline._unread_rejection_callee_orders(
+    orders = CandidatePipeline._unresolved_callee_frontier_orders(
         candidate, assessment, state,
     )
 
@@ -2143,13 +2135,7 @@ def test_a_rejection_naming_an_unread_function_derives_a_body_request():
     assert all(order.kind == "pseudocode" for order in orders)
 
 
-def test_a_rejection_reaches_the_callee_its_cited_body_hides():
-    """A span is only free of an operation if everything reachable in it is.
-
-    A measured candidate refuted a correct hypothesis by claiming the span it
-    examined contained no collection point, having read the span's callee but not
-    that callee's own callee, which reached the collection through an indirect call.
-    """
+def test_an_unresolved_frontier_lists_callees_before_reading_children():
     candidate = _candidate("candidate-1")
     assessment = _rejection(
         "The span is clean because sub_BB100 allocates only through sub_BB200.",
@@ -2157,20 +2143,42 @@ def test_a_rejection_reaches_the_callee_its_cited_body_hides():
     state = CandidateWorkState(
         candidate_id="candidate-1",
         targeted_evidence=[
-            _read_body(
-                "sub_BB100",
-                "1\tvoid sub_BB100() { sub_BB200(); return sub_BB300(); }",
-            ),
+            _read_body("sub_BB100", "1\tvoid sub_BB100() { helper(); }"),
             _read_body("sub_BB200", "1\tvoid sub_BB200() { return; }"),
         ],
     )
 
-    orders = CandidatePipeline._unread_rejection_callee_orders(
+    orders = CandidatePipeline._unresolved_callee_frontier_orders(
         candidate, assessment, state,
     )
 
-    assert [order.function_name_or_address for order in orders] == ["sub_BB300"]
-    assert "sub_BB100" in orders[0].reason
+    assert {order.function_name_or_address for order in orders} == {
+        "sub_BB100",
+        "sub_BB200",
+    }
+    assert all(order.kind == "callees" for order in orders)
+
+
+def test_an_unresolved_frontier_reads_resolved_children_after_listing():
+    candidate = _candidate("candidate-1")
+    assessment = _rejection("The span depends on sub_BB100.")
+    state = CandidateWorkState(
+        candidate_id="candidate-1",
+        targeted_evidence=[
+            _read_body("sub_BB100", "1\tvoid sub_BB100() { helper(); }"),
+            _callee_evidence("sub_BB100", ("sub_BB200", "sub_BB300")),
+        ],
+    )
+
+    orders = CandidatePipeline._unresolved_callee_frontier_orders(
+        candidate, assessment, state,
+    )
+
+    assert [order.function_name_or_address for order in orders] == [
+        "sub_BB200",
+        "sub_BB300",
+    ]
+    assert all(order.kind == "pseudocode" for order in orders)
 
 
 def test_a_supported_conclusion_derives_no_rejection_closure():
@@ -2188,7 +2196,7 @@ def test_a_supported_conclusion_derives_no_rejection_closure():
     )
 
     assert (
-        CandidatePipeline._unread_rejection_callee_orders(
+        CandidatePipeline._unresolved_callee_frontier_orders(
             candidate, assessment, state,
         )
         == []
@@ -2201,7 +2209,7 @@ def test_a_rejection_that_cites_no_function_derives_nothing():
     state = CandidateWorkState(candidate_id="candidate-1")
 
     assert (
-        CandidatePipeline._unread_rejection_callee_orders(
+        CandidatePipeline._unresolved_callee_frontier_orders(
             candidate, assessment, state,
         )
         == []
@@ -2210,14 +2218,19 @@ def test_a_rejection_that_cites_no_function_derives_nothing():
 
 def test_rejection_closure_requests_are_capped_per_round():
     candidate = _candidate("candidate-1")
-    callees = " ".join(f"sub_{index:05X}();" for index in range(0x22221, 0x22231))
     assessment = _rejection("The span is clean because sub_BB100 does nothing else.")
     state = CandidateWorkState(
         candidate_id="candidate-1",
-        targeted_evidence=[_read_body("sub_BB100", f"1\tvoid sub_BB100() {{{callees}}}")],
+        targeted_evidence=[
+            _read_body("sub_BB100", "1\tvoid sub_BB100() { helper(); }"),
+            _callee_evidence(
+                "sub_BB100",
+                tuple(f"sub_{index:05X}" for index in range(0x22221, 0x22231)),
+            ),
+        ],
     )
 
-    orders = CandidatePipeline._unread_rejection_callee_orders(
+    orders = CandidatePipeline._unresolved_callee_frontier_orders(
         candidate, assessment, state,
     )
 
@@ -2302,6 +2315,7 @@ def test_a_reachability_finding_with_a_partial_chain_survives_the_gate():
     from vdentify.schemas.models import SeverityLevel
 
     hypothesis = WeaknessHypothesis(
+        evidence_status="supported",
         hypothesis_id="reachability-hypothesis",
         invariant="A value reachable only from a scanned root must stay recorded.",
         causal_operation=(
@@ -2543,6 +2557,7 @@ def _hypothesis(
     evidence_refs: list[HypothesisEvidenceRef] | None = None,
 ) -> WeaknessHypothesis:
     return WeaknessHypothesis(
+        evidence_status="supported",
         hypothesis_id=hypothesis_id,
         action="support",
         invariant="The destination must remain within its allocated object.",
@@ -3090,6 +3105,7 @@ def _ledger_state(*, shared_change: bool):
     revision = HypothesisRevision(
         hypothesis_id="strong-hypothesis",
         action="support",
+        evidence_status="supported",
         invariant="The destination must remain within its allocated object.",
         causal_operation="A caller-controlled length reaches a fixed-size copy.",
         exploitation_primitive="Write beyond the destination object boundary.",
@@ -3134,6 +3150,36 @@ def test_shared_semantic_change_keeps_the_stronger_finding_not_the_first():
     # The weak finding is emitted first with no evidence records.
     assert [finding.cwe_id for finding in kept] == ["CWE-120"]
     assert any("better-supported finding" in reason for reason in dropped)
+
+
+def test_rival_unresolved_hypotheses_for_one_change_both_survive():
+    assessment = _two_finding_assessment()
+    state = _ledger_state(shared_change=True)
+    state.hypothesis_ledger = [
+        revision.model_copy(update={"evidence_status": "unresolved"})
+        for revision in state.hypothesis_ledger
+    ]
+
+    kept, dropped = CandidatePipeline._gate_findings(assessment, state)
+
+    assert {finding.hypothesis_id for finding in kept} == {
+        "strong-hypothesis",
+        "weak-hypothesis",
+    }
+    assert dropped == ()
+
+
+def test_supported_hypothesis_beats_an_unresolved_rival():
+    assessment = _two_finding_assessment()
+    state = _ledger_state(shared_change=True)
+    state.hypothesis_ledger[1] = state.hypothesis_ledger[1].model_copy(
+        update={"evidence_status": "unresolved"},
+    )
+
+    kept, dropped = CandidatePipeline._gate_findings(assessment, state)
+
+    assert [finding.hypothesis_id for finding in kept] == ["strong-hypothesis"]
+    assert any("supported finding" in reason for reason in dropped)
 
 
 def test_the_reading_that_names_the_chain_terminal_wins_a_tie_on_evidence():
@@ -3926,6 +3972,46 @@ def test_later_taxonomy_redraw_cannot_reclassify_an_unrefuted_hypothesis():
     ]
 
 
+def test_supported_classification_replaces_a_provisional_one_for_the_same_hypothesis():
+    previous = _verified_with_flow_claim()
+    previous.weakness_hypotheses[0].evidence_status = "unresolved"
+    previous.findings[0].analysis_status = "unresolved"
+    previous.findings[0].cwe_id = "CWE-131"
+    previous.cwe_adjudications[0].selected_cwe_id = "CWE-131"
+
+    current = _verified_with_flow_claim()
+    current.findings[0].cwe_id = "CWE-787"
+    current.cwe_adjudications[0].selected_cwe_id = "CWE-787"
+
+    merged = CandidatePipeline._merge_assessments(
+        previous,
+        current,
+        CandidateWorkState(candidate_id="candidate-1"),
+    )
+
+    assert [finding.cwe_id for finding in merged.findings] == ["CWE-787"]
+    assert merged.findings[0].analysis_status == "supported"
+
+
+def test_supported_specialization_requires_new_evidence():
+    previous = _verified_with_flow_claim()
+    previous.findings[0].cwe_id = "CWE-787"
+    previous.cwe_adjudications[0].selected_cwe_id = "CWE-787"
+
+    current = _verified_with_flow_claim()
+    current.findings[0].cwe_id = "CWE-122"
+    current.cwe_adjudications[0].selected_cwe_id = "CWE-122"
+    current.weakness_hypotheses[0].evidence_ids.append("heap-backing-evidence")
+
+    merged = CandidatePipeline._merge_assessments(
+        previous,
+        current,
+        CandidateWorkState(candidate_id="candidate-1"),
+    )
+
+    assert [finding.cwe_id for finding in merged.findings] == ["CWE-122"]
+
+
 def test_same_cwe_at_same_sink_is_one_reportable_finding():
     assessment = _verified_with_flow_claim()
     first = assessment.findings[0]
@@ -4039,6 +4125,7 @@ def test_supported_gate_requires_primitive_chain_and_cwe_adjudication(tmp_path):
     pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
     state = pipeline.states[candidate.candidate_id]
     hypothesis = WeaknessHypothesis(
+        evidence_status="supported",
         hypothesis_id="hypothesis-1",
         action="support",
         invariant="The destination must remain within its allocated object.",
@@ -4088,6 +4175,7 @@ def test_cwe_adjudication_must_compare_every_hypothesis_alternative(tmp_path):
     candidate = _semantic_candidate()
     pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
     hypothesis = WeaknessHypothesis(
+        evidence_status="supported",
         hypothesis_id="hypothesis-1",
         action="support",
         invariant="The destination must remain within its allocated object.",
@@ -4153,6 +4241,7 @@ def test_classified_cwe_may_be_a_taxonomy_relative_of_the_hypothesis_seeds(tmp_p
     candidate = _semantic_candidate()
     pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
     hypothesis = WeaknessHypothesis(
+        evidence_status="supported",
         hypothesis_id="hypothesis-1",
         action="support",
         invariant="The destination must remain within its allocated object.",
@@ -4198,11 +4287,108 @@ def test_classified_cwe_may_be_a_taxonomy_relative_of_the_hypothesis_seeds(tmp_p
     ) == ""
 
 
+def test_supported_terminal_rejects_an_unrelated_selected_cwe(tmp_path):
+    candidate = _semantic_candidate()
+    pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
+    hypothesis = WeaknessHypothesis(
+        evidence_status="supported",
+        hypothesis_id="hypothesis-1",
+        invariant="The destination write must stay within the destination object.",
+        causal_operation="The changed base mismatch reaches the destination write.",
+        exploitation_primitive="Write beyond the destination object boundary.",
+        demonstrated_effect="The write exceeds the destination object extent.",
+        causal_chain=[
+            "The check and copy derive their bases from different objects.",
+            "The copy writes beyond the checked destination extent.",
+        ],
+        chain_terminal_cwe_id="CWE-787",
+        candidate_cwe_ids=["CWE-787", "CWE-805"],
+        change_ids=["change-1"],
+        evidence_ids=["before-code-evidence"],
+    )
+    finding = _verified_with_flow_claim().findings[0]
+    finding.hypothesis_id = hypothesis.hypothesis_id
+    finding.cwe_id = "CWE-805"
+    assessment = CandidateAssessment(
+        candidate_id=candidate.candidate_id,
+        analyses=[],
+        findings=[finding],
+        weakness_hypotheses=[hypothesis],
+        cwe_adjudications=[
+            CweAdjudication(
+                hypothesis_label="H1",
+                hypothesis_id=hypothesis.hypothesis_id,
+                selected_cwe_id="CWE-805",
+                rejected_cwe_ids=["CWE-787"],
+                evidence_ids=["before-code-evidence"],
+                rationale="The classifier selected a sibling not reached by the terminal step.",
+            ),
+        ],
+    )
+
+    error = CandidatePipeline._merge_round_artifacts(
+        candidate,
+        pipeline.states[candidate.candidate_id],
+        assessment,
+    )
+
+    assert error == (
+        "Supported hypothesis terminal is CWE-787, but classification selected CWE-805"
+    )
+
+
+def test_supported_terminal_allows_an_established_specialization(tmp_path):
+    candidate = _semantic_candidate()
+    pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
+    hypothesis = WeaknessHypothesis(
+        evidence_status="supported",
+        hypothesis_id="hypothesis-1",
+        invariant="The destination write must stay within the destination object.",
+        causal_operation="The changed length reaches a heap-backed destination write.",
+        exploitation_primitive="Write beyond the heap object boundary.",
+        demonstrated_effect="The write exceeds the heap allocation extent.",
+        causal_chain=[
+            "The copy length exceeds the checked destination span.",
+            "The copy writes beyond the heap allocation extent.",
+        ],
+        chain_terminal_cwe_id="CWE-787",
+        candidate_cwe_ids=["CWE-787", "CWE-122"],
+        change_ids=["change-1"],
+        evidence_ids=["before-code-evidence"],
+    )
+    finding = _verified_with_flow_claim().findings[0]
+    finding.hypothesis_id = hypothesis.hypothesis_id
+    finding.cwe_id = "CWE-122"
+    assessment = CandidateAssessment(
+        candidate_id=candidate.candidate_id,
+        analyses=[],
+        findings=[finding],
+        weakness_hypotheses=[hypothesis],
+        cwe_adjudications=[
+            CweAdjudication(
+                hypothesis_label="H1",
+                hypothesis_id=hypothesis.hypothesis_id,
+                selected_cwe_id="CWE-122",
+                rejected_cwe_ids=["CWE-787"],
+                evidence_ids=["before-code-evidence"],
+                rationale="The evidence establishes that the destination object is heap-backed.",
+            ),
+        ],
+    )
+
+    assert CandidatePipeline._merge_round_artifacts(
+        candidate,
+        pipeline.states[candidate.candidate_id],
+        assessment,
+    ) == ""
+
+
 def test_non_seed_cwe_still_must_compare_every_seed_alternative(tmp_path):
     """Widening the answer set does not relax the adjudication requirement."""
     candidate = _semantic_candidate()
     pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
     hypothesis = WeaknessHypothesis(
+        evidence_status="supported",
         hypothesis_id="hypothesis-1",
         action="support",
         invariant="The destination must remain within its allocated object.",
@@ -4261,6 +4447,7 @@ def test_a_chain_layer_is_not_an_uncompared_alternative(tmp_path):
     candidate = _semantic_candidate()
     pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
     hypothesis = WeaknessHypothesis(
+        evidence_status="supported",
         hypothesis_id="hypothesis-1",
         action="support",
         invariant="The write cursor must stay within the allocated rule buffer.",
@@ -4338,6 +4525,7 @@ def test_a_lifetime_reading_needs_no_root_cause_invented_for_it(tmp_path):
     candidate = _semantic_candidate()
     pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
     hypothesis = WeaknessHypothesis(
+        evidence_status="supported",
         hypothesis_id="hypothesis-1",
         action="support",
         invariant="A reference must not be used after its object is reclaimed.",
@@ -4398,6 +4586,7 @@ def test_a_seed_outside_the_chain_is_still_owed_a_rejection(tmp_path):
     candidate = _semantic_candidate()
     pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
     hypothesis = WeaknessHypothesis(
+        evidence_status="supported",
         hypothesis_id="hypothesis-1",
         action="support",
         invariant="The write cursor must stay within the allocated rule buffer.",
@@ -4462,6 +4651,7 @@ def test_overlapping_supported_hypotheses_cannot_emit_two_findings(tmp_path):
     pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
     hypotheses = [
         WeaknessHypothesis(
+            evidence_status="supported",
             hypothesis_id=f"hypothesis-{index}",
             action="support",
             invariant="The destination must remain within its allocated object.",
@@ -5044,14 +5234,14 @@ def test_a_rejection_naming_no_function_still_owes_the_changed_helpers():
     assessment = _rejection("The changed helper calls cannot be assigned semantics.")
     state = CandidateWorkState(candidate_id="candidate-1")
 
-    orders = CandidatePipeline._unread_rejection_callee_orders(
+    orders = CandidatePipeline._unresolved_callee_frontier_orders(
         candidate, assessment, state,
     )
 
-    assert [(o.role, o.function_name_or_address) for o in orders] == [
+    assert {(o.role, o.function_name_or_address) for o in orders} == {
         ("after", "sub_DD2000"),
         ("before", "sub_DD1000"),
-    ]
+    }
 
 
 def test_a_changed_helper_already_read_is_not_re_requested():
@@ -5059,13 +5249,50 @@ def test_a_changed_helper_already_read_is_not_re_requested():
     assessment = _rejection("The changed helper calls cannot be assigned semantics.")
     state = CandidateWorkState(
         candidate_id="candidate-1",
-        targeted_evidence=[_read_body("sub_DD2000", "void sub_DD2000() { }")],
+        targeted_evidence=[
+            _read_body("sub_DD2000", "void sub_DD2000() { }", role="after"),
+        ],
     )
 
-    assert (
-        CandidatePipeline._unread_rejection_callee_orders(candidate, assessment, state)
-        == []
+    orders = CandidatePipeline._unresolved_callee_frontier_orders(
+        candidate, assessment, state,
     )
+
+    assert [(order.kind, order.role, order.function_name_or_address) for order in orders] == [
+        ("callees", "after", "sub_DD2000"),
+    ]
+
+
+def test_changed_helper_pairs_are_read_on_both_sides_with_a_bounded_round():
+    candidate = _candidate_with_callees(
+        before=("sub_A100", "sub_A200"),
+        after=("sub_B100", "sub_B200"),
+    )
+    assessment = _rejection("The changed helper pairs remain semantically unresolved.")
+    state = CandidateWorkState(candidate_id="candidate-1")
+
+    first = CandidatePipeline._unresolved_callee_frontier_orders(
+        candidate, assessment, state,
+    )
+
+    assert len(first) == UNREAD_FUNCTION_ORDER_LIMIT
+    assert {order.role for order in first} == {"before", "after"}
+
+    state.targeted_evidence.extend(
+        _read_body(
+            order.function_name_or_address,
+            "void helper() { }",
+            role=order.role,
+        )
+        for order in first
+    )
+    second = CandidatePipeline._unresolved_callee_frontier_orders(
+        candidate, assessment, state,
+    )
+
+    assert [(order.role, order.function_name_or_address) for order in second] == [
+        ("after", "sub_B200"),
+    ]
 
 
 def _call_index_evidence(holder: str, calls: tuple[str, ...]) -> TargetedEvidence:

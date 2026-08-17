@@ -21,6 +21,8 @@ function severityCounts(report: ReportView): string {
 }
 
 export function ReportPanel(props: ReportPanelProps) {
+  const supported = () => props.report.findings.filter((finding) => finding.analysisStatus === "supported")
+  const unresolved = () => props.report.findings.filter((finding) => finding.analysisStatus === "unresolved")
   const counts = () => severityCounts(props.report)
   const noFindings = () => props.report.findings.length === 0
 
@@ -28,7 +30,7 @@ export function ReportPanel(props: ReportPanelProps) {
     <box flexDirection="column" flexShrink={0}>
       <box flexDirection="column" flexShrink={0} marginBottom={1} border borderColor={theme.accent} padding={1}>
         <text visible={!noFindings()} fg={theme.textMuted}>
-          {`${props.report.findings.length} finding(s)${
+          {`${supported().length} supported  ·  ${unresolved().length} unresolved${
             counts().length > 0 ? `   (${counts()})` : ""
           }`}
         </text>

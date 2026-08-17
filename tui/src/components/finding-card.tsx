@@ -55,7 +55,7 @@ export function FindingCard(props: FindingCardProps) {
           }`}
         </text>
         <text fg={color()}>
-          {props.finding.severity.toUpperCase()}
+          {`${props.finding.severity.toUpperCase()} · ${props.finding.analysisStatus}`}
         </text>
       </box>
       <box flexDirection="row" visible={identity().length > 0}>
