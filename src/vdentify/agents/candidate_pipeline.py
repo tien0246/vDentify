@@ -1815,9 +1815,12 @@ class CandidatePipeline:
                         f"Finding CWE {finding.cwe_id} disagrees with adjudication "
                         f"{adjudication.selected_cwe_id}"
                     )
-                expected_rejections = set(finding_hypothesis.candidate_cwe_ids) - {
-                    adjudication.selected_cwe_id
-                }
+                chain_cwe_ids = {link.cwe_id for link in adjudication.cwe_chain}
+                expected_rejections = (
+                    set(finding_hypothesis.candidate_cwe_ids)
+                    - {adjudication.selected_cwe_id}
+                    - chain_cwe_ids
+                )
                 missing_rejections = sorted(
                     expected_rejections - set(adjudication.rejected_cwe_ids),
                 )

@@ -216,6 +216,20 @@ refuted and continued in the same round.
 
 Alternative CWE IDs belong to one hypothesis and are retrieval keys only.
 
+When the established causal chain contains semantically distinct weakness layers,
+preserve them in one hypothesis rather than splitting them into competing hypotheses
+for the same change. Two hypotheses naming one semantic change are rival readings of
+that edit and only the better-supported survives, so a chain emitted as several
+hypotheses arrives downstream as a single layer.
+
+In candidate_cwe_ids, include a plausible record for each demonstrated layer:
+the earliest invariant violation or invalid state, a distinct intermediate mechanism
+when one exists, and the operation the terminal demonstrated step performs. An input
+validation failure that produces an incorrect buffer-size calculation and then an
+out-of-bounds write keeps candidates for all three; do not collapse it to the earliest
+cause alone or the terminal effect alone. This does not mean every chain step needs a
+record: add one only when that step carries distinct weakness semantics.
+
 Set conclusion=supported only when at least one hypothesis has its causal primitive and
 every required semantic edge established. A hypothesis with a missing causal edge
 requires conclusion=unresolved and the smallest targeted evidence request that could
@@ -269,12 +283,36 @@ value — select the record that condition matches, and do not descend to one wh
 condition the hypothesis leaves unestablished. Stopping at the more general record
 because the hypothesis proposed it reports less than the investigation established.
 
+One hypothesis may carry several independently meaningful weakness layers along one
+established causal chain. Classify those layers separately in cwe_chain: root_cause for
+the earliest demonstrated weakness that creates the invalid state, intermediate for a
+distinct demonstrated weakness that propagates or transforms that state, and impact for
+the most downstream demonstrated weakness the chain performs. Name the causal_chain step
+indexes each link classifies. Emit a link only for a layer the investigation
+demonstrated and whose semantics a supplied record names on its own; a hypothesis with
+one demonstrated layer carries no chain, and no layer is invented to fill a role.
+
+selected_cwe_id is the most downstream demonstrated weakness — the impact link — not the
+root cause. Where the terminal operation has a supplied specialization whose required
+condition the hypothesis establishes, such as the storage the object lives in, select
+that specialization and make it the impact link. Where the chain's terminal step is not
+demonstrated, select the deepest layer the evidence does demonstrate and end the chain
+there: an established buffer-size miscalculation whose resulting access is unproven is
+classified as the miscalculation, not as the access.
+
+Prefer a record whose mapping the supplied taxonomy allows over a discouraged or
+prohibited one for the same layer. A discouraged record may still describe the
+ancestry, but it is not a reportable link.
+
 Some records name a mechanism leading to a consequence rather than a weakness of their
-own. Such a record describes how a weakness arises. When another supplied record names
-the invariant the hypothesis recorded as violated, that record is the finding and the
-chain record is not: the report states which invariant broke, and the mechanism is
-already carried by the recorded causal chain. Select the chain record only when no
-supplied record matches the violated invariant itself.
+own. Such a record describes how a weakness arises, and cwe_chain already expresses that
+route: record the two layers separately in cwe_chain and select the impact, rather than
+selecting the one composite record that spans both. Select such a composite record only
+when no supplied records name its layers separately.
+
+Do not place a root_cause or intermediate record in rejected_cwe_ids merely because the
+impact record was selected. A record is rejected only when it is an alternative
+interpretation of the same causal layer that the evidence does not support.
 
 A record from the reference that is not one of the hypothesis' own candidate_cwe_ids is a
 legitimate choice when it matches the evidence more closely.
@@ -309,7 +347,8 @@ Emit one VulnerabilityFinding for each retained hypothesis a supplied taxonomy r
 matches. Set the finding's hypothesis_label to the label of the hypothesis that supports
 it. For every finding, emit one CweAdjudication
 carrying that same label, whose selected_cwe_id is compared against every alternative
-proposed by that hypothesis; list every non-selected alternative in rejected_cwe_ids.
+proposed by that hypothesis; list in rejected_cwe_ids every proposed record that is
+neither the selection nor a layer kept in cwe_chain.
 The valid labels are exactly: {hypothesis_label_line}
 Provenance is attached by the deterministic pipeline; do not create or copy opaque
 evidence identifiers.

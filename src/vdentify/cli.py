@@ -698,6 +698,7 @@ _PRESERVED_STANDALONE_FIELDS = (
     "function_name",
     "vulnerability_type",
     "cwe_id",
+    "cwe_chain",
     "root_cause",
     "cvss_metrics",
     "exploitability",

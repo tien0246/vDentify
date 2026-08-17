@@ -374,3 +374,56 @@ class TestMalformedFindings:
         output = _capture_report(result)
 
         assert "processCommand" in output
+
+
+class TestCweChainDisplay:
+    """The classified causal layers reach the reader, not just the headline record."""
+
+    def test_the_chain_is_rendered_from_root_cause_to_impact(self):
+        """A report naming only the impact hides which weakness introduced it.
+
+        The classification records an unvalidated quantity, an inconsistent size
+        calculation, and the heap write they lead to. Showing only the last of
+        the three describes the symptom and drops the cause the patch addressed.
+        """
+        data = _make_report_data(
+            findings=[
+                _make_finding(
+                    cwe_id="CWE-122",
+                    cwe_chain=[
+                        {
+                            "role": "root_cause",
+                            "cwe_id": "CWE-1284",
+                            "causal_step_indexes": [0],
+                            "rationale": "The repeated modifier quantity is unvalidated.",
+                        },
+                        {
+                            "role": "intermediate",
+                            "cwe_id": "CWE-131",
+                            "causal_step_indexes": [1, 2],
+                            "rationale": "Size and offset account for the state differently.",
+                        },
+                        {
+                            "role": "impact",
+                            "cwe_id": "CWE-122",
+                            "causal_step_indexes": [3],
+                            "rationale": "The write lands past the heap buffer extent.",
+                        },
+                    ],
+                ),
+            ],
+        )
+
+        output = _capture_report(data)
+
+        assert "CWE Chain" in output
+        assert "CWE-1284" in output
+        assert "CWE-131" in output
+        assert "root cause" in output
+        assert "impact" in output
+
+    def test_a_finding_with_a_single_layer_shows_no_chain_row(self):
+        """One demonstrated layer needs no root cause invented to fill a row."""
+        output = _capture_report(_make_report_data())
+
+        assert "CWE Chain" not in output

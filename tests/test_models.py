@@ -838,3 +838,157 @@ def test_candidate_cwe_ids_say_they_scope_what_can_be_reported():
     assert "They scope the taxonomy the next stage may choose from" in field["description"]
     assert "must cover the invariant this record states was violated" in field["description"]
     assert "even when the mechanism is arithmetic" in field["description"]
+
+
+# ── CWE causal chain ─────────────────────────────────────────────────
+
+
+def _chain_adjudication(**overrides):
+    """An adjudication classifying three layers of one established causal chain."""
+    from vdentify.schemas.models import CweAdjudication, CweChainLink
+
+    base = {
+        "hypothesis_label": "H1",
+        "selected_cwe_id": "CWE-122",
+        "cwe_chain": [
+            CweChainLink(
+                role="root_cause",
+                cwe_id="CWE-1284",
+                causal_step_indexes=[0],
+                rationale="Repeated modifiers are accepted without a quantity check.",
+            ),
+            CweChainLink(
+                role="intermediate",
+                cwe_id="CWE-131",
+                causal_step_indexes=[1, 2],
+                rationale="Buffer size and write cursor account for them differently.",
+            ),
+            CweChainLink(
+                role="impact",
+                cwe_id="CWE-122",
+                causal_step_indexes=[3],
+                rationale="The resulting write exceeds the heap-backed rule buffer.",
+            ),
+        ],
+        "rationale": "The chain runs from unchecked quantity to a heap write past the extent.",
+    }
+    base.update(overrides)
+    return CweAdjudication(**base)
+
+
+def test_an_adjudication_records_each_layer_of_one_causal_chain():
+    """Collapsing a chain into one record throws away layers the run established.
+
+    A run that established an unchecked modifier count, an inconsistent size
+    calculation, and a heap write past the extent has three distinct weakness
+    semantics. Reporting only one of them loses the other two.
+    """
+    adjudication = _chain_adjudication()
+
+    assert [link.role for link in adjudication.cwe_chain] == [
+        "root_cause",
+        "intermediate",
+        "impact",
+    ]
+    assert [link.cwe_id for link in adjudication.cwe_chain] == [
+        "CWE-1284",
+        "CWE-131",
+        "CWE-122",
+    ]
+    assert adjudication.cwe_chain[1].causal_step_indexes == [1, 2]
+
+
+def test_the_impact_link_is_the_selected_record():
+    """``selected_cwe_id`` is the most downstream demonstrated weakness.
+
+    A chain naming one impact and a headline record naming another would report a
+    weakness the chain never reached.
+    """
+    with pytest.raises(ValidationError, match="impact"):
+        _chain_adjudication(selected_cwe_id="CWE-787")
+
+
+def test_a_chain_layer_is_not_a_rejected_alternative():
+    """A root cause is an earlier weakness, not a reading that lost.
+
+    ``rejected_cwe_ids`` records alternative interpretations of one causal layer.
+    Listing a link there says the run both reported and dismissed it.
+    """
+    with pytest.raises(ValidationError, match="rejected"):
+        _chain_adjudication(rejected_cwe_ids=["CWE-1284"])
+
+
+def test_a_chain_runs_from_root_cause_toward_impact():
+    """The link order is the causal order, so an impact cannot precede its root."""
+    from vdentify.schemas.models import CweChainLink
+
+    reversed_links = [
+        CweChainLink(
+            role="impact",
+            cwe_id="CWE-122",
+            causal_step_indexes=[3],
+            rationale="The resulting write exceeds the heap-backed rule buffer.",
+        ),
+        CweChainLink(
+            role="root_cause",
+            cwe_id="CWE-1284",
+            causal_step_indexes=[0],
+            rationale="Repeated modifiers are accepted without a quantity check.",
+        ),
+    ]
+
+    with pytest.raises(ValidationError, match="root cause toward impact"):
+        _chain_adjudication(cwe_chain=reversed_links)
+
+
+def test_one_record_cannot_hold_two_places_in_the_chain():
+    """A CWE appearing twice describes one weakness as two causal layers."""
+    from vdentify.schemas.models import CweChainLink
+
+    duplicated = [
+        CweChainLink(
+            role="root_cause",
+            cwe_id="CWE-122",
+            causal_step_indexes=[0],
+            rationale="Repeated modifiers are accepted without a quantity check.",
+        ),
+        CweChainLink(
+            role="impact",
+            cwe_id="CWE-122",
+            causal_step_indexes=[3],
+            rationale="The resulting write exceeds the heap-backed rule buffer.",
+        ),
+    ]
+
+    with pytest.raises(ValidationError, match="once"):
+        _chain_adjudication(cwe_chain=duplicated)
+
+
+def test_a_chain_naming_no_impact_cannot_stand():
+    """Without an impact link the chain never says which record was reported."""
+    from vdentify.schemas.models import CweChainLink
+
+    rootless = [
+        CweChainLink(
+            role="root_cause",
+            cwe_id="CWE-1284",
+            causal_step_indexes=[0],
+            rationale="Repeated modifiers are accepted without a quantity check.",
+        ),
+    ]
+
+    with pytest.raises(ValidationError, match="impact"):
+        _chain_adjudication(cwe_chain=rootless)
+
+
+def test_an_adjudication_without_a_chain_stays_valid():
+    """A single-layer weakness needs no invented root cause."""
+    from vdentify.schemas.models import CweAdjudication
+
+    adjudication = CweAdjudication(
+        hypothesis_label="H1",
+        selected_cwe_id="CWE-416",
+        rationale="The reclaimed object is used again through the recorded reference.",
+    )
+
+    assert adjudication.cwe_chain == []

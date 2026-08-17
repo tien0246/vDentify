@@ -470,13 +470,14 @@ def test_classification_picks_the_record_a_established_condition_matches():
     )
 
 
-def test_classification_reports_the_violated_invariant_not_the_chain_record():
-    """A chain record describes the route; the finding states which invariant broke.
+def test_classification_splits_a_composite_record_into_chain_layers():
+    """A record spanning mechanism and consequence is two layers, not one finding.
 
     A run established the write lands outside the allocation 26 times, proposed both the
     heap-overflow record and the integer-overflow-to-buffer-overflow chain record, and
     selected the chain. The two are not parent and child, so the more-specific rule does
-    not separate them.
+    not separate them. cwe_chain now carries both layers separately, which is what the
+    composite record was standing in for.
     """
     from vdentify.agents.crew import CLASSIFICATION_TASK_TEMPLATE
 
@@ -485,10 +486,57 @@ def test_classification_reports_the_violated_invariant_not_the_chain_record():
     assert (
         "name a mechanism leading to a consequence rather than a weakness of their own" in template
     )
-    assert "that record is the finding and the chain record is not" in template
-    assert "already carried by the recorded causal chain" in template
-    # Not a blanket demotion: a chain record stays selectable when nothing else fits.
-    assert "only when no supplied record matches the violated invariant itself" in template
+    assert "record the two layers separately in cwe_chain" in template
+    # Not a blanket demotion: it stays selectable when the layers have no own records.
+    assert "only when no supplied records name its layers separately" in template
+
+
+def test_classification_selects_the_most_downstream_demonstrated_weakness():
+    """The headline record is the impact the chain reached, not its root cause.
+
+    Selecting the invariant record turned a chain running from an unvalidated quantity
+    through an inconsistent size calculation to a heap write into a report about input
+    validation, which is the layer with the least to say about what the change guarded.
+    """
+    from vdentify.agents.crew import CLASSIFICATION_TASK_TEMPLATE
+
+    template = " ".join(CLASSIFICATION_TASK_TEMPLATE.split())
+
+    assert "selected_cwe_id is the most downstream demonstrated weakness" in template
+    # Fail-closed: a terminal step the evidence did not reach cannot be selected.
+    assert "select the deepest layer the evidence does demonstrate" in template
+
+
+def test_classification_keeps_chain_layers_out_of_the_rejected_alternatives():
+    """A root cause preserved in the chain was never a reading that lost."""
+    from vdentify.agents.crew import CLASSIFICATION_TASK_TEMPLATE
+
+    template = " ".join(CLASSIFICATION_TASK_TEMPLATE.split())
+
+    assert (
+        "Do not place a root_cause or intermediate record in rejected_cwe_ids" in template
+    )
+    assert "alternative interpretation of the same causal layer" in template
+
+
+def test_investigation_keeps_distinct_chain_layers_in_one_hypothesis():
+    """Splitting layers into rival hypotheses loses all but one at the gate.
+
+    Two hypotheses naming the same semantic change are competing readings of one edit,
+    and the deterministic gate keeps only the better-supported. A chain whose layers were
+    emitted as separate hypotheses therefore arrives at the report as a single layer.
+    """
+    from vdentify.agents.crew import INVESTIGATION_TASK_TEMPLATE
+
+    template = " ".join(INVESTIGATION_TASK_TEMPLATE.split())
+
+    assert (
+        "preserve them in one hypothesis rather than splitting them into competing"
+        in template
+    )
+    assert "a distinct intermediate mechanism when one exists" in template
+    # Not an instruction to name a CWE for every step.
+    assert "only when that step carries distinct weakness semantics" in template
 
 
 def test_bounds_asks_where_the_object_lives():

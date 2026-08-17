@@ -23,6 +23,7 @@ from vdentify.schemas.models import (
     CodeDiffHunk,
     CVSS31Metrics,
     CweAdjudication,
+    CweChainLink,
     EvidenceReference,
     EvidenceRequest,
     FunctionEvidencePair,
@@ -2494,6 +2495,41 @@ def test_internal_binding_resolves_hypothesis_adjudication_and_ordered_step():
     )
 
 
+def test_binding_carries_the_cwe_chain_onto_the_finding_it_classifies():
+    """The chain has to reach the report without the report writer authoring it.
+
+    The chain is decided by the classifier once, on the adjudication. Asking the
+    report stage to restate it would let a narrative pass rewrite a taxonomy
+    decision, so the pipeline copies it onto the finding instead.
+    """
+    from vdentify.agents.evidence_binding import bind_assessment_evidence
+
+    candidate = _semantic_candidate()
+    assessment = _verified_with_flow_claim()
+    assessment.cwe_adjudications[0].selected_cwe_id = assessment.findings[0].cwe_id
+    assessment.cwe_adjudications[0].cwe_chain = [
+        CweChainLink(
+            role="root_cause",
+            cwe_id="CWE-1284",
+            causal_step_indexes=[0],
+            rationale="The repeated modifier quantity is never validated.",
+        ),
+        CweChainLink(
+            role="impact",
+            cwe_id=assessment.findings[0].cwe_id,
+            causal_step_indexes=[1],
+            rationale="The demonstrated write lands past the buffer extent.",
+        ),
+    ]
+
+    bind_assessment_evidence(candidate, assessment)
+
+    assert [link.cwe_id for link in assessment.findings[0].cwe_chain] == [
+        "CWE-1284",
+        assessment.findings[0].cwe_id,
+    ]
+
+
 def _candidate_with_tool_evidence(
     candidate_id: str = "candidate-1",
 ) -> FunctionEvidencePair:
@@ -4251,6 +4287,217 @@ def test_non_seed_cwe_still_must_compare_every_seed_alternative(tmp_path):
                 rationale=(
                     "The evidence localizes the overwritten object to the stack "
                     "frame but leaves one seeded alternative uncompared."
+                ),
+            ),
+        ],
+    )
+
+    assert CandidatePipeline._merge_round_artifacts(
+        candidate,
+        pipeline.states[candidate.candidate_id],
+        assessment,
+    ) == (
+        "CWE adjudication for hypothesis-1 did not compare alternatives: CWE-120"
+    )
+
+
+def test_a_chain_layer_is_not_an_uncompared_alternative(tmp_path):
+    """A seed kept as an earlier causal layer was never a rival reading.
+
+    Every seed but the selected record used to be owed a rejection, so a chain
+    running from an unchecked quantity through an inconsistent size calculation
+    to the write it enables could only be recorded by declaring the first two
+    wrong. The adjudication that keeps them as root cause and intermediate says
+    the opposite, and the round was refused for saying it.
+    """
+    candidate = _semantic_candidate()
+    pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
+    hypothesis = WeaknessHypothesis(
+        hypothesis_id="hypothesis-1",
+        action="support",
+        invariant="The write cursor must stay within the allocated rule buffer.",
+        causal_operation="Repeated modifiers are counted inconsistently for the offset.",
+        exploitation_primitive="Write past the end of the allocated rule buffer.",
+        demonstrated_effect="The constructed rule line is written beyond its buffer.",
+        causal_chain=[
+            "A repeated modifier is accepted without being rejected.",
+            "Parser state and output position diverge.",
+            "The buffer size and the write offset are calculated inconsistently.",
+            "A write reaches an offset beyond the rule buffer.",
+        ],
+        candidate_cwe_ids=["CWE-1284", "CWE-131", "CWE-787", "CWE-120"],
+        change_ids=["change-1"],
+        evidence_ids=["before-code-evidence"],
+    )
+    finding = _verified_with_flow_claim().findings[0]
+    finding.hypothesis_id = hypothesis.hypothesis_id
+    finding.cwe_id = "CWE-787"
+    finding.verified = False
+    assessment = CandidateAssessment(
+        candidate_id=candidate.candidate_id,
+        analyses=[],
+        findings=[finding],
+        weakness_hypotheses=[hypothesis],
+        cwe_adjudications=[
+            CweAdjudication(
+                hypothesis_label="H1",
+                hypothesis_id=hypothesis.hypothesis_id,
+                selected_cwe_id="CWE-787",
+                cwe_chain=[
+                    CweChainLink(
+                        role="root_cause",
+                        cwe_id="CWE-1284",
+                        causal_step_indexes=[0],
+                        rationale="The repeated modifier quantity is never validated.",
+                    ),
+                    CweChainLink(
+                        role="intermediate",
+                        cwe_id="CWE-131",
+                        causal_step_indexes=[1, 2],
+                        rationale="Size and offset account for the state differently.",
+                    ),
+                    CweChainLink(
+                        role="impact",
+                        cwe_id="CWE-787",
+                        causal_step_indexes=[3],
+                        rationale="The demonstrated write lands past the buffer extent.",
+                    ),
+                ],
+                rejected_cwe_ids=["CWE-120"],
+                evidence_ids=["before-code-evidence"],
+                rationale=(
+                    "The chain runs from an unvalidated quantity to a write past the "
+                    "rule buffer; only the unsafe-copy reading is an alternative."
+                ),
+            ),
+        ],
+    )
+
+    assert CandidatePipeline._merge_round_artifacts(
+        candidate,
+        pipeline.states[candidate.candidate_id],
+        assessment,
+    ) == ""
+
+
+def test_a_lifetime_reading_needs_no_root_cause_invented_for_it(tmp_path):
+    """A single demonstrated layer stays a single layer.
+
+    Reclamation findings usually establish one weakness: the object is released
+    and the same reference is used again. Requiring a root_cause link to sit
+    above the impact would have the classifier name a weakness the evidence never
+    established, so a chain naming only the impact is a complete answer.
+    """
+    candidate = _semantic_candidate()
+    pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
+    hypothesis = WeaknessHypothesis(
+        hypothesis_id="hypothesis-1",
+        action="support",
+        invariant="A reference must not be used after its object is reclaimed.",
+        causal_operation="The changed path reclaims the object before the later use.",
+        exploitation_primitive="Operate through a reference to a reclaimed object.",
+        demonstrated_effect="The reclaimed object is read through the stale reference.",
+        causal_chain=[
+            "The recorded reference reaches a reclamation-capable operation.",
+            "The same reference is dereferenced after the reclamation.",
+        ],
+        candidate_cwe_ids=["CWE-416", "CWE-415"],
+        change_ids=["change-1"],
+        evidence_ids=["before-code-evidence"],
+    )
+    finding = _verified_with_flow_claim().findings[0]
+    finding.hypothesis_id = hypothesis.hypothesis_id
+    finding.cwe_id = "CWE-416"
+    finding.verified = False
+    assessment = CandidateAssessment(
+        candidate_id=candidate.candidate_id,
+        analyses=[],
+        findings=[finding],
+        weakness_hypotheses=[hypothesis],
+        cwe_adjudications=[
+            CweAdjudication(
+                hypothesis_label="H1",
+                hypothesis_id=hypothesis.hypothesis_id,
+                selected_cwe_id="CWE-416",
+                cwe_chain=[
+                    CweChainLink(
+                        role="impact",
+                        cwe_id="CWE-416",
+                        causal_step_indexes=[1],
+                        rationale="The stale reference is dereferenced after reclamation.",
+                    ),
+                ],
+                rejected_cwe_ids=["CWE-415"],
+                evidence_ids=["before-code-evidence"],
+                rationale=(
+                    "The recorded steps establish a use after reclamation rather than "
+                    "a second release of the same object."
+                ),
+            ),
+        ],
+    )
+
+    assert CandidatePipeline._merge_round_artifacts(
+        candidate,
+        pipeline.states[candidate.candidate_id],
+        assessment,
+    ) == ""
+    assert CandidatePipeline._supported_gate_satisfied(assessment, pipeline.states[
+        candidate.candidate_id
+    ])
+
+
+def test_a_seed_outside_the_chain_is_still_owed_a_rejection(tmp_path):
+    """Keeping layers does not excuse the alternatives the chain never claims."""
+    candidate = _semantic_candidate()
+    pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
+    hypothesis = WeaknessHypothesis(
+        hypothesis_id="hypothesis-1",
+        action="support",
+        invariant="The write cursor must stay within the allocated rule buffer.",
+        causal_operation="Repeated modifiers are counted inconsistently for the offset.",
+        exploitation_primitive="Write past the end of the allocated rule buffer.",
+        demonstrated_effect="The constructed rule line is written beyond its buffer.",
+        causal_chain=[
+            "A repeated modifier is accepted without being rejected.",
+            "A write reaches an offset beyond the rule buffer.",
+        ],
+        candidate_cwe_ids=["CWE-1284", "CWE-787", "CWE-120"],
+        change_ids=["change-1"],
+        evidence_ids=["before-code-evidence"],
+    )
+    finding = _verified_with_flow_claim().findings[0]
+    finding.hypothesis_id = hypothesis.hypothesis_id
+    finding.cwe_id = "CWE-787"
+    finding.verified = False
+    assessment = CandidateAssessment(
+        candidate_id=candidate.candidate_id,
+        analyses=[],
+        findings=[finding],
+        weakness_hypotheses=[hypothesis],
+        cwe_adjudications=[
+            CweAdjudication(
+                hypothesis_label="H1",
+                hypothesis_id=hypothesis.hypothesis_id,
+                selected_cwe_id="CWE-787",
+                cwe_chain=[
+                    CweChainLink(
+                        role="root_cause",
+                        cwe_id="CWE-1284",
+                        causal_step_indexes=[0],
+                        rationale="The repeated modifier quantity is never validated.",
+                    ),
+                    CweChainLink(
+                        role="impact",
+                        cwe_id="CWE-787",
+                        causal_step_indexes=[1],
+                        rationale="The demonstrated write lands past the buffer extent.",
+                    ),
+                ],
+                evidence_ids=["before-code-evidence"],
+                rationale=(
+                    "The chain runs from an unvalidated quantity to a write past the "
+                    "rule buffer, leaving the unsafe-copy reading uncompared."
                 ),
             ),
         ],

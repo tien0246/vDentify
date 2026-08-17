@@ -265,6 +265,33 @@ def _render_findings_table(console: Console, findings: list[dict], title: str) -
     console.print(table)
 
 
+_CWE_CHAIN_ROLE_LABELS = {
+    "root_cause": "root cause",
+    "intermediate": "intermediate",
+    "impact": "impact",
+}
+
+
+def _cwe_chain_row(chain: Any) -> str:
+    """Render the classified weakness layers as one root-cause-to-impact row.
+
+    The headline CWE names only the layer the chain ended at, so a report showing
+    it alone describes the symptom and drops the weakness that introduced it.
+    Entries are read defensively for the reason given on
+    :func:`_with_renderable_findings`: two extraction branches parse whatever the
+    model emitted, so a link is not guaranteed to be an object.
+    """
+    if not isinstance(chain, list) or len(chain) < 2:
+        return ""
+    parts = [
+        f"[bold]{escape(str(link.get('cwe_id', '')))}[/bold] "
+        f"[dim]({escape(_CWE_CHAIN_ROLE_LABELS.get(str(link.get('role', '')), '?'))})[/dim]"
+        for link in chain
+        if isinstance(link, dict) and link.get("cwe_id")
+    ]
+    return "  →  ".join(parts) if len(parts) >= 2 else ""
+
+
 def _render_finding_detail(console: Console, i: int, f: dict) -> None:
     sev = _sev(f.get("severity", "info"))
     color = SEVERITY_COLORS.get(sev, "white")
@@ -281,6 +308,9 @@ def _render_finding_detail(console: Console, i: int, f: dict) -> None:
     cwe = f.get("cwe_id", "")
     if cwe:
         lines.append(_kv("CWE", f"[bold]{escape(cwe)}[/bold]"))
+    chain_row = _cwe_chain_row(f.get("cwe_chain", []))
+    if chain_row:
+        lines.append(_kv("CWE Chain", chain_row))
     cvss = f.get("cvss_estimate", 0)
     if isinstance(cvss, (int, float)):
         lines.append(

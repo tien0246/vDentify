@@ -1054,6 +1054,14 @@ class VulnerabilityFinding(BaseModel):
             "component functions."
         ),
     )
+    # Copied from this finding's CweAdjudication by
+    # vdentify.agents.evidence_binding, never authored here: the classifier decides
+    # the chain once, and re-asking for it on the finding would let a second draw
+    # disagree with the adjudication the pipeline validated.
+    cwe_chain: SkipJsonSchema[list[CweChainLink]] = Field(
+        default_factory=list,
+        description="Weakness layers of this finding's causal chain, root cause first",
+    )
 
     @field_validator("cwe_id")
     @classmethod
@@ -1087,6 +1095,70 @@ class VulnAnalysisResult(BaseModel):
     findings: list[VulnerabilityFinding]
 
 
+CWE_CHAIN_ROLE_ORDER = ("root_cause", "intermediate", "impact")
+"""Causal order of the layers one weakness chain can carry.
+
+A chain runs from the earliest demonstrated weakness that creates the invalid
+state, through whatever distinct mechanism propagates or transforms it, to the
+operation the last established step performs. Linking the roles in that fixed
+order is what lets a reader tell a root cause from the effect it leads to
+without re-reading the rationale of every link.
+"""
+
+
+class CweChainLink(BaseModel):
+    """One weakness layer along an established causal chain.
+
+    A chain that is compressed into a single taxonomy decision loses whichever
+    layers were not selected. One measured candidate established an unchecked
+    modifier quantity, a size calculation that accounted for it inconsistently,
+    and a write past the resulting extent — three distinct weakness semantics
+    with three distinct records — and the report could name only one of them.
+    Splitting them into competing hypotheses instead is worse: the deterministic
+    gate reads two readings of one semantic change as rivals and drops all but
+    the best-supported, so the chain would be lost there rather than here.
+    """
+
+    role: Literal["root_cause", "intermediate", "impact"] = Field(
+        description=(
+            "This layer's place in the causal chain: root_cause for the earliest "
+            "demonstrated weakness creating the invalid state, intermediate for a "
+            "distinct demonstrated weakness that propagates or transforms it, "
+            "impact for the most downstream demonstrated weakness the chain performs"
+        ),
+    )
+    cwe_id: str = Field(
+        description="Taxonomy record matching this layer alone, not the chain as a whole",
+    )
+    causal_step_indexes: list[int] = Field(
+        default_factory=list,
+        description=(
+            "Zero-based indexes into the hypothesis' causal_chain for the steps this "
+            "layer classifies"
+        ),
+    )
+    rationale: str = Field(
+        min_length=10,
+        description="Why this record matches the named steps and not a neighbouring one",
+    )
+
+    @field_validator("cwe_id")
+    @classmethod
+    def validate_cwe_id(cls, value: str) -> str:
+        if re.fullmatch(r"CWE-\d{1,5}", value) is None:
+            msg = "CWE adjudication IDs must use CWE-NNN format"
+            raise ValueError(msg)
+        return value
+
+    @field_validator("causal_step_indexes")
+    @classmethod
+    def validate_causal_step_indexes(cls, values: list[int]) -> list[int]:
+        if any(value < 0 for value in values):
+            msg = "causal_step_indexes are zero-based positions and cannot be negative"
+            raise ValueError(msg)
+        return values
+
+
 class CweAdjudication(BaseModel):
     """Taxonomy decision anchored to an evidence-supported causal hypothesis."""
 
@@ -1105,8 +1177,31 @@ class CweAdjudication(BaseModel):
     # already consumed. An adjudication that arrives without a label is refused by
     # the classification guardrail, where the retry can name the valid labels.
     hypothesis_id: SkipJsonSchema[str] = ""
-    selected_cwe_id: str
-    rejected_cwe_ids: list[str] = Field(default_factory=list)
+    selected_cwe_id: str = Field(
+        description=(
+            "The most downstream demonstrated reportable weakness in the hypothesis' "
+            "causal chain, or its established specialization. Earlier demonstrated "
+            "weaknesses are preserved in cwe_chain rather than selected here"
+        ),
+    )
+    cwe_chain: list[CweChainLink] = Field(
+        default_factory=list,
+        description=(
+            "The weakness layers of one established causal chain, ordered from root "
+            "cause toward impact. Emit links only for layers whose semantics are "
+            "distinct and demonstrated; the impact link is the selected record, and "
+            "an earlier link never invents a weakness the evidence did not establish. "
+            "Leave empty for a hypothesis with a single demonstrated layer"
+        ),
+    )
+    rejected_cwe_ids: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Alternative readings of one causal layer that the evidence does not "
+            "support. A record kept in cwe_chain is an earlier weakness, not a "
+            "rejected alternative, and never belongs here"
+        ),
+    )
     evidence_ids: SkipJsonSchema[list[str]] = Field(default_factory=list)
     rationale: str = Field(min_length=20)
 
@@ -1130,6 +1225,30 @@ class CweAdjudication(BaseModel):
     def validate_distinct_alternatives(self) -> CweAdjudication:
         if self.selected_cwe_id in self.rejected_cwe_ids:
             msg = "Selected CWE cannot also be a rejected alternative"
+            raise ValueError(msg)
+        if not self.cwe_chain:
+            return self
+        chain_ids = [link.cwe_id for link in self.cwe_chain]
+        if len(set(chain_ids)) != len(chain_ids):
+            msg = "A CWE record can hold a causal chain layer only once"
+            raise ValueError(msg)
+        ranks = [CWE_CHAIN_ROLE_ORDER.index(link.role) for link in self.cwe_chain]
+        if ranks != sorted(ranks):
+            msg = "A causal chain is ordered from root cause toward impact"
+            raise ValueError(msg)
+        impacts = [link for link in self.cwe_chain if link.role == "impact"]
+        if len(impacts) != 1:
+            msg = "A causal chain names exactly one impact layer"
+            raise ValueError(msg)
+        if impacts[0].cwe_id != self.selected_cwe_id:
+            msg = "The impact layer of the causal chain is the selected CWE"
+            raise ValueError(msg)
+        rejected_layers = sorted(set(chain_ids) & set(self.rejected_cwe_ids))
+        if rejected_layers:
+            msg = (
+                "A causal chain layer is an earlier weakness, not a rejected "
+                f"alternative: {', '.join(rejected_layers)}"
+            )
             raise ValueError(msg)
         return self
 
@@ -1296,6 +1415,12 @@ class VulnerabilityReportEntry(BaseModel):
             "carried by a component, and verified direct call edges connect the "
             "component functions."
         ),
+    )
+    # Re-pinned from the source finding by vdentify.cli, as the other evidence
+    # fields are. The report stage narrates; it does not redraw taxonomy.
+    cwe_chain: SkipJsonSchema[list[CweChainLink]] = Field(
+        default_factory=list,
+        description="Weakness layers of this finding's causal chain, root cause first",
     )
 
     @field_validator("cwe_id")

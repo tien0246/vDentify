@@ -81,11 +81,19 @@ def bind_assessment_evidence(
         for hypothesis in assessment.weakness_hypotheses
         if hypothesis.hypothesis_id
     }
+    chains_by_hypothesis: dict[str, list] = {}
     for adjudication in assessment.cwe_adjudications:
         hypothesis = hypotheses.get(adjudication.hypothesis_id)
         adjudication.evidence_ids = (
             list(hypothesis.evidence_ids) if hypothesis is not None else []
         )
+        if adjudication.hypothesis_id:
+            chains_by_hypothesis[adjudication.hypothesis_id] = adjudication.cwe_chain
+
+    for finding in assessment.findings:
+        chain = chains_by_hypothesis.get(finding.hypothesis_id)
+        if chain is not None:
+            finding.cwe_chain = [link.model_copy(deep=True) for link in chain]
 
     for finding in assessment.findings:
         for step in finding.ordered_evidence:
