@@ -153,7 +153,6 @@ def score_case(
 
     expected_families = {family for cwe in expected_cwes for family in taxonomy.families(cwe)}
     predicted_families = {family for cwe in predicted_cwes for family in taxonomy.families(cwe)}
-    verified = [finding for finding in report.findings if finding.verified]
     agent_errors = sum(
         diagnostic.category.value == "agent_error" for diagnostic in report.analysis_diagnostics
     )
@@ -184,13 +183,6 @@ def score_case(
         family_true_positive=len(expected_families & predicted_families),
         family_false_positive=len(predicted_families - expected_families),
         family_false_negative=len(expected_families - predicted_families),
-        verified_findings=len(verified),
-        verified_correct=sum(
-            case.kind == "vulnerability"
-            and _function_name(item.function_name, item.function_address, oracle)
-            in expected_functions
-            for item in verified
-        ),
         agent_errors=agent_errors,
         pipeline_limitations=limitations,
         performance=run.performance,
@@ -356,16 +348,6 @@ def aggregate_scores(workspace: BenchmarkWorkspace, scores: list[CaseScore]) -> 
             "family_f1": _f1(family_tp, family_fp, family_fn),
         },
         "evidence": {
-            "verified_findings": sum(score.verified_findings for score in scores),
-            "verified_correct": sum(score.verified_correct for score in scores),
-            "verified_accuracy": (
-                _ratio(
-                    sum(score.verified_correct for score in scores),
-                    sum(score.verified_findings for score in scores),
-                )
-                if sum(score.verified_findings for score in scores)
-                else None
-            ),
             "agent_errors": sum(score.agent_errors for score in scores),
             "pipeline_limitations": sum(score.pipeline_limitations for score in scores),
         },

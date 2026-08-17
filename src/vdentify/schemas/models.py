@@ -11,7 +11,7 @@ import hashlib
 import json
 import re
 from enum import StrEnum
-from typing import Literal, Self
+from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
@@ -21,15 +21,6 @@ from vdentify.schemas.labels import (
     HYPOTHESIS_LABEL_PATTERN,
     OPTIONAL_HYPOTHESIS_LABEL_PATTERN,
 )
-
-MIN_VERIFICATION_EVIDENCE_CHARS = 40
-"""Shortest ``verification_evidence`` that can carry a concrete static claim.
-
-A shorter string cannot name an operation, an object, and an observed effect, so
-``verified`` is downgraded rather than trusted. Both finding models and
-:mod:`vdentify.agents.analysis_loop` share this threshold; keeping one definition
-stops the report gate and the quality gate from disagreeing about the same finding.
-"""
 
 REJECTION_RATIONALE_MIN_CHARS = 20
 """Shortest ``conclusion_reason`` that can justify dismissing a candidate.
@@ -583,7 +574,7 @@ class DeepAnalysisResult(BaseModel):
 
 
 class SeverityLevel(StrEnum):
-    """CVSS-aligned severity levels."""
+    """Qualitative severity levels for an evidence-backed finding."""
 
     CRITICAL = "critical"
     HIGH = "high"
@@ -593,19 +584,6 @@ class SeverityLevel(StrEnum):
 
     def __str__(self) -> str:
         return self.value
-
-
-class CVSS31Metrics(BaseModel):
-    """Agent-selected CVSS metrics; the numeric score is computed in code."""
-
-    attack_vector: Literal["network", "adjacent", "local", "physical"]
-    attack_complexity: Literal["low", "high"]
-    privileges_required: Literal["none", "low", "high"]
-    user_interaction: Literal["none", "required"]
-    scope: Literal["unchanged", "changed"]
-    confidentiality: Literal["none", "low", "high"]
-    integrity: Literal["none", "low", "high"]
-    availability: Literal["none", "low", "high"]
 
 
 class WeaknessHypothesis(HypothesisRevision):
@@ -894,34 +872,6 @@ class CandidateInvestigation(BaseModel):
         return self
 
 
-class CorrelatedComponent(BaseModel):
-    """One candidate finding subsumed by a cross-function correlated finding.
-
-    The fields together form the identity of the subsumed candidate finding
-    (function name, address, vulnerability type, CWE, and verification state) so
-    the report-provenance gate can match each component to exactly one candidate
-    finding and reject fabricated components.
-    """
-
-    function_name: str
-    function_address: str
-    vulnerability_type: str = Field(
-        min_length=3, description="Vulnerability type of the subsumed candidate finding",
-    )
-    cwe_id: str = Field(description="CWE of the subsumed candidate finding")
-    verified: bool = Field(
-        default=False, description="Verification state of the subsumed candidate finding",
-    )
-
-    @field_validator("cwe_id")
-    @classmethod
-    def validate_cwe_format(cls, v: str) -> str:
-        if not re.match(r"^CWE-\d{1,5}$", v):
-            msg = f"Invalid CWE format: {v!r} (expected CWE-NNN)"
-            raise ValueError(msg)
-        return v
-
-
 class VulnerabilityFinding(BaseModel):
     """A classified vulnerability finding with full assessment."""
 
@@ -948,12 +898,6 @@ class VulnerabilityFinding(BaseModel):
         description="Specific coding error enabling the vulnerability",
     )
     severity: SeverityLevel
-    cvss_estimate: float = Field(
-        ge=0.0, le=10.0, description="Estimated CVSS 3.1 base score",
-    )
-    cvss_metrics: CVSS31Metrics = Field(
-        description="CVSS 3.1 metrics used for deterministic score calculation",
-    )
     exploitability: str = Field(
         min_length=5,
         description="Demonstrated effect, feasible primitive, and remaining uncertainty",
@@ -1012,22 +956,6 @@ class VulnerabilityFinding(BaseModel):
             "keep impact claims separate from subsystem identification"
         ),
     )
-    verified: bool = Field(
-        default=False,
-        description=(
-            "Whether this finding has been verified by targeted CodeQL queries "
-            "confirming the actual exploitable condition (not just diff-level "
-            "pattern matching). A verified finding has traced the vulnerable "
-            "code path and confirmed the specific bug class."
-        ),
-    )
-    verification_evidence: str = Field(
-        default="",
-        description=(
-            "Concrete static evidence supporting the invariant, causal operation, "
-            "effect, and claimed transitions. Empty if not yet verified."
-        ),
-    )
     exploitation_primitive: str = Field(
         default="",
         description=(
@@ -1042,16 +970,6 @@ class VulnerabilityFinding(BaseModel):
             "How to trigger this vulnerability: entry point, prerequisite state, "
             "required authentication, and minimum input sequence to reach the "
             "vulnerable code path. Empty if trigger path is unknown."
-        ),
-    )
-    correlated_from: list[CorrelatedComponent] = Field(
-        default_factory=list,
-        description=(
-            "Candidate findings this cross-function finding subsumes. Empty for a "
-            "standalone single-function finding. When set, every component must be a "
-            "real candidate finding, its (vulnerability_type, cwe_id) pair is "
-            "carried by a component, and verified direct call edges connect the "
-            "component functions."
         ),
     )
     # Copied from this finding's CweAdjudication by
@@ -1070,24 +988,6 @@ class VulnerabilityFinding(BaseModel):
             msg = f"Invalid CWE format: {v!r} (expected CWE-NNN)"
             raise ValueError(msg)
         return v
-
-    @model_validator(mode="after")
-    def validate_exploitation_evidence(self) -> Self:
-        if self.verified:
-            if len(self.verification_evidence) < MIN_VERIFICATION_EVIDENCE_CHARS:
-                self.verified = False
-                return self
-            if self.call_chain:
-                expected = list(zip(self.call_chain, self.call_chain[1:], strict=False))
-                actual = [(edge.caller, edge.callee) for edge in self.edge_evidence]
-                if len(expected) == 0 or actual != expected or any(
-                    edge.kind == "inferred" for edge in self.edge_evidence
-                ):
-                    self.verified = False
-            elif len(self.ordered_evidence) < 2:
-                self.verified = False
-        return self
-
 
 class VulnAnalysisResult(BaseModel):
     """Output of the Vulnerability Analysis Agent: classified findings."""
@@ -1304,12 +1204,6 @@ class CandidateClassification(BaseModel):
     )
 
 
-class CandidateAssessmentBundle(BaseModel):
-    """Compact cross-candidate input for correlation and reporting."""
-
-    assessments: list[CandidateAssessment]
-
-
 # --- Report Writer Agent Output ---
 
 
@@ -1332,8 +1226,6 @@ class VulnerabilityReportEntry(BaseModel):
     root_cause: str = Field(min_length=10)
     patch_description: PatchDescription
     severity: SeverityLevel
-    cvss_estimate: float = Field(ge=0.0, le=10.0)
-    cvss_metrics: CVSS31Metrics
     exploitability: str = Field(min_length=5)
     attack_vectors: list[str] = Field(min_length=1)
     # Worded as on VulnerabilityFinding, which these are copied from: a static edge is
@@ -1381,20 +1273,6 @@ class VulnerabilityReportEntry(BaseModel):
             "Application feature or subsystem affected by the code change"
         ),
     )
-    verified: bool = Field(
-        default=False,
-        description=(
-            "Whether this finding was verified by targeted CodeQL queries "
-            "confirming the actual exploitable condition."
-        ),
-    )
-    verification_evidence: str = Field(
-        default="",
-        description=(
-            "Concrete evidence confirming the vulnerability: specific code "
-            "constructs verified, missing checks confirmed, data flow traced."
-        ),
-    )
     exploitation_primitive: str = Field(
         default="",
         description=(
@@ -1405,16 +1283,6 @@ class VulnerabilityReportEntry(BaseModel):
     trigger_analysis: str = Field(
         default="",
         description="How to trigger this vulnerability from external input.",
-    )
-    correlated_from: list[CorrelatedComponent] = Field(
-        default_factory=list,
-        description=(
-            "Candidate findings this cross-function finding subsumes. Empty for a "
-            "standalone single-function finding. When set, every component must be a "
-            "real candidate finding, its (vulnerability_type, cwe_id) pair is "
-            "carried by a component, and verified direct call edges connect the "
-            "component functions."
-        ),
     )
     # Re-pinned from the source finding by vdentify.cli, as the other evidence
     # fields are. The report stage narrates; it does not redraw taxonomy.
@@ -1430,34 +1298,6 @@ class VulnerabilityReportEntry(BaseModel):
             msg = f"Invalid CWE format: {v!r} (expected CWE-NNN)"
             raise ValueError(msg)
         return v
-
-    @model_validator(mode="after")
-    def validate_exploitation_evidence(self) -> Self:
-        """Downgrade an unsupported ``verified`` claim instead of rejecting the report.
-
-        This mirrors :meth:`VulnerabilityFinding.validate_exploitation_evidence`
-        deliberately. Raising here used to abort the whole run: the report writer
-        parses before :func:`vdentify.cli._reconcile_standalone_findings` pins
-        ``verified`` back to the source candidate, so one over-claimed entry
-        discarded every candidate's work. Downgrading loses nothing — the
-        reconciliation step restores the pipeline's own verification state, and
-        ``_validate_report_provenance`` still rejects entries with no candidate.
-        """
-        if self.verified:
-            if len(self.verification_evidence) < MIN_VERIFICATION_EVIDENCE_CHARS:
-                self.verified = False
-                return self
-            if self.call_chain:
-                expected = list(zip(self.call_chain, self.call_chain[1:], strict=False))
-                actual = [(edge.caller, edge.callee) for edge in self.edge_evidence]
-                if len(expected) == 0 or actual != expected or any(
-                    edge.kind == "inferred" for edge in self.edge_evidence
-                ):
-                    self.verified = False
-            elif len(self.ordered_evidence) < 2:
-                self.verified = False
-        return self
-
 
 class DiagnosticCategory(StrEnum):
     """Origin of an analysis diagnostic."""

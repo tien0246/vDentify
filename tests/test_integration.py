@@ -11,7 +11,6 @@ from __future__ import annotations
 from vdentify.schemas.models import (
     CallEdgeEvidence,
     CandidateFunction,
-    CVSS31Metrics,
     DeepAnalysisEntry,
     DeepAnalysisResult,
     DiffCheckResult,
@@ -22,18 +21,6 @@ from vdentify.schemas.models import (
     VulnerabilityReport,
     VulnerabilityReportEntry,
 )
-
-TEST_CVSS = CVSS31Metrics(
-    attack_vector="network",
-    attack_complexity="low",
-    privileges_required="none",
-    user_interaction="none",
-    scope="unchanged",
-    confidentiality="low",
-    integrity="none",
-    availability="high",
-)
-
 
 # ===========================================================================
 # TestModelChain
@@ -101,8 +88,6 @@ class TestModelChain:
                         "processing nested expressions"
                     ),
                     severity=SeverityLevel.HIGH,
-                    cvss_estimate=7.5,
-                    cvss_metrics=TEST_CVSS,
                     exploitability="Remote DoS via crafted Lua script with deep nesting",
                     attack_vectors=["Lua EVAL command", "Script file upload"],
                     confidence=0.85,
@@ -123,11 +108,6 @@ class TestModelChain:
                             evidence="Parser callback passed to protected parser",
                         ),
                     ],
-                    verified=True,
-                    verification_evidence=(
-                        "Vuln version has no depth check; patched adds "
-                        "`if (depth > 200) luaD_throw()`"
-                    ),
                     exploitation_primitive="Stack exhaustion via ~200 levels of nested parentheses",
                     trigger_analysis="Send EVAL command with Lua script: '(((((...)))))'",
                 ),
@@ -153,8 +133,6 @@ class TestModelChain:
                         how_it_fixes="Prevents stack overflow by limiting recursion to 200 levels",
                     ),
                     severity=finding.severity,
-                    cvss_estimate=finding.cvss_estimate,
-                    cvss_metrics=finding.cvss_metrics,
                     exploitability=finding.exploitability,
                     attack_vectors=finding.attack_vectors,
                     source_function=finding.source_function,
@@ -162,8 +140,6 @@ class TestModelChain:
                     call_chain=finding.call_chain,
                     edge_evidence=finding.edge_evidence,
                     confidence=finding.confidence,
-                    verified=finding.verified,
-                    verification_evidence=finding.verification_evidence,
                     exploitation_primitive=finding.exploitation_primitive,
                     trigger_analysis=finding.trigger_analysis,
                 ),
@@ -184,9 +160,7 @@ class TestModelChain:
         assert len(analysis.analyses) == 1
         assert analysis.analyses[0].reasoning
         assert len(vuln.findings) == 1
-        assert vuln.findings[0].verified
         assert report.total_findings == 1
-        assert report.findings[0].verified
 
     def test_model_serialization_round_trip(self):
         """Verify models survive JSON serialization and deserialization."""

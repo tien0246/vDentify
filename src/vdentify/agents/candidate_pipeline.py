@@ -16,7 +16,6 @@ from typing import Any, Literal, Protocol, cast
 
 from pydantic import ValidationError
 
-from vdentify.agents.analysis_loop import recompute_finding_scores
 from vdentify.agents.evidence_binding import (
     available_evidence_ids,
     bind_assessment_evidence,
@@ -1297,7 +1296,6 @@ class CandidatePipeline:
                     break
                 state.failure_category = ""
                 state.failure_reason = ""
-                self._apply_cvss(assessment)
                 previous = self.assessments.get(candidate.candidate_id)
                 assessment = self._merge_assessments(previous, assessment, state)
                 # Drop findings their own hypothesis and adjudication do not support
@@ -1363,7 +1361,7 @@ class CandidatePipeline:
                     pending = self._dedupe_requests(
                         list(assessment.evidence_requests)
                         + self._unread_function_orders(candidate, assessment, state)
-                        + self._unverified_reachability_orders(
+                        + self._reachability_orders(
                             candidate,
                             assessment,
                             state,
@@ -1459,8 +1457,7 @@ class CandidatePipeline:
                     state,
                 )
                 if (
-                    all(finding.verified for finding in assessment.findings)
-                    and self._supported_gate_satisfied(assessment, state)
+                    self._supported_gate_satisfied(assessment, state)
                     and not assessment.evidence_requests
                     and not provenance_requests
                 ):
@@ -1483,16 +1480,6 @@ class CandidatePipeline:
                         state,
                         (CandidateState.SUPPORTED if reversal else CandidateState.VERIFIED),
                     )
-                    if reversal:
-                        assessment = assessment.model_copy(
-                            update={
-                                "findings": [
-                                    finding.model_copy(update={"verified": False})
-                                    for finding in assessment.findings
-                                ],
-                            },
-                        )
-                        self.assessments[candidate.candidate_id] = assessment
                     state.evidence_requests = []
                     self._checkpoint_unlocked()
                     break
@@ -1508,7 +1495,7 @@ class CandidatePipeline:
                     list(assessment.evidence_requests)
                     + provenance_requests
                     + self._unread_function_orders(candidate, assessment, state)
-                    + self._unverified_reachability_orders(
+                    + self._reachability_orders(
                         candidate,
                         assessment,
                         state,
@@ -1660,9 +1647,9 @@ class CandidatePipeline:
     def reportable_assessments(self) -> list[CandidateAssessment]:
         """Return terminal assessments that may contribute to the final report.
 
-        Supported assessments may contribute suspected findings. Insufficient
-        evidence and agent-output failures remain diagnostics and never become
-        vulnerability findings.
+        Supported assessments contribute classified findings. Insufficient evidence
+        and agent-output failures remain diagnostics and never become vulnerability
+        findings.
         """
         reportable = []
         for candidate in self.candidates:
@@ -1923,7 +1910,7 @@ class CandidatePipeline:
     def _finding_rank(
         finding: VulnerabilityFinding,
         chain_terminal_cwe_id: str = "",
-    ) -> tuple[int, int, int, int, int, float]:
+    ) -> tuple[int, int, int, int, float]:
         """Order competing readings of one change by how well each is established.
 
         Locality used to lead this tuple, which made it lexicographically decisive:
@@ -1937,8 +1924,8 @@ class CandidatePipeline:
         are not. One measured candidate produced both readings of one change and the
         locally anchored one took it.
 
-        The evidence terms lead instead: whether the run verified the claimed edges,
-        whether it named an exploitation primitive, and how much evidence it carries.
+        The evidence terms lead instead: whether it named an exploitation primitive
+        and how much evidence it carries.
         Locality stays as a tie-breaker ahead of self-reported confidence, since an
         objective structural property settles a tie better than the model's own
         number.
@@ -1955,7 +1942,6 @@ class CandidatePipeline:
         )
         terminal = chain_terminal_cwe_id.strip()
         return (
-            int(finding.verified),
             int(bool(finding.exploitation_primitive)),
             len(finding.ordered_evidence) + len(finding.edge_evidence),
             int(local_instruction_anchor),
@@ -2138,7 +2124,7 @@ class CandidatePipeline:
         """
         claimed = _prose_addresses(
             f"{finding.root_cause} {finding.exploitability} {finding.exploitation_primitive} "
-            f"{finding.verification_evidence} {finding.trigger_analysis}",
+            f"{finding.trigger_analysis}",
         )
         for address in sorted(claimed & transfer_targets):
             return (
@@ -2163,9 +2149,8 @@ class CandidatePipeline:
         interpretations of a single changed hunk are not two bugs.
 
         The address check runs first because it is the only criterion that can contradict
-        a finding the model considered fully verified: the others ask whether a claim was
-        argued properly, while this one asks whether the evidence says what the claim
-        says it says.
+        a finding the model considered supported: the others ask whether a claim was
+        argued properly, while this one asks whether the evidence says what the claim says.
 
         Every criterion is a property of one finding, so the result selects rather
         than vetoes. A single finding that contradicts its own adjudication used to
@@ -2446,12 +2431,12 @@ class CandidatePipeline:
     ) -> str:
         available = set(available_evidence_ids(candidate))
         for finding in assessment.findings:
-            if not finding.verified or finding.call_chain:
+            if finding.call_chain:
                 continue
             referenced = {step.evidence_id for step in finding.ordered_evidence}
             unknown = sorted(referenced - available)
             if unknown:
-                return "Verified ordered_evidence references unknown evidence IDs: " + ", ".join(
+                return "ordered_evidence references unknown evidence IDs: " + ", ".join(
                     unknown,
                 )
         return ""
@@ -2768,10 +2753,6 @@ class CandidatePipeline:
                     self.assessments[candidate_id] = restored_assessment
 
     @staticmethod
-    def _apply_cvss(assessment: CandidateAssessment) -> None:
-        recompute_finding_scores(assessment.findings)
-
-    @staticmethod
     def _unprovable_transitions(assessment: CandidateAssessment) -> list[str]:
         """Chain transitions no static query in this pipeline can establish.
 
@@ -2779,12 +2760,11 @@ class CandidatePipeline:
         ones can: ``verify_call_chain`` resolves recorded call edges, and a
         callback, an interpreter dispatch, or an inferred step is by definition
         not one. The other kinds therefore passed unexamined — a chain reaching
-        its sink through a callback was reported verified while the step that
+        its sink through a callback was treated as established while the step that
         got it there rested on the model's reading alone.
 
         They are not errors, and the finding is not discarded. What they are is
-        unverified, so a finding carrying one is supported rather than verified
-        and the gap stays visible.
+        unresolved, so the candidate remains supported and the gap stays visible.
         """
         return [
             f"{edge.caller} -> {edge.callee} ({edge.kind})"
@@ -2804,8 +2784,7 @@ class CandidatePipeline:
         comparison discarded them, keeping only the two names. Two functions
         sharing a name at different addresses were therefore one edge: a claim
         about ``dup@0x2000`` was satisfied by provenance recorded for
-        ``dup@0x3000``, and the finding passed as verified on an edge nobody had
-        verified.
+        ``dup@0x3000``, and the finding passed on an edge the tools had not observed.
 
         A claim carrying addresses must agree with them. A claim without them is
         accepted only when the names resolve to exactly one recorded edge —
@@ -2854,8 +2833,7 @@ class CandidatePipeline:
         The answer is a real one and settles the order, but it settles it in the
         claim's disfavour: the pair has no direct same-block edge. It remains
         silent about longer or cross-block flow, so it neither proves nor
-        disproves the finding — which is exactly why the finding may not be
-        called verified on the strength of it.
+        disproves the finding.
         """
         observed = set(state.value_flow_paths)
         settled = set(state.value_flow_absences)
@@ -2907,7 +2885,7 @@ class CandidatePipeline:
                         function_name_or_address=finding.function_address,
                         related_functions=[caller, callee],
                         reason=(
-                            "The verified finding contains a direct transition absent "
+                            "The finding contains a direct transition absent "
                             "from the recorded static provenance."
                         ),
                     ),
@@ -3242,7 +3220,7 @@ class CandidatePipeline:
         return "before"
 
     @staticmethod
-    def _unverified_reachability_orders(
+    def _reachability_orders(
         candidate: FunctionEvidencePair,
         assessment: CandidateAssessment,
         state: CandidateWorkState,

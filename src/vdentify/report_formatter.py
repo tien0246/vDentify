@@ -43,16 +43,6 @@ def _badge(severity: str) -> Text:
     return Text(f" {icon} {severity.upper()} ", style=f"{style} reverse")
 
 
-def _cvss_color(score: float) -> str:
-    if score >= 9.0:
-        return "bold bright_red"
-    if score >= 7.0:
-        return "red"
-    if score >= 4.0:
-        return "yellow"
-    return "green"
-
-
 def _confidence_bar(value: float, width: int = 10) -> Text:
     filled = round(value * width)
     color = "green" if value >= 0.7 else "yellow" if value >= 0.5 else "red"
@@ -135,15 +125,10 @@ def _render_header(console: Console, data: dict, elapsed: float | None) -> None:
     findings = data.get("findings", [])
     total = data.get("total_findings", len(findings))
     if total:
-        confirmed = [finding for finding in findings if finding.get("verified", False)]
-        suspected = [finding for finding in findings if not finding.get("verified", False)]
-        meta_cols.append(
-            f"[bold green]{len(confirmed)} confirmed[/bold green] · "
-            f"[bold yellow]{len(suspected)} suspected[/bold yellow]",
-        )
+        meta_cols.append(f"[bold]{len(findings)} finding(s)[/bold]")
         if dropped := data.get("unrenderable_findings", 0):
             meta_cols.append(f"[red]{dropped} not displayable[/red]")
-        sevs = [_sev(f.get("severity", "info")) for f in confirmed]
+        sevs = [_sev(f.get("severity", "info")) for f in findings]
         crit = sevs.count("critical")
         high = sevs.count("high")
         med = sevs.count("medium")
@@ -231,18 +216,11 @@ def _render_findings_table(console: Console, findings: list[dict], title: str) -
     table.add_column("Function", style="bright_cyan", min_width=18)
     table.add_column("Vulnerability", min_width=18)
     table.add_column("CWE", width=10, justify="center")
-    table.add_column("CVSS", width=8, justify="center")
     table.add_column("Confidence", width=16, justify="center")
 
     for i, f in enumerate(findings, 1):
         sev = _sev(f.get("severity", "info"))
         badge = _badge(sev)
-
-        cvss = f.get("cvss_estimate", 0)
-        if isinstance(cvss, (int, float)):
-            cvss_text = Text(f"{cvss:.1f}", style=_cvss_color(cvss))
-        else:
-            cvss_text = Text(str(cvss))
 
         conf = f.get("confidence")
         if isinstance(conf, (int, float)):
@@ -260,7 +238,7 @@ def _render_findings_table(console: Console, findings: list[dict], title: str) -
         vuln_type = f.get("vulnerability_type", "")
         cwe = f.get("cwe_id", "")
 
-        table.add_row(str(i), badge, func_col, vuln_type, cwe, cvss_text, conf_text)
+        table.add_row(str(i), badge, func_col, vuln_type, cwe, conf_text)
 
     console.print(table)
 
@@ -311,12 +289,6 @@ def _render_finding_detail(console: Console, i: int, f: dict) -> None:
     chain_row = _cwe_chain_row(f.get("cwe_chain", []))
     if chain_row:
         lines.append(_kv("CWE Chain", chain_row))
-    cvss = f.get("cvss_estimate", 0)
-    if isinstance(cvss, (int, float)):
-        lines.append(
-            _kv("CVSS Score", f"[{_cvss_color(cvss)}]{cvss:.1f}/10.0[/{_cvss_color(cvss)}]"),
-        )
-
     feature = f.get("feature_context", "")
     if feature:
         lines.append(_kv("Feature", escape(feature)))
@@ -503,23 +475,18 @@ def format_report(
         return
 
     findings = data.get("findings", [])
-    confirmed = [finding for finding in findings if finding.get("verified", False)]
-    suspected = [finding for finding in findings if not finding.get("verified", False)]
-
     _render_header(console, data, elapsed)
     _render_summary(console, data)
     _render_binary_info(console, data)
-    if not confirmed:
-        message = (
-            "[bold yellow]No confirmed vulnerabilities; suspected findings require "
-            "additional static evidence.[/bold yellow]"
-            if suspected
-            else "[bold green]✅ No vulnerabilities found.[/bold green]"
-        )
+    if not findings:
         console.print()
-        console.print(Panel(message, border_style="yellow" if suspected else "green"))
-    _render_findings_table(console, confirmed, "Confirmed Vulnerabilities")
-    _render_findings_table(console, suspected, "Suspected Vulnerabilities")
+        console.print(
+            Panel(
+                "[bold green]✅ No vulnerabilities found.[/bold green]",
+                border_style="green",
+            ),
+        )
+    _render_findings_table(console, findings, "Vulnerabilities")
     for i, f in enumerate(findings, 1):
         _render_finding_detail(console, i, f)
     _render_risk(console, data)

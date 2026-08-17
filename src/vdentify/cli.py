@@ -227,12 +227,11 @@ def _to_mcp_path(host_path: Path, artifacts_dir: Path) -> str:
     return str(Path("/data/output") / rel)
 
 
-def _finding_identity(finding: Any) -> tuple[str, str, str, bool]:
+def _finding_identity(finding: Any) -> tuple[str, str, str]:
     return (
         _canonical_address(finding.function_address),
         finding.vulnerability_type,
         finding.cwe_id,
-        finding.verified,
     )
 
 
@@ -382,247 +381,21 @@ def _unfulfilled_evidence_requests(
 def _validate_report_provenance(
     report: Any,
     assessments: list[Any],
-    verified_direct_edges: frozenset[tuple[str, str, str, str, str]] = frozenset(),
 ) -> None:
-    """Ensure every report finding traces back to verified candidate assessments.
-
-    A standalone report finding (``correlated_from`` empty) must correspond to a
-    candidate finding by identity — no fabricated finding, no silent change to
-    function identity, vulnerability type, CWE, or verification state. (Its evidence
-    fields are additionally pinned to the candidate's by
-    :func:`_reconcile_standalone_findings`, run before this gate.)
-
-    A correlated finding (``correlated_from`` set) is a cross-function finding that
-    subsumes two or more candidate findings. It is permitted only when every named
-    component is a real candidate finding, its own vulnerability type and CWE are
-    carried by a subsumed component (no invented classification), and the component
-    functions are connected by this run's **verified direct call edges**. Local
-    value-flow evidence is per-function and does not establish a cross-function link,
-    so it is not accepted here. This is the sole way the report may contain a finding
-    whose identity is not itself a candidate finding.
-
-    Every candidate finding must be represented exactly once, whether standalone or
-    as a component of one correlated finding.
-    """
+    """Ensure report findings correspond one-to-one with candidate findings."""
     expected = Counter(
         _finding_identity(finding)
         for assessment in assessments
         for finding in assessment.findings
     )
-    consumed: Counter = Counter()
-
-    def consume(identity: tuple) -> bool:
-        if consumed[identity] < expected.get(identity, 0):
-            consumed[identity] += 1
-            return True
-        return False
-
-    # Edges are keyed by (name, address) on both ends so a function-name collision
-    # cannot fabricate a link. Only before-role (vulnerable-binary) edges are used, as
-    # findings are localized in the vulnerable binary.
-    before_edges = {
-        ((caller, caller_address), (callee, callee_address))
-        for role, caller, caller_address, callee, callee_address in verified_direct_edges
-        if role == "before"
-    }
-
-    def components_connected(nodes_list: list[tuple[str, str]]) -> bool:
-        """Whether the (name, address) nodes form one group connected by verified edges."""
-        nodes = set(nodes_list)
-        if len(nodes) <= 1:
-            return True
-        adjacency: dict[tuple[str, str], set[tuple[str, str]]] = {
-            node: set() for node in nodes
-        }
-        for caller_node, callee_node in before_edges:
-            if caller_node in adjacency and callee_node in adjacency:
-                adjacency[caller_node].add(callee_node)
-                adjacency[callee_node].add(caller_node)
-        start = next(iter(nodes))
-        seen = {start}
-        stack = [start]
-        while stack:
-            node = stack.pop()
-            for neighbour in adjacency[node]:
-                if neighbour not in seen:
-                    seen.add(neighbour)
-                    stack.append(neighbour)
-        return seen == nodes
-
-    problems: list[str] = []
-    for finding in report.findings:
-        components = list(getattr(finding, "correlated_from", []) or [])
-        if not components:
-            if not consume(_finding_identity(finding)):
-                problems.append(
-                    f"unexpected finding not traceable to any candidate: "
-                    f"{_finding_identity(finding)}",
-                )
-            continue
-        if len(components) < 2:
-            problems.append(
-                f"correlated finding {finding.function_name!r} must subsume at least "
-                "two candidate findings",
-            )
-            continue
-        for component in components:
-            identity = _finding_identity(component)
-            if not consume(identity):
-                problems.append(
-                    f"correlated component {component.function_name}@"
-                    f"{component.function_address}/{component.cwe_id} does not match "
-                    "any unconsumed candidate finding",
-                )
-        # The correlated finding must not invent a classification: its
-        # (vulnerability_type, CWE) pair must be carried by a single subsumed
-        # component — checked as a pair so a type from one component cannot be mixed
-        # with a CWE from another.
-        component_type_cwe = {
-            (component.vulnerability_type, component.cwe_id) for component in components
-        }
-        if (finding.vulnerability_type, finding.cwe_id) not in component_type_cwe:
-            problems.append(
-                f"correlated finding {finding.function_name!r} uses "
-                f"({finding.vulnerability_type!r}, {finding.cwe_id}) which is not a "
-                "(type, CWE) pair of any subsumed component",
-            )
-        # Correlation combines evidence about one weakness; it does not choose between
-        # classifications. Carrying one component's CWE while subsuming another's is
-        # exactly that choice, and it is made by the report writer under no rule: one
-        # measured candidate produced a CWE-1288 finding and a CWE-119 finding at one
-        # address, both accepted by the gate, and the report merged them and kept
-        # CWE-1288, so the memory record the run had just established was reported as
-        # nothing. Records the taxonomy does not order are separate findings.
-        from vdentify.knowledge_loader import is_taxonomy_ancestor
-
-        unordered = sorted(
-            {
-                component.cwe_id
-                for component in components
-                if component.cwe_id != finding.cwe_id
-                and not is_taxonomy_ancestor(component.cwe_id, finding.cwe_id)
-            },
-        )
-        if unordered:
-            # Not fatal. The subsumed components are still carried in
-            # ``correlated_from``, so nothing the run established is lost from the
-            # report; what is wrong is the headline classification the writer chose.
-            # Raising here cost a complete analysis over a presentation choice --
-            # one measured run died at the report stage after five evidence rounds --
-            # and the finding set is still checked for completeness below.
-            logger.warning(
-                "Correlated finding %r classified %s subsumes %s, which the taxonomy "
-                "does not place above it; these are better reported separately",
-                finding.function_name,
-                finding.cwe_id,
-                ", ".join(unordered),
-            )
-        # Components must be genuinely linked by this run's evidence: their functions
-        # must be connected via verified direct call edges. Local value-flow evidence
-        # is per-function and does not prove a cross-function link, so it is not used.
-        component_nodes = [
-            (component.function_name, component.function_address)
-            for component in components
-        ]
-        linked = components_connected(component_nodes)
-        if not linked:
-            problems.append(
-                f"correlated finding {finding.function_name!r} lacks connected verified "
-                "call-edge evidence linking its component functions",
-            )
-
-    missing = sorted(
-        identity for identity, count in expected.items() if consumed[identity] < count
-    )
-    if missing:
-        problems.append(f"candidate findings not represented in report: missing={missing}")
-
-    if problems:
+    actual = Counter(_finding_identity(finding) for finding in report.findings)
+    if actual != expected:
+        missing = sorted((expected - actual).elements())
+        unexpected = sorted((actual - expected).elements())
         raise RuntimeError(
-            "Final report finding set diverged from verified candidate assessments: "
-            + "; ".join(problems),
+            "Final report finding set diverged from classified candidate assessments: "
+            f"missing={missing}, unexpected={unexpected}",
         )
-
-
-def _mergeable_finding_groups(
-    assessments: list[Any],
-    verified_direct_edges: frozenset[tuple[str, str, str, str, str]],
-) -> list[list[tuple[str, str]]]:
-    """Enumerate the function groups :func:`_validate_report_provenance` would accept.
-
-    The verified edges the gate turns on live in
-    ``CandidateWorkState.verified_direct_edges`` and never reach a prompt, so the
-    correlation task states these groups instead. That gives the correlator a closed
-    set it can stay inside, the same way :mod:`vdentify.schemas.labels` gives it
-    enumerated labels rather than digests.
-
-    The two ways the gate accepts a merge are mirrored exactly:
-
-    * several candidate findings share one ``(function_name, function_address)`` — the
-      gate's connectivity check is vacuous for a single node, so no call edge is
-      needed, and the node is a group on its own;
-    * otherwise a verified before-role direct call edge must join distinct finding
-      functions, so each connected component of two or more nodes is a group.
-
-    Identity is compared on raw address strings because that is what
-    ``_finding_identity`` and ``components_connected`` compare; canonicalizing here
-    could exclude a merge the gate would have allowed.
-    """
-    findings = [
-        finding for assessment in assessments for finding in assessment.findings
-    ]
-    if len(findings) < 2:
-        return []
-    counts: Counter = Counter(
-        (finding.function_name, finding.function_address) for finding in findings
-    )
-    nodes = set(counts)
-    adjacency: dict[tuple[str, str], set[tuple[str, str]]] = {
-        node: set() for node in nodes
-    }
-    for role, caller, caller_address, callee, callee_address in verified_direct_edges:
-        caller_node = (caller, caller_address)
-        callee_node = (callee, callee_address)
-        if role != "before" or caller_node not in nodes or callee_node not in nodes:
-            continue
-        adjacency[caller_node].add(callee_node)
-        adjacency[callee_node].add(caller_node)
-
-    groups: list[list[tuple[str, str]]] = []
-    unvisited = set(nodes)
-    while unvisited:
-        start = min(unvisited)
-        component = {start}
-        stack = [start]
-        while stack:
-            node = stack.pop()
-            for neighbour in adjacency[node]:
-                if neighbour not in component:
-                    component.add(neighbour)
-                    stack.append(neighbour)
-        unvisited -= component
-        # A lone node is a group only when it carries more than one finding, which is
-        # the identity-sharing case; otherwise there is nothing for it to merge with.
-        if len(component) > 1 or counts[start] > 1:
-            groups.append(sorted(component))
-    return groups
-
-
-def _correlation_can_change_findings(
-    assessments: list[Any],
-    verified_direct_edges: frozenset[tuple[str, str, str, str, str]],
-) -> bool:
-    """Whether any correlated finding could survive :func:`_validate_report_provenance`.
-
-    Correlation is only ever accepted when a finding subsumes two or more candidate
-    findings whose functions the gate considers connected. When that is impossible
-    the correlation stage can only echo its input, so the LLM call is skipped and a
-    deterministic pass-through is substituted instead.
-
-    Read off :func:`_mergeable_finding_groups` so the decision to run the stage and
-    the groups its prompt offers cannot disagree.
-    """
-    return bool(_mergeable_finding_groups(assessments, verified_direct_edges))
 
 
 class _DeterministicReportResult:
@@ -647,9 +420,9 @@ class _DeterministicReportResult:
 def _build_report_without_findings(diff_result: Any) -> Any:
     """Build the report for a run that classified no vulnerability.
 
-    With no findings there is nothing to correlate and nothing to narrate: the
+    With no findings there is nothing to narrate: the
     executive summary, risk assessment, and recommendations are fully determined
-    by the deterministic patch scope. Spending two LLM calls to restate that
+    by the deterministic patch scope. Spending an LLM call to restate that
     invited fabrication — the report writer's only remaining freedom was to
     describe findings that do not exist.
     """
@@ -691,16 +464,15 @@ def _build_report_without_findings(diff_result: Any) -> Any:
     )
 
 
-# Evidence fields a standalone report finding must inherit verbatim from its source
-# candidate finding. Excludes severity/cvss_estimate (set deterministically in
-# finalize_cvss), patch_description (report-only narrative), and correlated_from.
-_PRESERVED_STANDALONE_FIELDS = (
+# Evidence fields a report finding must inherit verbatim from its source candidate.
+# Patch description is the report writer's only finding-level contribution.
+_PRESERVED_REPORT_FIELDS = (
     "function_name",
     "vulnerability_type",
     "cwe_id",
     "cwe_chain",
     "root_cause",
-    "cvss_metrics",
+    "severity",
     "exploitability",
     "attack_vectors",
     "source_function",
@@ -711,23 +483,18 @@ _PRESERVED_STANDALONE_FIELDS = (
     "edge_evidence",
     "ordered_evidence",
     "confidence",
-    "verified",
-    "verification_evidence",
     "feature_context",
     "exploitation_primitive",
     "trigger_analysis",
 )
 
 
-def _reconcile_standalone_findings(report: Any, assessments: list[Any]) -> None:
-    """Pin each standalone report finding's evidence fields to its source candidate.
+def _reconcile_report_findings(report: Any, assessments: list[Any]) -> None:
+    """Pin each report finding's classified fields to its source candidate.
 
-    Standalone (non-correlated) findings must pass through unchanged. Rather than
-    trust the report writer to copy them, the code-derived fields are copied from the
-    matching candidate finding (matched by identity), so a standalone finding cannot
-    silently drift from the classification the pipeline produced. Findings whose
-    identity matches no candidate are left for :func:`_validate_report_provenance` to
-    reject; correlated findings are left untouched (they are synthesised, then gated).
+    Rather than trust the report writer to copy them, classified and evidence fields
+    are copied from the matching candidate finding. Findings whose identity matches
+    no candidate are left for :func:`_validate_report_provenance` to reject.
 
     When several candidate findings share one identity, each is consumed once (FIFO)
     so distinct report findings receive distinct source evidence rather than all
@@ -738,13 +505,11 @@ def _reconcile_standalone_findings(report: Any, assessments: list[Any]) -> None:
         for finding in assessment.findings:
             by_identity.setdefault(_finding_identity(finding), deque()).append(finding)
     for finding in report.findings:
-        if getattr(finding, "correlated_from", None):
-            continue
         sources = by_identity.get(_finding_identity(finding))
         if not sources:
             continue
         source = sources.popleft()
-        for field in _PRESERVED_STANDALONE_FIELDS:
+        for field in _PRESERVED_REPORT_FIELDS:
             setattr(finding, field, getattr(source, field, None))
 
 
@@ -763,7 +528,7 @@ def run_analysis(
     mcp_diff_url: str | None = None,
     mcp_binql_url: str | None = None,
 ) -> object:
-    """Run evidence-first per-candidate analysis and final correlation.
+    """Run evidence-first per-candidate analysis and final reporting.
 
     Args:
         output_dir: Directory this run writes its audit, checkpoints, evidence
@@ -941,7 +706,6 @@ def run_analysis(
         from vdentify.agents.evidence_binding import (
             bind_assessment_evidence,
             bind_investigation_evidence,
-            supporting_evidence_ids,
         )
         from vdentify.knowledge_loader import (
             get_cwe_classification_reference,
@@ -1626,7 +1390,6 @@ def run_analysis(
         )
         expand_max_new = int(get_config_value("expand_max_new_functions", 15))
         all_assessments: list = []
-        all_evidence_candidates = list(evidence.candidates)
         expansion_pipelines: list = []
         expansion_diagnostics: tuple[tuple[str, str, str], ...] = ()
 
@@ -1878,7 +1641,6 @@ def run_analysis(
                     round_pipeline.run(analyze_candidate)
                     round_pipeline.require_complete()
                     all_assessments.extend(round_pipeline.reportable_assessments())
-                    all_evidence_candidates.extend(round_candidates)
                     expansion_pipelines.append(round_pipeline)
                 except (RuntimeError, ConnectionError, OSError, TimeoutError) as error:
                     logger.exception(
@@ -1905,24 +1667,12 @@ def run_analysis(
                 encoding="utf-8",
             )
 
-        from vdentify.agents.llm_hooks import (
-            get_tool_call_count,
-            get_value_flow_paths,
-            get_verified_direct_edges,
-        )
+        from vdentify.agents.llm_hooks import get_tool_call_count, get_value_flow_paths
 
-        # Collected before the report stages because the correlation gate below is
-        # decided from the same verified edges that _validate_report_provenance uses.
-        run_verified_direct_edges = (
-            pipeline.verified_direct_edges() | get_verified_direct_edges()
-        )
         run_value_flow_paths = (
             pipeline.value_flow_paths() | get_value_flow_paths()
         )
         for round_pipeline in expansion_pipelines:
-            run_verified_direct_edges = (
-                run_verified_direct_edges | round_pipeline.verified_direct_edges()
-            )
             run_value_flow_paths = (
                 run_value_flow_paths | round_pipeline.value_flow_paths()
             )
@@ -1932,15 +1682,10 @@ def run_analysis(
         candidate_finding_count = sum(
             len(assessment.findings) for assessment in all_assessments
         )
-        mergeable_groups = _mergeable_finding_groups(
-            all_assessments,
-            run_verified_direct_edges,
-        )
-        correlate = bool(mergeable_groups)
         if candidate_finding_count == 0:
             logger.info(
                 "No candidate produced a classified finding; building the report "
-                "deterministically and skipping both report LLM stages",
+                "deterministically and skipping the report LLM stage",
             )
             with _runtime_scope(
                 "report:writer", "report", "Building finding-free report",
@@ -1952,21 +1697,10 @@ def run_analysis(
                     ),
                 )
         else:
-            if not correlate:
-                logger.info(
-                    "No verified call edge links two of the %d candidate finding(s); "
-                    "skipping the correlation LLM stage",
-                    candidate_finding_count,
-                )
-            with _runtime_scope(
-                "report:correlation", "report", "Preparing finding correlation",
-            ):
-                report_crew = create_evidence_report_crew(
-                    prebuilt_diff_result,
-                    all_assessments,
-                    correlate=correlate,
-                    mergeable_groups=mergeable_groups,
-                )
+            report_crew = create_evidence_report_crew(
+                prebuilt_diff_result,
+                all_assessments,
+            )
             with (
                 _runtime_scope("report:writer", "report", "Writing final report"),
                 audit_scope(stage="finalization"),
@@ -1977,11 +1711,11 @@ def run_analysis(
                 raise RuntimeError(
                     msg,
                 )
-        # Pin standalone findings to their source candidates, then gate the set.
+        # Pin report findings to their source candidates, then gate the set.
         with _runtime_scope(
-            "finalization:reconcile", "finalization", "Reconciling standalone findings",
+            "finalization:reconcile", "finalization", "Reconciling report findings",
         ):
-            _reconcile_standalone_findings(result.pydantic, all_assessments)
+            _reconcile_report_findings(result.pydantic, all_assessments)
         with _runtime_scope(
             "finalization:report-provenance",
             "finalization",
@@ -1990,7 +1724,6 @@ def run_analysis(
             _validate_report_provenance(
                 result.pydantic,
                 all_assessments,
-                verified_direct_edges=run_verified_direct_edges,
             )
         finalization_metrics = {
             "elapsed_seconds": time.monotonic() - finalization_started,
@@ -2012,18 +1745,12 @@ def run_analysis(
         )
 
         from vdentify.agents.analysis_loop import (
-            finalize_cvss,
             finalize_quality,
             finalize_tool_provenance,
             synchronize_result,
         )
         from vdentify.agents.llm_hooks import get_tool_diagnostics
 
-        static_evidence_ids = frozenset(
-            evidence_id
-            for candidate in all_evidence_candidates
-            for evidence_id in supporting_evidence_ids(candidate)
-        )
         tool_diagnostics = (
             tuple(get_tool_diagnostics())
             + pipeline.diagnostics()
@@ -2036,21 +1763,13 @@ def run_analysis(
         )
         acceptance_threshold = float(get_config_value("report_quality_threshold", 0.7))
         with _runtime_scope(
-            "finalization:cvss",
-            "finalization",
-            "Recomputing deterministic CVSS scores",
-        ):
-            finalize_cvss(result.pydantic)
-        with _runtime_scope(
             "finalization:tool-provenance",
             "finalization",
             "Enforcing tool provenance",
         ):
             finalize_tool_provenance(
                 result.pydantic,
-                verified_direct_edges=run_verified_direct_edges,
                 value_flow_paths=run_value_flow_paths,
-                static_evidence_ids=static_evidence_ids,
                 tool_diagnostics=tool_diagnostics,
             )
         with _runtime_scope(
@@ -2058,8 +1777,6 @@ def run_analysis(
         ):
             finalize_quality(
                 result.pydantic,
-                verified_direct_edges=run_verified_direct_edges,
-                static_evidence_ids=static_evidence_ids,
                 acceptance_threshold=acceptance_threshold,
             )
         synchronize_result(result, result.pydantic)

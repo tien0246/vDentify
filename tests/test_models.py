@@ -4,10 +4,8 @@ import pytest
 from pydantic import ValidationError
 
 from vdentify.schemas.models import (
-    CallEdgeEvidence,
     CandidateFunction,
     CandidateInvestigation,
-    CVSS31Metrics,
     DeepAnalysisEntry,
     DeepAnalysisResult,
     DiffCheckResult,
@@ -19,17 +17,6 @@ from vdentify.schemas.models import (
     VulnerabilityReport,
     VulnerabilityReportEntry,
     WeaknessHypothesis,
-)
-
-TEST_CVSS = CVSS31Metrics(
-    attack_vector="network",
-    attack_complexity="low",
-    privileges_required="none",
-    user_interaction="none",
-    scope="unchanged",
-    confidentiality="high",
-    integrity="high",
-    availability="high",
 )
 
 
@@ -333,17 +320,14 @@ class TestVulnerabilityFinding:
             cwe_id="CWE-120",
             root_cause="Missing length validation on user input",
             severity=SeverityLevel.HIGH,
-            cvss_estimate=8.1,
-            cvss_metrics=TEST_CVSS,
             exploitability="Remote code execution via crafted network packet",
             attack_vectors=["Network", "Adjacent Network"],
             confidence=0.92,
         )
         assert finding.severity == SeverityLevel.HIGH
-        assert finding.cvss_estimate == 8.1
         assert len(finding.attack_vectors) == 2
 
-    def test_static_primitive_does_not_require_verified_call_chain(self):
+    def test_static_primitive_does_not_require_a_call_chain(self):
         finding = VulnerabilityFinding(
             function_name="parse_packet",
             function_address="0x401500",
@@ -351,47 +335,14 @@ class TestVulnerabilityFinding:
             cwe_id="CWE-416",
             root_cause="Object lifetime is not preserved during parsing",
             severity=SeverityLevel.HIGH,
-            cvss_estimate=8.1,
-            cvss_metrics=TEST_CVSS,
-            exploitability="Potential code execution remains unverified",
+            exploitability="Potential code execution is not demonstrated",
             attack_vectors=["Network"],
             confidence=0.7,
-            verified=False,
             exploitation_primitive="Arbitrary write",
         )
         assert finding.exploitation_primitive == "Arbitrary write"
 
-    def test_unsupported_verified_chain_is_downgraded(self):
-        finding = VulnerabilityFinding(
-            function_name="parse_object",
-            function_address="0x401500",
-            vulnerability_type="State Confusion",
-            cwe_id="CWE-20",
-            root_cause="An unvalidated state value selects an invalid object operation.",
-            severity=SeverityLevel.HIGH,
-            cvss_estimate=8.1,
-            cvss_metrics=TEST_CVSS,
-            exploitability="The invalid state can terminate the privileged process.",
-            attack_vectors=["Crafted input state"],
-            confidence=0.8,
-            call_chain=["entry", "parse_object"],
-            edge_evidence=[
-                CallEdgeEvidence(
-                    caller="entry",
-                    callee="parse_object",
-                    kind="inferred",
-                    evidence="The transition is inferred from shared state only.",
-                ),
-            ],
-            verified=True,
-            verification_evidence=(
-                "The changed state check is visible, but the transition is not direct."
-            ),
-        )
-
-        assert not finding.verified
-
-    def test_verified_local_temporal_finding_uses_ordered_evidence(self):
+    def test_local_temporal_finding_uses_ordered_evidence(self):
         finding = VulnerabilityFinding(
             function_name="parse_object",
             function_address="0x401500",
@@ -399,16 +350,9 @@ class TestVulnerabilityFinding:
             cwe_id="CWE-416",
             root_cause="The object is not rooted while allocation can trigger collection.",
             severity=SeverityLevel.HIGH,
-            cvss_estimate=8.1,
-            cvss_metrics=TEST_CVSS,
             exploitability="A collected object can be dereferenced by the parser.",
             attack_vectors=["Crafted parser input"],
             confidence=0.9,
-            verified=True,
-            verification_evidence=(
-                "The before and after pseudocode establish the missing root and "
-                "the patched lifetime boundary."
-            ),
             ordered_evidence=[
                 StaticEvidenceStep(
                     role="before",
@@ -430,7 +374,6 @@ class TestVulnerabilityFinding:
         )
 
         assert finding.call_chain == []
-        assert finding.verified
 
     def test_source_and_sink_are_not_forced_to_call_chain_endpoints(self):
         finding = VulnerabilityFinding(
@@ -440,8 +383,6 @@ class TestVulnerabilityFinding:
             cwe_id="CWE-416",
             root_cause="A managed object can be collected while parsing continues.",
             severity=SeverityLevel.HIGH,
-            cvss_estimate=8.1,
-            cvss_metrics=TEST_CVSS,
             exploitability="A later parser dereference can access released storage.",
             attack_vectors=["Crafted parser input"],
             confidence=0.7,
@@ -453,22 +394,6 @@ class TestVulnerabilityFinding:
         assert finding.source_function == "load_buffer"
         assert finding.sink_function == "collector"
 
-    def test_cvss_bounds(self):
-        with pytest.raises(ValidationError):
-            VulnerabilityFinding(
-                function_name="f",
-                function_address="0x0",
-                vulnerability_type="t",
-                cwe_id="CWE-0",
-                root_cause="r",
-                severity=SeverityLevel.LOW,
-                cvss_estimate=11.0,  # out of range
-                cvss_metrics=TEST_CVSS,
-                exploitability="e",
-                attack_vectors=[],
-                confidence=0.5,
-            )
-
     def test_confidence_bounds(self):
         with pytest.raises(ValidationError):
             VulnerabilityFinding(
@@ -478,8 +403,6 @@ class TestVulnerabilityFinding:
                 cwe_id="CWE-0",
                 root_cause="r",
                 severity=SeverityLevel.LOW,
-                cvss_estimate=5.0,
-                cvss_metrics=TEST_CVSS,
                 exploitability="e",
                 attack_vectors=[],
                 confidence=1.5,  # out of range
@@ -510,8 +433,6 @@ class TestVulnerabilityReport:
                         how_it_fixes="Ensures copy size never exceeds buffer capacity",
                     ),
                     severity=SeverityLevel.HIGH,
-                    cvss_estimate=8.1,
-                    cvss_metrics=TEST_CVSS,
                     exploitability="Remote code execution via crafted packet",
                     attack_vectors=["Network"],
                 ),
@@ -562,8 +483,6 @@ class TestVulnAnalysisResult:
                     cwe_id="CWE-416",
                     root_cause="Object freed then accessed via dangling pointer",
                     severity=SeverityLevel.CRITICAL,
-                    cvss_estimate=9.8,
-                    cvss_metrics=TEST_CVSS,
                     exploitability="Remote code execution",
                     attack_vectors=["Network"],
                     confidence=0.95,
@@ -676,8 +595,6 @@ class TestVulnerabilityReportEntry:
                 how_it_fixes="Returns error on overflow",
             ),
             severity=SeverityLevel.MEDIUM,
-            cvss_estimate=5.5,
-            cvss_metrics=TEST_CVSS,
             exploitability="DoS via crafted input",
             attack_vectors=["Local"],
         )
@@ -697,8 +614,6 @@ class TestFieldValidation:
                 cwe_id="120",  # missing CWE- prefix
                 root_cause="Missing bounds check on buffer input",
                 severity=SeverityLevel.HIGH,
-                cvss_estimate=8.0,
-                cvss_metrics=TEST_CVSS,
                 exploitability="Remote code execution possible",
                 attack_vectors=["Network"],
                 confidence=0.9,
@@ -713,8 +628,6 @@ class TestFieldValidation:
                 cwe_id="CWE-abc",  # non-numeric
                 root_cause="Missing bounds check on buffer input",
                 severity=SeverityLevel.HIGH,
-                cvss_estimate=8.0,
-                cvss_metrics=TEST_CVSS,
                 exploitability="Remote code execution possible",
                 attack_vectors=["Network"],
                 confidence=0.9,
@@ -730,8 +643,6 @@ class TestFieldValidation:
                 cwe_id=cwe,
                 root_cause="Missing bounds check on buffer input",
                 severity=SeverityLevel.LOW,
-                cvss_estimate=3.0,
-                cvss_metrics=TEST_CVSS,
                 exploitability="Denial of service via crash",
                 attack_vectors=["Local"],
                 confidence=0.5,
@@ -747,8 +658,6 @@ class TestFieldValidation:
                 cwe_id="CWE-120",
                 root_cause="short",  # < 10 chars
                 severity=SeverityLevel.HIGH,
-                cvss_estimate=8.0,
-                cvss_metrics=TEST_CVSS,
                 exploitability="Remote code execution possible",
                 attack_vectors=["Network"],
                 confidence=0.9,
@@ -763,8 +672,6 @@ class TestFieldValidation:
                 cwe_id="CWE-120",
                 root_cause="Missing bounds check on buffer input",
                 severity=SeverityLevel.HIGH,
-                cvss_estimate=8.0,
-                cvss_metrics=TEST_CVSS,
                 exploitability="Remote code execution possible",
                 attack_vectors=[],  # empty
                 confidence=0.9,
@@ -795,8 +702,6 @@ class TestFieldValidation:
                     how_it_fixes="Prevents overflow",
                 ),
                 severity=SeverityLevel.HIGH,
-                cvss_estimate=8.0,
-                cvss_metrics=TEST_CVSS,
                 exploitability="Remote code execution possible",
                 attack_vectors=["Network"],
             )
@@ -806,7 +711,7 @@ def test_the_chain_contract_does_not_require_reaching_the_effect():
     """An all-or-nothing reading empties the chain and the gate then drops the finding.
 
     A hypothesis whose last step is unproven is still a claim: it is reported with its
-    verification state and its gap. The field descriptions are the contract the model
+    evidence and its gap. The field descriptions are the contract the model
     reads, so they have to say the steps reached are recorded and the unreached one
     goes to uncertainty.
     """

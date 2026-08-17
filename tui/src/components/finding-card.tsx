@@ -1,5 +1,5 @@
 import type { FindingView } from "../report"
-import { confidenceColor, cvssColor, severityColor, theme } from "../theme"
+import { confidenceColor, severityColor, theme } from "../theme"
 
 export interface FindingCardProps {
   index: number
@@ -28,7 +28,6 @@ function vectorsLine(finding: FindingView): string {
 export function FindingCard(props: FindingCardProps) {
   const color = () => severityColor(props.finding.severity)
   const identity = () => identityPrefix(props.finding)
-  const cvssEstimate = () => props.finding.cvssEstimate
   const hasFeature = () => Boolean(props.finding.featureContext)
   const hasRootCause = () => Boolean(props.finding.rootCause)
   const chain = () => callChainLine(props.finding)
@@ -56,18 +55,12 @@ export function FindingCard(props: FindingCardProps) {
           }`}
         </text>
         <text fg={color()}>
-          {`${props.finding.severity.toUpperCase()} · ${props.finding.verified ? "verified" : "suspected"}`}
+          {props.finding.severity.toUpperCase()}
         </text>
       </box>
-      <box flexDirection="row" visible={identity().length > 0 || cvssEstimate() !== undefined}>
+      <box flexDirection="row" visible={identity().length > 0}>
         <text fg={theme.textMuted}>
-          {identity().length > 0 ? `${identity()}${cvssEstimate() !== undefined ? "  ·  " : ""}` : ""}
-        </text>
-        <text
-          visible={cvssEstimate() !== undefined}
-          fg={cvssEstimate() !== undefined ? cvssColor(cvssEstimate()!) : theme.textMuted}
-        >
-          {cvssEstimate() !== undefined ? `CVSS ${cvssEstimate()!.toFixed(1)}/10.0` : ""}
+          {identity()}
         </text>
       </box>
       <text visible={hasFeature()} fg={theme.textMuted}>

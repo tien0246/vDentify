@@ -235,7 +235,7 @@ export function buildWorkflowItems(state: FrontendState): WorkUnitItem[] {
   const afterCandidateItems: WorkUnitItem[] = []
   for (const scope of afterCandidates) {
     // Finalization is five near-instant deterministic checks (reconcile,
-    // validate provenance, recompute CVSS, enforce tool provenance, score
+    // validate report and tool provenance, then score report quality
     // quality) — pure Python calls with no operations or artifacts of their
     // own ever attached to their scopes, so there's nothing to drill into.
     if (scope.group === "finalization") continue

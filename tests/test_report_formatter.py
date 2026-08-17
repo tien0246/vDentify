@@ -21,10 +21,8 @@ def _make_finding(**overrides) -> dict:
         "cwe_id": "CWE-121",
         "root_cause": "memcpy without bounds check",
         "severity": "critical",
-        "cvss_estimate": 9.8,
         "exploitability": "Remote Code Execution",
         "attack_vectors": ["Crafted input exceeding buffer size"],
-        "verified": True,
         "source_function": "readInput",
         "sink_function": "memcpy",
         "call_chain": ["readInput", "processCommand", "memcpy"],
@@ -133,7 +131,7 @@ class TestFormatReportWithPydantic:
         output = _capture_report(result)
         assert "processCommand" in output
         assert "CWE-121" in output
-        assert "9.8" in output
+        assert "CRITICAL" in output
 
     def test_renders_call_chain(self):
         data = _make_report_data()
@@ -192,16 +190,6 @@ class TestFormatReportEdgeCases:
         data = _make_report_data(findings=[], total_findings=0)
         output = _capture_report(data)
         assert "No vulnerabilities found" in output
-
-    def test_suspected_finding_is_not_presented_as_confirmed(self):
-        data = _make_report_data(findings=[_make_finding(verified=False)])
-
-        output = _capture_report(data)
-
-        assert "0 confirmed" in output
-        assert "1 suspected" in output
-        assert "No confirmed vulnerabilities" in output
-        assert "Suspected Vulnerabilities" in output
 
     def test_severity_as_dict(self):
         finding = _make_finding(severity={"value": "high"})
@@ -269,9 +257,9 @@ class TestFormatReportEdgeCases:
 
     def test_multiple_findings(self):
         findings = [
-            _make_finding(function_name="func_a", severity="critical", cvss_estimate=9.8),
-            _make_finding(function_name="func_b", severity="medium", cvss_estimate=5.5),
-            _make_finding(function_name="func_c", severity="low", cvss_estimate=2.0),
+            _make_finding(function_name="func_a", severity="critical"),
+            _make_finding(function_name="func_b", severity="medium"),
+            _make_finding(function_name="func_c", severity="low"),
         ]
         data = _make_report_data(findings=findings, total_findings=3)
         output = _capture_report(data)

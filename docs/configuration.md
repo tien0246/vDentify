@@ -41,9 +41,8 @@ Under the default `VDENTIFY_LLM_API_FLAVOR=auto`, model identifiers containing
 `claude` use Anthropic's native Messages API and all others require an
 OpenAI-compatible chat-completions endpoint; set the flavor explicitly to override
 that inference. All model identifiers are passed through unchanged.
-Per-agent maps use JSON objects keyed by agent name. The three keys the pipeline
-requests are `candidate_analyst` (investigation and classification),
-`vuln_analysis` (finding correlation), and `report_writer`:
+Per-agent maps use JSON objects keyed by agent name. The active keys are
+`candidate_analyst` (investigation and classification) and `report_writer`:
 
 ```dotenv
 VDENTIFY_LLM_AGENT_MODELS={"candidate_analyst":"anthropic/claude-sonnet-4-20250514","report_writer":"openai/gpt-4o"}

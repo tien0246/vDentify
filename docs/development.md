@@ -125,44 +125,10 @@ host. Do not commit `tui/dist/` or a platform-specific compiled executable.
 
 ### Writing New Tests
 
-`vdentify.schemas.models` imports nothing beyond Pydantic, so schema tests need no agent
-or MCP setup. Note that `cvss_metrics` is required on `VulnerabilityFinding`: omit it and
-the model raises for a missing field rather than for the constraint under test.
+`vdentify.schemas.models` imports nothing beyond Pydantic, so schema tests need no
+agent or MCP setup. Construct findings with an explicit qualitative `severity` and
+assert the field whose contract the test exercises.
 
-```python
-import pytest
-
-from vdentify.schemas.models import CVSS31Metrics, SeverityLevel, VulnerabilityFinding
-
-VALID_METRICS = CVSS31Metrics(
-    attack_vector="network",
-    attack_complexity="low",
-    privileges_required="none",
-    user_interaction="none",
-    scope="unchanged",
-    confidentiality="high",
-    integrity="high",
-    availability="high",
-)
-
-
-def test_finding_cvss_range():
-    """cvss_estimate must be 0.0-10.0."""
-    with pytest.raises(ValueError, match="less than or equal to 10"):
-        VulnerabilityFinding(
-            function_name="test",
-            function_address="0x1000",
-            vulnerability_type="Buffer Overflow",
-            cwe_id="CWE-120",
-            root_cause="Missing bounds check on the copy length",
-            severity=SeverityLevel.HIGH,
-            cvss_estimate=11.0,  # Invalid
-            cvss_metrics=VALID_METRICS,
-            exploitability="Remote code execution",
-            attack_vectors=["network"],
-            confidence=0.9,
-        )
-```
 
 ---
 
@@ -215,8 +181,8 @@ MCP servers never trigger computation. This ensures:
 
 ## Adding a New Agent
 
-The three existing stages are described in [agents.md](agents.md). Their agent LLM keys are
-`candidate_analyst`, `vuln_analysis`, and `report_writer`.
+The existing stages are described in [agents.md](agents.md). Their agent LLM keys are
+`candidate_analyst` and `report_writer`.
 
 1. **Define the output schema** in `src/vdentify/schemas/models.py` and export it from
    `src/vdentify/schemas/__init__.py`:

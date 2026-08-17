@@ -57,8 +57,7 @@ own while it kept writing into an abandoned run directory.
 - Localization: candidate Recall@1, Recall@5, Recall@10 and MRR.
 - Classification: exact CWE precision/recall/F1 and hierarchy-derived CWE-family
   precision/recall/F1 using the same vendored MITRE graph as the agent.
-- Evidence: verified-finding accuracy, unsupported evidence, agent errors and
-  pipeline limitations.
+- Evidence: unsupported evidence, agent errors, and pipeline limitations.
 - Cost: preprocessing/analysis time, LLM/tool calls, prompt/completion/total/
 cached/reasoning tokens, disk usage and failed LLM calls.
 
@@ -67,12 +66,10 @@ FN, and each negative case contributes one TN or FP. Localization averages use
 completed vulnerability cases only. Specificity and FPR include Wilson 95%
 confidence intervals and the negative sample count. AIxCC contains relatively
 few official negative controls, so these intervals must be reported with the
-point estimates. Verified accuracy is `null`, not zero, when no verified
-findings exist.
+point estimates.
 
-CVSS, runtime impact and PoV execution are not scored because vDentify is a
-static-only analyzer and AIxCC CWE metadata does not define a common deployment
-threat model.
+Runtime impact and PoV execution are not scored because vDentify is a static-only
+analyzer and AIxCC CWE metadata does not define a common deployment threat model.
 
 ## Commands
 

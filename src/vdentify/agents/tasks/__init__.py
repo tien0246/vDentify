@@ -2,12 +2,12 @@
 
 from vdentify.agents.tasks.report_writing_task import create_report_writing_task
 
-# Appended to the two tasks that have no guardrail: correlation and report writing.
+# Appended to the report-writing task, which has no guardrail.
 # Every task uses output_pydantic, so a Final Answer carrying commentary, echoed tool
 # results, markdown fences, or two concatenated objects fails CrewAI's parser. The
-# investigation and classification tasks re-prompt on an untyped answer through
-# vdentify.agents.crew._typed_output_guardrail; these two have no such recovery, so
-# they state the requirement in prose.
+# Investigation and classification tasks re-prompt on an untyped answer through
+# vdentify.agents.crew._typed_output_guardrail; report writing has no such recovery,
+# so it states the requirement in prose.
 JSON_OUTPUT_CONSTRAINT = """
 
 OUTPUT FORMAT — CRITICAL:

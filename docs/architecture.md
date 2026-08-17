@@ -58,7 +58,7 @@ INPUT: V_vuln + V_patched (ELF x86_64 binaries)
 │     Output: CandidateInvestigation                   │
 │         │                                            │
 │  ④ Classification Agent (LLM, scoped CWE) ──────→    │
-│     Findings + CWE + CVSS metrics                    │
+│     Findings + CWE + qualitative severity            │
 │     Output: CandidateAssessment                      │
 │                                                      │
 │  FRONTIER EXPANSION (default 1 round, no LLM select):│
@@ -67,15 +67,14 @@ INPUT: V_vuln + V_patched (ELF x86_64 binaries)
 │     each round runs another CandidatePipeline.       │
 │                                                      │
 │  ⑤ Evidence Report Crew (LLM) ──────────────────→    │
-│     Correlate assessments (evidence-backed merges    │
-│     via correlated_from), then write the report      │
+│     Write the report from classified findings        │
 │     Output: VulnerabilityReport                      │
 │                                                      │
 │  DETERMINISTIC FINALIZATION:                         │
-│     _validate_report_provenance, then finalize_cvss →│
+│     _validate_report_provenance, then                 │
 │     finalize_tool_provenance → finalize_quality →    │
-│     synchronize_result: recompute CVSS, downgrade    │
-│     uncorroborated verified and source/sink claims,  │
+│     synchronize_result: downgrade                    │
+│     unsupported source/sink claims,                  │
 │     attach diagnostics and a QualityScore.          │
 │                                                      │
 └──────────────────────┬──────────────────────────────┘
@@ -145,7 +144,7 @@ as `tui-result.json`.
 Scopes are backend-created work-unit identities. System scopes cover preprocessing, MCP
 startup/preflight, candidate selection, and compact evidence. Initial candidate scopes use
 `candidate:<id>:<stage>:r<round>`; frontier scopes prefix that identity with the frontier
-round. Report scopes are `report:correlation` and `report:writer`, followed by explicit
+round. The report scope is `report:writer`, followed by explicit
 finalization scopes. A `ContextVar`-backed event context carries these identities safely
 through nested stages and concurrent candidate threads. The frontend never synthesizes a
 candidate or scope ID.
@@ -175,7 +174,7 @@ candidate or scope ID.
 6. **Each stage has a single focused responsibility** - no monolithic mega-prompts
 7. **All inter-stage communication is typed** - Pydantic models enforce structure
 8. **Every report finding traces back to a candidate assessment** - `_validate_report_provenance`
-9. **Verified/source-sink claims are gated by same-run tool evidence** - `finalize_tool_provenance` / `_enforce_tool_provenance`
+9. **Source/sink claims are gated by same-run tool evidence** - `finalize_tool_provenance` / `_enforce_tool_provenance`
 10. **LLM backend is swappable** - any stage can use any supported LLM
 11. **No hardcoded binary-specific knowledge** - works for any target
 
@@ -254,7 +253,6 @@ vdentify/
 │   ├── cli.py                       # Main orchestrator + deterministic builders
 │   ├── tui_launcher.py              # `vdentify-tui` entrypoint (spawns Bun/OpenTUI)
 │   ├── report_formatter.py          # Rich-based report display
-│   ├── cvss.py                      # CVSS metric parsing and score computation
 │   ├── cwe_taxonomy.py              # Shared vendored MITRE taxonomy graph
 │   ├── knowledge_loader.py          # Scoped CWE taxonomy retrieval
 │   ├── schemas/
@@ -266,7 +264,6 @@ vdentify/
 │   │   ├── candidate_pipeline.py    # Per-candidate state machine
 │   │   ├── analysis_loop.py         # Deterministic finalization + quality scoring
 │   │   ├── llm_hooks.py             # LLM/tool call logging and counters
-│   │   ├── vuln_analysis.py         # Cross-candidate finding correlation
 │   │   ├── report_writer.py         # Report Writer Agent
 │   │   ├── crew.py                  # Active crew assembly
 │   │   └── tasks/                   # Task definitions

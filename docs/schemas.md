@@ -406,8 +406,6 @@ A classified finding.
 | `cwe_id` | `str` | required | CWE chosen after taxonomy comparison |
 | `root_cause` | `str` | required, `min_length=10` | Specific coding error |
 | `severity` | `SeverityLevel` | required | Severity classification |
-| `cvss_estimate` | `float` | required, `0.0 ≤ x ≤ 10.0` | CVSS 3.1 base score |
-| `cvss_metrics` | `CVSS31Metrics` | **required** | Metrics used to recompute the score in code |
 | `exploitability` | `str` | required, `min_length=5` | Effect, primitive, remaining uncertainty |
 | `attack_vectors` | `list[str]` | required, `min_length=1` | Attack vectors |
 | `confidence` | `float` | required, `0.0 ≤ x ≤ 1.0` | Agent confidence |
@@ -417,40 +415,24 @@ A classified finding.
 | `edge_evidence` | `list[CallEdgeEvidence]` | `[]` | One record per adjacent `call_chain` pair |
 | `ordered_evidence` | `list[StaticEvidenceStep]` | `[]` | Ordered events for local / temporal / lifetime bugs |
 | `feature_context` | `str` | `""` | Affected subsystem |
-| `verified` | `bool` | `False` | Whether targeted queries confirmed the condition |
-| `verification_evidence` | `str` | `""` | Concrete static evidence behind `verified` |
 | `exploitation_primitive` | `str` | `""` | Primitive supported by the evidence |
 | `trigger_analysis` | `str` | `""` | Entry point, prerequisite state, minimum input |
-| `correlated_from` | `list[CorrelatedComponent]` | `[]` | Candidate findings subsumed by a cross-function finding |
 
 Validators:
 
 - `validate_cwe_format` requires `CWE-NNN` (1–5 digits); unlike
   `WeaknessHypothesis.validate_candidate_cwe_ids` it does not normalise.
-- `validate_exploitation_evidence` **downgrades** `verified` to `False` rather than
-  raising when the claim is unsupported: `verification_evidence` shorter than 40
-  characters, a `call_chain` whose adjacent pairs are not each backed by a non-`inferred`
-  `edge_evidence` record, or no `call_chain` and fewer than two `ordered_evidence` steps.
-  `VulnerabilityReportEntry` applies the same rules but raises instead.
-
-### `CVSS31Metrics`
-
-The eight CVSS 3.1 base metrics the agent selects: `attack_vector`,
-`attack_complexity`, `privileges_required`, `user_interaction`, `scope`,
-`confidentiality`, `integrity`, `availability`. All are required literals. The numeric
-score is computed in code from these during finalization, so `cvss_estimate` is never
-trusted as reported.
 
 ### `SeverityLevel`
 
-String enum used for both findings and report entries.
+Qualitative string enum used for both findings and report entries.
 
 | Value | Description |
 |-------|-------------|
-| `critical` | CVSS 9.0-10.0 |
-| `high` | CVSS 7.0-8.9 |
-| `medium` | CVSS 4.0-6.9 |
-| `low` | CVSS 0.1-3.9 |
+| `critical` | Critical demonstrated impact |
+| `high` | High demonstrated impact |
+| `medium` | Medium demonstrated impact |
+| `low` | Low demonstrated impact |
 | `info` | Informational only |
 
 ### `CweAdjudication`
@@ -461,10 +443,6 @@ The taxonomy decision for one hypothesis: `hypothesis_label` (resolved to
 (`min_length=20`). Both CWE fields must match `CWE-NNN` exactly, and
 `validate_distinct_alternatives` rejects a selected CWE that also appears in
 `rejected_cwe_ids`.
-
-### `CandidateAssessmentBundle`
-
-A list of `assessments`. This is the compact cross-candidate input to the report crew.
 
 ### `CallEdgeEvidence`
 
@@ -495,23 +473,14 @@ state_transition, lifetime, check, dereference, cleanup, …), an `evidence_id`
 
 ## Stage ③ — Report Output
 
-Produced by `create_evidence_report_crew`: a correlation agent (LLM key `vuln_analysis`)
-emitting `VulnAnalysisResult`, then a report writer (LLM key `report_writer`) emitting
-`VulnerabilityReport`. Both stages are skipped when the candidate findings make them
-provably redundant — see *Stage ③* in `agents.md`.
+Produced by `create_evidence_report_crew`: application code embeds the classified
+candidate findings in the task for the report writer (LLM key `report_writer`), which
+emits `VulnerabilityReport`. The report writer is skipped when there are no findings.
 
 ### `VulnAnalysisResult`
 
-A list of `findings`. The correlation agent's output: every candidate finding appears
-exactly once, either standalone or subsumed into a cross-function finding.
-
-### `CorrelatedComponent`
-
-The identity of a candidate finding subsumed by a correlated finding: `function_name`,
-`function_address`, `vulnerability_type` (`min_length=3`), `cwe_id`, and `verified`. Its
-`validate_cwe_format` field validator requires `CWE-NNN`. The report-provenance gate
-matches each component to exactly one real candidate finding, which is why the identity
-fields are duplicated here rather than referenced by index.
+A list of independently classified candidate `findings`. Application code constructs
+this closed set for the report task; the report writer cannot add a merge stage.
 
 ### `PatchDescription`
 
@@ -531,8 +500,6 @@ One vulnerability in the final report.
 | `root_cause` | `str` | required, `min_length=10` | Root cause |
 | `patch_description` | `PatchDescription` | required | What changed and how it fixes |
 | `severity` | `SeverityLevel` | required | Severity classification |
-| `cvss_estimate` | `float` | required, `0.0 ≤ x ≤ 10.0` | CVSS 3.1 estimate |
-| `cvss_metrics` | `CVSS31Metrics` | **required** | Metrics recomputed during finalization |
 | `exploitability` | `str` | required, `min_length=5` | Exploitability assessment |
 | `attack_vectors` | `list[str]` | required, `min_length=1` | Attack vectors |
 | `source_function` | `str \| None` | `None` | Input source / entry point |
@@ -542,17 +509,10 @@ One vulnerability in the final report.
 | `ordered_evidence` | `list[StaticEvidenceStep]` | `[]` | Ordered static events |
 | `confidence` | `float \| None` | `None`, `0.0 ≤ x ≤ 1.0` | Agent confidence |
 | `feature_context` | `str` | `""` | Affected subsystem |
-| `verified` | `bool` | `False` | Verified by targeted queries |
-| `verification_evidence` | `str` | `""` | Evidence behind `verified` |
 | `exploitation_primitive` | `str` | `""` | Exploitation primitive |
 | `trigger_analysis` | `str` | `""` | How to trigger from external input |
-| `correlated_from` | `list[CorrelatedComponent]` | `[]` | Subsumed candidate findings |
 
-`validate_cwe_format` requires `CWE-NNN`. `validate_exploitation_evidence` **raises**
-`ValueError` when `verified=True` is not backed by 40+ characters of
-`verification_evidence` plus either a fully edge-backed `call_chain` or at least two
-`ordered_evidence` steps. Note the difference from `VulnerabilityFinding`, which silently
-downgrades `verified` instead.
+`validate_cwe_format` requires `CWE-NNN`.
 
 ### `VulnerabilityReport`
 
@@ -601,49 +561,17 @@ against `report_quality_threshold`; reported, not used to drive a re-run loop.
 ## Example: Creating Models Programmatically
 
 ```python
-from vdentify.schemas.models import (
-    CVSS31Metrics,
-    PatchDescription,
-    SeverityLevel,
-    VulnerabilityReport,
-    VulnerabilityReportEntry,
-)
+from vdentify.schemas.models import SeverityLevel, VulnerabilityFinding
 
-report = VulnerabilityReport(
-    executive_summary="Analysis reveals a critical path traversal...",
-    binary_info="httpd 2.4.49 -> 2.4.50 (ELF x86_64)",
-    total_findings=0,  # overwritten by sync_total_findings
-    findings=[
-        VulnerabilityReportEntry(
-            function_name="ap_normalize_path",
-            function_address="0x4a1230",
-            vulnerability_type="Path Traversal",
-            cwe_id="CWE-22",
-            root_cause="Insufficient path normalization allows /../ bypass",
-            patch_description=PatchDescription(
-                what_changed="Added recursive normalization loop",
-                how_it_fixes="Ensures all /../ sequences are fully resolved",
-            ),
-            severity=SeverityLevel.CRITICAL,
-            cvss_estimate=9.8,
-            cvss_metrics=CVSS31Metrics(
-                attack_vector="network",
-                attack_complexity="low",
-                privileges_required="none",
-                user_interaction="none",
-                scope="changed",
-                confidentiality="high",
-                integrity="high",
-                availability="high",
-            ),
-            exploitability="Remote code execution via crafted URI path",
-            attack_vectors=["HTTP GET with path traversal payload"],
-        )
-    ],
-    overall_risk_assessment="Critical - immediate patching required",
-    recommendations=["Update to patched version", "Deploy WAF rules"],
+finding = VulnerabilityFinding(
+    function_name="parse_record",
+    function_address="0x401000",
+    vulnerability_type="Out-of-bounds write",
+    cwe_id="CWE-787",
+    root_cause="A caller-controlled length reaches a fixed-size destination.",
+    severity=SeverityLevel.HIGH,
+    exploitability="The write can exceed the destination object extent.",
+    attack_vectors=["Crafted input"],
+    confidence=0.9,
 )
-
-assert report.total_findings == 1
-print(report.model_dump_json(indent=2))
 ```

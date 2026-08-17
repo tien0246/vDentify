@@ -9,9 +9,8 @@ export interface ReportPanelProps {
 }
 
 function severityCounts(report: ReportView): string {
-  const confirmed = report.findings.filter((finding) => finding.verified)
   const counts: Record<string, number> = { critical: 0, high: 0, medium: 0, low: 0, info: 0 }
-  for (const finding of confirmed) counts[finding.severity] = (counts[finding.severity] ?? 0) + 1
+  for (const finding of report.findings) counts[finding.severity] = (counts[finding.severity] ?? 0) + 1
   const parts = [
     counts.critical ? `${counts.critical} critical` : undefined,
     counts.high ? `${counts.high} high` : undefined,
@@ -22,8 +21,6 @@ function severityCounts(report: ReportView): string {
 }
 
 export function ReportPanel(props: ReportPanelProps) {
-  const confirmed = () => props.report.findings.filter((finding) => finding.verified)
-  const suspected = () => props.report.findings.filter((finding) => !finding.verified)
   const counts = () => severityCounts(props.report)
   const noFindings = () => props.report.findings.length === 0
 
@@ -31,7 +28,7 @@ export function ReportPanel(props: ReportPanelProps) {
     <box flexDirection="column" flexShrink={0}>
       <box flexDirection="column" flexShrink={0} marginBottom={1} border borderColor={theme.accent} padding={1}>
         <text visible={!noFindings()} fg={theme.textMuted}>
-          {`${confirmed().length} confirmed  ·  ${suspected().length} suspected${
+          {`${props.report.findings.length} finding(s)${
             counts().length > 0 ? `   (${counts()})` : ""
           }`}
         </text>
@@ -66,13 +63,9 @@ export function ReportPanel(props: ReportPanelProps) {
         <text fg={theme.text}>{props.report.binaryInfo ?? ""}</text>
       </box>
 
-      <For each={confirmed()}>
+      <For each={props.report.findings}>
         {(finding, index) => <FindingCard index={index() + 1} finding={finding} />}
       </For>
-      <For each={suspected()}>
-        {(finding, index) => <FindingCard index={confirmed().length + index() + 1} finding={finding} />}
-      </For>
-
       <box
         visible={Boolean(props.report.overallRiskAssessment)}
         flexDirection="column"

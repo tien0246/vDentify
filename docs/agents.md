@@ -20,16 +20,16 @@ for each candidate  (CandidatePipeline, isolated LLM context, resumable):
         │
 Frontier expansion (default 1 round)               (no LLM selection; new candidates)
         │
-③ Evidence-report crew → VulnerabilityReport        (correlate assessments, write report)
+③ Evidence-report crew → VulnerabilityReport        (write from classified findings)
         │
-Deterministic finalization                          (recompute CVSS, gate verified claims)
+Deterministic finalization                          (gate provenance and quality)
 ```
 
 | Stage | Crew factory (`agents/crew.py`) | Agent LLM key | Output |
 |-------|--------------------------------|---------------|--------|
 | ① Investigation | `create_candidate_investigation_crew` | `candidate_analyst` | `CandidateInvestigation` |
 | ② Classification | `create_candidate_classification_crew` | `candidate_analyst` | `CandidateAssessment` |
-| ③ Report | `create_evidence_report_crew` | `vuln_analysis` (correlation) + `report_writer` | `VulnerabilityReport` |
+| ③ Report | `create_evidence_report_crew` | `report_writer` | `VulnerabilityReport` |
 
 ---
 
@@ -260,8 +260,7 @@ that operation could have. A static call or value-flow edge is provenance for a 
 not proof of taint, exploitability, or runtime impact, and no finding is returned only
 when two candidates describe the same point and the evidence cannot separate them.
 
-**Output:** `CandidateAssessment` (findings with CWE and `CVSS31Metrics`; the numeric
-CVSS score is computed deterministically in code).
+**Output:** `CandidateAssessment` (findings with CWE and qualitative severity).
 
 Before any disposition is read off the finding list, `_gate_findings` keeps only the
 findings their own evidence supports: the retained evidence must not refute the
@@ -301,9 +300,9 @@ review*: `_derive_negative_review_work_orders` schedules the evidence that would
 the negative, and the next round re-reads the change with it. That round is free to
 overturn the conclusion — that is what negative review is for — but it cannot certify
 itself. `state.negative_review_rounds` records that a negative review completed, and a
-later round that reports findings lands on `supported` with `verified` cleared rather
-than on `verified`: the same evidence just carried the opposite reading, so the reversal
-is reported for review instead of published as confirmed.
+later round that reports findings lands on the candidate state `supported` rather than
+`verified`: the same evidence just carried the opposite reading, so the reversal remains
+visible for review.
 
 Selecting at the end of the chain makes reaching that end an evidence obligation, so a
 positive finding carries one of its own. `_consequence_requirements` demands the changed
@@ -316,9 +315,9 @@ The gate reaches a fixpoint without a round counter, because a query that succee
 recorded as completed and one that cannot be answered is recorded as unavailable, and
 `_outstanding_requests` stops proposing it either way. Dropping the request must not
 also drop the obligation: `_consequence_is_blocked` reads the same requirement list, and
-a candidate whose consumer nothing could trace lands on `supported` with `verified`
-cleared and a `pipeline_limitation` diagnostic. Without it the gate would pass precisely
-when the evidence is missing, publishing a consequence nothing traced as confirmed.
+a candidate whose consumer nothing could trace lands on `supported` with a
+`pipeline_limitation` diagnostic. Without it the gate would pass precisely when the
+evidence is missing.
 
 A capped result is the same gap wearing a success status, so it blocks too. Paging tools
 report `has_more`, and the request carries no offset to follow it with — measured on one
@@ -368,8 +367,8 @@ visually distinct. Investigation and classification output is exposed as artifac
 Result tab; failures and agent-output validation errors stay attached to the scope that
 produced them.
 
-The evidence-report crew appears as `report:correlation` followed by `report:writer`.
-Deterministic reconciliation, report provenance, tool provenance, CVSS, and quality gates
+The evidence-report crew appears as `report:writer`. Deterministic reconciliation,
+report provenance, tool provenance, and quality gates
 are separate finalization work units. This makes the displayed boundary match the actual
 evidence contract: static call edges, value flow, exploitability, and runtime impact remain
 distinct claims rather than being inferred from a shared progress label.
@@ -378,48 +377,19 @@ distinct claims rather than being inferred from a shared progress label.
 
 ## Stage ③ — Evidence Report
 
-**Crew:** `create_evidence_report_crew` · **Agents:** `create_finding_correlation_agent`
-then `create_report_writer_agent` · **Tools:** none.
+**Crew:** `create_evidence_report_crew` · **Agent:**
+`create_report_writer_agent` · **Tools:** none.
 
-Both stages are conditional. When no candidate produced a finding the whole report is
-built in code (`_build_report_without_findings`) and neither agent runs — there is
-nothing to correlate and nothing to narrate. When findings exist but no correlated
-finding could pass the provenance gate, the correlation agent is replaced by a
-deterministic pass-through of the candidate findings. `_mergeable_finding_groups`
-decides this from the same verified call edges the gate itself uses, so no accepted
-merge is ever skipped.
+When no candidate produced a finding, the report is built deterministically by
+`_build_report_without_findings` and no report agent runs. Otherwise application code
+collects the independently classified candidate findings into a `VulnAnalysisResult`
+and embeds that closed finding set directly in the report task. There is no
+cross-candidate merge stage.
 
-The correlation agent receives every candidate assessment as a
-`CandidateAssessmentBundle`. Each candidate finding must appear in the output exactly
-once, in one of two forms:
-
-- **standalone** — passed through unchanged. Its evidence fields are additionally
-  pinned to the source candidate finding in code (`_reconcile_standalone_findings`),
-  so a standalone finding cannot drift from the pipeline's classification even if the
-  report writer alters it; or
-- **correlated** — a single cross-function finding that subsumes two or more candidate
-  findings, listed in `correlated_from`. It is permitted only when its vulnerability
-  type and CWE are carried by a subsumed component and the component functions are
-  connected by verified direct call edges. Local value-flow evidence is per-function
-  and does not establish a cross-function link, so it does not qualify.
-
-The groups those verified edges connect are **listed in the correlation task**, from
-`_mergeable_finding_groups`. Without them the stage was asked to satisfy a rule it
-could not evaluate: the edges are `CandidateWorkState` state that never reaches a
-prompt, so the only edge data the correlator could read was each finding's own
-`edge_evidence` — a claim an earlier model made rather than this run's verified set.
-Naming the groups makes the closed set of accepted merges visible to the agent that
-has to stay inside it, and reading the decision to run the stage off the same function
-keeps the prompt and the gate from disagreeing.
-
-The report writer then maps the correlated `VulnAnalysisResult` into a
-`VulnerabilityReport`. It authors `patch_description`, the narrative sections, and
-nothing else per finding: `_reconcile_standalone_findings` re-pins 19 code-derived
-fields on every standalone finding and `finalize_cvss` recomputes `severity` and
-`cvss_estimate`, so `function_name` and `function_address` (the match key),
-`patch_description`, and `correlated_from` are the only per-finding values its answer
-decides. The task says so rather than enumerating the pinned fields as things to
-transcribe, which cost tokens on data the code already owned.
+The report writer authors `patch_description` and the run-level narrative sections.
+`_reconcile_report_findings` re-pins every classified and evidence field from the
+source candidate finding. A report entry therefore maps one-to-one to one candidate
+finding; the report stage cannot combine, drop, or reclassify findings.
 
 **Output:** `VulnerabilityReport` (executive summary, binary info, findings, risk
 assessment, recommendations, diagnostics, quality score).
@@ -428,31 +398,22 @@ assessment, recommendations, diagnostics, quality score).
 
 ## Deterministic Finalization and Provenance Gating
 
-Two deterministic gates run around the report crew (`vdentify.cli` and
-`vdentify.agents.analysis_loop`):
+Two deterministic gates run after report writing:
 
-- **`_reconcile_standalone_findings`** then **`_validate_report_provenance`** —
-  standalone findings' evidence fields are first copied from their source candidate
-  (by identity); the gate then requires every report finding to trace back to a
-  candidate assessment. A correlated finding's components must all be real candidate
-  findings, its type/CWE must come from a component, and the component functions must
-  be connected by verified direct call edges. Fabricated, dropped, or silently
-  reclassified findings raise an error.
-- **`finalize_cvss` → `finalize_tool_provenance` (`_enforce_tool_provenance`) →
-  `finalize_quality` → `synchronize_result`** — `vdentify.cli` calls these four in
-  order. They recompute CVSS from the agent-selected metrics, downgrade any
-  `verified` claim or source/sink label that the tool evidence collected during this
-  run does not corroborate, and attach diagnostics and a completeness `QualityScore`
-  (reported, not used to drive any re-run loop).
+- **`_reconcile_report_findings` then `_validate_report_provenance`** — classified
+  and evidence fields are copied from candidate findings, then the report finding
+  multiset must match the candidate finding multiset exactly. Fabricated, dropped,
+  duplicated, or silently reclassified findings raise an error.
+- **`finalize_tool_provenance` then `finalize_quality` then
+  `synchronize_result`** — unsupported source/sink claims are removed, diagnostics
+  and a completeness `QualityScore` are attached, and the
+  typed report is synchronized into every CrewAI result representation.
 
 `CandidatePipeline.require_complete` runs before finalization and blocks only on
-`pending`, `context_ready`, and `investigating` — states that mean the scheduler
-itself did not finish, which is an invariant violation. `insufficient` and
-`agent_error` are candidate *outcomes*: already excluded from
-`reportable_assessments`, already published by `diagnostics`, and already reflected in
-the `QualityScore`. Treating them as an incomplete run aborted the whole analysis over
-one candidate and discarded every other candidate's accepted assessment together with
-the report that would have named the gap.
+states that mean scheduling did not finish. Candidate diagnostics remain available
+for unresolved or unavailable evidence.
+
+---
 
 ## Knowledge Base Integration
 
@@ -498,7 +459,7 @@ performs a runtime network request.
 Different stages can use different LLM backends, keyed by agent name:
 
 ```dotenv
-VDENTIFY_LLM_AGENT_MODELS={"candidate_analyst":"anthropic/claude-sonnet-4-20250514","vuln_analysis":"gpt-4o","report_writer":"gpt-4o"}
+VDENTIFY_LLM_AGENT_MODELS={"candidate_analyst":"anthropic/claude-sonnet-4-20250514","report_writer":"gpt-4o"}
 ```
 
 A finding must not name a **Pillar**. Pillars are the most abstract nodes in MITRE's

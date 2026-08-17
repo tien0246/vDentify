@@ -1405,7 +1405,6 @@ class TestTaskCompletionCallback:
 
 def _report_finding(function_name: str, function_address: str):
     from vdentify.schemas.models import (
-        CVSS31Metrics,
         SeverityLevel,
         VulnerabilityFinding,
     )
@@ -1418,24 +1417,13 @@ def _report_finding(function_name: str, function_address: str):
         cwe_id="CWE-120",
         root_cause="A caller-controlled length reaches a fixed-size copy.",
         severity=SeverityLevel.MEDIUM,
-        cvss_estimate=6.2,
-        cvss_metrics=CVSS31Metrics(
-            attack_vector="local",
-            attack_complexity="low",
-            privileges_required="none",
-            user_interaction="none",
-            scope="unchanged",
-            confidentiality="none",
-            integrity="none",
-            availability="high",
-        ),
         exploitability="An oversized argument terminates the process.",
         attack_vectors=["Oversized command-line argument"],
         confidence=0.8,
     )
 
 
-def _report_crew(*, correlate: bool, mergeable_groups=None):
+def _report_crew():
     from unittest.mock import patch
 
     from vdentify.agents import crew as crew_module
@@ -1462,15 +1450,9 @@ def _report_crew(*, correlate: bool, mergeable_groups=None):
     ]
     with (
         patch.object(crew_module, "get_config_value", lambda key, default=None: default),
-        patch("vdentify.agents.vuln_analysis.get_llm", return_value=None),
         patch("vdentify.agents.report_writer.get_llm", return_value=None),
     ):
-        return crew_module.create_evidence_report_crew(
-            diff_result,
-            assessments,
-            correlate=correlate,
-            mergeable_groups=mergeable_groups,
-        )
+        return crew_module.create_evidence_report_crew(diff_result, assessments)
 
 
 def _embedded_json(description: str, prefix: str) -> str:
@@ -1482,93 +1464,30 @@ def _embedded_json(description: str, prefix: str) -> str:
     return next(line for line in description.splitlines() if line.startswith(prefix))
 
 
-def test_report_crew_runs_correlation_when_a_merge_is_possible():
-    crew = _report_crew(correlate=True)
+def test_report_crew_contains_only_the_report_writer():
+    crew = _report_crew()
 
-    assert len(crew.tasks) == 2
-    assert len(crew.agents) == 2
-    # No prebuilt output: the correlation task is executed by its agent.
-    assert crew.tasks[0].output is None
-    # The assessments are deterministic, so they are substituted into the
-    # instructions rather than carried by a placeholder context task.
+    assert len(crew.tasks) == 1
+    assert len(crew.agents) == 1
     assert crew.tasks[0].context is NOT_SPECIFIED
-    bundle = json.loads(_embedded_json(crew.tasks[0].description, '{"assessments"'))
-    assert len(bundle["assessments"]) == 2
-    # Correlation merges on function identity and verified call edges, so it is given
-    # neither the candidate digests nor the hypothesis identities behind them.
-    assert all("candidate_id" not in item for item in bundle["assessments"])
-    # Provenance keys stay out of the prompt.
+    findings = json.loads(_embedded_json(crew.tasks[0].description, '{"findings"'))
+    assert [finding["function_name"] for finding in findings["findings"]] == [
+        "parse_record",
+    ]
     for key in ('"evidence_id"', '"hypothesis_id"', '"candidate_id"'):
         assert key not in crew.tasks[0].description
 
 
-def test_report_crew_substitutes_a_deterministic_correlation_pass_through():
-    """With no possible merge the correlator can only echo its input.
-
-    The report task still reads the correlation task's output, so it is filled in
-    from the candidate findings rather than paid for with an LLM call.
-    """
-    crew = _report_crew(correlate=False)
-
-    assert len(crew.tasks) == 1
-    assert len(crew.agents) == 1
-
-    correlation_task = crew.tasks[0].context[0]
-    assert correlation_task.output is not None
-    assert [finding.function_name for finding in correlation_task.output.pydantic.findings] == [
-        "parse_record",
-    ]
-    # Standalone: the pass-through must not invent a cross-function merge.
-    assert correlation_task.output.pydantic.findings[0].correlated_from == []
-    # Provenance keys stay out of the prompt, as with every other prebuilt context.
-    assert '"evidence_id"' not in correlation_task.output.raw
-
-
-def test_correlation_task_states_the_groups_a_merge_may_be_drawn_from():
-    """The rule the gate enforces has to be checkable from the prompt.
-
-    The task asserted three times that a merge needs functions "connected by verified
-    direct call edges in the supplied evidence". Those edges live in
-    CandidateWorkState and never reach a prompt, so the correlator's only edge data
-    was each finding's own edge_evidence — a claim an earlier model made, not this
-    run's verified set. Every merge it proposed was therefore a guess.
-    """
-    crew = _report_crew(
-        correlate=True,
-        mergeable_groups=[[("parse_record", "0x1000"), ("copy_field", "0x2000")]],
-    )
-    description = crew.tasks[0].description
-
-    assert "group 1: parse_record at 0x1000, copy_field at 0x2000" in description
-    assert "every component function must come from ONE group below" in description
-    # The claim that the edges are part of the supplied assessments is gone.
-    assert (
-        "connected by verified direct call edges in the\n       supplied evidence"
-        not in description
-    )
-    # Being in different groups is stated as decisive, so a well-argued merge across
-    # them is not attempted.
-    assert "Two functions in different groups" in description
-
-
-def test_correlation_task_says_no_group_exists_rather_than_leaving_it_blank():
-    crew = _report_crew(correlate=True, mergeable_groups=[])
-    description = crew.tasks[0].description
-
-    assert "(none — every finding must stay standalone)" in description
-
-
-def test_ungarded_tasks_state_the_json_output_requirement():
-    """Correlation and report writing have no guardrail to re-prompt them.
+def test_unguarded_report_task_states_the_json_output_requirement():
+    """Report writing has no guardrail to re-prompt it.
 
     The investigation and classification tasks recover from an unparseable answer
-    through _typed_output_guardrail. These two cannot, so they carry the constraint
-    instead — it used to be on the report task alone, with a comment describing an
-    output_json mechanism no task uses.
+    through _typed_output_guardrail. The report task cannot, so it carries the
+    constraint directly.
     """
     from vdentify.agents.tasks import JSON_OUTPUT_CONSTRAINT
 
-    crew = _report_crew(correlate=True)
+    crew = _report_crew()
 
     for task in crew.tasks:
         assert JSON_OUTPUT_CONSTRAINT in task.description
@@ -1577,39 +1496,28 @@ def test_ungarded_tasks_state_the_json_output_requirement():
 def test_report_task_does_not_ask_for_fields_the_pipeline_overwrites():
     """Transcribing a field the code re-pins is cost with no effect.
 
-    _reconcile_standalone_findings copies 19 code-derived fields back from the source
-    candidate and finalize_cvss recomputes severity and cvss_estimate, so a report
-    writer instructed to restate them was doing work that is discarded — the same
-    defect as asking a model to copy an opaque identifier, except the slip is
-    silently repaired instead of caught.
+    _reconcile_report_findings copies code-derived fields back from the source
+    candidate, so a report writer instructed to restate them is doing work that is
+    discarded.
     """
     from vdentify.agents.tasks.report_writing_task import DESCRIPTION
-    from vdentify.cli import _PRESERVED_STANDALONE_FIELDS
+    from vdentify.cli import _PRESERVED_REPORT_FIELDS
 
-    overwritten = set(_PRESERVED_STANDALONE_FIELDS) | {"severity", "cvss_estimate"}
+    overwritten = set(_PRESERVED_REPORT_FIELDS)
     instructed = sorted(field for field in overwritten if f"• {field}:" in DESCRIPTION)
 
     assert instructed == []
-    # The three it does own are still spelled out. function_name is not among them:
+    # The two it does own are still spelled out. function_name is not among them:
     # it is re-pinned from the source candidate, because a name the writer retypes is
     # an opaque token whose transcription slip cannot be normalized the way a
     # differently spelled address can, and one measured run aborted on exactly that.
-    for field in ("function_address", "patch_description", "correlated_from"):
+    for field in ("function_address", "patch_description"):
         assert f"• {field}:" in DESCRIPTION
 
 
 def test_agent_prompts_reference_no_input_the_pipeline_never_supplies():
     """An instruction about an absent input can only be followed by inventing one."""
-    from unittest.mock import patch
-
     from vdentify.agents.report_writer import BACKSTORY as REPORT_BACKSTORY
-    from vdentify.agents.vuln_analysis import create_finding_correlation_agent
-
-    with patch("vdentify.agents.vuln_analysis.get_llm", return_value=None):
-        correlator = create_finding_correlation_agent(max_iter=5, verbose=False)
-
-    # No advisory context is supplied to any stage.
-    assert "advisory" not in correlator.backstory.lower()
     # No deployment model, product identity, or runtime environment is supplied.
     assert "deployment context" not in REPORT_BACKSTORY.lower()
     # And the report writer is no longer told to add a per-finding narrative that

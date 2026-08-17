@@ -197,8 +197,6 @@ class CaseScore(BaseModel):
     family_true_positive: int = Field(default=0, ge=0)
     family_false_positive: int = Field(default=0, ge=0)
     family_false_negative: int = Field(default=0, ge=0)
-    verified_findings: int = Field(default=0, ge=0)
-    verified_correct: int = Field(default=0, ge=0)
     agent_errors: int = Field(default=0, ge=0)
     pipeline_limitations: int = Field(default=0, ge=0)
     performance: PerformanceRecord = Field(default_factory=PerformanceRecord)

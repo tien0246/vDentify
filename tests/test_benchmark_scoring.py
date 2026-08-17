@@ -5,14 +5,12 @@ from vdentify.benchmark.build import CaseOracle
 from vdentify.benchmark.models import (
     BenchmarkCase,
     CaseScore,
-    DatasetSummary,
 )
 from vdentify.benchmark.oracle import BinaryOracle, FunctionRange, SectionDigest
 from vdentify.benchmark.scoring import (
     ScoringError,
     _mean,
     _wilson_interval,
-    aggregate_scores,
     evaluate,
     score_case,
 )
@@ -83,7 +81,6 @@ def test_scoring_uses_function_and_cwe_evidence(monkeypatch, tmp_path: Path) -> 
                 function_name="vulnerable",
                 function_address="0x1000",
                 cwe_id="CWE-787",
-                verified=True,
             ),
         ],
         analysis_diagnostics=[],
@@ -171,7 +168,6 @@ def test_negative_case_counts_reported_finding_as_false_positive(
                 function_name="vulnerable",
                 function_address="0x1000",
                 cwe_id="",
-                verified=False,
             ),
         ],
         analysis_diagnostics=[],
@@ -208,7 +204,6 @@ def test_positive_case_uses_case_level_confusion_units(
                 function_name="unrelated",
                 function_address="",
                 cwe_id="CWE-787",
-                verified=False,
             ),
         ],
         analysis_diagnostics=[],
@@ -273,29 +268,6 @@ def test_wilson_interval_exposes_small_negative_sample_uncertainty() -> None:
     interval = _wilson_interval(9, 10)
     assert interval is not None
     assert interval["low"] < 0.9 < interval["high"]
-
-
-def test_no_verified_findings_has_undefined_accuracy(tmp_path: Path) -> None:
-    workspace = BenchmarkWorkspace(tmp_path)
-    workspace.ensure()
-    workspace.summary_path.write_text(
-        DatasetSummary(
-            generated_at="2026-01-01T00:00:00+00:00",
-            organization="AIxCyberChallenge",
-            repositories=0,
-            challenges=0,
-            cases=0,
-            vulnerability_cases=0,
-            negative_cases=0,
-            excluded=0,
-            cwe_catalog_sha256="sha256:" + "0" * 64,
-        ).model_dump_json(),
-        encoding="utf-8",
-    )
-
-    report = aggregate_scores(workspace, [])
-
-    assert report["evidence"]["verified_accuracy"] is None
 
 
 def test_evaluate_isolates_scoring_failure_per_case(

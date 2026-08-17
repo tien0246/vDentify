@@ -260,7 +260,6 @@ When `--output-json` is specified, the report is written as structured JSON:
         "how_it_fixes": "Ensures all /../ sequences are resolved..."
       },
       "severity": "critical",
-      "cvss_estimate": 9.8,
       "exploitability": "Remote code execution via crafted URI",
       "attack_vectors": ["HTTP request with path traversal"]
     }

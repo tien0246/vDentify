@@ -6,8 +6,8 @@ Assembles the three LLM stages of the evidence-first pipeline:
   plus weakness hypotheses (no final CWE),
 - :func:`create_candidate_classification_crew` — investigated candidate → findings
   classified against a scoped CWE taxonomy,
-- :func:`create_evidence_report_crew` — correlate candidate assessments and write
-  the final ``VulnerabilityReport``.
+- :func:`create_evidence_report_crew` — write the final ``VulnerabilityReport``
+  from classified candidate findings.
 
 Candidate selection and evidence gathering are deterministic (no LLM) and happen
 in ``vdentify.cli`` / ``vdentify.tools`` before these crews run.
@@ -28,7 +28,6 @@ if TYPE_CHECKING:
 from vdentify.agents.evidence_binding import model_context_without_identifiers
 from vdentify.agents.report_writer import create_report_writer_agent
 from vdentify.agents.tasks import create_report_writing_task
-from vdentify.agents.vuln_analysis import create_finding_correlation_agent
 from vdentify.config.llm_config import get_config_value
 from vdentify.runtime import (
     EventCategory,
@@ -175,7 +174,7 @@ carries the label you use to refer to that claim:
 An entry whose action is refute is terminal history. Do not retain or reintroduce that
 claim. A materially different causal claim is a new hypothesis, not a refinement.
 
-First complete the DeepAnalysisEntry without assigning a final CWE, CVSS score, or
+First complete the DeepAnalysisEntry without assigning a final CWE or severity, or
 VulnerabilityFinding. Emit zero or more WeaknessHypothesis records, using one record per
 distinct causal primitive. Retain a hypothesis as unresolved when evidence establishes a
 concrete operation and a candidate invariant relationship but stops short of a required
@@ -324,7 +323,7 @@ a reportable classification. Classification maps the recorded hypothesis to taxo
 does not reopen a semantic question the investigation already resolved. Select a record
 only when every semantic condition in its supplied taxonomy definition is supported by
 the recorded hypothesis. Do not substitute a different semantic theory merely because a
-stronger terminal event is absent: retain the recorded uncertainty and verification state.
+stronger terminal event is absent: retain the recorded uncertainty.
 
 For a supported finding, describe the weakness on the side identified by the
 investigation rather than assuming that every before-side candidate is vulnerable.
@@ -359,10 +358,10 @@ only for a gap a listed tool can close; a request no tool can answer returns not
 spends the round, so state the limitation in the finding's uncertainty instead and
 classify what the recorded semantics do support.
 
-Every finding must include CVSS31Metrics; application code computes the score. Set
-verified only when the static root cause and every claimed direct edge or value-flow
-step have evidence. Use ordered_evidence for local temporal or state sequences instead
-of inventing a source-to-sink chain.
+Assign severity conservatively from the demonstrated impact and recorded uncertainty.
+Do not infer deployment, reachability, privilege, or impact conditions absent evidence.
+Use ordered_evidence for local temporal or state sequences instead of inventing a
+source-to-sink chain.
 
 {gate_rejection_line}
 """
@@ -1124,140 +1123,40 @@ def _classification_value_flow_edge(edge: dict) -> dict:
     } | {"source": endpoint(edge.get("source")), "sink": endpoint(edge.get("sink"))}
 
 
-def _mergeable_group_block(groups: list[list[tuple[str, str]]]) -> str:
-    """Render the function groups a correlated finding may be drawn from.
-
-    The gate accepts a merge only among functions this run's verified direct call
-    edges connect, and that edge set is pipeline state that never reaches a prompt.
-    Naming the groups is what makes the rule checkable by the correlator instead of
-    only by the gate — see :func:`vdentify.cli._mergeable_finding_groups`.
-    """
-    if not groups:
-        return "  (none — every finding must stay standalone)"
-    return "\n".join(
-        f"  group {index}: " + ", ".join(f"{name} at {address}" for name, address in group)
-        for index, group in enumerate(groups, start=1)
-    )
-
-
 def create_evidence_report_crew(
     diff_result: Any,
     assessments: list[Any],
-    *,
-    correlate: bool = True,
-    mergeable_groups: list[list[tuple[str, str]]] | None = None,
 ) -> Crew:
-    """Correlate compact candidate assessments, then write the final report.
+    """Write the final report from independently classified candidate findings."""
+    from crewai import Crew, Process
 
-    Set ``correlate=False`` when the caller has proven no cross-function merge
-    could survive the report-provenance gate — see
-    :func:`vdentify.cli._correlation_can_change_findings`. The correlation task
-    then receives a deterministically built pass-through of the candidate
-    findings instead of an LLM call, which is exactly what the correlator would
-    have produced.
-
-    ``mergeable_groups`` are the function groups the gate would accept a merge
-    among, from :func:`vdentify.cli._mergeable_finding_groups`. They are stated in
-    the task because the verified call edges the rule turns on are pipeline state
-    the correlator is never shown.
-    """
-    from crewai import Crew, Process, Task
-    from crewai.tasks.task_output import TaskOutput
-
-    from vdentify.agents.tasks import JSON_OUTPUT_CONSTRAINT
     from vdentify.schemas.models import (
-        CandidateAssessmentBundle,
         DeepAnalysisResult,
         VulnAnalysisResult,
     )
 
-    correlation_agent = create_finding_correlation_agent(
-        max_iter=_agent_max_iterations(),
-        verbose=_agent_verbose(),
-    )
     report_agent = create_report_writer_agent(
         max_iter=_agent_max_iterations(),
         verbose=_agent_verbose(),
     )
-    bundle = CandidateAssessmentBundle(assessments=assessments)
-    bundle_json = json.dumps(
-        model_context_without_identifiers(bundle),
+    vuln_result = VulnAnalysisResult(
+        findings=[
+            finding
+            for assessment in assessments
+            for finding in assessment.findings
+        ],
+    )
+    vuln_analysis_json = json.dumps(
+        model_context_without_identifiers(vuln_result),
         sort_keys=True,
     )
-    group_block = _mergeable_group_block(mergeable_groups or [])
-    correlation_task = Task(
-        description=f"""Correlate the supplied code-only candidate assessments.
-
-The code-only candidate assessments, as a CandidateAssessmentBundle produced
-independently per candidate:
-{bundle_json}
-
-Every candidate finding must appear in your output exactly once, in one of two forms:
-
-An assessment with an empty findings list is context for overall coverage only. It must
-remain without a finding; correlation cannot create a finding from it.
-
-1. STANDALONE — copied through unchanged. Preserve vulnerability_type, cwe_id,
-   root_cause, function identity, verified, CVSS31Metrics, ordered_evidence,
-   call_chain, and edge_evidence exactly. Leave correlated_from empty. This is the
-   default; most findings stay standalone.
-
-2. CORRELATED — a single cross-function finding that subsumes two or more candidate
-   findings whose evidence establishes ONE shared vulnerability spanning functions
-   (for example a source in one function reaching a sink in another). To emit one:
-   set correlated_from to the list of subsumed candidate findings, each identified by
-   its exact function_name, function_address, vulnerability_type, cwe_id, and verified
-   state, and DO NOT also emit those candidates standalone. Rules that a correlated
-   finding MUST satisfy or it will be rejected:
-     - at least two components, each matching a real candidate finding exactly
-       (function name, address, vulnerability_type, cwe_id, and verified);
-     - its own cwe_id AND vulnerability_type must each be one carried by a subsumed
-       component (do not invent a new classification);
-     - every component function must come from ONE group below. Connectivity was
-       established by this run's verified direct call edges, which are not part of the
-       assessments you were given, so these groups are the whole of what can merge.
-   Its own function identity should name the function where the effect occurs.
-
-Function groups a correlated finding may be drawn from:
-{group_block}
-
-A group of one function means several candidate findings share that function; a group of
-several means verified direct call edges connect them. Two functions in different groups
-have no verified connection, so merging them will be rejected however well their
-descriptions fit together. Do not manufacture a cross-function story from adjacency,
-similar names, or a shared CWE. Local value-flow evidence is per-function and does not
-establish a cross-function link.
-
-Preserve CVSS31Metrics so code can calculate the score; correlation must not
-replace a local temporal sequence with a source-to-sink narrative. An empty finding
-list is valid. Preserve an existing finding with verified=false as an unverified finding,
-but do not infer from that flag alone that an unresolved assessment is a vulnerability,
-describe it as confirmed, or aggregate it into confirmed risk.
-"""
-        + JSON_OUTPUT_CONSTRAINT,
-        expected_output="A correlated VulnAnalysisResult grounded in candidate evidence.",
-        agent=correlation_agent,
-        output_pydantic=VulnAnalysisResult,
-    )
-    if not correlate:
-        pass_through = VulnAnalysisResult(
-            findings=[finding for assessment in assessments for finding in assessment.findings],
-        )
-        pass_through_context = model_context_without_identifiers(pass_through)
-        correlation_task.output = TaskOutput(
-            description=correlation_task.description,
-            raw=json.dumps(pass_through_context, sort_keys=True),
-            json_dict=pass_through_context,
-            pydantic=pass_through,
-            agent="Deterministic Correlation Pass-Through",
-        )
     deep_result = DeepAnalysisResult(
         analyses=[analysis for assessment in assessments for analysis in assessment.analyses],
         total_functions_explored=len(assessments),
     )
     report_task = create_report_writing_task(
         report_agent,
-        correlation_task,
+        vuln_analysis_json=vuln_analysis_json,
         deep_analysis_json=json.dumps(
             model_context_without_identifiers(deep_result),
             sort_keys=True,
@@ -1265,8 +1164,8 @@ describe it as confirmed, or aggregate it into confirmed risk.
         diff_check_json=diff_result.model_dump_json(),
     )
     return Crew(
-        agents=([correlation_agent, report_agent] if correlate else [report_agent]),
-        tasks=[correlation_task, report_task] if correlate else [report_task],
+        agents=[report_agent],
+        tasks=[report_task],
         process=Process.sequential,
         verbose=False,
         task_callback=_task_completion_callback,

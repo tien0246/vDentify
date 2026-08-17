@@ -61,11 +61,10 @@ INPUT: V_vuln + V_patched (ELF x86_64 binaries)
 ┌─────────────────────────────────────────────┐
 │  Evidence Report Crew (LLM) + finalization   │
 │                                              │
-│  • Correlate assessments (evidence-backed    │
-│    cross-function merges via correlated_from)│
-│  • Write VulnerabilityReport                 │
-│  • Validate provenance; recompute CVSS;      │
-│    downgrade uncorroborated verified claims  │
+│  • Write VulnerabilityReport from classified │
+│    candidate findings                        │
+│  • Validate provenance and                   │
+│    remove unsupported source/sink claims     │
 └──────────────────┬──────────────────────────┘
                    ▼
          VulnerabilityReport (structured output)
@@ -219,7 +218,7 @@ MCP servers:
 The final output is a `VulnerabilityReport` containing the executive summary,
 binary context, classified findings, diagnostics, and recommendations.
 
-Each vulnerability finding includes: function name, CWE ID, severity, CVSS estimate, root cause, patch description, source→sink paths, call chains, exploitation primitives, and trigger analysis.
+Each vulnerability finding includes: function name, CWE ID, qualitative severity, root cause, patch description, source→sink paths, call chains, exploitation primitives, and trigger analysis.
 
 ## Vulnerability Detection
 

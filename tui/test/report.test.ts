@@ -5,7 +5,7 @@ import { detectInvestigation, detectReport } from "../src/report"
 describe("detectReport", () => {
   test("normalizes a full VulnerabilityReport artifact", () => {
     const report = detectReport({
-      executive_summary: "One critical buffer overflow was confirmed.",
+      executive_summary: "One critical buffer overflow was classified.",
       binary_info: "libfoo.so, x86_64",
       overall_risk_assessment: "High risk of remote code execution.",
       recommendations: ["Patch libfoo to 2.1.0", "Add bounds checks"],
@@ -19,7 +19,6 @@ describe("detectReport", () => {
           root_cause: "Missing length check before memcpy.",
           patch_description: { what_changed: "Added bounds check", how_it_fixes: "Prevents overflow" },
           severity: "critical",
-          cvss_estimate: 9.1,
           exploitability: "Remotely exploitable via crafted input.",
           attack_vectors: ["network"],
           source_function: "recv_packet",
@@ -27,7 +26,6 @@ describe("detectReport", () => {
           call_chain: ["recv_packet", "parse_record", "memcpy"],
           confidence: 0.9,
           feature_context: "packet parsing",
-          verified: true,
         },
       ],
     })
@@ -38,10 +36,8 @@ describe("detectReport", () => {
     expect(report!.findings).toHaveLength(1)
     const finding = report!.findings[0]!
     expect(finding.severity).toBe("critical")
-    expect(finding.verified).toBe(true)
     expect(finding.functionName).toBe("parse_record")
     expect(finding.cweId).toBe("CWE-787")
-    expect(finding.cvssEstimate).toBe(9.1)
     expect(finding.callChain).toEqual(["recv_packet", "parse_record", "memcpy"])
     expect(finding.patchDescription).toEqual({
       whatChanged: "Added bounds check",
@@ -62,7 +58,6 @@ describe("detectReport", () => {
             {
               function_name: "candidate_a_fn",
               severity: "high",
-              verified: false,
               call_chain: [],
               attack_vectors: [],
             },
@@ -73,7 +68,7 @@ describe("detectReport", () => {
           candidate_id: "candidate-b",
           analyses: [],
           findings: [
-            { function_name: "candidate_b_fn", severity: "low", verified: true, call_chain: [], attack_vectors: [] },
+            { function_name: "candidate_b_fn", severity: "low", call_chain: [], attack_vectors: [] },
           ],
           evidence_requests: [],
         },

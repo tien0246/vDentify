@@ -18,7 +18,7 @@ test("renders a full VulnerabilityReport as formatted panels, not raw JSON", asy
           {
             path: "tui-result.json",
             value: {
-              executive_summary: "A critical buffer overflow was confirmed in parse_record.",
+              executive_summary: "A critical buffer overflow was classified in parse_record.",
               binary_info: "libfoo.so, x86_64",
               overall_risk_assessment: "High risk of remote code execution.",
               recommendations: ["Patch libfoo to 2.1.0"],
@@ -31,7 +31,6 @@ test("renders a full VulnerabilityReport as formatted panels, not raw JSON", asy
                   root_cause: "Missing length check before memcpy.",
                   patch_description: { what_changed: "Added bounds check", how_it_fixes: "Prevents overflow" },
                   severity: "critical",
-                  cvss_estimate: 9.1,
                   exploitability: "Remotely exploitable via crafted input.",
                   attack_vectors: ["network"],
                   source_function: "recv_packet",
@@ -39,7 +38,6 @@ test("renders a full VulnerabilityReport as formatted panels, not raw JSON", asy
                   call_chain: ["recv_packet", "parse_record", "memcpy"],
                   confidence: 0.9,
                   feature_context: "packet parsing",
-                  verified: true,
                 },
               ],
             },
@@ -62,11 +60,7 @@ test("renders a full VulnerabilityReport as formatted panels, not raw JSON", asy
   expect(frame).not.toContain('{"executive_summary"')
 })
 
-test("shows the confirmed/suspected count even when every finding is unverified", async () => {
-  // Regression test: the summary line's visibility was gated on the
-  // confirmed-only severity breakdown string, which is empty whenever
-  // nothing is verified yet — hiding "0 confirmed · N suspected" entirely
-  // and leaving the header panel looking blank above Executive Summary.
+test("shows finding and severity counts", async () => {
   const setup = await testRender(
     () => (
       <OutputView
@@ -74,12 +68,11 @@ test("shows the confirmed/suspected count even when every finding is unverified"
           {
             path: "tui-result.json",
             value: {
-              executive_summary: "Preliminary findings, none confirmed yet.",
+              executive_summary: "Preliminary classified findings.",
               findings: [
                 {
                   function_name: "parse_record",
                   severity: "high",
-                  verified: false,
                   call_chain: [],
                   attack_vectors: [],
                 },
@@ -94,8 +87,8 @@ test("shows the confirmed/suspected count even when every finding is unverified"
   destroy = () => setup.renderer.destroy()
   await setup.renderOnce()
   const frame = setup.captureCharFrame()
-  expect(frame).toContain("0 confirmed")
-  expect(frame).toContain("1 suspected")
+  expect(frame).toContain("1 finding(s)")
+  expect(frame).toContain("1 high")
 })
 
 test("extracts only the selected candidate's findings from the shared checkpoint wrapper", async () => {
@@ -107,8 +100,8 @@ test("extracts only the selected candidate's findings from the shared checkpoint
             path: "analysis-state.json",
             value: {
               assessments: {
-                "candidate-a": { findings: [{ function_name: "fn_a", severity: "high", verified: false }] },
-                "candidate-b": { findings: [{ function_name: "fn_b", severity: "low", verified: true }] },
+                "candidate-a": { findings: [{ function_name: "fn_a", severity: "high" }] },
+                "candidate-b": { findings: [{ function_name: "fn_b", severity: "low" }] },
               },
             },
           },

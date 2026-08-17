@@ -133,13 +133,6 @@ export function severityColor(severity: string): string {
   }
 }
 
-export function cvssColor(score: number): string {
-  if (score >= 9.0) return theme.error
-  if (score >= 7.0) return theme.error
-  if (score >= 4.0) return theme.warning
-  return theme.success
-}
-
 export function confidenceColor(value: number): string {
   if (value >= 0.7) return theme.success
   if (value >= 0.5) return theme.warning

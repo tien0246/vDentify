@@ -16,12 +16,10 @@ export interface PatchDescriptionView {
 
 export interface FindingView {
   severity: Severity
-  verified: boolean
   functionName: string
   functionAddress?: string
   vulnerabilityType?: string
   cweId?: string
-  cvssEstimate?: number
   confidence?: number
   featureContext?: string
   rootCause?: string
@@ -82,12 +80,10 @@ function normalizeFinding(value: unknown): FindingView | undefined {
   const patch = record(finding.patch_description)
   return {
     severity: severityOf(finding.severity),
-    verified: finding.verified === true,
     functionName: str(finding.function_name) ?? "?",
     functionAddress: str(finding.function_address),
     vulnerabilityType: str(finding.vulnerability_type),
     cweId: str(finding.cwe_id),
-    cvssEstimate: num(finding.cvss_estimate),
     confidence: num(finding.confidence),
     featureContext: str(finding.feature_context),
     rootCause: str(finding.root_cause),

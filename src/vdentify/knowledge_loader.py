@@ -81,19 +81,6 @@ def is_discouraged_taxonomy_mapping(cwe_id: str) -> bool:
     return get_cwe_taxonomy().is_discouraged_mapping(cwe_id)
 
 
-def is_taxonomy_ancestor(cwe_id: str, descendant_cwe_id: str) -> bool:
-    """Whether one record sits above another on the same abstraction chain.
-
-    Report correlation asks this to tell a roll-up from a choice: subsuming a
-    component whose record is an ancestor of the merged finding's own reports
-    strictly more, while subsuming an unrelated record reports one classification
-    and discards the other.
-    """
-    if not cwe_id or not descendant_cwe_id or cwe_id == descendant_cwe_id:
-        return False
-    return cwe_id in get_cwe_taxonomy().ancestors(descendant_cwe_id)
-
-
 def most_specific_cwe_ids(cwe_ids: Iterable[str]) -> list[str]:
     """Return the proposed CWEs with ancestors of other proposals removed."""
     return get_cwe_taxonomy().most_specific(cwe_ids)

@@ -60,7 +60,7 @@ Binaries → Docker (IDA + BinDiff + CodeQL)
 | 4 | Classification (LLM, scoped CWE) | Investigation | `CandidateAssessment` |
 | 5 | Frontier expansion (deterministic, default 1 round) | Findings + patched-only functions | More candidates through stages 2-4 |
 | 6 | Evidence Report crew (LLM) | All assessments | `VulnerabilityReport` |
-| 7 | Finalization (deterministic) | Report | Provenance-gated report, recomputed CVSS, `QualityScore` |
+| 7 | Finalization (deterministic) | Report | Provenance-gated report and `QualityScore` |
 
 Stages 3 and 4 run per candidate in an isolated LLM context. See
 [Agent Pipeline](agents.md) for the full description.

@@ -204,7 +204,7 @@ class TestResolveModel:
             agent_models={"code_analysis": "openai/gpt-5"},
         )
         assert cfg.resolve_model("code_analysis") == "openai/gpt-5"
-        assert cfg.resolve_model("vuln_analysis") == "openai/gpt-4o"
+        assert cfg.resolve_model("report_writer") == "openai/gpt-4o"
 
     def test_model_with_slash_is_unchanged_with_base_url(self):
         cfg = make_llm_config(

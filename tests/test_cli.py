@@ -563,24 +563,12 @@ class TestDeterministicSeedParsing:
 
 class TestFinalFindingGate:
     @staticmethod
-    def _finding(name: str, correlated_from=None):
+    def _finding(name: str):
         return SimpleNamespace(
             function_name=name,
             function_address="0x1000",
             vulnerability_type="Use-After-Free",
             cwe_id="CWE-416",
-            verified=True,
-            correlated_from=correlated_from or [],
-        )
-
-    @staticmethod
-    def _component(name: str, cwe_id: str = "CWE-416"):
-        return SimpleNamespace(
-            function_name=name,
-            function_address="0x1000",
-            vulnerability_type="Use-After-Free",
-            cwe_id=cwe_id,
-            verified=True,
         )
 
     def test_accepts_preserved_candidate_findings(self):
@@ -591,6 +579,18 @@ class TestFinalFindingGate:
         assessments = [SimpleNamespace(findings=[finding])]
 
         _validate_report_provenance(report, assessments)
+
+    def test_accepts_multiple_findings_from_one_candidate(self):
+        from vdentify.cli import _validate_report_provenance
+
+        first = self._finding("parse")
+        second = self._finding("copy")
+        second.function_address = "0x2000"
+
+        _validate_report_provenance(
+            SimpleNamespace(findings=[first, second]),
+            [SimpleNamespace(findings=[first, second])],
+        )
 
     def test_accepts_the_same_address_spelled_with_different_padding(self):
         """Identity is the address, not the way a stage spells it.
@@ -619,11 +619,11 @@ class TestFinalFindingGate:
         Every stage that restates a finding retypes the name as an opaque token, and
         a transcription slip in one cannot be normalized the way a differently
         spelled number can. One measured run wrote ``sub_1EF5F5F0`` for the
-        candidate's ``sub_1EF5F0`` while address, type, CWE and verification state
+        candidate's ``sub_1EF5F0`` while address, type, and CWE
         all matched; the finding counted as one unexpected report entry and one
         missing candidate entry, and a correctly classified case was lost.
         """
-        from vdentify.cli import _reconcile_standalone_findings, _validate_report_provenance
+        from vdentify.cli import _reconcile_report_findings, _validate_report_provenance
 
         candidate_finding = self._finding("sub_1EF5F0")
         report_finding = self._finding("sub_1EF5F5F0")
@@ -633,7 +633,7 @@ class TestFinalFindingGate:
         _validate_report_provenance(report, assessments)
 
         # The report still carries the pipeline's spelling, not the retyped one.
-        _reconcile_standalone_findings(report, assessments)
+        _reconcile_report_findings(report, assessments)
         assert report_finding.function_name == "sub_1EF5F0"
 
     def test_still_rejects_a_finding_at_an_address_no_candidate_reported(self):
@@ -644,7 +644,7 @@ class TestFinalFindingGate:
         report_finding = self._finding("parse")
         report_finding.function_address = "0x2000"
 
-        with pytest.raises(RuntimeError, match="not traceable to any candidate"):
+        with pytest.raises(RuntimeError, match="unexpected="):
             _validate_report_provenance(
                 SimpleNamespace(findings=[report_finding]),
                 [SimpleNamespace(findings=[candidate_finding])],
@@ -674,307 +674,6 @@ class TestFinalFindingGate:
                 SimpleNamespace(findings=[report_finding]),
                 [SimpleNamespace(findings=[candidate_finding])],
             )
-
-    def test_rejects_changed_verification_state(self):
-        from vdentify.cli import _validate_report_provenance
-
-        candidate_finding = self._finding("parse")
-        report_finding = self._finding("parse")
-        report_finding.verified = False
-
-        with pytest.raises(RuntimeError, match="missing="):
-            _validate_report_provenance(
-                SimpleNamespace(findings=[report_finding]),
-                [SimpleNamespace(findings=[candidate_finding])],
-            )
-
-    def test_accepts_evidence_backed_correlated_finding(self):
-        from vdentify.cli import _validate_report_provenance
-
-        assessments = [
-            SimpleNamespace(findings=[self._finding("src"), self._finding("dst")]),
-        ]
-        correlated = self._finding(
-            "dst",
-            correlated_from=[self._component("src"), self._component("dst")],
-        )
-        report = SimpleNamespace(findings=[correlated])
-        # A direct call edge from src -> dst was collected during this run.
-        verified_direct_edges = frozenset(
-            {("before", "src", "0x1000", "dst", "0x1000")},
-        )
-
-        _validate_report_provenance(
-            report,
-            assessments,
-            verified_direct_edges=verified_direct_edges,
-        )
-
-    def test_rejects_correlated_finding_without_link_evidence(self):
-        from vdentify.cli import _validate_report_provenance
-
-        assessments = [
-            SimpleNamespace(findings=[self._finding("src"), self._finding("dst")]),
-        ]
-        correlated = self._finding(
-            "dst",
-            correlated_from=[self._component("src"), self._component("dst")],
-        )
-
-        with pytest.raises(RuntimeError, match="lacks connected verified"):
-            _validate_report_provenance(
-                SimpleNamespace(findings=[correlated]),
-                assessments,
-            )
-
-    def test_rejects_correlated_component_not_a_candidate(self):
-        from vdentify.cli import _validate_report_provenance
-
-        assessments = [SimpleNamespace(findings=[self._finding("src")])]
-        correlated = self._finding(
-            "dst",
-            correlated_from=[self._component("src"), self._component("ghost")],
-        )
-        verified_direct_edges = frozenset(
-            {("before", "src", "0x1000", "ghost", "0x1000")},
-        )
-
-        with pytest.raises(RuntimeError, match="does not match"):
-            _validate_report_provenance(
-                SimpleNamespace(findings=[correlated]),
-                assessments,
-                verified_direct_edges=verified_direct_edges,
-            )
-
-    def test_rejects_correlated_finding_with_disconnected_component(self):
-        from vdentify.cli import _validate_report_provenance
-
-        assessments = [
-            SimpleNamespace(
-                findings=[self._finding("a"), self._finding("b"), self._finding("c")],
-            ),
-        ]
-        correlated = self._finding(
-            "c",
-            correlated_from=[
-                self._component("a"),
-                self._component("b"),
-                self._component("c"),
-            ],
-        )
-        # Only a -> b is linked; c is not connected to the others.
-        verified_direct_edges = frozenset({("before", "a", "0x1000", "b", "0x1000")})
-
-        with pytest.raises(RuntimeError, match="lacks connected verified"):
-            _validate_report_provenance(
-                SimpleNamespace(findings=[correlated]),
-                assessments,
-                verified_direct_edges=verified_direct_edges,
-            )
-
-    def test_rejects_correlated_finding_inventing_cwe(self):
-        from vdentify.cli import _validate_report_provenance
-
-        assessments = [
-            SimpleNamespace(findings=[self._finding("src"), self._finding("dst")]),
-        ]
-        correlated = self._finding(
-            "dst",
-            correlated_from=[self._component("src"), self._component("dst")],
-        )
-        correlated.cwe_id = "CWE-125"  # not a CWE of any subsumed component
-        verified_direct_edges = frozenset(
-            {("before", "src", "0x1000", "dst", "0x1000")},
-        )
-
-        with pytest.raises(RuntimeError, match=r"not a \(type, CWE\) pair"):
-            _validate_report_provenance(
-                SimpleNamespace(findings=[correlated]),
-                assessments,
-                verified_direct_edges=verified_direct_edges,
-            )
-
-    def test_rejects_correlated_finding_inventing_vulnerability_type(self):
-        from vdentify.cli import _validate_report_provenance
-
-        assessments = [
-            SimpleNamespace(findings=[self._finding("src"), self._finding("dst")]),
-        ]
-        correlated = self._finding(
-            "dst",
-            correlated_from=[self._component("src"), self._component("dst")],
-        )
-        correlated.vulnerability_type = "Type Confusion"  # not a component's type
-        verified_direct_edges = frozenset(
-            {("before", "src", "0x1000", "dst", "0x1000")},
-        )
-
-        with pytest.raises(RuntimeError, match=r"not a \(type, CWE\) pair"):
-            _validate_report_provenance(
-                SimpleNamespace(findings=[correlated]),
-                assessments,
-                verified_direct_edges=verified_direct_edges,
-            )
-
-
-class TestCorrelationGate:
-    """The correlation LLM stage runs only when a merge could actually be accepted.
-
-    Every case that reports "impossible" is paired with the real gate rejecting
-    the corresponding merge, so skipping the stage cannot lose a finding.
-    """
-
-    @staticmethod
-    def _finding(name: str, address: str = "0x1000", cwe_id: str = "CWE-416"):
-        return SimpleNamespace(
-            function_name=name,
-            function_address=address,
-            vulnerability_type="Use-After-Free",
-            cwe_id=cwe_id,
-            verified=True,
-            correlated_from=[],
-        )
-
-    def test_no_findings_cannot_correlate(self):
-        from vdentify.cli import _correlation_can_change_findings
-
-        assert not _correlation_can_change_findings([], frozenset())
-
-    def test_single_finding_cannot_correlate(self):
-        from vdentify.cli import _correlation_can_change_findings
-
-        assessments = [SimpleNamespace(findings=[self._finding("parse")])]
-
-        assert not _correlation_can_change_findings(assessments, frozenset())
-
-    def test_unlinked_findings_cannot_correlate_and_the_gate_agrees(self):
-        from vdentify.cli import (
-            _correlation_can_change_findings,
-            _validate_report_provenance,
-        )
-
-        source = self._finding("src")
-        sink = self._finding("dst")
-        assessments = [SimpleNamespace(findings=[source, sink])]
-
-        assert not _correlation_can_change_findings(assessments, frozenset())
-
-        # The gate would have rejected the merge the skipped stage could produce.
-        correlated = self._finding("dst")
-        correlated.correlated_from = [source, sink]
-        with pytest.raises(RuntimeError, match="lacks connected verified"):
-            _validate_report_provenance(
-                SimpleNamespace(findings=[correlated]),
-                assessments,
-                verified_direct_edges=frozenset(),
-            )
-
-    def test_verified_before_edge_between_findings_enables_correlation(self):
-        from vdentify.cli import _correlation_can_change_findings
-
-        assessments = [
-            SimpleNamespace(findings=[self._finding("src"), self._finding("dst")]),
-        ]
-        edges = frozenset({("before", "src", "0x1000", "dst", "0x1000")})
-
-        assert _correlation_can_change_findings(assessments, edges)
-
-    def test_after_role_edge_does_not_enable_correlation(self):
-        from vdentify.cli import _correlation_can_change_findings
-
-        assessments = [
-            SimpleNamespace(findings=[self._finding("src"), self._finding("dst")]),
-        ]
-        edges = frozenset({("after", "src", "0x1000", "dst", "0x1000")})
-
-        assert not _correlation_can_change_findings(assessments, edges)
-
-    def test_edge_to_a_function_without_a_finding_does_not_enable_correlation(self):
-        from vdentify.cli import _correlation_can_change_findings
-
-        assessments = [
-            SimpleNamespace(findings=[self._finding("src"), self._finding("dst")]),
-        ]
-        edges = frozenset({("before", "src", "0x1000", "unrelated", "0x9000")})
-
-        assert not _correlation_can_change_findings(assessments, edges)
-
-    def test_two_findings_in_one_function_can_correlate_without_any_edge(self):
-        """The gate's connectivity check is vacuous for a single node.
-
-        Two findings sharing one ``(name, address)`` can be merged with no call
-        edge at all, so the stage must still run — reporting "impossible" here
-        would discard a merge the gate accepts.
-
-        The components roll up: CWE-825 sits above CWE-416, so keeping CWE-416
-        reports strictly more than the pair did, rather than choosing between them.
-        """
-        from vdentify.cli import (
-            _correlation_can_change_findings,
-            _validate_report_provenance,
-        )
-
-        first = self._finding("parse", cwe_id="CWE-416")
-        second = self._finding("parse", cwe_id="CWE-825")
-        assessments = [SimpleNamespace(findings=[first, second])]
-
-        assert _correlation_can_change_findings(assessments, frozenset())
-
-        correlated = self._finding("parse", cwe_id="CWE-416")
-        correlated.correlated_from = [first, second]
-        _validate_report_provenance(
-            SimpleNamespace(findings=[correlated]),
-            assessments,
-            verified_direct_edges=frozenset(),
-        )
-
-    def test_a_merge_across_unrelated_classifications_warns_but_survives(self, caplog):
-        """Correlation combines evidence about one weakness; it does not pick a CWE.
-
-        The merged headline is wrong when the components are unrelated in the
-        taxonomy, and it is worth saying so. It is not worth discarding the run: the
-        components are still carried in ``correlated_from``, so nothing the analysis
-        established is lost, and one measured run died at the report stage after five
-        evidence rounds when this was raised instead of logged.
-        """
-        import logging
-
-        from vdentify.cli import _validate_report_provenance
-
-        first = self._finding("parse", cwe_id="CWE-1288")
-        second = self._finding("parse", cwe_id="CWE-119")
-        assessments = [SimpleNamespace(findings=[first, second])]
-
-        correlated = self._finding("parse", cwe_id="CWE-1288")
-        correlated.correlated_from = [first, second]
-
-        with caplog.at_level(logging.WARNING):
-            _validate_report_provenance(
-                SimpleNamespace(findings=[correlated]),
-                assessments,
-                verified_direct_edges=frozenset(),
-            )
-
-        assert "CWE-119" in caplog.text
-
-    def test_raw_addresses_are_compared_exactly(self):
-        """Identity uses raw address strings, matching the gate it stands in for."""
-        from vdentify.cli import _correlation_can_change_findings
-
-        assessments = [
-            SimpleNamespace(
-                findings=[
-                    self._finding("src", address="0x00001000"),
-                    self._finding("dst", address="0x1000"),
-                ],
-            ),
-        ]
-        # The edge names the source with a differently formatted address, which the
-        # gate would not match either.
-        edges = frozenset({("before", "src", "0x1000", "dst", "0x1000")})
-
-        assert not _correlation_can_change_findings(assessments, edges)
-
 
 class TestReportWithoutFindings:
     """A run that classified nothing gets a code-built report, not an LLM call."""
@@ -1025,8 +724,8 @@ class TestReportWithoutFindings:
         assert result.token_usage.total_tokens == 0
 
 
-class TestReconcileStandaloneFindings:
-    """Standalone report findings are pinned to their source candidate findings."""
+class TestReconcileReportFindings:
+    """Report findings are pinned to their source candidate findings."""
 
     @staticmethod
     def _finding(**overrides):
@@ -1035,9 +734,8 @@ class TestReconcileStandaloneFindings:
             "function_address": "0x1000",
             "vulnerability_type": "Use-After-Free",
             "cwe_id": "CWE-416",
-            "verified": False,
             "root_cause": "original root cause",
-            "cvss_metrics": {"attack_vector": "network"},
+            "severity": "high",
             "exploitability": "Denial of service",
             "attack_vectors": ["network"],
             "source_function": None,
@@ -1046,42 +744,25 @@ class TestReconcileStandaloneFindings:
             "edge_evidence": [],
             "ordered_evidence": [],
             "confidence": 0.9,
-            "verification_evidence": "",
             "feature_context": "",
             "exploitation_primitive": "",
             "trigger_analysis": "",
-            "correlated_from": [],
         }
         base.update(overrides)
         return SimpleNamespace(**base)
 
-    def test_standalone_fields_pinned_to_source(self):
-        from vdentify.cli import _reconcile_standalone_findings
+    def test_classified_fields_are_pinned_to_source(self):
+        from vdentify.cli import _reconcile_report_findings
 
         candidate = self._finding(root_cause="TRUE code-derived cause", confidence=0.7)
         # Same identity, but the report writer altered non-identity evidence fields.
         report_entry = self._finding(root_cause="LLM rewrote this", confidence=0.1)
         report = SimpleNamespace(findings=[report_entry])
 
-        _reconcile_standalone_findings(report, [SimpleNamespace(findings=[candidate])])
+        _reconcile_report_findings(report, [SimpleNamespace(findings=[candidate])])
 
         assert report_entry.root_cause == "TRUE code-derived cause"
         assert report_entry.confidence == 0.7
-
-    def test_correlated_finding_is_not_reconciled(self):
-        from vdentify.cli import _reconcile_standalone_findings
-
-        candidate = self._finding()
-        correlated = self._finding(
-            root_cause="synthesised cross-function cause",
-            correlated_from=[object()],
-        )
-        report = SimpleNamespace(findings=[correlated])
-
-        _reconcile_standalone_findings(report, [SimpleNamespace(findings=[candidate])])
-
-        assert correlated.root_cause == "synthesised cross-function cause"
-
 
 class TestUnfulfilledEvidenceRequests:
     """The CLI filter must use the pipeline's complete-function request identity."""
@@ -1304,7 +985,6 @@ class TestLabelResolution:
         from vdentify.cli import _resolve_classification_labels
         from vdentify.schemas.models import (
             CandidateClassification,
-            CVSS31Metrics,
             CweAdjudication,
             SeverityLevel,
             VulnerabilityFinding,
@@ -1326,17 +1006,6 @@ class TestLabelResolution:
             cwe_id="CWE-416",
             root_cause="The object is reclaimed before its last use.",
             severity=SeverityLevel.HIGH,
-            cvss_estimate=7.5,
-            cvss_metrics=CVSS31Metrics(
-                attack_vector="network",
-                attack_complexity="low",
-                privileges_required="none",
-                user_interaction="none",
-                scope="unchanged",
-                confidentiality="high",
-                integrity="high",
-                availability="high",
-            ),
             exploitability="Reclaimed object state is reachable.",
             attack_vectors=["network"],
             confidence=0.8,
@@ -1412,110 +1081,3 @@ class TestLabelResolution:
         schema = CweAdjudication.model_json_schema()
 
         assert "hypothesis_label" in schema["required"]
-
-
-class TestMergeableFindingGroups:
-    """The groups the correlation task is given must be exactly what the gate accepts.
-
-    The task used to assert three times that a merge needs functions "connected by
-    verified direct call edges in the supplied evidence", while those edges live in
-    CandidateWorkState and never reach a prompt. Enumerating the groups is what makes
-    the rule checkable by the correlator rather than only by the gate.
-    """
-
-    @staticmethod
-    def _finding(name: str, address: str = "0x1000"):
-        return SimpleNamespace(
-            function_name=name,
-            function_address=address,
-            vulnerability_type="Use-After-Free",
-            cwe_id="CWE-416",
-            verified=True,
-            correlated_from=[],
-        )
-
-    def _groups(self, findings, edges=frozenset()):
-        from vdentify.cli import _mergeable_finding_groups
-
-        return _mergeable_finding_groups(
-            [SimpleNamespace(findings=list(findings))], edges,
-        )
-
-    def test_a_lone_finding_yields_no_group(self):
-        assert self._groups([self._finding("parse")]) == []
-
-    def test_unconnected_findings_yield_no_group(self):
-        findings = [self._finding("src"), self._finding("dst")]
-
-        assert self._groups(findings) == []
-
-    def test_two_findings_on_one_function_form_a_single_node_group(self):
-        # The gate's connectivity check is vacuous for one node, so no edge is needed.
-        findings = [self._finding("parse", "0x2000"), self._finding("parse", "0x2000")]
-
-        assert self._groups(findings) == [[("parse", "0x2000")]]
-
-    def test_a_verified_before_edge_groups_the_two_functions(self):
-        findings = [self._finding("src"), self._finding("dst")]
-        edges = frozenset({("before", "src", "0x1000", "dst", "0x1000")})
-
-        assert self._groups(findings, edges) == [
-            [("dst", "0x1000"), ("src", "0x1000")],
-        ]
-
-    def test_edges_group_transitively(self):
-        findings = [self._finding("a"), self._finding("b"), self._finding("c")]
-        edges = frozenset({
-            ("before", "a", "0x1000", "b", "0x1000"),
-            ("before", "b", "0x1000", "c", "0x1000"),
-        })
-
-        assert self._groups(findings, edges) == [
-            [("a", "0x1000"), ("b", "0x1000"), ("c", "0x1000")],
-        ]
-
-    def test_separate_components_stay_separate_groups(self):
-        findings = [
-            self._finding("a"),
-            self._finding("b"),
-            self._finding("c"),
-            self._finding("d"),
-        ]
-        edges = frozenset({
-            ("before", "a", "0x1000", "b", "0x1000"),
-            ("before", "c", "0x1000", "d", "0x1000"),
-        })
-
-        assert self._groups(findings, edges) == [
-            [("a", "0x1000"), ("b", "0x1000")],
-            [("c", "0x1000"), ("d", "0x1000")],
-        ]
-
-    def test_an_unconnected_function_is_omitted_rather_than_listed_alone(self):
-        # Listing it would invite a merge the gate rejects.
-        findings = [self._finding("a"), self._finding("b"), self._finding("lonely")]
-        edges = frozenset({("before", "a", "0x1000", "b", "0x1000")})
-
-        assert self._groups(findings, edges) == [
-            [("a", "0x1000"), ("b", "0x1000")],
-        ]
-
-    def test_the_gate_accepts_a_merge_drawn_from_one_group(self):
-        """Closes the loop: a group is not just advice, it is what passes the gate."""
-        from vdentify.cli import _validate_report_provenance
-
-        source = self._finding("src")
-        sink = self._finding("dst")
-        assessments = [SimpleNamespace(findings=[source, sink])]
-        edges = frozenset({("before", "src", "0x1000", "dst", "0x1000")})
-
-        groups = self._groups([source, sink], edges)
-        assert [name for name, _ in groups[0]] == ["dst", "src"]
-
-        correlated = self._finding("dst")
-        correlated.correlated_from = [source, sink]
-        _validate_report_provenance(
-            SimpleNamespace(findings=[correlated]),
-            assessments,
-            verified_direct_edges=edges,
-        )

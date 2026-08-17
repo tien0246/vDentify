@@ -1,6 +1,5 @@
 from vdentify.schemas.models import (
     CandidateAssessment,
-    CandidateAssessmentBundle,
     CandidateClassification,
     CandidateFunction,
     CandidateInvestigation,
@@ -8,7 +7,6 @@ from vdentify.schemas.models import (
     CandidateState,
     CandidateWorkState,
     CodeDiffHunk,
-    CVSS31Metrics,
     CweAdjudication,
     CweChainLink,
     DeepAnalysisEntry,
@@ -37,9 +35,7 @@ from vdentify.schemas.models import (
 )
 
 __all__ = [
-    "CVSS31Metrics",
     "CandidateAssessment",
-    "CandidateAssessmentBundle",
     "CandidateClassification",
     "CandidateFunction",
     "CandidateInvestigation",

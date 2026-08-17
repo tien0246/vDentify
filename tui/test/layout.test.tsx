@@ -154,11 +154,9 @@ describe("buildWorkflowItems via the real event stream", () => {
     // just the two real report steps regardless of how many events arrive.
     let state = createInitialState()
     const seq = { next: 1 }
-    state = runScopeLifecycle(state, seq, "report:correlation", "report", "Preparing finding correlation")
     state = runScopeLifecycle(state, seq, "report:writer", "report", "Writing final report")
-    state = runScopeLifecycle(state, seq, "finalization:reconcile", "finalization", "Reconciling standalone findings")
+    state = runScopeLifecycle(state, seq, "finalization:reconcile", "finalization", "Reconciling report findings")
     state = runScopeLifecycle(state, seq, "finalization:report-provenance", "finalization", "Validating report provenance")
-    state = runScopeLifecycle(state, seq, "finalization:cvss", "finalization", "Recomputing deterministic CVSS scores")
     state = runScopeLifecycle(state, seq, "finalization:tool-provenance", "finalization", "Enforcing tool provenance")
     state = runScopeLifecycle(state, seq, "finalization:quality", "finalization", "Scoring report quality")
     state = reduceEvent(
@@ -198,10 +196,7 @@ describe("buildWorkflowItems via the real event stream", () => {
 
     const items = buildWorkflowItems(state)
     const reportRows = items.filter((item) => item.group === "report")
-    expect(reportRows.map((item) => item.name)).toEqual([
-      "Preparing finding correlation",
-      "Writing final report",
-    ])
+    expect(reportRows.map((item) => item.name)).toEqual(["Writing final report"])
     // Regression test: an earlier version excluded the "final-report" scope's
     // row entirely, which made it unselectable — since the backend only ever
     // attaches the final_report artifact (tui-result.json) to that exact
@@ -327,7 +322,7 @@ describe("responsive dashboard", () => {
 
   test("omits finalization checks but merges final-report into the Writing final report row", () => {
     // Regression test: five deterministic finalization checks (reconcile,
-    // validate provenance, recompute CVSS, enforce tool provenance, score
+    // validate provenance, enforce tool provenance, and score
     // quality) never have any tool/LLM operations attached to their scopes,
     // so they add nothing worth a row. "final-report" is different — it's a
     // synthetic TUI-only scope, but it's also the ONLY scope the backend
@@ -353,9 +348,8 @@ describe("responsive dashboard", () => {
       status: "completed",
       elapsedSeconds: 70.5,
     })
-    store.setState("scopes", "finalization:reconcile", finalizationScope("finalization:reconcile", "Reconciling standalone findings", 0.1))
+    store.setState("scopes", "finalization:reconcile", finalizationScope("finalization:reconcile", "Reconciling report findings", 0.1))
     store.setState("scopes", "finalization:report-provenance", finalizationScope("finalization:report-provenance", "Validating report provenance", 0))
-    store.setState("scopes", "finalization:cvss", finalizationScope("finalization:cvss", "Recomputing deterministic CVSS scores", 0))
     store.setState("scopes", "finalization:tool-provenance", finalizationScope("finalization:tool-provenance", "Enforcing tool provenance", 0))
     store.setState("scopes", "finalization:quality", finalizationScope("finalization:quality", "Scoring report quality", 0.2))
     store.setState("scopes", "final-report", {
@@ -374,7 +368,6 @@ describe("responsive dashboard", () => {
       "report:writer",
       "finalization:reconcile",
       "finalization:report-provenance",
-      "finalization:cvss",
       "finalization:tool-provenance",
       "finalization:quality",
       "final-report",

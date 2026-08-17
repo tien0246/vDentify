@@ -12,7 +12,6 @@ from vdentify.agents.candidate_pipeline import (
     CandidateInvestigationCache,
     CandidatePipeline,
 )
-from vdentify.cvss import calculate_cvss31, severity_for_score
 from vdentify.schemas.models import (
     CallEdgeEvidence,
     CandidateAssessment,
@@ -21,7 +20,6 @@ from vdentify.schemas.models import (
     CandidateState,
     CandidateWorkState,
     CodeDiffHunk,
-    CVSS31Metrics,
     CweAdjudication,
     CweChainLink,
     EvidenceReference,
@@ -164,17 +162,6 @@ def _verified_with_flow_claim(
                 cwe_id="CWE-120",
                 root_cause="A caller-controlled length reaches a fixed-size copy.",
                 severity=SeverityLevel.MEDIUM,
-                cvss_estimate=6.2,
-                cvss_metrics=CVSS31Metrics(
-                    attack_vector="local",
-                    attack_complexity="low",
-                    privileges_required="none",
-                    user_interaction="none",
-                    scope="unchanged",
-                    confidentiality="none",
-                    integrity="none",
-                    availability="high",
-                ),
                 exploitability="A long argument terminates the process.",
                 attack_vectors=["Oversized command-line argument"],
                 confidence=0.9,
@@ -197,10 +184,6 @@ def _verified_with_flow_claim(
                         evidence="CodeQL confirmed the direct sink edge.",
                     ),
                 ],
-                verified=True,
-                verification_evidence=(
-                    "Static code and ordered direct edges establish the vulnerable copy."
-                ),
             ),
         ],
         weakness_hypotheses=[hypothesis],
@@ -1207,7 +1190,6 @@ def test_finding_that_reverses_a_negative_review_is_supported_not_verified(tmp_p
     assert state.state is CandidateState.SUPPORTED
     assessment = pipeline.assessments[candidate.candidate_id]
     assert assessment.findings
-    assert not any(finding.verified for finding in assessment.findings)
 
 
 class TestUnobtainableEvidence:
@@ -1886,7 +1868,7 @@ def test_a_claim_leaning_on_a_distant_function_asks_whether_it_can_run():
     )
     state = CandidateWorkState(candidate_id="candidate-1")
 
-    orders = CandidatePipeline._unverified_reachability_orders(
+    orders = CandidatePipeline._reachability_orders(
         candidate, assessment, state,
     )
 
@@ -1902,7 +1884,7 @@ def test_a_direct_callee_is_not_asked_about_because_adjacency_is_already_known()
     state = CandidateWorkState(candidate_id="candidate-1")
 
     assert (
-        CandidatePipeline._unverified_reachability_orders(candidate, assessment, state)
+        CandidatePipeline._reachability_orders(candidate, assessment, state)
         == []
     )
 
@@ -1920,7 +1902,7 @@ def test_a_read_body_is_asked_about_even_when_the_claim_stopped_naming_it():
         targeted_evidence=[_read_body("sub_BB2000", "void sub_BB2000() { }")],
     )
 
-    orders = CandidatePipeline._unverified_reachability_orders(
+    orders = CandidatePipeline._reachability_orders(
         candidate, assessment, state,
     )
 
@@ -1947,7 +1929,7 @@ def test_a_reachability_question_is_asked_only_once():
     )
 
     assert (
-        CandidatePipeline._unverified_reachability_orders(candidate, assessment, state)
+        CandidatePipeline._reachability_orders(candidate, assessment, state)
         == []
     )
 
@@ -1959,7 +1941,7 @@ def test_reachability_requests_are_capped_per_round():
     )
     state = CandidateWorkState(candidate_id="candidate-1")
 
-    orders = CandidatePipeline._unverified_reachability_orders(
+    orders = CandidatePipeline._reachability_orders(
         candidate, assessment, state,
     )
 
@@ -2314,10 +2296,10 @@ def test_a_reachability_finding_with_a_partial_chain_survives_the_gate():
 
     Two steps are establishable for a missing-root claim — the value is not recorded
     while an allocating call runs, and that call reaches the same runtime — while the
-    reclamation itself is not. The finding carries verified=False and the gap, and
-    nothing in the gate may drop it for that.
+    reclamation itself is not. The finding carries the gap, and nothing in the gate
+    may drop it for that.
     """
-    from vdentify.schemas.models import CVSS31Metrics, SeverityLevel
+    from vdentify.schemas.models import SeverityLevel
 
     hypothesis = WeaknessHypothesis(
         hypothesis_id="reachability-hypothesis",
@@ -2347,23 +2329,11 @@ def test_a_reachability_finding_with_a_partial_chain_survives_the_gate():
         cwe_id="CWE-416",
         root_cause="The before side keeps no record of the value across the call span.",
         severity=SeverityLevel.MEDIUM,
-        cvss_estimate=5.0,
-        cvss_metrics=CVSS31Metrics(
-            attack_vector="network",
-            attack_complexity="high",
-            privileges_required="none",
-            user_interaction="none",
-            scope="unchanged",
-            confidentiality="none",
-            integrity="low",
-            availability="low",
-        ),
         exploitability=(
             "Reaching the span needs an input that drives token construction."
         ),
         attack_vectors=["A request whose parsing allocates during token construction"],
         confidence=0.4,
-        verified=False,
     )
     assessment = CandidateAssessment(
         candidate_id="candidate-1",
@@ -2778,7 +2748,6 @@ def test_refutation_appends_a_ledger_revision_that_drops_its_findings(tmp_path):
     hypothesis.evidence_ids = ["before-code-evidence"]
     finding = _verified_with_flow_claim().findings[0]
     finding.hypothesis_id = hypothesis.hypothesis_id
-    finding.verified = False
     first_round = CandidateAssessment(
         candidate_id=candidate.candidate_id,
         analyses=[],
@@ -3162,7 +3131,7 @@ def test_shared_semantic_change_keeps_the_stronger_finding_not_the_first():
 
     kept, dropped = CandidatePipeline._gate_findings(assessment, state)
 
-    # The weak finding is emitted first but is unverified with no evidence records.
+    # The weak finding is emitted first with no evidence records.
     assert [finding.cwe_id for finding in kept] == ["CWE-120"]
     assert any("better-supported finding" in reason for reason in dropped)
 
@@ -3171,7 +3140,7 @@ def test_the_reading_that_names_the_chain_terminal_wins_a_tie_on_evidence():
     """A tie on every objective term is settled by evidence, not by confidence.
 
     An archived candidate produced an out-of-bounds write reading alongside two
-    rivals for the same change. All of them were unverified with no evidence
+    rivals for the same change. All of them had no evidence
     records and no instruction anchor, so the gate fell through to the model's
     own numbers — 0.70 against 0.68 — and dropped the reading that named the
     operation the hypothesis's chain ended at.
@@ -3179,7 +3148,6 @@ def test_the_reading_that_names_the_chain_terminal_wins_a_tie_on_evidence():
     assessment = _two_finding_assessment()
     # Level every objective term, which is the state the archived candidate was in.
     for finding in assessment.findings:
-        finding.verified = False
         finding.edge_evidence = []
         finding.ordered_evidence = []
     # Neither record is an ancestor of the other, so specificity cannot separate
@@ -3225,8 +3193,6 @@ def test_a_descendant_reading_of_one_change_outranks_its_own_ancestor():
     # The ancestor is the higher-ranked finding on every other term.
     ancestor.confidence = 0.76
     descendant.confidence = 0.62
-    ancestor.verified = True
-    descendant.verified = False
     assessment.cwe_adjudications[0].selected_cwe_id = "CWE-416"
     assessment.cwe_adjudications[1].selected_cwe_id = "CWE-825"
     state = _ledger_state(shared_change=True)
@@ -3234,7 +3200,7 @@ def test_a_descendant_reading_of_one_change_outranks_its_own_ancestor():
     kept, dropped = CandidatePipeline._gate_findings(assessment, state)
 
     assert [finding.cwe_id for finding in kept] == ["CWE-416"]
-    assert any("more specific reading" in reason for reason in dropped)
+    assert dropped
 
 
 def test_two_readings_on_different_taxonomy_chains_still_compete_on_strength():
@@ -3257,8 +3223,8 @@ def test_shared_semantic_change_does_not_let_locality_override_verification():
     """Locality is not evidence, so it must not outrank the run's own verification.
 
     This reverses an earlier rule that ranked static locality first. Ranking it
-    first was lexicographically decisive: an unverified claim anchored to one
-    function beat a verified claim whose effect is observable only after the call
+    first was lexicographically decisive: a weak claim anchored to one function
+    beat a better-evidenced claim whose effect is observable only after the call
     returns. That is a preference between kinds of weakness rather than between
     strengths of evidence, and it falls on one side — a use-after-free, a
     double-free observed by the caller, and every post-return consequence are
@@ -3269,7 +3235,6 @@ def test_shared_semantic_change_does_not_let_locality_override_verification():
     """
     assessment = _two_finding_assessment()
     remote, local = assessment.findings
-    remote.verified = True
     remote.source_function = None
     remote.sink_function = "validator"
     remote.source_instruction_address = None
@@ -3283,7 +3248,6 @@ def test_shared_semantic_change_does_not_let_locality_override_verification():
             evidence="The direct caller edge reaches the downstream validator.",
         ),
     ]
-    local.verified = False
     local.source_function = None
     local.sink_function = "copy_field"
     local.source_instruction_address = None
@@ -3294,8 +3258,8 @@ def test_shared_semantic_change_does_not_let_locality_override_verification():
 
     kept, dropped = CandidatePipeline._gate_findings(assessment, state)
 
-    # CWE-120 is the local, unverified reading; CWE-121 is the verified
-    # cross-function one the run actually confirmed edges for.
+    # CWE-120 is the local reading; CWE-121 is the cross-function one whose edges
+    # the run actually observed.
     assert [finding.cwe_id for finding in kept] == ["CWE-121"]
     assert any("better-supported finding" in reason for reason in dropped)
 
@@ -3309,7 +3273,6 @@ def test_shared_semantic_change_still_breaks_an_evidence_tie_on_locality():
     assessment = _two_finding_assessment()
     remote, local = assessment.findings
     for finding in (remote, local):
-        finding.verified = True
         finding.edge_evidence = []
         finding.ordered_evidence = []
         finding.confidence = 0.7
@@ -3768,7 +3731,6 @@ def test_failed_evidence_is_returned_to_next_analysis_round(tmp_path):
 
 def test_insufficient_assessment_is_not_reportable(tmp_path):
     assessment = _verified_with_flow_claim()
-    assessment.findings[0].verified = False
 
     pipeline = CandidatePipeline([_candidate()], tmp_path / "state.json")
     pipeline.assessments["candidate-1"] = assessment
@@ -3799,7 +3761,6 @@ def test_unscheduled_candidate_still_blocks_finalization(tmp_path):
 def test_last_valid_assessment_survives_later_agent_output_error(tmp_path):
     calls = 0
     assessment = _verified_with_flow_claim()
-    assessment.findings[0].verified = False
     assessment.evidence_requests = [
         EvidenceRequest(
             kind="pseudocode",
@@ -3877,11 +3838,10 @@ def test_repeated_targeted_evidence_stops_without_another_llm_round(tmp_path):
     assert state.failure_reason == "Targeted work orders returned no new evidence"
 
 
-def test_missing_direct_value_flow_does_not_drop_an_unverified_finding(tmp_path):
+def test_missing_direct_value_flow_does_not_drop_a_supported_finding(tmp_path):
     """An exact local miss cannot erase a finding that does not claim the edge."""
     candidate = _candidate()
     assessment = _verified_with_flow_claim()
-    assessment.findings[0].verified = False
     assessment.findings[0].source_function = None
     assessment.findings[0].call_chain = []
     assessment.findings[0].edge_evidence = []
@@ -3932,7 +3892,6 @@ def test_missing_direct_value_flow_does_not_drop_an_unverified_finding(tmp_path)
 
 def test_later_empty_round_does_not_overwrite_prior_finding():
     previous = _verified_with_flow_claim()
-    previous.findings[0].verified = False
     current = _rejected()
     state = CandidateWorkState(candidate_id="candidate-1")
 
@@ -3943,9 +3902,7 @@ def test_later_empty_round_does_not_overwrite_prior_finding():
 
 def test_later_taxonomy_redraw_cannot_reclassify_an_unrefuted_hypothesis():
     previous = _verified_with_flow_claim()
-    previous.findings[0].verified = False
     current = _verified_with_flow_claim()
-    current.findings[0].verified = False
     current.findings[0].cwe_id = "CWE-787"
     current.findings[0].vulnerability_type = "Out-of-Bounds Write"
     current.cwe_adjudications[0] = CweAdjudication(
@@ -3972,7 +3929,6 @@ def test_later_taxonomy_redraw_cannot_reclassify_an_unrefuted_hypothesis():
 def test_same_cwe_at_same_sink_is_one_reportable_finding():
     assessment = _verified_with_flow_claim()
     first = assessment.findings[0]
-    first.verified = False
     first.sink_instruction_address = "0x0000000000401020"
     second = first.model_copy(deep=True)
     second.hypothesis_id = "alternative-wording"
@@ -3997,7 +3953,6 @@ def test_same_cwe_at_same_sink_is_one_reportable_finding():
 def test_supported_local_finding_does_not_force_type_context():
     assessment = _verified_with_flow_claim()
     finding = assessment.findings[0]
-    finding.verified = False
     finding.source_function = None
     finding.sink_function = None
     finding.source_instruction_address = None
@@ -4020,7 +3975,6 @@ def test_partial_endpoint_claim_requests_the_def_use_edges_that_name_the_pair():
     """
     assessment = _verified_with_flow_claim()
     finding = assessment.findings[0]
-    finding.verified = False
     finding.source_function = None
     finding.source_instruction_address = None
     finding.sink_function = "sink"
@@ -4040,7 +3994,6 @@ def test_complete_endpoint_pair_still_requests_value_flow_confirmation():
     """A finding carrying both addresses must go straight to the confirming tool."""
     assessment = _verified_with_flow_claim()
     finding = assessment.findings[0]
-    finding.verified = False
     finding.source_function = "source"
     finding.source_instruction_address = "0x401000"
     finding.sink_function = "sink"
@@ -4059,7 +4012,6 @@ def test_complete_endpoint_pair_still_requests_value_flow_confirmation():
 
 def test_explicit_evidence_backed_refutation_removes_prior_finding():
     previous = _verified_with_flow_claim()
-    previous.findings[0].verified = False
     previous.findings[0].hypothesis_id = "hypothesis-1"
     current = _rejected()
     state = CandidateWorkState(
@@ -4104,7 +4056,6 @@ def test_supported_gate_requires_primitive_chain_and_cwe_adjudication(tmp_path):
     finding = _verified_with_flow_claim().findings[0]
     finding.hypothesis_id = hypothesis.hypothesis_id
     finding.cwe_id = "CWE-787"
-    finding.verified = False
     assessment = CandidateAssessment(
         candidate_id=candidate.candidate_id,
         analyses=[],
@@ -4154,7 +4105,6 @@ def test_cwe_adjudication_must_compare_every_hypothesis_alternative(tmp_path):
     finding = _verified_with_flow_claim().findings[0]
     finding.hypothesis_id = hypothesis.hypothesis_id
     finding.cwe_id = "CWE-787"
-    finding.verified = False
     assessment = CandidateAssessment(
         candidate_id=candidate.candidate_id,
         analyses=[],
@@ -4221,7 +4171,6 @@ def test_classified_cwe_may_be_a_taxonomy_relative_of_the_hypothesis_seeds(tmp_p
     finding.hypothesis_id = hypothesis.hypothesis_id
     # A relative of the seeds rather than one of the seeds themselves.
     finding.cwe_id = "CWE-121"
-    finding.verified = False
     assessment = CandidateAssessment(
         candidate_id=candidate.candidate_id,
         analyses=[],
@@ -4271,7 +4220,6 @@ def test_non_seed_cwe_still_must_compare_every_seed_alternative(tmp_path):
     finding = _verified_with_flow_claim().findings[0]
     finding.hypothesis_id = hypothesis.hypothesis_id
     finding.cwe_id = "CWE-121"
-    finding.verified = False
     assessment = CandidateAssessment(
         candidate_id=candidate.candidate_id,
         analyses=[],
@@ -4332,7 +4280,6 @@ def test_a_chain_layer_is_not_an_uncompared_alternative(tmp_path):
     finding = _verified_with_flow_claim().findings[0]
     finding.hypothesis_id = hypothesis.hypothesis_id
     finding.cwe_id = "CWE-787"
-    finding.verified = False
     assessment = CandidateAssessment(
         candidate_id=candidate.candidate_id,
         analyses=[],
@@ -4408,7 +4355,6 @@ def test_a_lifetime_reading_needs_no_root_cause_invented_for_it(tmp_path):
     finding = _verified_with_flow_claim().findings[0]
     finding.hypothesis_id = hypothesis.hypothesis_id
     finding.cwe_id = "CWE-416"
-    finding.verified = False
     assessment = CandidateAssessment(
         candidate_id=candidate.candidate_id,
         analyses=[],
@@ -4469,7 +4415,6 @@ def test_a_seed_outside_the_chain_is_still_owed_a_rejection(tmp_path):
     finding = _verified_with_flow_claim().findings[0]
     finding.hypothesis_id = hypothesis.hypothesis_id
     finding.cwe_id = "CWE-787"
-    finding.verified = False
     assessment = CandidateAssessment(
         candidate_id=candidate.candidate_id,
         analyses=[],
@@ -4555,7 +4500,6 @@ def test_overlapping_supported_hypotheses_cannot_emit_two_findings(tmp_path):
         finding.hypothesis_id = hypothesis.hypothesis_id
         finding.cwe_id = hypothesis.candidate_cwe_ids[0]
         finding.vulnerability_type = hypothesis.causal_operation
-        finding.verified = False
         findings.append(finding)
         adjudications.append(
             CweAdjudication(
@@ -4580,40 +4524,6 @@ def test_overlapping_supported_hypotheses_cannot_emit_two_findings(tmp_path):
 
     assert CandidatePipeline._merge_round_artifacts(candidate, state, assessment) == ""
     assert not CandidatePipeline._supported_gate_satisfied(assessment, state)
-
-
-def test_cvss31_known_critical_vector():
-    metrics = CVSS31Metrics(
-        attack_vector="network",
-        attack_complexity="low",
-        privileges_required="none",
-        user_interaction="none",
-        scope="unchanged",
-        confidentiality="high",
-        integrity="high",
-        availability="high",
-    )
-
-    score = calculate_cvss31(metrics)
-
-    assert score == 9.8
-    assert severity_for_score(score) is SeverityLevel.CRITICAL
-
-
-def test_cvss31_zero_impact_is_informational():
-    metrics = CVSS31Metrics(
-        attack_vector="network",
-        attack_complexity="low",
-        privileges_required="none",
-        user_interaction="none",
-        scope="unchanged",
-        confidentiality="none",
-        integrity="none",
-        availability="none",
-    )
-
-    assert calculate_cvss31(metrics) == 0.0
-    assert severity_for_score(0.0) is SeverityLevel.INFO
 
 
 def test_evidence_builder_sends_explicit_batch_limits():
@@ -5373,7 +5283,6 @@ def test_two_findings_at_distinct_access_sites_both_survive(tmp_path):
     assessment = _two_finding_assessment()
     read, write = assessment.findings
     for finding, address in ((read, "0x1010"), (write, "0x2020")):
-        finding.verified = True
         finding.source_function = None
         finding.sink_function = "copy_field"
         finding.source_instruction_address = None
