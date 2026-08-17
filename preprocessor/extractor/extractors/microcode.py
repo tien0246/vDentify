@@ -1,10 +1,9 @@
 import hashlib
 import logging
 
+from extractor.local_flow import AccessMode, LocalDefUseBuilder, StorageAccess
 from ida_domain.functions import DecompilerError
 from ida_domain.microcode import MicroOperand, MicroOperandType
-
-from preprocessor.extractor.local_flow import AccessMode, LocalDefUseBuilder, StorageAccess
 
 from .base import BaseExtractor
 
@@ -171,8 +170,6 @@ class MicrocodeExtractor(BaseExtractor):
             key_instruction.to_text() if kind == "call" else instruction_text,
             kind,
         )
-        # Narrow on the value rather than on `kind`, which is derived from it:
-        # the two agree by construction, but only this form says so.
         if call_instruction is None:
             return
 
