@@ -1,6 +1,6 @@
 ---
 name: bounds-capacity-guard
-description: Proof obligations for a bounds-or-capacity hypothesis - a memory access whose indexing or offsetting value the after side newly range-checks. Load before asserting such a hypothesis is established.
+description: Use when an access on the potentially vulnerable side is related to an object extent and the patch newly constrains that same access. An access introduced only on the after side together with its own capacity management does not by itself identify a before-side bounds weakness.
 ---
 
 For a hypothesis using this procedure, establish every proof obligation separately.
@@ -54,6 +54,7 @@ withholds the violated invariant.
    not domination.
 6. State whether the unconstrained access reads or writes, because a read past the extent and
    a write past it are different weaknesses.
+7. If the complete vulnerable-side candidate body contains no corresponding access and the questioned access is introduced only on the other side, do not retain a bounds hypothesis for that access merely by searching unrelated helpers for an equivalent one. The procedure requires a vulnerable-side access.
 
 Mark an obligation unresolved when its required representation is absent or does not connect
 the checked value to the access or the access to memory outside the extent. Do not infer an

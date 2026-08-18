@@ -12,7 +12,7 @@ import json
 import logging
 import subprocess
 import time
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -205,7 +205,7 @@ from vdentify.tools.codeql_builder import (
     parse_json_payload,
 )
 from vdentify.tools.diff_builder import (
-    build_deterministic_diff_result_with_name_map_from_mcp,
+    build_deterministic_diff_result_from_mcp,
 )
 
 
@@ -242,19 +242,22 @@ def _resolve_investigation_labels(
 ) -> None:
     """Turn the analyst's labels into the ledger identifiers they name.
 
-    The analyst names prior hypotheses by the short labels the task enumerates;
-    candidate-local pseudocode D-labels are already direct identifiers and require no
-    digest resolution.
+    The analyst names a prior claim it continues, the claim a withdrawal targets, and
+    the semantic changes a hypothesis explains, all by the labels the task enumerated
+    — see :mod:`vdentify.schemas.labels`. Each is resolved against the same
+    enumeration the task was built from, and the label fields are cleared, so
+    everything downstream reads one identifier space.
 
     ``refines`` preserves a claim's identity across a refinement:
     ``assign_hypothesis_id`` derives an identity from the invariant, causal operation,
     and demonstrated effect, so refining any of that text would otherwise register a
     second competing claim while the original stayed in the ledger unrefuted.
     """
-    from vdentify.schemas.labels import hypothesis_labels
+    from vdentify.schemas.labels import change_labels, hypothesis_labels, resolve_labels
 
     investigation.candidate_id = candidate.candidate_id
     prior_labels = hypothesis_labels(prior_hypotheses)
+    unit_labels = change_labels(candidate.change_units)
 
     for refutation in investigation.hypothesis_refutations:
         refutation.hypothesis_id = prior_labels.get(refutation.hypothesis_label, "")
@@ -268,7 +271,9 @@ def _resolve_investigation_labels(
         continued = prior_labels.get(hypothesis.refines, "")
         if continued:
             hypothesis.hypothesis_id = continued
+        hypothesis.change_ids = resolve_labels(unit_labels, hypothesis.change_labels)
         hypothesis.refines = ""
+        hypothesis.change_labels = []
 
 
 def _resolve_classification_labels(
@@ -357,7 +362,7 @@ def _validate_report_provenance(
 
 
 class _DeterministicReportResult:
-    """Stand-in for the removed report-writing CrewAI result.
+    """Stand-in for a CrewAI crew result when no LLM stage was needed.
 
     Exposes the same surface the finalization steps read: the typed report in
     ``pydantic``, its serialized forms, and a zero token usage.
@@ -375,147 +380,54 @@ class _DeterministicReportResult:
         self.token_usage = self._TokenUsage()
 
 
-def _build_deterministic_report(
+def _build_report_without_findings(
     diff_result: Any,
     assessments: list[Any] | tuple[Any, ...] = (),
-    *,
-    analysis_assessments: list[Any] | tuple[Any, ...] | None = None,
-    additional_incomplete: bool = False,
 ) -> Any:
-    """Build the complete report from classified candidate assessments.
-
-    ``assessments`` is the closed reportable finding set. ``analysis_assessments`` may
-    additionally include non-reportable candidates and is used only to describe
-    unresolved/incomplete analysis; it can never contribute a finding. This separation
-    prevents stale findings from failed candidates from leaking into the report without
-    misreporting those failed candidates as a clean analysis.
-    """
+    """Build a finding-free report without conflating empty output with proof."""
     from vdentify.schemas.models import (
         AnalysisDiagnostic,
         DiagnosticCategory,
-        PatchDescription,
-        SeverityLevel,
         VulnerabilityReport,
-        VulnerabilityReportEntry,
     )
 
-    initial_candidate_count = len(getattr(diff_result, "candidate_functions", []) or [])
+    candidate_count = len(getattr(diff_result, "candidate_functions", []) or [])
     summary = (getattr(diff_result, "summary", "") or "").strip()
-    status_assessments = assessments if analysis_assessments is None else analysis_assessments
-    assessed_candidate_count = len(
-        {
-            assessment.candidate_id
-            for assessment in status_assessments
-            if getattr(assessment, "candidate_id", "")
-        },
-    )
-    candidate_count = max(initial_candidate_count, assessed_candidate_count)
     unresolved_count = sum(
         hypothesis.evidence_status == "unresolved"
-        for assessment in status_assessments
+        for assessment in assessments
         for hypothesis in assessment.weakness_hypotheses
     )
     unresolved_summaries = [
-        hypothesis.invariant
-        for assessment in status_assessments
+        hypothesis.claim
+        for assessment in assessments
         for hypothesis in assessment.weakness_hypotheses
         if hypothesis.evidence_status == "unresolved"
     ]
-    incomplete = additional_incomplete or any(
+    incomplete = any(
         assessment.conclusion == "unresolved" or assessment.evidence_requests
-        for assessment in status_assessments
+        for assessment in assessments
     )
-
-    report_findings: list[VulnerabilityReportEntry] = []
-    for assessment in assessments:
-        analyses_by_address = {
-            _canonical_address(analysis.function_address): analysis
-            for analysis in assessment.analyses
-            if analysis.function_address
-        }
-        analyses_by_name = {analysis.function_name: analysis for analysis in assessment.analyses}
-        for finding in assessment.findings:
-            analysis = analyses_by_address.get(
-                _canonical_address(finding.function_address),
-            ) or analyses_by_name.get(finding.function_name)
-            what_changed = (
-                analysis.change_description.strip()
-                if analysis is not None and analysis.change_description.strip()
-                else (
-                    f"Static before/after evidence changed the analyzed operation in "
-                    f"{finding.function_name}."
-                )
-            )
-            entry_payload = {
-                field_name: getattr(finding, field_name)
-                for field_name in VulnerabilityReportEntry.model_fields
-                if field_name != "patch_description"
-            }
-            report_findings.append(
-                VulnerabilityReportEntry(
-                    **entry_payload,
-                    patch_description=PatchDescription(
-                        what_changed=what_changed,
-                        how_it_fixes=(
-                            "The report associates this before-to-after patch delta with "
-                            "the classified root cause. Finalization adds no stronger "
-                            "repair claim than the evidence-backed candidate assessment."
-                        ),
-                    ),
-                ),
-            )
-
     diagnostics: list[AnalysisDiagnostic] = []
     if unresolved_count:
-        diagnostics.append(
-            AnalysisDiagnostic(
-                category=DiagnosticCategory.PIPELINE_LIMITATION,
-                code="unresolved_security_hypotheses",
-                message=(
-                    f"{unresolved_count} unresolved security hypothesis record(s) remain "
-                    "and require additional evidence."
-                ),
+        diagnostics.append(AnalysisDiagnostic(
+            category=DiagnosticCategory.PIPELINE_LIMITATION,
+            code="unresolved_security_hypotheses",
+            message=(
+                f"{unresolved_count} unresolved security hypothesis record(s) remain; "
+                "the run produced no reportable finding for them."
             ),
-        )
+        ))
     elif incomplete:
-        diagnostics.append(
-            AnalysisDiagnostic(
-                category=DiagnosticCategory.PIPELINE_LIMITATION,
-                code="analysis_incomplete",
-                message=(
-                    "Candidate analysis remains incomplete; review diagnostics before "
-                    "treating the report as exhaustive."
-                ),
+        diagnostics.append(AnalysisDiagnostic(
+            category=DiagnosticCategory.PIPELINE_LIMITATION,
+            code="analysis_incomplete_without_findings",
+            message=(
+                "Candidate analysis remains incomplete and produced no reportable findings."
             ),
-        )
+        ))
 
-    if report_findings:
-        severity_rank = {
-            SeverityLevel.INFO: 0,
-            SeverityLevel.LOW: 1,
-            SeverityLevel.MEDIUM: 2,
-            SeverityLevel.HIGH: 3,
-            SeverityLevel.CRITICAL: 4,
-        }
-        highest = max(
-            (finding.severity for finding in report_findings),
-            key=lambda severity: severity_rank[severity],
-        )
-        executive_summary = (
-            f"Classified {len(report_findings)} evidence-backed vulnerability "
-            f"finding(s) across {candidate_count} analyzed candidate function(s). "
-            f"Highest classified severity: {highest.value}."
-        )
-        risk = (
-            f"The highest evidence-backed finding severity is {highest.value}; "
-            "individual findings retain their candidate-level exploitability and "
-            "uncertainty."
-        )
-        recommendations = [
-            ("Prioritize the analyzed patch according to the highest classified severity "
-            "and retain each finding's stated uncertainty during review.")
-        ]
-    elif unresolved_count:
+    if unresolved_count:
         executive_summary = (
             f"No reportable vulnerabilities were produced. {unresolved_count} unresolved "
             "security hypothesis record(s) remain and require additional evidence."
@@ -524,42 +436,32 @@ def _build_deterministic_report(
             "No aggregate risk level is assigned because unresolved security hypotheses "
             "remain without reportable findings."
         )
-        recommendations = [
-            "Resolve the remaining evidence gaps before declaring the patch clean.",
-        ]
     elif incomplete:
         executive_summary = (
             "No reportable vulnerabilities were produced, but candidate analysis remains "
             "incomplete. Review the diagnostics before interpreting this as a clean result."
         )
         risk = "No aggregate risk level is assigned while analysis gaps remain."
-        recommendations = [
-            "Resolve the remaining analysis diagnostics and rerun affected candidates.",
-        ]
     else:
         executive_summary = (
             f"Deterministic analysis of {candidate_count} candidate function(s) found no "
             "evidence-backed vulnerability."
         )
         risk = "No evidence-backed security risk was identified in the analyzed candidates."
-        recommendations = [
-            "No additional remediation is inferred beyond the analyzed patch evidence.",
-        ]
 
-    if diagnostics and report_findings:
+    recommendations = ["Apply the analyzed patch to all deployed instances."]
+    if diagnostics:
         recommendations.append(
-            "Resolve the remaining analysis diagnostics before treating the finding "
-            "set as exhaustive.",
+            "Resolve the remaining analysis diagnostics and rerun the affected candidates."
         )
-
     return VulnerabilityReport(
         executive_summary=executive_summary,
         binary_info=(
             summary
             or f"Deterministic patch comparison over {candidate_count} candidate function(s)."
         ),
-        total_findings=len(report_findings),
-        findings=report_findings,
+        total_findings=0,
+        findings=[],
         overall_risk_assessment=risk,
         recommendations=recommendations,
         analysis_diagnostics=diagnostics,
@@ -567,14 +469,53 @@ def _build_deterministic_report(
         unresolved_hypothesis_summaries=unresolved_summaries,
         analysis_incomplete=bool(unresolved_count or incomplete),
     )
+# Evidence fields a report finding must inherit verbatim from its source candidate.
+# Patch description is the report writer's only finding-level contribution.
+_PRESERVED_REPORT_FIELDS = (
+    "function_name",
+    "vulnerability_type",
+    "cwe_id",
+    "cwe_chain",
+    "root_cause",
+    "severity",
+    "exploitability",
+    "attack_vectors",
+    "source_function",
+    "sink_function",
+    "source_instruction_address",
+    "sink_instruction_address",
+    "call_chain",
+    "edge_evidence",
+    "ordered_evidence",
+    "confidence",
+    "analysis_status",
+    "feature_context",
+    "trigger_analysis",
+)
 
 
-def _build_report_without_findings(
-    diff_result: Any,
-    assessments: list[Any] | tuple[Any, ...] = (),
-) -> Any:
-    """Backward-compatible wrapper for deterministic finding-free finalization."""
-    return _build_deterministic_report(diff_result, assessments)
+def _reconcile_report_findings(report: Any, assessments: list[Any]) -> None:
+    """Pin each report finding's classified fields to its source candidate.
+
+    Rather than trust the report writer to copy them, classified and evidence fields
+    are copied from the matching candidate finding. Findings whose identity matches
+    no candidate are left for :func:`_validate_report_provenance` to reject.
+
+    When several candidate findings share one identity, each is consumed once (FIFO)
+    so distinct report findings receive distinct source evidence rather than all
+    collapsing onto the first candidate.
+    """
+    by_identity: dict[tuple, deque] = {}
+    for assessment in assessments:
+        for finding in assessment.findings:
+            by_identity.setdefault(_finding_identity(finding), deque()).append(finding)
+    for finding in report.findings:
+        sources = by_identity.get(_finding_identity(finding))
+        if not sources:
+            continue
+        source = sources.popleft()
+        for field in _PRESERVED_REPORT_FIELDS:
+            setattr(finding, field, getattr(source, field, None))
 
 
 # Preprocessing and MCP server management are in the preprocessing module.
@@ -600,7 +541,7 @@ def run_analysis(
         count: Number of candidate functions to analyze.
         audit_all: When True, audit ALL changed functions (overrides count).
         expand_depth: Frontier-expansion rounds after the initial pass; None uses
-            the ``expand_frontier_depth`` config value (default 0). 0 disables it.
+            the ``expand_frontier_depth`` config value (default 1). 0 disables it.
         artifacts_dir: Directory holding preprocessing artifacts. Defaults to
             ``output_dir``. Separating the two lets several runs share one
             expensive preprocessing result while keeping their own state.
@@ -712,10 +653,7 @@ def run_analysis(
         with _runtime_scope(
             "candidate-selection", "system", "Selecting deterministic candidates",
         ):
-            (
-                prebuilt_diff_result,
-                bindiff_function_name_map,
-            ) = build_deterministic_diff_result_with_name_map_from_mcp(
+            prebuilt_diff_result = build_deterministic_diff_result_from_mcp(
                 diff_tools=mcp.diff_tools,
                 diff_path=inputs["diff_path"],
                 vuln_export=inputs["vuln_export"],
@@ -768,6 +706,7 @@ def run_analysis(
         from vdentify.agents.crew import (
             create_candidate_classification_crew,
             create_candidate_investigation_crew,
+            create_evidence_report_crew,
         )
         from vdentify.agents.evidence_binding import (
             bind_assessment_evidence,
@@ -814,7 +753,6 @@ def run_analysis(
                 mcp.binql_tools,
                 prebuilt_diff_result.candidate_functions,
                 prebuilt_diff_result.unmatched_functions if audit_all else [],
-                function_name_map=bindiff_function_name_map,
             )
             compact_evidence_data.update({
                 "selected_count": len(prebuilt_diff_result.candidate_functions),
@@ -1060,11 +998,7 @@ def run_analysis(
                         function_name_or_address=selector,
                         offset=0,
                         limit=200,
-                        start_address=(
-                            work_order.source_instruction_address
-                            or work_order.sink_instruction_address
-                            or ""
-                        ),
+                        start_address="",
                     )
                 elif work_order.kind == "memory":
                     raw = call_tool(
@@ -1118,6 +1052,9 @@ def run_analysis(
         def analyze_candidate(call: CandidateAnalysisCall):
             candidate = call.candidate
             work_orders = call.work_orders
+            selected_skill_ids = tuple(
+                skill.skill_id for skill in call.selected_skills
+            )
             observer = initial_observer
             if call.frontier_round is not None and runtime_context.run_id is not None:
                 from vdentify.runtime.candidate_observer import EventCandidatePipelineObserver
@@ -1136,6 +1073,7 @@ def run_analysis(
             investigation = investigation_cache.get(
                 candidate,
                 call.prior_hypotheses,
+                selected_skill_ids,
             )
             investigation_metrics = CandidateRunMetrics()
             if investigation is None:
@@ -1144,6 +1082,7 @@ def run_analysis(
                     work_orders,
                     worker_binql_tools(),
                     call.prior_hypotheses,
+                    selected_skill_ids,
                 )
                 event_context = (
                     event_scope(
@@ -1190,6 +1129,7 @@ def run_analysis(
                     candidate,
                     investigation,
                     call.prior_hypotheses,
+                    selected_skill_ids,
                 )
                 investigation_usage = investigation_result.token_usage
                 investigation_metrics = CandidateRunMetrics(
@@ -1236,7 +1176,8 @@ def run_analysis(
                 if hypothesis.action in {"propose", "support"}
                 and hypothesis.hypothesis_id not in refuted_ids
             }
-            # diff_hunk_labels stay candidate-local D<n> labels. The finding gate reads
+            # change_ids stay as _resolve_investigation_labels set them, from each
+            # hypothesis' own change_labels. CandidatePipeline._gate_findings reads
             # that list as "the changes this finding claims" and keeps one finding per
             # change, so widening it here would make one finding claim every change
             # and drop every sibling as a competing reading of it.
@@ -1468,7 +1409,7 @@ def run_analysis(
         # open across the initial run AND every expansion round, and be closed exactly
         # once at the end.
         expand_rounds = (
-            int(get_config_value("expand_frontier_depth", 0))
+            int(get_config_value("expand_frontier_depth", 1))
             if expand_depth is None
             else int(expand_depth)
         )
@@ -1603,17 +1544,10 @@ def run_analysis(
                     # absent from CodeQL, which is recorded and skipped without aborting
                     # the remaining frontier.
                     matched_bundle = build_deterministic_evidence_bundle(
-                        mcp.binql_tools,
-                        new_candidate_functions,
-                        [],
-                        function_name_map=bindiff_function_name_map,
+                        mcp.binql_tools, new_candidate_functions, [],
                     )
                     round_candidates = list(matched_bundle.candidates) + (
-                        resolve_unmatched_candidates(
-                            mcp.binql_tools,
-                            new_unmatched,
-                            function_name_map=bindiff_function_name_map,
-                        )
+                        resolve_unmatched_candidates(mcp.binql_tools, new_unmatched)
                     )
                     if not round_candidates:
                         logger.info(
@@ -1763,11 +1697,7 @@ def run_analysis(
                 encoding="utf-8",
             )
 
-        from vdentify.agents.llm_hooks import (
-            get_tool_call_count,
-            get_tool_diagnostics,
-            get_value_flow_paths,
-        )
+        from vdentify.agents.llm_hooks import get_tool_call_count, get_value_flow_paths
 
         run_value_flow_paths = (
             pipeline.value_flow_paths() | get_value_flow_paths()
@@ -1777,59 +1707,67 @@ def run_analysis(
                 run_value_flow_paths | round_pipeline.value_flow_paths()
             )
 
-        pipeline_diagnostics = (
-            pipeline.diagnostics()
-            + tuple(
-                diagnostic
-                for round_pipeline in expansion_pipelines
-                for diagnostic in round_pipeline.diagnostics()
-            )
-            + expansion_diagnostics
-        )
-        tool_diagnostics = tuple(get_tool_diagnostics()) + pipeline_diagnostics
-        unsupported_data_flow_claim = any(
-            (finding.source_function or finding.sink_function)
-            and not (
-                finding.source_instruction_address
-                and finding.sink_instruction_address
-                and (
-                    "before",
-                    finding.function_name,
-                    finding.function_address,
-                    finding.source_instruction_address,
-                    finding.sink_instruction_address,
-                )
-                in run_value_flow_paths
-            )
-            for assessment in all_assessments
-            for finding in assessment.findings
-        )
-
         finalization_started = time.monotonic()
         finalization_tool_calls_before = get_tool_call_count()
         candidate_finding_count = sum(
             len(assessment.findings) for assessment in all_assessments
         )
-        logger.info(
-            "Building final report deterministically from %d classified finding(s)",
-            candidate_finding_count,
-        )
-        with _runtime_scope(
-            "report:deterministic", "report", "Building deterministic final report",
-        ):
-            result = cast(
-                "Any",
-                _DeterministicReportResult(
-                    _build_deterministic_report(
-                        prebuilt_diff_result,
-                        all_assessments,
-                        analysis_assessments=all_candidate_assessments,
-                        additional_incomplete=bool(
-                            tool_diagnostics or unsupported_data_flow_claim
+        if candidate_finding_count == 0:
+            logger.info(
+                "No candidate produced a classified finding; building the report "
+                "deterministically and skipping the report LLM stage",
+            )
+            with _runtime_scope(
+                "report:writer", "report", "Building finding-free report",
+            ):
+                result = cast(
+                    "Any",
+                    _DeterministicReportResult(
+                        _build_report_without_findings(
+                            prebuilt_diff_result,
+                            all_candidate_assessments,
                         ),
                     ),
-                ),
+                )
+        else:
+            report_crew = create_evidence_report_crew(
+                prebuilt_diff_result,
+                all_assessments,
             )
+            with (
+                _runtime_scope("report:writer", "report", "Writing final report"),
+                audit_scope(stage="finalization"),
+            ):
+                result = cast("Any", report_crew.kickoff())
+            if result.pydantic is None:
+                msg = "Report writer produced no typed VulnerabilityReport"
+                raise RuntimeError(
+                    msg,
+                )
+        result.pydantic.unresolved_hypotheses = sum(
+            hypothesis.evidence_status == "unresolved"
+            for assessment in all_candidate_assessments
+            for hypothesis in assessment.weakness_hypotheses
+        )
+        result.pydantic.unresolved_hypothesis_summaries = [
+            hypothesis.claim
+            for assessment in all_candidate_assessments
+            for hypothesis in assessment.weakness_hypotheses
+            if hypothesis.evidence_status == "unresolved"
+        ]
+        result.pydantic.analysis_incomplete = bool(
+            result.pydantic.unresolved_hypotheses
+            or any(
+                assessment.conclusion == "unresolved" or assessment.evidence_requests
+                for assessment in all_candidate_assessments
+            )
+            or expansion_diagnostics
+        )
+        # Pin report findings to their source candidates, then gate the set.
+        with _runtime_scope(
+            "finalization:reconcile", "finalization", "Reconciling report findings",
+        ):
+            _reconcile_report_findings(result.pydantic, all_assessments)
         with _runtime_scope(
             "finalization:report-provenance",
             "finalization",
@@ -1859,10 +1797,23 @@ def run_analysis(
         )
 
         from vdentify.agents.analysis_loop import (
+            finalize_quality,
             finalize_tool_provenance,
             synchronize_result,
         )
+        from vdentify.agents.llm_hooks import get_tool_diagnostics
 
+        tool_diagnostics = (
+            tuple(get_tool_diagnostics())
+            + pipeline.diagnostics()
+            + tuple(
+                diagnostic
+                for round_pipeline in expansion_pipelines
+                for diagnostic in round_pipeline.diagnostics()
+            )
+            + expansion_diagnostics
+        )
+        acceptance_threshold = float(get_config_value("report_quality_threshold", 0.7))
         with _runtime_scope(
             "finalization:tool-provenance",
             "finalization",
@@ -1873,10 +1824,20 @@ def run_analysis(
                 value_flow_paths=run_value_flow_paths,
                 tool_diagnostics=tool_diagnostics,
             )
+        with _runtime_scope(
+            "finalization:quality", "finalization", "Scoring report quality",
+        ):
+            finalize_quality(
+                result.pydantic,
+                acceptance_threshold=acceptance_threshold,
+            )
         synchronize_result(result, result.pydantic)
         if runtime_context.run_id is not None:
-            # Keep the metrics event in its own finalization scope so UI lifecycle
-            # state for report/provenance work remains independent.
+            # A distinct scope id from "finalization:quality" above — that one
+            # already ran through created/started/completed and is closed by
+            # this point; reusing it here for an unrelated metrics event was
+            # confusing without being wrong (metrics.updated never reads back
+            # scope state).
             with event_scope(
                 run_id=runtime_context.run_id,
                 scope_id=build_scope_id("finalization", "metrics"),
@@ -1890,6 +1851,7 @@ def run_analysis(
                     message="Final analysis metrics updated",
                     data={
                         **finalization_metrics,
+                        "quality_score": result.pydantic.analysis_quality.score,
                         "finding_count": len(result.pydantic.findings),
                         "llm_usage": get_llm_usage_summary(),
                     },
@@ -1994,7 +1956,7 @@ Examples:
     parser.add_argument(
         "--expand-depth", type=int, default=None,
         help="Frontier-expansion rounds after the initial pass (default: config "
-             "expand_frontier_depth, normally 0; set >0 to enable expansion)",
+             "expand_frontier_depth, normally 1; 0 disables expansion)",
     )
     parser.add_argument(
         "--skip-preprocessing", action="store_true",

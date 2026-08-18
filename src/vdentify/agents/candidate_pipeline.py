@@ -8,11 +8,11 @@ import logging
 import re
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, Protocol, cast
 
 from pydantic import ValidationError
 
@@ -22,6 +22,7 @@ from vdentify.agents.evidence_binding import (
 )
 from vdentify.schemas.models import (
     CAUSAL_CHAIN_MIN_STEPS,
+    AnalysisSkillProvenance,
     CandidateAssessment,
     CandidateInvestigation,
     CandidateRunMetrics,
@@ -78,6 +79,25 @@ def _tool_reported_status(payload: Mapping[str, Any]) -> str:
     return reported if isinstance(reported, str) else ""
 
 
+# A finding's prose asserts addresses as fact. Four or more hex digits keeps small
+# structure offsets and field indices out of the scan; those are not addresses and
+# comparing them against evidence would only produce noise.
+_PROSE_ADDRESS = re.compile(r"0[xX][0-9a-fA-F]{4,}")
+_PROSE_FUNCTION = re.compile(r"\bsub_[0-9A-Fa-f]{4,}\b")
+# Candidate tokens for the symbol-name pass. A token only becomes a selector when
+# the candidate's own evidence already names it, so this pattern is deliberately
+# permissive: it proposes, the evidence decides.
+_PROSE_IDENTIFIER = re.compile(r"\b[A-Za-z_][A-Za-z0-9_]*\b")
+
+# Instruction rows in a retained tool payload. The payload is a raw MCP result, so
+# its shape is an external boundary rather than a typed model; the reader below
+# walks it defensively and ignores anything that is not an instruction listing.
+_INSTRUCTION_LIST_KEYS = ("instructions", "microcode", "rows")
+_CONTROL_TRANSFER_OPCODES = frozenset(
+    {"CALL", "CALLI", "JCND", "JMP", "JUMP", "B", "BL", "BR", "BLR", "GOTO", "ICALL"},
+)
+
+
 # A tool that reports evidence as unavailable or unsupported is stating the record
 # cannot be produced, not that this attempt missed it.
 _UNOBTAINABLE_TOOL_STATUS = frozenset({"unavailable", "unsupported"})
@@ -122,6 +142,67 @@ def _evidence_attempt_settled(payload: dict[str, Any]) -> bool:
     )
 
 
+_DIFF_LINE_ADDRESS = re.compile(r"^(both|before|after):\s*(0x[0-9A-Fa-f]+)")
+
+
+def _changed_instruction_addresses(state: CandidateWorkState) -> set[str]:
+    """Return the instruction addresses a retained assembly diff marks as changed.
+
+    A diff line carries its side and its address, and a line present on one side only
+    is an instruction the patch added or removed. Those addresses are where the
+    weakness lives, so they are the only generic way to tell a call that matters from
+    one that does not without naming callees.
+    """
+    changed: set[str] = set()
+    for evidence in state.targeted_evidence:
+        if evidence.request.kind != "assembly_diff":
+            continue
+        payload = evidence.payload
+        if not isinstance(payload, dict):
+            continue
+        for hunk in payload.get("hunks") or []:
+            if not isinstance(hunk, dict):
+                continue
+            for line in hunk.get("lines") or []:
+                if not isinstance(line, str):
+                    continue
+                match = _DIFF_LINE_ADDRESS.match(line.strip())
+                if match is not None and match.group(1) != "both":
+                    changed.add(match.group(2).lower().lstrip("0x").lstrip("0") or "0")
+    return changed
+
+
+def _call_index_targets(payload: object) -> list[tuple[str, str]]:
+    """Return each callee a retained call index names, with its call address.
+
+    The index is an untyped tool payload, so the target is read out of each call's
+    text the way ``_caller_edges`` reads a caller out of an edge listing. A bare
+    ``call $".memcpy"`` and a lowered ``call !intrinsic <...>`` both name their target
+    in the same position, and an indirect call names none, which is why a missing
+    target is skipped rather than guessed.
+    """
+    if not isinstance(payload, dict):
+        return []
+    sites = payload.get("call_sites")
+    if not isinstance(sites, list):
+        return []
+    targets: list[tuple[str, str]] = []
+    for site in sites:
+        if not isinstance(site, dict):
+            continue
+        text = site.get("call")
+        if not isinstance(text, str):
+            continue
+        match = re.search(r'[$!]"?([A-Za-z_.][\w.]*)"?', text)
+        if match is None:
+            continue
+        target = match.group(1).strip(".")
+        address = site.get("call_address")
+        if target and target not in {name for name, _ in targets}:
+            targets.append((target, address if isinstance(address, str) else ""))
+    return targets
+
+
 def _failed_selector_roles(state: CandidateWorkState) -> dict[str, set[str]]:
     """Map each selector to the sides where a request for it already failed.
 
@@ -148,6 +229,40 @@ def _failed_selector_roles(state: CandidateWorkState) -> dict[str, set[str]]:
         selector = evidence.request.function_name_or_address.lower()
         failures.setdefault(selector, set()).add(evidence.request.role)
     return failures
+
+
+#: Statuses that mean the tool answered the question it was asked. A body it
+#: could not generate and a pair it found no edge for are both answers: asking
+#: again returns the same one. Anything else is a request that produced no
+#: answer, and treating those as answers is what let a transient failure count
+#: as evidence read.
+_ANSWERED_TOOL_STATUSES = frozenset(
+    {
+        "success",
+        "not_found",
+        "unavailable",
+        "unsupported",
+    }
+)
+
+
+def _evidence_answered(evidence: TargetedEvidence, *kinds: str) -> bool:
+    """Whether this record is an answer of one of the requested kinds.
+
+    Every planner below decides what still has to be asked for by looking at the
+    kind of order that was issued, and none of them looked at what came back. A
+    pseudocode request that failed therefore counted as a body that had been
+    read, a failed caller listing as a caller graph that had been enumerated, and
+    a failed call-argument request as a call that had been examined — so the
+    order was never reissued and a rejection could rest on evidence that never
+    materialised.
+    """
+    if evidence.request.kind not in kinds:
+        return False
+    payload = evidence.payload
+    if not isinstance(payload, dict):
+        return False
+    return _tool_reported_status(payload) in _ANSWERED_TOOL_STATUSES
 
 
 def _primary_side(
@@ -242,6 +357,81 @@ def _names_discouraged_mapping(cwe_id: str) -> bool:
     return is_discouraged_taxonomy_mapping(cwe_id)
 
 
+UNREAD_FUNCTION_ORDER_LIMIT = 3
+"""Body requests derived per round for functions a claim names but never read."""
+
+UNRESOLVED_CALLEE_DEPTH_LIMIT = 2
+"""Maximum resolved-callee rings explored for one unresolved hypothesis frontier."""
+
+
+def _prose_function_selectors(
+    text: str,
+    known_names: Collection[str] = (),
+) -> list[str]:
+    """Return the function names the prose states as selectors.
+
+    A decompiler-generated name is a selector a tool accepts verbatim, and an
+    arbitrary noun phrase is not, so matching the generated form alone can never
+    turn description into a request for something that cannot be looked up.
+
+    That form is not the only real one. A stripped binary yields ``sub_1234``,
+    but an imported or symbol-bearing function is named, and matching only the
+    generated shape skipped every one of them: a claim resting on ``memcpy``
+    named a function the planner could not see, so its body was never requested.
+    Symbol names cannot be recognised from the sentence — ``memcpy`` is a
+    function and ``write`` is an ordinary verb, and nothing in the prose
+    separates them. ``known_names`` does: a token the candidate's own evidence
+    already names is a function this binary has, whatever the sentence says
+    around it.
+    """
+    seen: list[str] = []
+    for match in _PROSE_FUNCTION.findall(text):
+        if match not in seen:
+            seen.append(match)
+    if known_names:
+        known = {name for name in known_names if name}
+        for token in _PROSE_IDENTIFIER.findall(text):
+            if token in known and token not in seen:
+                seen.append(token)
+    return seen
+
+
+def _candidate_known_functions(candidate: FunctionEvidencePair) -> frozenset[str]:
+    """Function names this candidate's own deterministic evidence mentions."""
+    names: set[str] = set()
+    for side in (candidate.before, candidate.after):
+        if side is None:
+            continue
+        names.update(side.callers)
+        names.update(side.callees)
+    names.update(candidate.added_callees)
+    names.update(candidate.removed_callees)
+    return frozenset(names)
+
+
+def _caller_edges(payload: object) -> list[tuple[str, str]]:
+    """Read (name, address) pairs from a retained caller listing.
+
+    ``TargetedEvidence.payload`` is an untyped MCP result, so this is the external
+    boundary where a shape check is unavoidable. Only edges carrying a caller name
+    or address are returned; anything else is skipped rather than guessed at.
+    """
+    if not isinstance(payload, dict):
+        return []
+    edges = payload.get("edges")
+    if not isinstance(edges, list):
+        return []
+    pairs: list[tuple[str, str]] = []
+    for edge in edges:
+        if not isinstance(edge, dict):
+            continue
+        name = str(edge.get("caller") or "")
+        address = str(edge.get("caller_address") or "")
+        if name or address:
+            pairs.append((name, address))
+    return pairs
+
+
 @dataclass(frozen=True)
 class CandidateAnalysisCall:
     """One deterministic analyzer invocation and its pipeline coordinates."""
@@ -251,6 +441,7 @@ class CandidateAnalysisCall:
     round_number: int
     pipeline_group: str
     frontier_round: int | None
+    selected_skills: tuple[AnalysisSkillProvenance, ...] = ()
     gate_rejections: tuple[str, ...] = ()
     """Why the finding gate dropped the previous round's findings, if it did.
 
@@ -435,8 +626,8 @@ _CONCLUDED_STATES = frozenset(
 )
 
 
-CANDIDATE_CONTRACT_VERSION = 2
-"""Manual escape hatch for a contract change the digest below cannot observe.
+CANDIDATE_CONTRACT_VERSION = 1
+"""Manual escape hatch for a semantic change the digest below cannot observe.
 
 Bump this when a cached investigation must be discarded for a reason that is not a
 change to the investigation schema, prompt, or tool set — for example a change in
@@ -444,7 +635,9 @@ how the deterministic evidence bundle is built.
 """
 
 
-def candidate_analysis_contract_digest() -> str:
+def candidate_analysis_contract_digest(
+    selected_skill_ids: Iterable[str] = (),
+) -> str:
     """Fingerprint what a cached investigation actually depends on.
 
     A cached ``CandidateInvestigation`` is only invalid when something the analyst
@@ -457,6 +650,7 @@ def candidate_analysis_contract_digest() -> str:
     catalog in particular has no bearing here: the investigation completes before
     taxonomy retrieval and never consults it.
     """
+    from vdentify.agents.analysis_skill_selection import selector_contract
     from vdentify.agents.candidate_analyst import (
         analysis_skill_contract,
         candidate_analyst_prompt_contract,
@@ -474,8 +668,15 @@ def candidate_analysis_contract_digest() -> str:
         # FUNCTION_BODY_EVIDENCE_RULE, which is appended to the analyst's backstory.
         "task_template": INVESTIGATION_TASK_TEMPLATE,
         "agent_prompt": candidate_analyst_prompt_contract(),
-        # The analyst sees the whole catalog at metadata level and may load any
-        # procedure on demand, so every procedure belongs to the cache contract.
+        # Selection policy affects every candidate, and so does skill content: the
+        # analyst is offered the whole catalog at metadata level and can load any
+        # of it, so "unselected" does not mean "unseen". Hashing only the selection
+        # left an edit to a procedure the analyst had actually loaded reusing the
+        # investigation made before the edit. ``selected_skill_ids`` still enters
+        # the digest, because which procedures the prompt points at is itself part
+        # of what the analyst was asked.
+        "skill_selector": selector_contract(),
+        "selected_skills": sorted(set(selected_skill_ids)),
         "analysis_skills": analysis_skill_contract(),
         # The evidence it can acquire for itself.
         "tools": sorted(DEEP_ANALYSIS_TOOLS),
@@ -499,9 +700,10 @@ class CandidateInvestigationCache:
     def _key(
         candidate: FunctionEvidencePair,
         prior_hypotheses: tuple[HypothesisRevision, ...] = (),
+        selected_skill_ids: Iterable[str] = (),
     ) -> str:
         payload = {
-            "contract_digest": candidate_analysis_contract_digest(),
+            "contract_digest": candidate_analysis_contract_digest(selected_skill_ids),
             "candidate": candidate.model_dump(mode="json"),
             "prior_hypotheses": [
                 hypothesis.model_dump(mode="json") for hypothesis in prior_hypotheses
@@ -515,10 +717,11 @@ class CandidateInvestigationCache:
         self,
         candidate: FunctionEvidencePair,
         prior_hypotheses: tuple[HypothesisRevision, ...] = (),
+        selected_skill_ids: Iterable[str] = (),
     ) -> CandidateInvestigation | None:
         with self._lock:
             payload = self._entries.get(
-                self._key(candidate, prior_hypotheses),
+                self._key(candidate, prior_hypotheses, selected_skill_ids),
             )
             if payload is None:
                 return None
@@ -532,12 +735,13 @@ class CandidateInvestigationCache:
         candidate: FunctionEvidencePair,
         investigation: CandidateInvestigation,
         prior_hypotheses: tuple[HypothesisRevision, ...] = (),
+        selected_skill_ids: Iterable[str] = (),
     ) -> None:
         if investigation.candidate_id != candidate.candidate_id:
             msg = "Investigation ID does not match candidate ID"
             raise ValueError(msg)
         with self._lock:
-            self._entries[self._key(candidate, prior_hypotheses)] = (
+            self._entries[self._key(candidate, prior_hypotheses, selected_skill_ids)] = (
                 investigation.model_dump(mode="json")
             )
             self._write_unlocked()
@@ -587,8 +791,8 @@ class CandidatePipeline:
         pipeline_group: str = "initial",
         frontier_round: int | None = None,
     ) -> None:
-        if not 1 <= max_evidence_rounds <= 2:
-            msg = "max_evidence_rounds must be between 1 and 2"
+        if max_evidence_rounds < 1:
+            msg = "max_evidence_rounds must be positive"
             raise ValueError(msg)
         if concurrency < 1:
             msg = "concurrency must be positive"
@@ -907,6 +1111,26 @@ class CandidatePipeline:
                 if state.state is CandidateState.INSUFFICIENT:
                     break
             with self._state_lock:
+                from vdentify.agents.analysis_skill_selection import (
+                    select_analysis_skill_ids,
+                    selected_skill_provenance,
+                )
+
+                selection_orders = (
+                    tuple(evidence.request for evidence in candidate.targeted_evidence) + requests
+                )
+                selected_skill_ids = select_analysis_skill_ids(
+                    candidate,
+                    selection_orders,
+                )
+                selected_skills = selected_skill_provenance(selected_skill_ids)
+                recorded_skills = {
+                    skill.skill_id: skill for skill in state.selected_analysis_skills
+                }
+                recorded_skills.update({skill.skill_id: skill for skill in selected_skills})
+                state.selected_analysis_skills = [
+                    recorded_skills[skill_id] for skill_id in sorted(recorded_skills)
+                ]
                 self._set_state(candidate, state, CandidateState.INVESTIGATING)
                 self._checkpoint_unlocked()
             from vdentify.agents.llm_hooks import capture_tool_trace
@@ -924,6 +1148,7 @@ class CandidatePipeline:
                             round_number=round_number,
                             pipeline_group=self.pipeline_group,
                             frontier_round=self.frontier_round,
+                            selected_skills=selected_skills,
                             gate_rejections=tuple(state.gate_rejections),
                             prior_hypotheses=self._priors_for_round(
                                 state,
@@ -1047,7 +1272,8 @@ class CandidatePipeline:
                         # The round is spent either way, so it carries whatever
                         # deterministic evidence the claim still owes.
                         retry_orders = self._dedupe_requests(
-                            self._derive_work_orders(candidate, assessment),
+                            self._unread_function_orders(candidate, assessment, state)
+                            + self._derive_work_orders(candidate, assessment),
                             candidate,
                         )
                         if retry_orders:
@@ -1074,9 +1300,40 @@ class CandidatePipeline:
                     # from a conclusion: one measured candidate read a non-adjacent
                     # runtime helper's body and then spent three findingless rounds
                     # never asking whether that helper runs inside the changed span.
+                    managed_orders = self._managed_reachability_orders(
+                        candidate,
+                        assessment,
+                        state,
+                    )
+                    callee_frontier = self._unresolved_callee_frontier_orders(
+                        candidate,
+                        assessment,
+                        state,
+                    )
+                    managed_frontier = bool(managed_orders or callee_frontier) and any(
+                        skill.skill_id == "managed-reachability-root"
+                        for skill in state.selected_analysis_skills
+                    )
                     pending = self._dedupe_requests(
-                        list(assessment.evidence_requests)
-                        + self._derive_work_orders(candidate, assessment),
+                        (managed_orders + callee_frontier if managed_frontier else [])
+                        + list(assessment.evidence_requests)
+                        + self._unread_function_orders(candidate, assessment, state)
+                        + ([] if managed_frontier else managed_orders + callee_frontier)
+                        + (
+                            []
+                            if managed_frontier
+                            else self._reachability_orders(
+                                candidate,
+                                assessment,
+                                state,
+                            )
+                        )
+                        + self._unsettled_extent_orders(candidate, assessment, state)
+                        + (
+                            []
+                            if callee_frontier
+                            else self._unexamined_call_orders(candidate, assessment, state)
+                        ),
                         candidate,
                     )
                     pending = _prune_dead_selectors(pending, state)
@@ -1088,10 +1345,37 @@ class CandidatePipeline:
                     state.evidence_requests = []
                     disposition = self._candidate_disposition(assessment)
                     if disposition == "non_security":
-                        # A rejection is complete when the investigation itself has no
-                        # unresolved evidence request. The pipeline no longer invents a
-                        # second, family-agnostic checklist of type/microcode queries for
-                        # every negative candidate.
+                        negative_review = self._dedupe_requests(
+                            self._derive_negative_review_work_orders(
+                                candidate,
+                                state,
+                            )
+                            + self._unresolved_callee_frontier_orders(
+                                candidate,
+                                assessment,
+                                state,
+                            ),
+                            candidate,
+                        )
+                        if negative_review:
+                            state.evidence_requests = negative_review
+                            requests = tuple(negative_review)
+                            state.negative_review_rounds += 1
+                            self._checkpoint_unlocked()
+                            continue
+                        if self._negative_review_is_blocked(candidate):
+                            self._fail_candidate(
+                                candidate,
+                                state,
+                                CandidateState.INSUFFICIENT,
+                                "pipeline_limitation",
+                                (
+                                    "Required semantic evidence is unavailable; "
+                                    "negative assessment cannot be proven"
+                                ),
+                            )
+                            self._checkpoint_unlocked()
+                            break
                         self._set_state(candidate, state, CandidateState.REJECTED)
                     elif disposition == "security_relevant":
                         # The investigation supports a hypothesis and the taxonomy stage
@@ -1122,7 +1406,7 @@ class CandidatePipeline:
                             state,
                             CandidateState.INSUFFICIENT,
                             "pipeline_limitation",
-                            ("Supported security hypotheses produced no classified finding"),
+                            ("Security-relevant semantic changes produced no classified finding"),
                         )
                     else:
                         self._fail_candidate(
@@ -1153,7 +1437,8 @@ class CandidatePipeline:
                     # flow does — so the claim survives as supported rather than
                     # verified, and the gap stays visible in the finding.
                     reversal = (
-                        any(
+                        state.negative_review_rounds > 0
+                        or any(
                             hypothesis.evidence_status == "unresolved"
                             for hypothesis in assessment.weakness_hypotheses
                         )
@@ -1176,13 +1461,50 @@ class CandidatePipeline:
                 # and also emitted one request of its own kept the request and
                 # silently dropped the obligation, and the function it assigned
                 # behaviour to stayed unread for the rest of the run.
+                managed_orders = self._managed_reachability_orders(
+                    candidate,
+                    assessment,
+                    state,
+                )
+                callee_frontier = self._unresolved_callee_frontier_orders(
+                    candidate,
+                    assessment,
+                    state,
+                )
+                managed_frontier = bool(managed_orders or callee_frontier) and any(
+                    skill.skill_id == "managed-reachability-root"
+                    for skill in state.selected_analysis_skills
+                )
                 pending = self._dedupe_requests(
-                    list(assessment.evidence_requests)
+                    (managed_orders + callee_frontier if managed_frontier else [])
+                    + list(assessment.evidence_requests)
                     + provenance_requests
-                    + self._derive_work_orders(candidate, assessment),
+                    + self._unread_function_orders(candidate, assessment, state)
+                    + ([] if managed_frontier else managed_orders + callee_frontier)
+                    + (
+                        []
+                        if managed_frontier
+                        else self._reachability_orders(
+                            candidate,
+                            assessment,
+                            state,
+                        )
+                    )
+                    + self._unsettled_caller_orders(candidate, assessment, state)
+                    + self._unsettled_extent_orders(candidate, assessment, state)
+                    + (
+                        []
+                        if callee_frontier
+                        else self._unexamined_call_orders(candidate, assessment, state)
+                    ),
                     candidate,
                 )
                 pending = _prune_dead_selectors(pending, state)
+                if not pending:
+                    pending = self._dedupe_requests(
+                        self._derive_work_orders(candidate, assessment),
+                        candidate,
+                    )
                 state.evidence_requests = pending
                 if not pending:
                     if self._supported_gate_satisfied(assessment, state):
@@ -1370,6 +1692,32 @@ class CandidatePipeline:
         # against a ledger already carrying part of the answer it was retrying.
         pending_revisions: list[HypothesisRevision] = []
 
+        selected_procedures = {
+            skill.skill_id for skill in state.selected_analysis_skills
+        }
+        claimed_procedures = {
+            procedure_id
+            for hypothesis in assessment.weakness_hypotheses
+            for procedure_id in hypothesis.procedure_ids
+        }
+        refuted_procedures = {
+            refutation.procedure_id
+            for refutation in assessment.procedure_refutations
+        }
+        unknown_procedures = sorted(
+            (claimed_procedures | refuted_procedures) - selected_procedures,
+        )
+        if unknown_procedures:
+            return "Round references unselected analysis procedures: " + ", ".join(
+                unknown_procedures,
+            )
+        uncovered_procedures = sorted(
+            selected_procedures - claimed_procedures - refuted_procedures,
+        )
+        if uncovered_procedures:
+            return "Round did not evaluate selected analysis procedures: " + ", ".join(
+                uncovered_procedures,
+            )
         for procedure_refutation in assessment.procedure_refutations:
             unknown_evidence = sorted(
                 set(procedure_refutation.evidence_ids) - available_evidence,
@@ -1446,22 +1794,19 @@ class CandidatePipeline:
                     f"Hypothesis {revision.hypothesis_id} references unknown evidence "
                     f"IDs: {', '.join(unknown_evidence)}"
                 )
-            known_changes = {hunk.label for hunk in candidate.pseudocode_diff_hunks}
-            unknown_changes = sorted(set(revision.diff_hunk_labels) - known_changes)
+            known_changes = {unit.change_id for unit in candidate.change_units}
+            unknown_changes = sorted(set(revision.change_ids) - known_changes)
             if unknown_changes:
                 return (
-                    f"Hypothesis {revision.hypothesis_id} references unknown pseudocode "
-                    f"diff hunks: {', '.join(unknown_changes)}"
+                    f"Hypothesis {revision.hypothesis_id} references unknown semantic "
+                    f"changes: {', '.join(unknown_changes)}"
                 )
             if (
-                candidate.pseudocode_diff_hunks
+                candidate.change_units
                 and revision.action in {"propose", "support"}
-                and not revision.diff_hunk_labels
+                and not revision.change_ids
             ):
-                return (
-                    f"Hypothesis {revision.hypothesis_id} does not identify its "
-                    "pseudocode diff hunks"
-                )
+                return f"Hypothesis {revision.hypothesis_id} does not identify its semantic changes"
             if revision.action == "support" and not revision.evidence_ids:
                 return f"Supported hypothesis {revision.hypothesis_id} has no evidence IDs"
             encoded = json.dumps(
@@ -1574,8 +1919,7 @@ class CandidatePipeline:
             retained = {
                 field: getattr(standing, field)
                 for field in (
-                    "exploitation_primitive",
-                    "causal_chain",
+                    
                     "evidence_ids",
                     "uncertainty",
                 )
@@ -1653,7 +1997,6 @@ class CandidatePipeline:
         terminal = chain_terminal_cwe_id.strip()
         return (
             int(finding.analysis_status == "supported"),
-            int(bool(finding.exploitation_primitive)),
             len(finding.ordered_evidence) + len(finding.edge_evidence),
             int(local_instruction_anchor),
             int(bool(terminal) and finding.cwe_id == terminal),
@@ -1837,9 +2180,10 @@ class CandidatePipeline:
 
         A finding qualifies when the latest round still supports its hypothesis, that
         hypothesis cites evidence and names an exploitation primitive with a causal chain, and the
-        finding carries exactly the CWE its adjudication selected. Competing
-        interpretations attached to the same changed hunk are compared rather than
-        counted automatically as separate vulnerabilities.
+        finding carries exactly the CWE its adjudication selected. One semantic change
+        may back only one finding, so a finding claiming an already-claimed change is
+        dropped rather than counted as a second vulnerability — competing
+        interpretations of a single changed hunk are not two bugs.
 
         Every criterion is a property of one finding, so the result selects rather
         than vetoes. A single finding that contradicts its own adjudication used to
@@ -1889,8 +2233,7 @@ class CandidatePipeline:
                     f"{_label(finding)}: adjudication selected {adjudication.selected_cwe_id}",
                 )
             elif (
-                not revision.exploitation_primitive
-                or len(revision.causal_chain) < CAUSAL_CHAIN_MIN_STEPS
+                not revision.claim
             ):
                 dropped.append(
                     f"{_label(finding)}: hypothesis names no exploitation primitive and chain",
@@ -1934,8 +2277,8 @@ class CandidatePipeline:
         ):
             incumbents = {
                 owner
-                for diff_hunk_label in revision.diff_hunk_labels
-                for owner in claimed_changes.get(diff_hunk_label, ())
+                for change_id in revision.change_ids
+                for owner in claimed_changes.get(change_id, ())
             }
 
             # Rival readings explain one operation; two findings naming different
@@ -1975,12 +2318,12 @@ class CandidatePipeline:
                 )
             ):
                 survivors[index] = finding
-                for diff_hunk_label in revision.diff_hunk_labels:
-                    claimed_changes.setdefault(diff_hunk_label, set()).add(index)
+                for change_id in revision.change_ids:
+                    claimed_changes.setdefault(change_id, set()).add(index)
                 continue
             if incumbents and finding.analysis_status == "unresolved":
                 dropped.append(
-                    f"{_label(finding)}: its pseudocode diff hunk already backs a "
+                    f"{_label(finding)}: its semantic change already backs a "
                     "supported finding",
                 )
                 continue
@@ -1994,8 +2337,8 @@ class CandidatePipeline:
                 for incumbent in incumbents
             ):
                 survivors[index] = finding
-                for diff_hunk_label in revision.diff_hunk_labels:
-                    claimed_changes.setdefault(diff_hunk_label, set()).add(index)
+                for change_id in revision.change_ids:
+                    claimed_changes.setdefault(change_id, set()).add(index)
                 continue
             if incumbents and not all(
                 CandidatePipeline._is_more_specific_cwe(
@@ -2005,22 +2348,22 @@ class CandidatePipeline:
                 for incumbent in incumbents
             ):
                 dropped.append(
-                    f"{_label(finding)}: its pseudocode diff hunk already backs a "
+                    f"{_label(finding)}: its semantic change already backs a "
                     f"better-supported finding",
                 )
                 continue
             for incumbent in incumbents:
                 dropped.append(
-                    f"{_label(survivors.pop(incumbent))}: its pseudocode diff hunk backs a "
+                    f"{_label(survivors.pop(incumbent))}: its semantic change backs a "
                     f"more specific reading the evidence establishes",
                 )
-                for diff_hunk_label, owners in list(claimed_changes.items()):
+                for change_id, owners in list(claimed_changes.items()):
                     owners.discard(incumbent)
                     if not owners:
-                        del claimed_changes[diff_hunk_label]
+                        del claimed_changes[change_id]
             survivors[index] = finding
-            for diff_hunk_label in revision.diff_hunk_labels:
-                claimed_changes.setdefault(diff_hunk_label, set()).add(index)
+            for change_id in revision.change_ids:
+                claimed_changes.setdefault(change_id, set()).add(index)
 
         kept = [finding for index, finding, _ in eligible if index in survivors]
         return kept, tuple(dropped)
@@ -2306,6 +2649,9 @@ class CandidatePipeline:
         per_candidate = {
             candidate_id: {
                 "state": state.state.value,
+                "selected_analysis_skills": [
+                    skill.model_dump(mode="json") for skill in state.selected_analysis_skills
+                ],
                 **state.metrics.model_dump(mode="json"),
             }
             for candidate_id, state in sorted(self.states.items())
@@ -2374,6 +2720,19 @@ class CandidatePipeline:
                         "Ignoring unreadable checkpoint state for %s: %s",
                         candidate_id,
                         error,
+                    )
+                    continue
+                from vdentify.agents.analysis_skill_selection import (
+                    selected_skill_provenance,
+                )
+
+                skill_ids = [skill.skill_id for skill in restored_state.selected_analysis_skills]
+                if tuple(restored_state.selected_analysis_skills) != (
+                    selected_skill_provenance(skill_ids)
+                ):
+                    logger.info(
+                        "Ignoring candidate checkpoint with changed selected skill: %s",
+                        candidate_id,
                     )
                     continue
                 if restored_state.candidate_id != candidate_id:
@@ -2636,8 +2995,1015 @@ class CandidatePipeline:
 
     @staticmethod
     def _semantics_changed(candidate: FunctionEvidencePair) -> bool:
-        """Whether the patch altered function-body semantics, not just metadata."""
-        return bool(set(candidate.changed_evidence) & {"function", "pseudocode", "assembly"})
+        """Whether the patch altered what the function computes, not just its edges.
+
+        A ``representation_delta`` unit carries no line-level hunk, so pseudocode
+        alone cannot localize the change and the exact machine semantics still
+        have to be read. A change confined to the call graph alters neither.
+        """
+        representations = {
+            representation
+            for unit in candidate.change_units
+            for instance in unit.instances
+            for representation in instance.representations
+        }
+        provenance = {unit.provenance for unit in candidate.change_units}
+        return bool(representations & {"function", "pseudocode", "assembly"}) or (
+            "representation_delta" in provenance
+        )
+
+    @staticmethod
+    def _negative_review_requirements(
+        candidate: FunctionEvidencePair,
+    ) -> list[tuple[str, str, str, str]]:
+        """Return the (kind, role, selector, reason) evidence a rejection must rest on.
+
+        Scoped to what the patch actually changed. Requesting type, call-graph, and
+        microcode evidence for both sides of every candidate spent four tool calls
+        per side on questions the change never raised — and because a missing
+        result blocks the rejection, an unavailable tool that had no bearing on the
+        change turned a legitimately non-security candidate into a lost one.
+
+        Both the work-order derivation and :meth:`_negative_review_is_blocked` read
+        this single list, so what is demanded and what blocks can no longer drift.
+        """
+        if not candidate.change_units:
+            return []
+        representations = {
+            representation
+            for unit in candidate.change_units
+            for instance in unit.instances
+            for representation in instance.representations
+        }
+        body_changed = bool(
+            representations & {"function", "pseudocode", "assembly"},
+        )
+        needs_microcode = CandidatePipeline._semantics_changed(candidate)
+        call_structure_changed = "call_graph" in representations
+        requirements: list[tuple[str, str, str, str]] = []
+        for side in (candidate.before, candidate.after):
+            if side is None or not side.function_address:
+                continue
+            role = side.role
+            selector = side.function_address
+            if body_changed:
+                requirements.append(
+                    (
+                        "type_context",
+                        role,
+                        selector,
+                        ("Resolve object and value types before accepting a negative assessment."),
+                    )
+                )
+            # The deterministic bundle already carries this side's callers and
+            # callees. Re-asking adds evidence only when the call structure itself
+            # changed or the prefetched context was cut short.
+            if call_structure_changed or side.context_truncated:
+                requirements.append(
+                    (
+                        "callers",
+                        role,
+                        selector,
+                        (
+                            "Inspect incoming semantic context before accepting a "
+                            "negative assessment."
+                        ),
+                    )
+                )
+                requirements.append(
+                    (
+                        "callees",
+                        role,
+                        selector,
+                        (
+                            "Resolve changed callee semantics before accepting a "
+                            "negative assessment."
+                        ),
+                    )
+                )
+            if needs_microcode:
+                requirements.append(
+                    (
+                        "microcode_slice",
+                        role,
+                        selector,
+                        ("Inspect transformed memory and lifetime operations before rejection."),
+                    )
+                )
+        return requirements
+
+    @staticmethod
+    def _unavailable_evidence_keys(
+        candidate: FunctionEvidencePair,
+    ) -> set[tuple[str, str, str]]:
+        """Return (kind, role, selector) queries this run could not answer."""
+        return {
+            (
+                evidence.request.kind,
+                evidence.request.role,
+                evidence.request.function_name_or_address,
+            )
+            for evidence in candidate.targeted_evidence
+            if _evidence_unobtainable(evidence.payload)
+        }
+
+    @staticmethod
+    def _outstanding_requests(
+        requirements: list[tuple[str, str, str, str]],
+        candidate: FunctionEvidencePair,
+        state: CandidateWorkState,
+    ) -> list[EvidenceRequest]:
+        """Turn requirements into the work orders this run has not settled.
+
+        Only successful evidence is recorded as completed, so re-issuing a query
+        the run already failed would spend every remaining round on it. Whether a
+        remaining gap blocks the decision is judged separately by each caller.
+        """
+        completed = set(state.completed_work_orders)
+        unavailable = CandidatePipeline._unavailable_evidence_keys(candidate)
+        requests: list[EvidenceRequest] = []
+        for kind, role, selector, reason in requirements:
+            if f"{kind}:{role}:{selector}" in completed:
+                continue
+            if (kind, role, selector) in unavailable:
+                continue
+            requests.append(
+                EvidenceRequest(
+                    kind=cast("Any", kind),
+                    role=cast("Any", role),
+                    function_name_or_address=selector,
+                    reason=reason,
+                ),
+            )
+        return requests
+
+    @staticmethod
+    def _derive_negative_review_work_orders(
+        candidate: FunctionEvidencePair,
+        state: CandidateWorkState,
+    ) -> list[EvidenceRequest]:
+        """Require semantic evidence before accepting a negative assessment."""
+        requirements = CandidatePipeline._negative_review_requirements(candidate)
+        if not requirements:
+            return []
+        completed = set(state.completed_work_orders)
+        unavailable = CandidatePipeline._unavailable_evidence_keys(candidate)
+        requests = CandidatePipeline._outstanding_requests(
+            requirements,
+            candidate,
+            state,
+        )
+        required_microcode = {
+            (kind, role, selector)
+            for kind, role, selector, _reason in requirements
+            if kind == "microcode_slice"
+        }
+        if (
+            required_microcode & unavailable
+            and candidate.before is not None
+            and candidate.after is not None
+            and candidate.before.function_address
+            and candidate.after.function_address
+            and (f"assembly_diff:before:{candidate.before.function_address}" not in completed)
+            and (("assembly_diff", "before", candidate.before.function_address) not in unavailable)
+        ):
+            requests.append(
+                EvidenceRequest(
+                    kind="assembly_diff",
+                    role="before",
+                    function_name_or_address=candidate.before.function_address,
+                    paired_function_name_or_address=candidate.after.function_address,
+                    reason=(
+                        "Microcode is unavailable; exact machine semantics are required "
+                        "before accepting a negative assessment."
+                    ),
+                ),
+            )
+        return CandidatePipeline._dedupe_requests(requests, candidate)
+
+    @staticmethod
+    def _negative_review_is_blocked(candidate: FunctionEvidencePair) -> bool:
+        """Whether a required semantic question went unanswered for this candidate.
+
+        Only evidence this candidate's change actually required can block. An
+        unavailable tool the change never depended on is a diagnostic, not a
+        reason to withhold a rejection.
+        """
+        requirements = CandidatePipeline._negative_review_requirements(candidate)
+        if not requirements:
+            return False
+        unavailable = CandidatePipeline._unavailable_evidence_keys(candidate)
+        missing = {
+            (kind, role, selector)
+            for kind, role, selector, _reason in requirements
+            if (kind, role, selector) in unavailable
+        }
+        if not missing:
+            return False
+        if any(kind != "microcode_slice" for kind, _role, _selector in missing):
+            return True
+        # Microcode has a documented substitute: an assembly diff establishes the
+        # same machine semantics for the changed region.
+        return not any(
+            evidence.request.kind == "assembly_diff" and evidence.payload.get("status") == "success"
+            for evidence in candidate.targeted_evidence
+        )
+
+    @staticmethod
+    def _selector_role(
+        candidate: FunctionEvidencePair,
+        selector: str,
+    ) -> Literal["before", "after"]:
+        """Return the side a cited function is known to exist on.
+
+        A body order names a function the claim mentioned, and the claim mentions
+        both sides: a patch that introduces a helper is described by naming that
+        helper, which exists only after. Ordering every body against ``before``
+        spent half of one measured round on ``selector 'sub_X' names no function
+        in the before binary``, and the analyst then recorded the function it never
+        read as an evidence gap that kept its hypothesis unresolved.
+
+        The candidate's own callee lists settle this deterministically. A function
+        both sides call is requested on the before side, which is the side a
+        weakness claim is about.
+        """
+        lowered = selector.lower()
+
+        def names(side: FunctionSideEvidence | None) -> set[str]:
+            return {name.lower() for name in side.callees} if side is not None else set()
+
+        before = names(candidate.before) | {name.lower() for name in candidate.removed_callees}
+        after = names(candidate.after) | {name.lower() for name in candidate.added_callees}
+        if lowered in after and lowered not in before:
+            return "after"
+        return "before"
+
+    @staticmethod
+    def _reachability_orders(
+        candidate: FunctionEvidencePair,
+        assessment: CandidateAssessment,
+        state: CandidateWorkState,
+    ) -> list[EvidenceRequest]:
+        """Ask whether a function the claim leans on can run during the candidate.
+
+        A claim about what happens *during* a function's execution is a reachability
+        claim about everything that function can reach, and a non-adjacent function
+        carries no adjacency evidence at all. Three measured rounds of one candidate
+        each ended unresolved on the same sentence — that the evidence did not
+        establish whether an intervening operation could run within the changed span
+        — while the run had already read that operation's body and never asked
+        whether it was reachable. No round used a reachability tool.
+
+        Two signals mark a function the claim leans on: the claim names it, or the
+        run spent a work order fetching its body. Direct callees are excluded
+        because the candidate's own callee list already answers adjacency, so only
+        the distances no listing settles are asked about. Nothing here reads which
+        family the hypothesis belongs to.
+
+        A path is provenance for reachability and nothing more: it does not
+        establish that the path executes for a given input, and the tool's own
+        result says so.
+        """
+        adjacent: set[str] = set()
+        for side in (candidate.before, candidate.after):
+            if side is None:
+                continue
+            adjacent.add(side.function_name.lower())
+            adjacent.add(side.function_address.lower())
+            adjacent.update(name.lower() for name in side.callees)
+        adjacent.update(name.lower() for name in candidate.added_callees)
+        adjacent.update(name.lower() for name in candidate.removed_callees)
+
+        asked = {
+            related.lower()
+            for evidence in state.targeted_evidence
+            if _evidence_answered(evidence, "call_path")
+            for related in evidence.request.related_functions
+        }
+
+        known_functions = _candidate_known_functions(candidate)
+        candidates: list[str] = []
+        for evidence in state.targeted_evidence:
+            if not _evidence_answered(evidence, "pseudocode"):
+                continue
+            candidates.append(evidence.request.function_name_or_address)
+        for hypothesis in assessment.weakness_hypotheses:
+            candidates.extend(
+                _prose_function_selectors(
+                    " ".join(
+                        [
+                            hypothesis.claim,
+                            hypothesis.uncertainty,
+                        ]
+                    ),
+                    known_functions,
+                ),
+            )
+        candidates.extend(
+            _prose_function_selectors(assessment.conclusion_reason, known_functions),
+        )
+
+        origin = (
+            candidate.before.function_address
+            if candidate.before is not None
+            else (candidate.after.function_address if candidate.after is not None else "")
+        )
+        if not origin:
+            return []
+
+        ordered: list[str] = []
+        for selector in candidates:
+            lowered = selector.lower()
+            if lowered in adjacent or lowered in asked or selector in ordered:
+                continue
+            ordered.append(selector)
+
+        return [
+            EvidenceRequest(
+                kind="call_path",
+                role=CandidatePipeline._selector_role(candidate, selector),
+                function_name_or_address=origin,
+                related_functions=[selector],
+                max_depth=UNRESOLVED_CALLEE_DEPTH_LIMIT,
+                reason=(
+                    f"The claim depends on what happens while this function runs, and "
+                    f"{selector} is not one of its direct callees, so whether "
+                    f"{selector} can run within that span is unestablished."
+                ),
+            )
+            for selector in ordered[:UNREAD_FUNCTION_ORDER_LIMIT]
+        ]
+
+    @staticmethod
+    def _managed_reachability_orders(
+        candidate: FunctionEvidencePair,
+        assessment: CandidateAssessment,
+        state: CandidateWorkState,
+    ) -> list[EvidenceRequest]:
+        """Prioritize local value and call-graph facts for an unresolved root claim.
+
+        The frontier used to depend on the model having retained an unresolved
+        hypothesis carrying ``managed-reachability-root``. A round that recorded
+        the registry shape but could not show a scanner, reclamation, or later use
+        then refuted the procedure for absence of evidence — which removed the one
+        hook that would have scheduled the missing body, flow, and callee evidence
+        — and the empty round validated as ``rejected``, killing the candidate
+        before classification. The trigger is therefore structural: the changed
+        hunks must carry the managed-root signature, the procedure must be
+        selected, and only a positively contradicted refutation with nothing still
+        open may stop the frontier.
+        """
+        from vdentify.agents.analysis_skill_selection import (
+            managed_root_signature_present,
+        )
+
+        if not any(
+            skill.skill_id == "managed-reachability-root"
+            for skill in state.selected_analysis_skills
+        ):
+            return []
+        if not managed_root_signature_present(candidate):
+            return []
+        gc_refutations = [
+            refutation
+            for refutation in assessment.procedure_refutations
+            if refutation.procedure_id == "managed-reachability-root"
+        ]
+        open_gap = any(
+            refutation.evidence_kind == "absence_of_evidence"
+            for refutation in gc_refutations
+        )
+        positively_closed = any(
+            refutation.evidence_kind == "contradictory_evidence"
+            for refutation in gc_refutations
+        )
+        hypotheses = [
+            hypothesis
+            for hypothesis in assessment.weakness_hypotheses
+            if hypothesis.evidence_status == "unresolved"
+            and "managed-reachability-root" in hypothesis.procedure_ids
+        ]
+        if positively_closed and not open_gap and not hypotheses:
+            return []
+
+        answered = {
+            (
+                evidence.request.kind,
+                evidence.request.role,
+                evidence.request.function_name_or_address.lower(),
+            )
+            for evidence in state.targeted_evidence
+            if _evidence_answered(evidence, evidence.request.kind)
+        }
+        sides = [
+            (side.role, side.function_address)
+            for side in (candidate.before, candidate.after)
+            if side is not None and side.function_address
+        ]
+        phases: tuple[
+            tuple[Literal["pseudocode", "def_use_summary", "callees"], str],
+            ...,
+        ] = (
+            (
+                "pseudocode",
+                (
+                    "Read the complete changed body before deciding what the tagged "
+                    "registry write and cursor span mean on this side."
+                ),
+            ),
+            (
+                "def_use_summary",
+                (
+                    "Identify the local storage relations connecting the produced value, "
+                    "registry entry, cursor update, and later operations."
+                ),
+            ),
+            (
+                "callees",
+                (
+                    "List resolved calls inside the registered span before deciding "
+                    "whether reclamation-capable behavior is reachable."
+                ),
+            ),
+        )
+        for kind, reason in phases:
+            requests = [
+                EvidenceRequest(
+                    kind=kind,
+                    role=role,
+                    function_name_or_address=selector,
+                    reason=reason,
+                )
+                for role, selector in sides
+                if (kind, role, selector.lower()) not in answered
+            ]
+            if requests:
+                return requests[:UNREAD_FUNCTION_ORDER_LIMIT]
+
+        priority = {
+            "pseudocode": 0,
+            "callees": 1,
+            "call_path": 2,
+        }
+        return sorted(
+            (
+                request
+                for hypothesis in hypotheses
+                for request in hypothesis.frontier_requests
+            ),
+            key=lambda request: (
+                priority.get(request.kind, 3),
+                CandidatePipeline._request_key(request),
+            ),
+        )[:UNREAD_FUNCTION_ORDER_LIMIT]
+
+    @staticmethod
+    def _unread_function_orders(
+        candidate: FunctionEvidencePair,
+        assessment: CandidateAssessment,
+        state: CandidateWorkState,
+    ) -> list[EvidenceRequest]:
+        """Request the body of a function a hypothesis names but the run never read.
+
+        A claim may not assign a function a purpose, an allocation behaviour, or a write
+        contract without body evidence for that function — the analyst is told so, and
+        nothing deterministic held it to it. One measured candidate reached a supported
+        conclusion whose own uncertainty named two read callees, said their memory
+        contract was not established, and requested neither, so the round that could
+        have settled whether the wrapped offset leaves the allocation never ran.
+
+        Only the decompiler-generated names in the claim text are used, and only for
+        functions no retained pseudocode already covers.
+        """
+        already: set[str] = set()
+        for evidence in state.targeted_evidence:
+            if _evidence_answered(evidence, "pseudocode"):
+                already.add(evidence.request.function_name_or_address.lower())
+        for side in (candidate.before, candidate.after):
+            if side is not None:
+                already.add(side.function_name.lower())
+                already.add(side.function_address.lower())
+
+        named: list[str] = []
+        for hypothesis in assessment.weakness_hypotheses:
+            text = " ".join(
+                [
+                            hypothesis.claim,
+                            hypothesis.uncertainty,
+                        ]
+            )
+            for selector in _prose_function_selectors(
+                text,
+                _candidate_known_functions(candidate),
+            ):
+                if selector.lower() not in already and selector not in named:
+                    named.append(selector)
+
+        return [
+            EvidenceRequest(
+                kind="pseudocode",
+                role=CandidatePipeline._selector_role(candidate, selector),
+                function_name_or_address=selector,
+                reason=(
+                    f"The claim assigns behaviour to {selector} without body evidence "
+                    "for that function."
+                ),
+            )
+            for selector in named[:UNREAD_FUNCTION_ORDER_LIMIT]
+        ]
+
+    @staticmethod
+    def _unsettled_extent_orders(
+        candidate: FunctionEvidencePair,
+        assessment: CandidateAssessment,
+        state: CandidateWorkState,
+    ) -> list[EvidenceRequest]:
+        """Ask what a value reaches when a claim's open question is a local one.
+
+        Body evidence says what a function computes. It does not say which local
+        definition reaches which use, and that is the question a stalled claim is
+        usually asking: measured wording across candidates is "does not establish
+        that a later operation uses the value to index, size, copy, or offset a
+        buffer", and local def-use edges are what answer it.
+
+        The run could already order them, but only through
+        :meth:`_derive_provenance_work_orders`, which fires on a finding that has
+        already named a source or sink function. That makes def-use evidence
+        provenance for a claim already made and never the means of settling whether
+        one can be made, which is circular exactly when it matters: a hypothesis
+        stalls because it cannot name the sink, so the order that would name it never
+        runs. Four measured candidates spent every round on call-graph and body
+        orders — the only kinds a stalled claim can derive — and each ended by
+        recording that the consequence was not established. The one comparable
+        candidate that reached its exact record got there because the analyst reached
+        for the def-use tools unprompted, which is chance rather than design.
+
+        One order per function, over functions whose bodies the run has read, and
+        only while a hypothesis still records an open question, so a claim the
+        evidence has settled costs no further rounds.
+        """
+        if not any(hypothesis.uncertainty.strip() for hypothesis in assessment.weakness_hypotheses):
+            return []
+
+        def canonical(selector: str) -> str:
+            # The candidate's two sides are addressed by name or by address
+            # interchangeably; collapsing them keeps one function from being asked
+            # about twice under two spellings.
+            for side in (candidate.before, candidate.after):
+                if side is not None and selector.lower() in {
+                    side.function_name.lower(),
+                    side.function_address.lower(),
+                }:
+                    return side.function_address.lower()
+            return selector.lower()
+
+        read: list[str] = []
+        settled: set[str] = set()
+        crossed: set[str] = set()
+        for evidence in state.targeted_evidence:
+            request = evidence.request
+            if _evidence_answered(evidence, "pseudocode"):
+                read.append(request.function_name_or_address)
+            elif _evidence_answered(
+                evidence,
+                "def_use_summary",
+                "def_use_edges",
+                "value_flow",
+            ):
+                settled.add(canonical(request.function_name_or_address))
+            elif _evidence_answered(evidence, "call_arguments"):
+                crossed.add(canonical(request.function_name_or_address))
+
+        # The candidate's own before side arrives in the evidence bundle rather than
+        # through an order, so it is absent from the pseudocode requests and would
+        # otherwise be the one function this never asks about — while being the
+        # function every hypothesis is about.
+        if candidate.before is not None:
+            read.insert(0, candidate.before.function_address)
+
+        # The cap counts functions, not orders. Counting orders truncated a function
+        # midway and asked what its values reach without asking what it passes on,
+        # which is the half the open question usually turns on.
+        orders: list[EvidenceRequest] = []
+        asked = 0
+        for selector in read:
+            if asked >= UNREAD_FUNCTION_ORDER_LIMIT:
+                break
+            key = canonical(selector)
+            if key in settled:
+                continue
+            settled.add(key)
+            asked += 1
+            if key not in crossed:
+                crossed.add(key)
+                orders.append(
+                    EvidenceRequest(
+                        kind="call_arguments",
+                        role=CandidatePipeline._selector_role(candidate, selector),
+                        function_name_or_address=selector,
+                        reason=(
+                            f"The open question is whether a value in {selector} "
+                            "reaches an operation elsewhere, and the local relations "
+                            "stop at the function edge. This is the index of every "
+                            "call it makes; call list_call_arguments again with "
+                            "callee_name_contains set to the one the claim depends "
+                            "on to see what that call receives."
+                        ),
+                    ),
+                )
+            orders.append(
+                EvidenceRequest(
+                    kind="def_use_summary",
+                    role=CandidatePipeline._selector_role(candidate, selector),
+                    function_name_or_address=selector,
+                    reason=(
+                        f"The claim leaves an open question about what a value in "
+                        f"{selector} reaches, which the body text does not answer. "
+                        "This names every storage location the function's def-use "
+                        "relation covers; read the edges for one of them with "
+                        "list_local_def_use_edges to identify or rule out the "
+                        "operation the claim depends on."
+                    ),
+                ),
+            )
+        return orders
+
+    @staticmethod
+    def _unexamined_call_orders(
+        candidate: FunctionEvidencePair,
+        assessment: CandidateAssessment,
+        state: CandidateWorkState,
+    ) -> list[EvidenceRequest]:
+        """Walk the calls a retained index names while a claim stays open.
+
+        The index says which calls a function makes; nothing walked it. Everything
+        else the run derives is about functions -- their bodies, their callers, their
+        local relations -- so a call the claim depends on was examined only if the
+        analyst happened to ask. One measured candidate held three calls that write
+        memory and two that compute a length, asked about the length, never asked
+        about the writes, and closed with the memory question untouched while its
+        own uncertainty had drifted onto attacker control.
+
+        Several callees per round, over targets no argument detail covers, so the walk
+        terminates and a settled claim buys no rounds. One per round was too slow to
+        matter: a measured function called a length helper, an allocator, a canary
+        intrinsic and three writes, and five rounds ran out before the walk reached a
+        write, while the claim's own uncertainty was by then asking for exactly that
+        call's argument data. Nothing here reads
+        prose or names a callee: the frontier is the targets the retained index
+        already listed.
+        """
+        if not any(hypothesis.uncertainty.strip() for hypothesis in assessment.weakness_hypotheses):
+            return []
+
+        indexed: list[tuple[str, str, str, str]] = []
+        examined: set[tuple[str, str]] = set()
+        for evidence in state.targeted_evidence:
+            request = evidence.request
+            if request.kind != "call_arguments":
+                continue
+            holder = request.function_name_or_address
+            if request.related_functions:
+                examined.add((holder.lower(), request.related_functions[0].lower()))
+                continue
+            for target, address in _call_index_targets(evidence.payload):
+                entry = (holder, request.role, target, address)
+                if entry not in indexed:
+                    indexed.append(entry)
+
+        # Address order puts the prologue's canary read and the epilogue's assert
+        # logging ahead of the calls the patch touched. One measured candidate spent
+        # its rounds on __readfsqword, free and log_assert_failed and reached the
+        # write it depended on only at the last record. The patch's own changed
+        # instructions are the generic way to rank these: a call the diff marks as
+        # changed is where the weakness lives, and no callee is named to say so.
+        changed = _changed_instruction_addresses(state)
+        if changed:
+
+            def touched(entry: tuple[str, str, str, str]) -> int:
+                address = entry[3].lower().lstrip("0x").lstrip("0") or "0"
+                return 0 if address in changed else 1
+
+            indexed.sort(key=touched)
+
+        bodies = {
+            evidence.request.function_name_or_address.lower()
+            for evidence in state.targeted_evidence
+            if _evidence_answered(evidence, "pseudocode")
+        }
+        for side in (candidate.before, candidate.after):
+            if side is not None:
+                bodies.add(side.function_name.lower())
+                bodies.add(side.function_address.lower())
+
+        orders: list[EvidenceRequest] = []
+        for holder, role, target, _ in indexed:
+            if len(orders) >= UNREAD_FUNCTION_ORDER_LIMIT:
+                break
+            if (holder.lower(), target.lower()) in examined:
+                continue
+            examined.add((holder.lower(), target.lower()))
+            orders.append(
+                EvidenceRequest(
+                    kind="call_arguments",
+                    role=cast("Literal['before', 'after']", role),
+                    function_name_or_address=holder,
+                    related_functions=[target],
+                    reason=(
+                        f"The claim is still open and {holder} calls {target}, whose "
+                        "arguments no evidence covers. What that call receives is "
+                        "what decides whether the value the claim names reaches the "
+                        "operation it performs."
+                    ),
+                ),
+            )
+        if orders:
+            return orders
+
+        # Arguments say what a call receives; they do not say what it does with it.
+        # A claim that stays open after every call's arguments are covered is asking
+        # about a callee's own behaviour -- one measured hypothesis carried the whole
+        # mechanism and named the return contract of a helper as its only gap, and no
+        # rule could order that body because the prose selector matches only
+        # decompiler-generated names while the index carries the real symbol. One
+        # body per round, because a body is the expensive payload.
+        for _, role, target, _address in indexed:
+            if target.lower() in bodies:
+                continue
+            return [
+                EvidenceRequest(
+                    kind="pseudocode",
+                    role=cast("Literal['before', 'after']", role),
+                    function_name_or_address=target,
+                    reason=(
+                        f"Every call's arguments are covered and the claim is still "
+                        f"open, so what {target} itself does with what it receives is "
+                        "the remaining question."
+                    ),
+                ),
+            ]
+        return []
+
+    @staticmethod
+    def _unsettled_caller_orders(
+        candidate: FunctionEvidencePair,
+        assessment: CandidateAssessment,
+        state: CandidateWorkState,
+    ) -> list[EvidenceRequest]:
+        """Walk one step further out when a claim's open question is post-return.
+
+        State a function leaves behind when it returns is only observable in what
+        runs after it, so a hypothesis that records such state and still carries an
+        open question depends on its callers. The run already asks for the
+        candidate's callers, but nothing walked past the first ring: one measured
+        candidate read its single direct caller, recorded that the caller does not
+        reuse the slot, and wrote that whether an *outer* caller does so remains
+        unestablished — with no rule able to ask.
+
+        This is the caller-side twin of
+        :meth:`_unresolved_callee_frontier_orders`. Each round takes one step: a caller
+        named by a retained caller listing gets its body ordered, and a caller whose
+        body was already read gets its own callers listed. Nothing here reads prose;
+        the frontier comes from the tool payloads the run retained.
+
+        It fires only while a hypothesis still records an open question, so a claim
+        the evidence has settled costs no further rounds.
+        """
+        if not any(hypothesis.uncertainty.strip() for hypothesis in assessment.weakness_hypotheses):
+            return []
+
+        bodies: set[str] = set()
+        listed: set[str] = set()
+        frontier: list[tuple[str, str]] = []
+        for evidence in state.targeted_evidence:
+            kind = evidence.request.kind
+            if kind == "pseudocode":
+                bodies.add(evidence.request.function_name_or_address.lower())
+            elif kind == "callers":
+                listed.add(evidence.request.function_name_or_address.lower())
+                frontier.extend(_caller_edges(evidence.payload))
+        for side in (candidate.before, candidate.after):
+            if side is not None:
+                bodies.add(side.function_name.lower())
+                bodies.add(side.function_address.lower())
+
+        # The walk starts from a callers payload, and every order kind that produces
+        # one is derived from a claim the model happened to make, so a candidate whose
+        # claims never asked for one had no ring to walk. One measured candidate closed
+        # after two rounds while its own hypothesis recorded that whether the caller
+        # still holds the released object was unestablished — the one question its
+        # callers would have answered, and the one order nothing placed. Who calls a
+        # function is a precondition for reasoning about anything it leaves behind, so
+        # an open question owes it once.
+        if candidate.before is not None and not listed:
+            return [
+                EvidenceRequest(
+                    kind="callers",
+                    role="before",
+                    function_name_or_address=candidate.before.function_address,
+                    reason=(
+                        "The claim records an open question about what happens around "
+                        "this function, which its own body cannot answer, and no "
+                        "caller of it has been listed."
+                    ),
+                ),
+            ]
+
+        orders: list[EvidenceRequest] = []
+        seen: set[tuple[str, str]] = set()
+        for name, address in frontier:
+            selector = name or address
+            if not selector or (name.lower(), "body") in seen:
+                continue
+            if selector.lower() not in bodies and name.lower() not in bodies:
+                seen.add((name.lower(), "body"))
+                orders.append(
+                    EvidenceRequest(
+                        kind="pseudocode",
+                        role=CandidatePipeline._selector_role(candidate, selector),
+                        function_name_or_address=selector,
+                        reason=(
+                            f"The claim records state that outlives the return, and "
+                            f"{selector} calls this function, so what it does after "
+                            "the call is where that state is observed."
+                        ),
+                    ),
+                )
+                continue
+            if selector.lower() in listed or (name.lower(), "callers") in seen:
+                continue
+            seen.add((name.lower(), "callers"))
+            orders.append(
+                EvidenceRequest(
+                    kind="callers",
+                    role=CandidatePipeline._selector_role(candidate, selector),
+                    function_name_or_address=selector,
+                    reason=(
+                        f"{selector} was read and does not settle the open question, "
+                        "so the claim rests on what calls it in turn."
+                    ),
+                ),
+            )
+        return orders[:UNREAD_FUNCTION_ORDER_LIMIT]
+
+    @staticmethod
+    def _unresolved_callee_frontier_orders(
+        candidate: FunctionEvidencePair,
+        assessment: CandidateAssessment,
+        state: CandidateWorkState,
+    ) -> list[EvidenceRequest]:
+        """Expand unresolved claims through a bounded, side-aware callee frontier.
+
+        The frontier starts from helpers named by unresolved hypotheses and from
+        helpers added or removed by the patch. It reads at most three bodies per
+        round and expands at most two resolved-callee rings. Rejections use the same
+        closure because excluding an operation also depends on what cited helpers
+        can reach.
+        """
+        unresolved = [
+            hypothesis
+            for hypothesis in assessment.weakness_hypotheses
+            if hypothesis.evidence_status == "unresolved"
+        ]
+        if not unresolved and assessment.conclusion != "rejected":
+            return []
+
+        bodies: set[tuple[str, str]] = set()
+        callee_payloads: dict[tuple[str, str], dict] = {}
+        for evidence in state.targeted_evidence:
+            key = (
+                evidence.request.role,
+                evidence.request.function_name_or_address.lower(),
+            )
+            if _evidence_answered(evidence, "pseudocode"):
+                bodies.add(key)
+                for payload_key in ("function_name", "function_address"):
+                    value = str(evidence.payload.get(payload_key) or "").lower()
+                    if value:
+                        bodies.add((evidence.request.role, value))
+            elif _evidence_answered(evidence, "callees"):
+                callee_payloads[key] = evidence.payload
+
+        seeds: list[tuple[Literal["before", "after"], str]] = []
+        seen_seeds: set[tuple[str, str]] = set()
+
+        def add_seed(role: Literal["before", "after"], selector: str) -> None:
+            key = (role, selector.lower())
+            if not selector or key in seen_seeds:
+                return
+            seen_seeds.add(key)
+            seeds.append((role, selector))
+
+        known_functions = _candidate_known_functions(candidate)
+        for hypothesis in unresolved:
+            text = " ".join([
+                hypothesis.claim,
+                hypothesis.uncertainty,
+            ])
+            for selector in _prose_function_selectors(text, known_functions):
+                add_seed(CandidatePipeline._selector_role(candidate, selector), selector)
+        rejection_text = " ".join(
+            [assessment.conclusion_reason]
+            + [refutation.reason for refutation in assessment.hypothesis_refutations]
+        )
+        for selector in _prose_function_selectors(rejection_text, known_functions):
+            add_seed(CandidatePipeline._selector_role(candidate, selector), selector)
+        for selector in candidate.removed_callees:
+            add_seed("before", selector)
+        for selector in candidate.added_callees:
+            add_seed("after", selector)
+
+        unread_seeds = [
+            (role, selector)
+            for role, selector in seeds
+            if (role, selector.lower()) not in bodies
+        ]
+        if unread_seeds:
+            return [
+                EvidenceRequest(
+                    kind="pseudocode",
+                    role=role,
+                    function_name_or_address=selector,
+                    reason=(
+                        "An unresolved hypothesis frontier depends on this changed or "
+                        "cited helper, whose body has not been inspected on this side."
+                    ),
+                )
+                for role, selector in unread_seeds[:UNREAD_FUNCTION_ORDER_LIMIT]
+            ]
+
+        frontier = [(role, selector) for role, selector in seeds]
+        discovered = list(frontier)
+        for _depth in range(UNRESOLVED_CALLEE_DEPTH_LIMIT):
+            next_frontier: list[tuple[Literal["before", "after"], str]] = []
+            missing_listings: list[tuple[Literal["before", "after"], str]] = []
+            for role, selector in frontier:
+                payload = callee_payloads.get((role, selector.lower()))
+                if payload is None:
+                    missing_listings.append((role, selector))
+                    continue
+                for edge in payload.get("edges", []):
+                    callee = str(edge.get("callee") or edge.get("callee_address") or "")
+                    key = (role, callee.lower())
+                    if not callee or key in {
+                        (known_role, known_selector.lower())
+                        for known_role, known_selector in discovered
+                    }:
+                        continue
+                    next_frontier.append((role, callee))
+                    discovered.append((role, callee))
+            if missing_listings:
+                return [
+                    EvidenceRequest(
+                        kind="callees",
+                        role=role,
+                        function_name_or_address=selector,
+                        reason=(
+                            "The unresolved helper body is available, but the "
+                            "operations reachable through its resolved callees are not."
+                        ),
+                    )
+                    for role, selector in missing_listings[:UNREAD_FUNCTION_ORDER_LIMIT]
+                ]
+            unread_next = [
+                (role, selector)
+                for role, selector in next_frontier
+                if (role, selector.lower()) not in bodies
+            ]
+            if unread_next:
+                return [
+                    EvidenceRequest(
+                        kind="pseudocode",
+                        role=role,
+                        function_name_or_address=selector,
+                        reason=(
+                            "This resolved callee lies within the bounded frontier of an "
+                            "unresolved hypothesis and its body may settle the missing edge."
+                        ),
+                    )
+                    for role, selector in unread_next[:UNREAD_FUNCTION_ORDER_LIMIT]
+                ]
+            frontier = next_frontier
+            if not frontier:
+                break
+
+        unread_children = [
+            (role, selector)
+            for role, selector in discovered[len(seeds):]
+            if (role, selector.lower()) not in bodies
+        ]
+        return [
+            EvidenceRequest(
+                kind="pseudocode",
+                role=role,
+                function_name_or_address=selector,
+                reason=(
+                    "This resolved callee lies within the bounded frontier of an "
+                    "unresolved hypothesis and its body may settle the missing edge."
+                ),
+            )
+            for role, selector in unread_children[:UNREAD_FUNCTION_ORDER_LIMIT]
+        ]
 
     @staticmethod
     def _derive_work_orders(
@@ -2652,26 +4018,19 @@ class CandidatePipeline:
         # obligation they were meant to carry was never asked at all.
         primary_role, primary_selector = _primary_side(candidate)
         requests: list[EvidenceRequest] = []
-        truncated_hunks = [hunk for hunk in candidate.pseudocode_diff_hunks if hunk.truncated]
-        compact_diff_incomplete = bool(
-            truncated_hunks or candidate.has_more_pseudocode_diff_hunks
-        )
-        if compact_diff_incomplete:
-            for role, side in (("before", candidate.before), ("after", candidate.after)):
-                if side is None or not side.function_address:
-                    continue
-                requests.append(
-                    EvidenceRequest(
-                        kind="pseudocode",
-                        role=role,
-                        function_name_or_address=side.function_address,
-                        reason=(
-                            "The compact pseudocode diff is incomplete; inspect the full "
-                            "function body before treating the visible hunks as the whole "
-                            "patch."
-                        ),
+        truncated_hunks = [hunk for hunk in candidate.structured_diff_hunks if hunk.truncated]
+        if before_selector and truncated_hunks:
+            requests.append(
+                EvidenceRequest(
+                    kind="pseudocode",
+                    role="before",
+                    function_name_or_address=before_selector,
+                    reason=(
+                        "The compact diff omits function body evidence needed to verify "
+                        "the proposed root cause."
                     ),
-                )
+                ),
+            )
         if (
             before_selector
             and candidate.after is not None

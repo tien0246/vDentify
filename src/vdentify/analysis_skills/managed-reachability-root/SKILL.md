@@ -1,6 +1,6 @@
 ---
 name: managed-reachability-root
-description: Proof obligations for a managed-reachability hypothesis - a value the runtime keeps alive only while it is recorded in a scanned root registry, held across a span that can reclaim it. Load before asserting such a hypothesis is established.
+description: Use when one side explicitly retains a produced reference in longer-lived tagged or cursor-managed storage across an execution span, then removes or restores that retention afterward. The procedure determines whether this is runtime reachability protection across collection or reclamation.
 ---
 
 For a hypothesis using this procedure, establish every proof obligation separately.
