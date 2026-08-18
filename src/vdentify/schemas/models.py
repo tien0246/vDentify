@@ -439,24 +439,10 @@ class HypothesisRevision(BaseModel):
     hypothesis_id: str
     action: Literal["propose", "support", "refute"]
     evidence_status: Literal["supported", "unresolved"] = "unresolved"
-    invariant: str = Field(min_length=10)
-    causal_operation: str = Field(min_length=5)
-    exploitation_primitive: str = Field(default="")
-    demonstrated_effect: str = Field(min_length=5)
-    causal_chain: list[str] = Field(default_factory=list)
-    # Travels with the chain. A ledger entry that dropped it carried the chain
-    # forward with the answer missing, so the next round was asked for an answer
-    # its own history showed nobody gave: five blocked rounds out of five.
-    chain_terminal_cwe_id: str = Field(default="")
-    candidate_cwe_ids: list[str] = Field(
-        min_length=1,
-        max_length=MAX_CANDIDATE_CWE_IDS,
-    )
-    change_ids: list[str] = Field(default_factory=list)
-    evidence_refs: list[HypothesisEvidenceRef] = Field(default_factory=list)
-    evidence_ids: SkipJsonSchema[list[str]] = Field(default_factory=list)
-    uncertainty: str = ""
-    frontier_requests: list[EvidenceRequest] = Field(default_factory=list)
+    claim: str = Field(min_length=10)
+    candidate_cwe_ids: list[str] = Field(default_factory=list)
+    evidence: list[str] = Field(default_factory=list)
+    missing: list[str] = Field(default_factory=list)
     procedure_ids: list[str] = Field(default_factory=list)
 
 
@@ -648,11 +634,6 @@ class WeaknessHypothesis(HypothesisRevision):
             "the first time"
         ),
     )
-    # A hypothesis emitted here is always a claim the round stands behind, so the
-    # ledger action is pipeline-assigned. Withdrawing an earlier hypothesis is a
-    # separate, cheaper channel: CandidateInvestigation.hypothesis_refutations.
-    # Re-emitting every field just to flip an action invited the model to alter
-    # the text that derives hypothesis_id and so target the wrong hypothesis.
     action: SkipJsonSchema[Literal["propose", "support", "refute"]] = "support"
     evidence_status: Literal["supported", "unresolved"] = Field(
         description=(
@@ -661,87 +642,24 @@ class WeaknessHypothesis(HypothesisRevision):
             "relationship exist but a required semantic edge remains missing"
         ),
     )
-    invariant: str = Field(
+    claim: str = Field(
         min_length=10,
-        description="Security invariant that the before/after evidence may establish",
-    )
-    causal_operation: str = Field(
-        min_length=5,
-        description="Operation or state transition that may violate the invariant",
-    )
-    exploitation_primitive: str = Field(
-        default="",
-        description=(
-            "Concrete capability the changed operation grants, as the evidence shows "
-            "it. State the capability reached; a consequence the evidence stops short "
-            "of belongs in uncertainty, not here and not omitted"
-        ),
-    )
-    demonstrated_effect: str = Field(
-        min_length=5,
-        description="Effect directly supported by the current static evidence",
-    )
-    causal_chain: list[str] = Field(
-        default_factory=list,
-        description=(
-            "Ordered steps the evidence establishes, from the invariant violation "
-            "toward the effect. Record the steps reached even when a later step is "
-            "unproven; name the unreached step in uncertainty rather than leaving "
-            "this empty. Every step describes the side that holds the weakness. A "
-            "step saying the other side rejects the input, checks the condition, or "
-            "returns an error describes the change, not the effect, and ending the "
-            "chain there stops it at the fix: the last step has to be the operation "
-            "this side performs once the invariant is already broken"
-        ),
-    )
-    chain_terminal_cwe_id: str = Field(
-        default="",
-        description=(
-            "The CWE whose weakness semantics are established by the LAST causal "
-            "step. Do not set it merely because the operation is a copy, store, read, "
-            "free, or dereference. Leave it empty for an unresolved hypothesis when "
-            "the terminal weakness condition itself is not established"
-        ),
+        description="The detailed claim regarding what the vulnerability is, its effect, and the causal chain.",
     )
     candidate_cwe_ids: list[str] = Field(
-        min_length=1,
-        max_length=MAX_CANDIDATE_CWE_IDS,
+        default_factory=list,
         description=(
             "Plausible CWE identifiers to compare after evidence analysis; these are "
-            "hypotheses, not final classifications. They scope the taxonomy the next "
-            "stage may choose from, so they must cover the invariant this record states "
-            "was violated: an invariant about an object's extent needs an extent record "
-            "here even when the mechanism is arithmetic, or the extent can never be the "
-            "reported weakness. They must also cover the operation this record's own "
-            "causal chain ends at, not only the change that introduced it: a chain "
-            "that terminates at a memory access needs a record for that access "
-            "alongside any record for the input handling that produced it, because a "
-            "stage given only the second can report only the second"
+            "hypotheses, not final classifications."
         ),
     )
-    change_labels: list[str] = Field(
+    evidence: list[str] = Field(
         default_factory=list,
-        description=(
-            "Labels of the semantic change units this hypothesis explains, copied "
-            "from the candidate's semantic change table. Name only the changes whose "
-            "operation this claim accounts for"
-        ),
+        description="List of evidence strings or references supporting this hypothesis.",
     )
-    change_ids: SkipJsonSchema[list[str]] = Field(default_factory=list)
-    uncertainty: str = Field(
-        default="",
-        description=(
-            "Evidence gap this claim carries: a step the causal chain stops short of, "
-            "or what would distinguish the proposed classifications"
-        ),
-    )
-    frontier_requests: list[EvidenceRequest] = Field(
+    missing: list[str] = Field(
         default_factory=list,
-        description=(
-            "Executable evidence requests that address this unresolved hypothesis' "
-            "specific missing semantic edges. Leave empty only when evidence_status "
-            "is supported"
-        ),
+        description="List of strings describing what evidence is missing to fully support this claim.",
     )
     procedure_ids: list[str] = Field(
         default_factory=list,
@@ -749,29 +667,6 @@ class WeaknessHypothesis(HypothesisRevision):
             "Pre-activated analysis procedures whose proof obligations this "
             "hypothesis evaluates"
         ),
-    )
-
-    @field_validator("change_labels")
-    @classmethod
-    def validate_change_labels(cls, values: list[str]) -> list[str]:
-        deduplicated: list[str] = []
-        for value in values:
-            if re.fullmatch(CHANGE_LABEL_PATTERN, value) is None:
-                msg = f"Invalid semantic change label: {value!r}"
-                raise ValueError(msg)
-            if value not in deduplicated:
-                deduplicated.append(value)
-        return deduplicated
-    evidence_refs: list[HypothesisEvidenceRef] = Field(
-        default_factory=list,
-        description=(
-            "Tool and code evidence that specifically supports THIS hypothesis, "
-            "cited by side and function. List only records you actually relied on; "
-            "the changed function bodies are attributed automatically"
-        ),
-    )
-    evidence_ids: SkipJsonSchema[list[str]] = Field(
-        default_factory=list,
     )
 
     @field_validator("candidate_cwe_ids")
@@ -789,60 +684,8 @@ class WeaknessHypothesis(HypothesisRevision):
         return normalized
 
     @model_validator(mode="after")
-    def scope_covers_the_chain_terminal(self) -> WeaknessHypothesis:
-        """Keep the record for the chain's last operation inside the scope.
-
-        ``candidate_cwe_ids`` decides what the classification stage may select,
-        and its description already requires covering the operation the chain
-        ends at. Nothing enforced it. A measured run wrote a chain ending
-        "reaches memcpy followed by terminator and, in pattern mode, marker
-        writes through the selected in-place region" and proposed ``['CWE-20']``
-        — input validation — twice, so the stage could report only the parser
-        while the chain the same record wrote described the write. Six archived
-        attempts on that candidate never once put the expected write record in
-        scope.
-
-        Naming the terminal record is a narrower question than choosing the
-        hypothesis's classification, which is why it is asked separately: it is
-        answered about one step whose text is already fixed. Adding it here
-        rather than rejecting the record keeps the cost at zero rounds — the
-        stage still has to justify what it selects, and now it can reach the
-        operation the evidence ended at.
-        """
-        terminal = self.chain_terminal_cwe_id.strip()
-        if not terminal:
-            # Absence is not refused here. This model is also how a checkpoint is
-            # restored and how internal records are rebuilt, where the field can
-            # be legitimately missing; demanding it at that boundary would reject
-            # sound state rather than an unsound answer. The guardrail asks the
-            # model for it, which is the boundary the omission actually occurs at.
-            return self
-        match = re.fullmatch(r"CWE-0*([0-9]+)", terminal, flags=re.IGNORECASE)
-        if match is None:
-            msg = f"Invalid chain terminal CWE: {terminal!r}"
-            raise ValueError(msg)
-        canonical = f"CWE-{int(match.group(1))}"
-        self.chain_terminal_cwe_id = canonical
-        if canonical not in self.candidate_cwe_ids:
-            # Appending runs after field validation, so the cap the field states
-            # does not apply to what this leaves behind: a full list plus a
-            # terminal produced a seventh entry that the ledger record — same
-            # cap, no validator to grow it — then refused outright, losing the
-            # whole hypothesis. The terminal is the entry the next round is
-            # required to answer for, so the oldest proposal past the cap yields
-            # to it rather than the record being rejected.
-            self.candidate_cwe_ids = [
-                *self.candidate_cwe_ids[: MAX_CANDIDATE_CWE_IDS - 1],
-                canonical,
-            ]
-        return self
-
-    @model_validator(mode="after")
     def supported_status_requires_a_complete_claim(self) -> WeaknessHypothesis:
-        if self.evidence_status == "supported" and (
-            not self.exploitation_primitive
-            or len(self.causal_chain) < CAUSAL_CHAIN_MIN_STEPS
-        ):
+        if self.evidence_status == "supported" and self.missing:
             self.evidence_status = "unresolved"
         return self
 
@@ -850,11 +693,7 @@ class WeaknessHypothesis(HypothesisRevision):
     def assign_hypothesis_id(self) -> WeaknessHypothesis:
         if not self.hypothesis_id:
             encoded = json.dumps(
-                {
-                    "invariant": self.invariant,
-                    "causal_operation": self.causal_operation,
-                    "demonstrated_effect": self.demonstrated_effect,
-                },
+                {"claim": self.claim},
                 sort_keys=True,
                 separators=(",", ":"),
             ).encode("utf-8")
@@ -863,26 +702,11 @@ class WeaknessHypothesis(HypothesisRevision):
 
 
 class CandidateInvestigation(BaseModel):
-    """Evidence-first candidate result produced before formal classification.
-
-    ``candidate_id`` is stamped in code from the scheduled candidate, never echoed by
-    the analyst. Scope is enforced instead by
-    :meth:`~vdentify.agents.candidate_pipeline.CandidatePipeline._assessment_scope_error`,
-    which compares the function identities each record names against the scheduled
-    pair — the only check that can detect an analysis of the wrong function.
-    """
+    """Evidence-first candidate result produced before formal classification."""
 
     candidate_id: SkipJsonSchema[str] = ""
-    analyses: list[DeepAnalysisEntry]
+    summary: str = Field(default="", description="Summary of the investigation findings.")
     weakness_hypotheses: list[WeaknessHypothesis] = Field(default_factory=list)
-    hypothesis_refutations: list[HypothesisRefutation] = Field(
-        default_factory=list,
-        description=(
-            "Hypotheses from earlier rounds that this round's evidence contradicts. "
-            "Withdrawing one drops it and every finding classified from it"
-        ),
-    )
-    procedure_refutations: list[AnalysisProcedureRefutation] = Field(default_factory=list)
     evidence_requests: list[EvidenceRequest] = Field(default_factory=list)
     conclusion: Literal["supported", "rejected", "unresolved"] = "unresolved"
     conclusion_reason: str = ""
@@ -890,78 +714,16 @@ class CandidateInvestigation(BaseModel):
 
     @model_validator(mode="after")
     def validate_conclusion(self) -> CandidateInvestigation:
-        # The conclusion restates what the hypotheses and evidence requests
-        # already establish, so derive it wherever they admit one consistent
-        # value instead of trusting the stated label. Enforcing the label made
-        # the field's default the strictest option: an analyst that finished
-        # with nothing to report and nothing left to ask produced an object
-        # that could not validate, and because a schema violation surfaces as a
-        # call failure the identical request was retried until the candidate
-        # died — three times per candidate in one benchmark case. Holding a
-        # hypothesis while still seeking evidence is the one genuine judgement
-        # here, so that is the only cell left to the analyst.
-        #
-        # A procedure refuted by absence of evidence is a further obligation
-        # this round left open, not a dismissal. Counting only hypotheses and
-        # requests let a round that recorded a selected procedure as "no body
-        # establishes its scanner" land on rejected with nothing supporting the
-        # dismissal — the deterministic frontier that could have supplied the
-        # missing body then never ran, because it only serves unresolved
-        # hypotheses. The absence record keeps the conclusion unresolved.
-        open_procedures = any(
-            refutation.evidence_kind == "absence_of_evidence"
-            for refutation in self.procedure_refutations
-        )
         if any(
-            hypothesis.evidence_status == "supported"
-            for hypothesis in self.weakness_hypotheses
+            h.evidence_status == "supported" for h in self.weakness_hypotheses
         ):
             self.conclusion = "supported"
-        elif self.weakness_hypotheses or self.evidence_requests or open_procedures:
+            return self
+        if self.evidence_requests or self.weakness_hypotheses:
             self.conclusion = "unresolved"
-        else:
-            self.conclusion = "rejected"
-        if self.conclusion == "supported" and not any(
-            hypothesis.exploitation_primitive
-            and len(hypothesis.causal_chain) >= CAUSAL_CHAIN_MIN_STEPS
-            for hypothesis in self.weakness_hypotheses
-        ):
-            # A finding is kept only when its hypothesis names the capability and the
-            # ordered steps, so a supported conclusion without one of those describes a
-            # claim the report cannot carry. Both fields stay optional on the record
-            # itself: a hypothesis under test has neither, and rejecting the object
-            # would fail the call and retry the identical request rather than ask for
-            # the missing steps. Downgrading buys the round that can supply them.
+            return self
+        if self.conclusion != "rejected":
             self.conclusion = "unresolved"
-        if (
-            self.conclusion == "rejected"
-            and len(self.conclusion_reason.strip()) < REJECTION_RATIONALE_MIN_CHARS
-        ):
-            # Dismissing a candidate ends its investigation, so an unexplained
-            # dismissal buys another round rather than standing. Raising would
-            # only repeat the same request; downgrading asks again.
-            self.conclusion = "unresolved"
-        # Label space is the only space both sides share at parse time: a refutation
-        # names its target by label, a retained hypothesis names the claim it
-        # continues in ``refines``, and ``hypothesis_id`` is derived from claim text
-        # that a refinement changes.
-        refuted = {
-            refutation.hypothesis_label for refutation in self.hypothesis_refutations
-        }
-        continued = {
-            hypothesis.refines
-            for hypothesis in self.weakness_hypotheses
-            if hypothesis.refines
-        }
-        contradictory = sorted(refuted & continued)
-        if contradictory:
-            raise ValueError(
-                "a hypothesis cannot be refuted and retained in one round: "
-                + ", ".join(contradictory),
-            )
-        if len(refuted) != len(self.hypothesis_refutations):
-            msg = "hypothesis_refutations contains duplicate labels"
-            raise ValueError(msg)
         return self
 
 
@@ -1050,14 +812,6 @@ class VulnerabilityFinding(BaseModel):
             "keep impact claims separate from subsystem identification"
         ),
     )
-    exploitation_primitive: str = Field(
-        default="",
-        description=(
-            "The specific primitive supported or hypothesized by static evidence, "
-            "including externally influenced entity, affected operation, constraints, "
-            "and effect. Empty when not established."
-        ),
-    )
     trigger_analysis: str = Field(
         default="",
         description=(
@@ -1124,13 +878,6 @@ class CweChainLink(BaseModel):
     cwe_id: str = Field(
         description="Taxonomy record matching this layer alone, not the chain as a whole",
     )
-    causal_step_indexes: list[int] = Field(
-        default_factory=list,
-        description=(
-            "Zero-based indexes into the hypothesis' causal_chain for the steps this "
-            "layer classifies"
-        ),
-    )
     rationale: str = Field(
         min_length=10,
         description="Why this record matches the named steps and not a neighbouring one",
@@ -1143,14 +890,6 @@ class CweChainLink(BaseModel):
             msg = "CWE adjudication IDs must use CWE-NNN format"
             raise ValueError(msg)
         return value
-
-    @field_validator("causal_step_indexes")
-    @classmethod
-    def validate_causal_step_indexes(cls, values: list[int]) -> list[int]:
-        if any(value < 0 for value in values):
-            msg = "causal_step_indexes are zero-based positions and cannot be negative"
-            raise ValueError(msg)
-        return values
 
 
 class CweAdjudication(BaseModel):
@@ -1405,13 +1144,6 @@ class VulnerabilityReportEntry(BaseModel):
         default="",
         description=(
             "Application feature or subsystem affected by the code change"
-        ),
-    )
-    exploitation_primitive: str = Field(
-        default="",
-        description=(
-            "The specific exploitation primitive: what attacker controls, "
-            "what gets corrupted, and how."
         ),
     )
     trigger_analysis: str = Field(

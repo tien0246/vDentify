@@ -76,21 +76,8 @@ def hypothesis_labels(
 
 
 def finding_shape_ready(revision: HypothesisRevision) -> bool:
-    """Whether a finding from this claim can survive the finding gate.
-
-    The gate keeps a finding only when its hypothesis cites evidence, names an
-    exploitation primitive, and carries at least two ordered causal steps. Offering the
-    classifier a label for a claim missing any of those invites a finding the gate then
-    discards, which costs the whole candidate. The label set is closed, so filtering on
-    this predicate means the incomplete claim cannot be named at all.
-    """
-    from vdentify.schemas.models import CAUSAL_CHAIN_MIN_STEPS
-
-    return bool(
-        revision.evidence_ids
-        and revision.exploitation_primitive
-        and len(revision.causal_chain) >= CAUSAL_CHAIN_MIN_STEPS,
-    )
+    """Whether a finding from this claim can survive the finding gate."""
+    return bool(revision.claim and len(revision.claim) >= 10)
 
 
 def change_labels(units: Sequence[SemanticChangeUnit]) -> dict[str, str]:

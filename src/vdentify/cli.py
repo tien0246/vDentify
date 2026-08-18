@@ -399,7 +399,7 @@ def _build_report_without_findings(
         for hypothesis in assessment.weakness_hypotheses
     )
     unresolved_summaries = [
-        hypothesis.invariant
+        hypothesis.claim
         for assessment in assessments
         for hypothesis in assessment.weakness_hypotheses
         if hypothesis.evidence_status == "unresolved"
@@ -490,7 +490,6 @@ _PRESERVED_REPORT_FIELDS = (
     "confidence",
     "analysis_status",
     "feature_context",
-    "exploitation_primitive",
     "trigger_analysis",
 )
 
@@ -1751,7 +1750,7 @@ def run_analysis(
             for hypothesis in assessment.weakness_hypotheses
         )
         result.pydantic.unresolved_hypothesis_summaries = [
-            hypothesis.invariant
+            hypothesis.claim
             for assessment in all_candidate_assessments
             for hypothesis in assessment.weakness_hypotheses
             if hypothesis.evidence_status == "unresolved"

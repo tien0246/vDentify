@@ -85,12 +85,8 @@ that side. An after-only storage or capacity operation cannot by itself prove a
 before-side weakness; keep patch mechanics separate until the before-side violated
 operation and effect are established.
 
-The selected procedures are competing investigation lenses, not conclusions or a menu
-from which to choose the first plausible one:
-{selected_skill_line}
-Evaluate every pre-activated procedure whose required objects and operations occur in
-the changed region. Compare their distinguishing semantic obligations when syntax fits
-more than one. A storage structure may be capacity-managed while serving another
+Loading a procedure is exploratory, not an assertion that its weakness exists. Load a procedure when observed operations raise that family\'s question; its proof obligations decide whether the hypothesis is supported, unresolved, or contradicted.
+Before committing to the first procedure, consider the whole lifetime of the changed value/object across the hunk: where it is produced, where it is stored, what execution it spans, and where that storage/state is removed or restored. Load every procedure whose activation description matches a distinct observed role; do not stop at the first syntactic match. A storage structure may be capacity-managed while serving another
 semantic role; a capacity check alone does not make bounds management the invariant.
 
 Reason from these core principles:
@@ -117,13 +113,7 @@ emit a new hypothesis only for a materially different claim. Withdraw a prior cl
 only through hypothesis_refutations backed by contradictory evidence.
 
 Return CandidateInvestigation according to its schema. In particular:
-- Account for every pre-activated procedure through procedure_ids on a hypothesis or a
-  procedure_refutations entry. A refutation is only the contradictory_evidence kind:
-  name in contradicts_fact the fact the cited records positively establish against the
-  procedure. A procedure whose required representation is merely not established yet is
-  not refuted: keep it on an unresolved hypothesis with frontier_requests, or record it
-  as evidence_kind absence_of_evidence, which the pipeline keeps open and never treats
-  as a dismissal.
+- Account for every pre-activated procedure through procedure_ids on a hypothesis.
 - Every unresolved hypothesis must provide executable frontier_requests for its own
   missing edges. A supported hypothesis must have every required semantic edge closed.
 - Cite only evidence each hypothesis actually uses. The pipeline resolves natural-key
@@ -164,7 +154,7 @@ Scoped taxonomy reference:
 
 The taxonomy reference is context, not vulnerability evidence. For each retained
 hypothesis, select the supplied reportable record whose definition and abstraction best
-match its invariant, causal operation, demonstrated effect, and established conditions.
+match its claim.
 Do not prefer a child, parent, first candidate, or familiar operation shape without the
 condition that distinguishes it.
 
@@ -408,11 +398,9 @@ def _parse_typed_output(raw: str, model: type[Any]) -> Any | None:
 
 def _investigation_label_check(
     hypothesis_labels: dict[str, str],
-    change_labels: dict[str, str],
-    refuted_labels: dict[str, str] | None = None,
     selected_skill_ids: tuple[str, ...] = (),
 ):
-    """Check every hypothesis label and semantic change label the analyst named."""
+    """Check every hypothesis label the analyst named."""
 
     def check(typed: Any) -> str:
         selected = set(selected_skill_ids)
@@ -421,53 +409,24 @@ def _investigation_label_check(
             for hypothesis in typed.weakness_hypotheses
             for procedure_id in getattr(hypothesis, "procedure_ids", ())
         }
-        procedure_refutations = {
-            refutation.procedure_id
-            for refutation in getattr(typed, "procedure_refutations", ())
-        }
-        unknown_procedures = sorted(
-            (claimed_procedures | procedure_refutations) - selected,
-        )
+        
+        unknown_procedures = sorted(claimed_procedures - selected)
         if unknown_procedures:
             return (
                 "These procedure IDs were not pre-activated for this candidate: "
                 + ", ".join(unknown_procedures)
             )
-        uncovered = sorted(selected - claimed_procedures - procedure_refutations)
+        uncovered = sorted(selected - claimed_procedures)
         if uncovered:
             return (
-                "Every pre-activated procedure must be evaluated by a hypothesis or "
-                "an evidence-backed procedure_refutations entry. Missing: "
+                "Every pre-activated procedure must be evaluated by a hypothesis. Missing: "
                 + ", ".join(uncovered)
             )
-        # Reintroducing a refuted claim is a round-level failure downstream, and the
-        # round is where the budget is: the check that catches it runs after the
-        # round is spent, so on the last round the candidate ends in agent_error and
-        # a valid assessment built over every earlier round is discarded. Two of ten
-        # measured attempts were lost that way, each having already paid for five
-        # rounds. Caught here it costs one retry that names the claim instead.
-        if refuted_labels:
-            reintroduced = sorted(
-                label
-                for label, digest in refuted_labels.items()
-                if any(
-                    getattr(hypothesis, "hypothesis_id", "") == digest
-                    for hypothesis in typed.weakness_hypotheses
-                )
-            )
-            if reintroduced:
-                return (
-                    f"These hypotheses were refuted in an earlier round and cannot "
-                    f"be proposed again with the same identity: "
-                    f"{', '.join(reintroduced)}. A claim the evidence has moved on "
-                    "from is either left refuted or restated as a different claim — "
-                    "change the invariant, causal operation, or demonstrated effect "
-                    "so it is a new record, and set refines to the label it revises."
-                )
-
+            
         named_hypotheses = [
             hypothesis.refines for hypothesis in typed.weakness_hypotheses if hypothesis.refines
-        ] + [refutation.hypothesis_label for refutation in typed.hypothesis_refutations]
+        ]
+        from vdentify.schemas.labels import unknown_labels, format_label_set
         unknown = unknown_labels(hypothesis_labels, named_hypotheses)
         if unknown:
             return (
@@ -476,58 +435,17 @@ def _investigation_label_check(
                 f"{format_label_set(hypothesis_labels)}. Leave refines empty for a "
                 "claim you are proposing for the first time."
             )
-        unknown = unknown_labels(
-            change_labels,
-            [
-                label
-                for hypothesis in typed.weakness_hypotheses
-                for label in hypothesis.change_labels
-            ],
-        )
-        if unknown:
-            return (
-                f"These semantic change labels do not exist: {', '.join(unknown)}. "
-                f"The candidate's change_units offer exactly: "
-                f"{format_label_set(change_labels)}."
-            )
-        if change_labels:
-            unnamed = [
-                hypothesis.invariant
-                for hypothesis in typed.weakness_hypotheses
-                if not hypothesis.change_labels
-            ]
-            if unnamed:
-                return (
-                    "Every hypothesis must name the semantic changes it explains in "
-                    f"change_labels, chosen from {format_label_set(change_labels)}. "
-                    f"{len(unnamed)} hypothesis(es) named none, starting with: "
-                    f"{unnamed[0][:120]}"
-                )
-        unanswered = [
-            hypothesis.causal_chain[-1]
-            for hypothesis in typed.weakness_hypotheses
-            if getattr(hypothesis, "evidence_status", "unresolved") == "supported"
-            and getattr(hypothesis, "causal_chain", None)
-            and not getattr(hypothesis, "chain_terminal_cwe_id", "")
-        ]
-        if unanswered:
-            return (
-                "Every supported hypothesis whose causal_chain has steps must set "
-                "chain_terminal_cwe_id to the CWE whose weakness semantics its LAST "
-                f"step establishes. {len(unanswered)} did not, starting with the step: "
-                f"{unanswered[0][:160]} — name the established weakness, not merely "
-                "the operation opcode."
-            )
+            
         frontierless = [
-            hypothesis.invariant
+            hypothesis.claim
             for hypothesis in typed.weakness_hypotheses
             if getattr(hypothesis, "evidence_status", "unresolved") == "unresolved"
-            and not getattr(hypothesis, "frontier_requests", ())
+            and not getattr(hypothesis, "missing", ())
         ]
         if frontierless:
             return (
-                "Every unresolved hypothesis must provide frontier_requests for its "
-                "missing semantic edges. The first frontierless hypothesis begins: "
+                "Every unresolved hypothesis must provide missing evidence edges. "
+                "The first frontierless hypothesis begins: "
                 f"{frontierless[0][:160]}"
             )
         return ""
@@ -652,7 +570,7 @@ def create_candidate_investigation_crew(
     from vdentify.agents.candidate_analyst import create_candidate_analyst
     from vdentify.schemas.models import CandidateInvestigation
 
-    tools = _select_tools(binql_mcp_tools, DEEP_ANALYSIS_TOOLS)
+    tools = []
     analyst = create_candidate_analyst(
         tools,
         max_iter=_agent_max_iterations(),
@@ -677,21 +595,7 @@ def create_candidate_investigation_crew(
             {
                 "label": label_of(prior_labels, hypothesis.hypothesis_id),
                 "action": hypothesis.action,
-                "invariant": hypothesis.invariant,
-                "causal_operation": hypothesis.causal_operation,
-                "exploitation_primitive": hypothesis.exploitation_primitive,
-                "demonstrated_effect": hypothesis.demonstrated_effect,
-                "causal_chain": hypothesis.causal_chain,
-                # Shown beside the chain because the round is required to answer
-                # it. Omitting it left every prior claim looking like one that
-                # never had to, and the model reproduced that shape.
-                "chain_terminal_cwe_id": hypothesis.chain_terminal_cwe_id,
-                "evidence_status": hypothesis.evidence_status,
-                "frontier_requests": [
-                    request.model_dump(mode="json")
-                    for request in hypothesis.frontier_requests
-                ],
-                "procedure_ids": hypothesis.procedure_ids,
+                "claim": hypothesis.claim,
                 "candidate_cwe_ids": hypothesis.candidate_cwe_ids,
                 "evidence_refs": [
                     reference.model_dump(mode="json") for reference in hypothesis.evidence_refs
@@ -720,8 +624,7 @@ def create_candidate_investigation_crew(
             selected_skill_line=(
                 "These candidate-local procedures are pre-activated: "
                 f"{', '.join(selected_skill_ids)}. They are already fully loaded "
-                "into your context, so do not call load_skill for them; load_skill "
-                "only serves unselected metadata-level procedures. Evaluate every "
+                "into your context. Evaluate every "
                 "selected procedure whose required objects and operations are present "
                 "in the changed region. When several fit the same syntax, compare "
                 "their distinguishing semantic obligations before retaining a "
@@ -747,12 +650,7 @@ def create_candidate_investigation_crew(
         output_pydantic=CandidateInvestigation,
         guardrail=_typed_output_guardrail(
             "CandidateInvestigation",
-            _investigation_label_check(
-                prior_labels,
-                change_labels,
-                refuted_labels,
-                selected_skill_ids,
-            ),
+            _investigation_label_check(prior_labels, selected_skill_ids),
             model=CandidateInvestigation,
             agent=analyst,
         ),

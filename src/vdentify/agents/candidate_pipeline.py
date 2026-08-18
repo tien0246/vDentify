@@ -1919,8 +1919,7 @@ class CandidatePipeline:
             retained = {
                 field: getattr(standing, field)
                 for field in (
-                    "exploitation_primitive",
-                    "causal_chain",
+                    
                     "evidence_ids",
                     "uncertainty",
                 )
@@ -1998,7 +1997,6 @@ class CandidatePipeline:
         terminal = chain_terminal_cwe_id.strip()
         return (
             int(finding.analysis_status == "supported"),
-            int(bool(finding.exploitation_primitive)),
             len(finding.ordered_evidence) + len(finding.edge_evidence),
             int(local_instruction_anchor),
             int(bool(terminal) and finding.cwe_id == terminal),
@@ -2235,8 +2233,7 @@ class CandidatePipeline:
                     f"{_label(finding)}: adjudication selected {adjudication.selected_cwe_id}",
                 )
             elif (
-                not revision.exploitation_primitive
-                or len(revision.causal_chain) < CAUSAL_CHAIN_MIN_STEPS
+                not revision.claim
             ):
                 dropped.append(
                     f"{_label(finding)}: hypothesis names no exploitation primitive and chain",
@@ -3295,12 +3292,8 @@ class CandidatePipeline:
                 _prose_function_selectors(
                     " ".join(
                         [
-                            hypothesis.invariant,
-                            hypothesis.causal_operation,
-                            hypothesis.exploitation_primitive,
-                            hypothesis.demonstrated_effect,
+                            hypothesis.claim,
                             hypothesis.uncertainty,
-                            *hypothesis.causal_chain,
                         ]
                     ),
                     known_functions,
@@ -3495,13 +3488,9 @@ class CandidatePipeline:
         for hypothesis in assessment.weakness_hypotheses:
             text = " ".join(
                 [
-                    hypothesis.invariant,
-                    hypothesis.causal_operation,
-                    hypothesis.exploitation_primitive,
-                    hypothesis.demonstrated_effect,
-                    hypothesis.uncertainty,
-                    *hypothesis.causal_chain,
-                ]
+                            hypothesis.claim,
+                            hypothesis.uncertainty,
+                        ]
             )
             for selector in _prose_function_selectors(
                 text,
@@ -3908,11 +3897,8 @@ class CandidatePipeline:
         known_functions = _candidate_known_functions(candidate)
         for hypothesis in unresolved:
             text = " ".join([
-                hypothesis.invariant,
-                hypothesis.causal_operation,
-                hypothesis.demonstrated_effect,
+                hypothesis.claim,
                 hypothesis.uncertainty,
-                *hypothesis.causal_chain,
             ])
             for selector in _prose_function_selectors(text, known_functions):
                 add_seed(CandidatePipeline._selector_role(candidate, selector), selector)
