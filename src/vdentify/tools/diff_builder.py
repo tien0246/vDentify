@@ -42,15 +42,13 @@ def candidate_order_key(candidate: dict) -> tuple[float, float, int, int]:
     )
 
 
-def build_deterministic_candidate_seed_from_mcp(
+def _load_all_matched_functions_from_mcp(
     diff_tools: list,
     diff_path: str,
     vuln_export: str,
     patched_export: str,
-    count: int | None,
-    min_confidence: float,
 ) -> list[dict]:
-    """Build MCP candidates according to :data:`CANDIDATE_ORDERING_CONTRACT`."""
+    """Fetch every BinDiff match once, including similarity-1.0 name pairs."""
     from vdentify.tools.codeql_builder import call_tool, parse_json_payload
 
     tools_by_name = {tool.name: tool for tool in diff_tools}
@@ -64,18 +62,42 @@ def build_deterministic_candidate_seed_from_mcp(
         diff_path=diff_path,
         primary_export_path=vuln_export,
         secondary_export_path=patched_export,
-        # Normalize and limit locally so old and new MCP servers cannot change
-        # selection by truncating under a different ordering contract.
         count=None,
-        min_confidence=min_confidence,
-        max_similarity=1.0,
+        min_confidence=0.0,
+        # The MCP contract uses an exclusive upper bound. A value just above one
+        # includes exact matches so their renamed callees can be canonicalized, while
+        # candidate selection below still excludes similarity == 1.0 locally.
+        max_similarity=1.000001,
     )
-
     payload = parse_json_payload(raw)
     if payload.get("status") != "success":
         raise RuntimeError(payload.get("error", "unknown diff MCP error"))
+    return list(payload.get("matched_functions", []))
 
-    matched = sorted(payload.get("matched_functions", []), key=candidate_order_key)
+
+def build_function_name_map(matched_functions: list[dict]) -> dict[str, str]:
+    """Map unambiguous after-side BinDiff function names to before-side names."""
+    candidates: dict[str, set[str]] = {}
+    for match in matched_functions:
+        before_name = str(match.get("primary_name", "")).strip()
+        after_name = str(match.get("secondary_name", "")).strip()
+        if not before_name or not after_name:
+            continue
+        candidates.setdefault(after_name, set()).add(before_name)
+    return {
+        after_name: next(iter(before_names))
+        for after_name, before_names in candidates.items()
+        if len(before_names) == 1
+    }
+
+
+def _select_candidate_matches(
+    matched_functions: list[dict],
+    *,
+    count: int | None,
+    min_confidence: float,
+) -> list[dict]:
+    matched = sorted(matched_functions, key=candidate_order_key)
     cleaned: list[dict] = []
     seen: set[tuple[int, int]] = set()
     for cand in matched:
@@ -92,17 +114,39 @@ def build_deterministic_candidate_seed_from_mcp(
             continue
         seen.add(key)
         cleaned.append(cand)
-
     return cleaned if count is None else cleaned[:count]
 
 
-def build_deterministic_diff_result_from_mcp(
+def build_deterministic_candidate_seed_from_mcp(
     diff_tools: list,
     diff_path: str,
     vuln_export: str,
     patched_export: str,
     count: int | None,
     min_confidence: float,
+) -> list[dict]:
+    """Build MCP candidates according to :data:`CANDIDATE_ORDERING_CONTRACT`."""
+    matched = _load_all_matched_functions_from_mcp(
+        diff_tools,
+        diff_path,
+        vuln_export,
+        patched_export,
+    )
+    return _select_candidate_matches(
+        matched,
+        count=count,
+        min_confidence=min_confidence,
+    )
+
+
+def _build_deterministic_diff_result_from_matches(
+    diff_tools: list,
+    diff_path: str,
+    vuln_export: str,
+    patched_export: str,
+    count: int | None,
+    min_confidence: float,
+    matched_functions: list[dict],
 ) -> DiffCheckResult | None:
     """Build a complete DiffCheckResult deterministically from MCP tools.
 
@@ -118,12 +162,9 @@ def build_deterministic_diff_result_from_mcp(
     )
     from vdentify.tools.codeql_builder import call_tool, parse_json_payload
 
-    # Build candidate list
-    candidates_raw = build_deterministic_candidate_seed_from_mcp(
-        diff_tools=diff_tools,
-        diff_path=diff_path,
-        vuln_export=vuln_export,
-        patched_export=patched_export,
+    # Build candidate list from the same complete match set used for name mapping.
+    candidates_raw = _select_candidate_matches(
+        matched_functions,
         count=count,
         min_confidence=min_confidence,
     )
@@ -180,6 +221,53 @@ def build_deterministic_diff_result_from_mcp(
         unmatched_functions=unmatched_funcs,
         summary=summary_text,
     )
+
+
+def build_deterministic_diff_result_with_name_map_from_mcp(
+    diff_tools: list,
+    diff_path: str,
+    vuln_export: str,
+    patched_export: str,
+    count: int | None,
+    min_confidence: float,
+) -> tuple[DiffCheckResult | None, dict[str, str]]:
+    """Build deterministic candidates and the global BinDiff after→before name map."""
+    matched = _load_all_matched_functions_from_mcp(
+        diff_tools,
+        diff_path,
+        vuln_export,
+        patched_export,
+    )
+    result = _build_deterministic_diff_result_from_matches(
+        diff_tools=diff_tools,
+        diff_path=diff_path,
+        vuln_export=vuln_export,
+        patched_export=patched_export,
+        count=count,
+        min_confidence=min_confidence,
+        matched_functions=matched,
+    )
+    return result, build_function_name_map(matched)
+
+
+def build_deterministic_diff_result_from_mcp(
+    diff_tools: list,
+    diff_path: str,
+    vuln_export: str,
+    patched_export: str,
+    count: int | None,
+    min_confidence: float,
+) -> DiffCheckResult | None:
+    """Backward-compatible result-only wrapper."""
+    result, _ = build_deterministic_diff_result_with_name_map_from_mcp(
+        diff_tools=diff_tools,
+        diff_path=diff_path,
+        vuln_export=vuln_export,
+        patched_export=patched_export,
+        count=count,
+        min_confidence=min_confidence,
+    )
+    return result
 
 
 def build_unmatched_functions_from_mcp(

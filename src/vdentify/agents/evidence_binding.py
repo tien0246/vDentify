@@ -342,7 +342,6 @@ INTERNAL_IDENTIFIER_KEYS = frozenset({
     "evidence_ids",
     "conclusion_evidence_ids",
     "hypothesis_id",
-    "change_ids",
     "candidate_id",
 })
 """Pipeline-owned identifier keys that never appear in a prompt.

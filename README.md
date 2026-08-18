@@ -8,9 +8,9 @@
 
 ## Features
 
-- **Per-candidate evidence-first pipeline** - each changed function is investigated and classified in an isolated LLM context (investigation → classification → evidence report)
+- **Per-candidate evidence-first pipeline** - each changed function is investigated and classified in an isolated LLM context (investigation → classification), then assembled into a deterministic report
 - **Deterministic seeding & gating** - BinDiff candidate selection and compact evidence gathering run without any LLM; every report finding must trace back to a candidate assessment
-- **Frontier expansion** - deterministically pulls in changed call-neighbours of findings and patched-only functions for further analysis rounds (default 1 round)
+- **Optional frontier expansion** - can pull in changed call-neighbours of findings and patched-only functions for further analysis rounds (disabled by default)
 - **Cross-function correlation** - evidence-backed merges link a source in one function to a sink in another without loosening anti-hallucination guards
 - **Docker-based binary analysis** - IDA + BinExport + BinDiff + TRAP + CodeQL in a container
 - **MCP integration** - query-only servers for BinDiff results and CodeQL databases
@@ -53,18 +53,18 @@ INPUT: V_vuln + V_patched (ELF x86_64 binaries)
 │       requests (bounded deterministic rounds)│
 │    ② Classification → findings + scoped CWE  │
 │                                              │
-│  Frontier expansion (default 1 round):       │
+│  Optional frontier expansion (default 0):    │
 │    changed neighbours + patched-only funcs   │
 └──────────────────┬──────────────────────────┘
                    │
                    ▼
 ┌─────────────────────────────────────────────┐
-│  Evidence Report Crew (LLM) + finalization   │
+│  Deterministic report + finalization          │
 │                                              │
-│  • Write VulnerabilityReport from classified │
-│    candidate findings                        │
-│  • Validate provenance and                   │
-│    remove unsupported source/sink claims     │
+│  • Copy classified candidate findings        │
+│  • Build compact aggregate narrative         │
+│  • Validate provenance and remove            │
+│    unsupported source/sink claims            │
 └──────────────────┬──────────────────────────┘
                    ▼
          VulnerabilityReport (structured output)
@@ -79,7 +79,7 @@ evidence gathering run first, in the CLI, with no LLM):
 |-------|--------------|-------|--------|
 | ① Investigation | `create_candidate_investigation_crew` | BinQL MCP | `CandidateInvestigation` |
 | ② Classification | `create_candidate_classification_crew` | None (scoped CWE) | `CandidateAssessment` |
-| ③ Report | `create_evidence_report_crew` | None (synthesis) | `VulnerabilityReport` |
+| ③ Report | deterministic CLI builder | None | `VulnerabilityReport` |
 
 See [docs/agents.md](docs/agents.md) for the full per-stage description.
 
@@ -91,9 +91,9 @@ src/vdentify/
 ├── tui_launcher.py            # Launches the Bun/OpenTUI frontend
 ├── runtime/                   # Structured event contract and NDJSON backend
 ├── agents/                    # Per-candidate analysis pipeline
-│   ├── crew.py                # Investigation / classification / report crews
+│   ├── crew.py                # Investigation / classification crews
 │   ├── candidate_pipeline.py  # CandidatePipeline (per-candidate state machine)
-│   ├── analysis_loop.py       # Report finalization + quality scoring
+│   ├── analysis_loop.py       # Deterministic report provenance finalization
 │   ├── llm_hooks.py           # LLM call logging & tool-call counters
 │   └── tasks/                 # Task definitions
 ├── tools/                     # Shared tool modules
@@ -146,7 +146,7 @@ vdentify --vuln ./bins/vulnerable --patched ./bins/patched --output-json report.
 # Analyze more candidate functions
 vdentify --vuln ./bins/vulnerable --patched ./bins/patched --count 20
 
-# Control frontier expansion (0 disables; default 1 round)
+# Frontier expansion is opt-in (default 0; set a positive depth to enable)
 vdentify --vuln ./bins/vulnerable --patched ./bins/patched --expand-depth 0
 
 # Skip preprocessing (use pre-computed outputs)

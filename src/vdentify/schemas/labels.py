@@ -1,26 +1,8 @@
 """Short model-facing labels for pipeline-owned identifiers.
 
-An agent is never asked to author or copy an opaque identifier. A ``hypothesis_id``
-is the leading 24 hex characters of a content digest and a ``change_id`` is a full
-sha256: both are unreadable, and one wrong character is indistinguishable from a
-different record. Those digests key the append-only hypothesis ledger, so a garbled
-one either invents a second identity for one claim or resolves to nothing and drops
-a finding that the evidence supported.
-
-Every identifier an agent has to *name* is therefore presented as a short label —
-``H1``, ``C2`` — enumerated in the same prompt that asks for it. A label is short
-enough to copy reliably, and a wrong one falls outside the enumerated set instead of
-looking like another record, so the task guardrail can reject it and re-prompt before
-the round is spent. Resolution back to the digest happens here, in code.
-
-This is the same rule :mod:`vdentify.agents.evidence_binding` applies to
-``evidence_id``, which agents cite by ``(role, function)`` natural key rather than by
-identifier. Labels cover the identifiers that have no natural key: a hypothesis is
-identified by the text of a causal claim, and a semantic change unit by a normalized
-edit shape, neither of which an agent can restate exactly.
-
-Lives in the schemas package because the label patterns are part of the model
-contract that :mod:`vdentify.schemas.models` declares.
+Hypothesis identities remain opaque digests and are exposed to agents as ``H<n>``.
+Normalized pseudocode hunks already own direct candidate-local ``D<n>`` labels, so
+they need no digest indirection.
 """
 
 from __future__ import annotations
@@ -30,10 +12,10 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
 
-    from vdentify.schemas.models import HypothesisRevision, SemanticChangeUnit
+    from vdentify.schemas.models import HypothesisRevision
 
 HYPOTHESIS_LABEL_PREFIX = "H"
-CHANGE_LABEL_PREFIX = "C"
+DIFF_HUNK_LABEL_PREFIX = "D"
 
 HYPOTHESIS_LABEL_PATTERN = r"^H[1-9][0-9]*$"
 """Pattern for a required hypothesis label."""
@@ -52,8 +34,8 @@ cleared field is still written to the checkpoint, so a pattern that refused the
 empty string refused the pipeline's own record on the way back in.
 """
 
-CHANGE_LABEL_PATTERN = r"^C[1-9][0-9]*$"
-"""Pattern for a semantic change label."""
+DIFF_HUNK_LABEL_PATTERN = r"^D[1-9][0-9]*$"
+"""Pattern for a candidate-local normalized pseudocode diff hunk label."""
 
 
 def hypothesis_labels(
@@ -91,18 +73,6 @@ def finding_shape_ready(revision: HypothesisRevision) -> bool:
         and revision.exploitation_primitive
         and len(revision.causal_chain) >= CAUSAL_CHAIN_MIN_STEPS,
     )
-
-
-def change_labels(units: Sequence[SemanticChangeUnit]) -> dict[str, str]:
-    """Map ``C<n>`` to each semantic change unit the candidate carries."""
-    labels: dict[str, str] = {}
-    seen: set[str] = set()
-    for unit in units:
-        if unit.change_id in seen:
-            continue
-        seen.add(unit.change_id)
-        labels[f"{CHANGE_LABEL_PREFIX}{len(labels) + 1}"] = unit.change_id
-    return labels
 
 
 def label_of(labels: dict[str, str], identifier: str) -> str:

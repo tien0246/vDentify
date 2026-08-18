@@ -292,7 +292,6 @@ class LLMConfig(BaseModel):
 
 _APP_FIELD_ALIASES = {
     "VDENTIFY_MAX_REFINEMENT_ITERATIONS": "max_evidence_rounds",
-    "VDENTIFY_LOOP_ACCEPT_THRESHOLD": "report_quality_threshold",
 }
 """Retired environment variable names, still honored so existing .env files work."""
 
@@ -314,14 +313,10 @@ class AppConfig(BaseModel):
     candidate_function_count: int = Field(default=10, gt=0)
     candidate_concurrency: int = Field(default=1, gt=0)
     deterministic_seed_min_confidence: float = Field(default=0.2, ge=0.0, le=1.0)
-    # Named for what they do. The former names described a report-refinement loop
-    # that no longer exists: max_refinement_iterations bounds a candidate's
-    # evidence rounds, and the threshold only labels the final report's quality
-    # score — nothing re-runs when it is not met. The old environment variables
-    # remain accepted (see _APP_FIELD_ALIASES).
-    max_evidence_rounds: int = Field(default=2, ge=0)
-    report_quality_threshold: float = Field(default=0.7, ge=0.0, le=1.0)
-    expand_frontier_depth: int = Field(default=1, ge=0)
+    # Two evidence rounds are the complete candidate reasoning budget: one initial
+    # investigation and at most one evidence-backed retry.
+    max_evidence_rounds: int = Field(default=2, ge=1, le=2)
+    expand_frontier_depth: int = Field(default=0, ge=0)
     expand_max_new_functions: int = Field(default=15, gt=0)
 
     # Benchmark
@@ -372,7 +367,6 @@ class AppConfig(BaseModel):
             "VDENTIFY_CANDIDATE_CONCURRENCY": "candidate_concurrency",
             "VDENTIFY_DETERMINISTIC_SEED_MIN_CONFIDENCE": "deterministic_seed_min_confidence",
             "VDENTIFY_MAX_EVIDENCE_ROUNDS": "max_evidence_rounds",
-            "VDENTIFY_REPORT_QUALITY_THRESHOLD": "report_quality_threshold",
             "VDENTIFY_EXPAND_FRONTIER_DEPTH": "expand_frontier_depth",
             "VDENTIFY_EXPAND_MAX_NEW_FUNCTIONS": "expand_max_new_functions",
             "VDENTIFY_BENCHMARK_CONCURRENCY": "benchmark_concurrency",

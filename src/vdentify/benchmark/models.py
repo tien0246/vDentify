@@ -199,4 +199,5 @@ class CaseScore(BaseModel):
     family_false_negative: int = Field(default=0, ge=0)
     agent_errors: int = Field(default=0, ge=0)
     pipeline_limitations: int = Field(default=0, ge=0)
+    report_quality_score: float = Field(default=0.0, ge=0.0, le=1.0)
     performance: PerformanceRecord = Field(default_factory=PerformanceRecord)

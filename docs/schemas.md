@@ -74,17 +74,17 @@ boundary.
 | `confidence` | `float` | required, `0.0 ≤ x ≤ 1.0` | BinDiff confidence |
 | `before` | `FunctionSideEvidence \| None` | `None` | Vulnerable-side metadata |
 | `after` | `FunctionSideEvidence \| None` | `None` | Patched-side metadata |
-| `structured_diff_hunks` | `list[CodeDiffHunk]` | `[]` | Bounded changed regions of the paired CTree root-operation diff, with local-variable spelling normalized across the pair |
+| `pseudocode_diff_hunks` | `list[PseudocodeDiffHunk]` | `[]` | Grouped before/after pseudocode changes after conservative normalization |
 | `changed_evidence` | `list[Literal[...]]` | `[]` | Which representations differ: `function`, `pseudocode`, `assembly`, `call_graph`, `strings`, `analysis_status` |
-| `added_callers` | `list[str]` | `[]` | Callers present only in the patched binary |
-| `removed_callers` | `list[str]` | `[]` | Callers present only in the vulnerable binary |
-| `added_callees` | `list[str]` | `[]` | Callees present only in the patched binary |
-| `removed_callees` | `list[str]` | `[]` | Callees present only in the vulnerable binary |
-| `added_strings` | `list[str]` | `[]` | String references added by the patch |
-| `removed_strings` | `list[str]` | `[]` | String references removed by the patch |
-| `has_more_structured_diff_hunks` | `bool` | `False` | Whether hunks were truncated |
+| `added_callers` / `removed_callers` | `list[str]` | `[]` | Canonicalized call-graph deltas |
+| `added_callees` / `removed_callees` | `list[str]` | `[]` | Canonicalized callee deltas |
+| `added_strings` / `removed_strings` | `list[str]` | `[]` | String-reference deltas |
+| `has_more_pseudocode_diff_hunks` | `bool` | `False` | Whether additional hunks were not returned |
 | `targeted_evidence` | `list[TargetedEvidence]` | `[]` | Work-order results merged into the candidate |
-| `change_units` | `list[SemanticChangeUnit]` | `[]` | Semantic operations attributed to this candidate |
+
+The after-side function/caller/callee names are canonicalized through the global BinDiff
+mapping before comparison. Pseudocode normalization intentionally does **not** normalize
+locals, constants, operators, casts, types, member offsets, or string literals.
 
 ### `FunctionSideEvidence`
 
@@ -101,32 +101,16 @@ function name and address, `kind` (`decompiled_code`, `type_context`, `value_flo
 payload and parsed into `FunctionSideEvidence.code_reference`; the analyst cites its
 `evidence_id` rather than reproducing content.
 
-### `CodeDiffHunk`
+### `PseudocodeDiffHunk`
 
-A bounded changed region: `before_start`/`before_end`, `after_start`/`after_end`, the
-`lines` themselves, and `truncated`. All bounds are `ge=0`.
+It contains a candidate-local `label` (`D1`, `D2`, ...),
+`before_start`/`before_end`, `after_start`/`after_end`, readable `lines`, and `truncated`.
+All bounds are non-negative.
 
-Two further fields are deterministic derivations the orchestrator consumes and
-`_labelled_evidence_context` strips before the hunk reaches an agent, so neither is ever
-part of what the analyst is shown:
-
-- `semantic_fingerprint`: opaque hash of the changed canonical CTree operations, with
-  local indices abstracted, used to group identical changes across candidates.
-- `selection_signals`: `list[StructuredSignalProfile]`, one per side that changed. Each
-  carries `side`, the extractor-emitted `signals` (`arithmetic`, `call`, `comparison`,
-  `control`, `conversion`, `loop`, `memory_access`, `memory_write`, `return`, `update`),
-  and an `operation_count` (`ge=1`). Read only by
-  `vdentify.agents.analysis_skill_selection` to pick candidate-local analysis procedures.
-
-### `SemanticChangeUnit` / `SemanticChangeInstance`
-
-`_attach_semantic_changes` groups the CTree operation delta so that repeated identical
-patch operations collapse into one content-addressed unit. A `SemanticChangeUnit` carries
-`change_id`, `fingerprint`, at least one `SemanticChangeInstance`, an `occurrence_count`
-(`ge=1`), and a `provenance` of `normalized_ctree` or `representation_delta`. Each
-instance names the `candidate_id`, the affected line ranges, and which representations
-show the change. The `change_id` is what a hypothesis' `change_ids` and the negative-review scoping in
-`CandidatePipeline._negative_review_requirements` refer to.
+The hunk is a grouped text diff rather than a structural-tree fingerprint. Its comparison key ignores only
+conservative formatting/address-comment noise and BinDiff-matched after-side function-name
+renames. The readable lines remain pseudocode-like so the analyst can reason directly from
+the changed operations.
 
 ### `FunctionAnalysisStatus`
 
@@ -141,10 +125,9 @@ function, so it could not enter analysis. Recorded rather than silently dropped.
 
 ### `EvidenceBundle`
 
-The container for one frontier round: `candidates`, `semantic_noops` (matched functions
-with no delta, kept for metrics but excluded from LLM analysis), a
-`source_candidate_digest` of the unfiltered batch, `unresolved_identities`, and
-`semantic_changes` across the whole frontier.
+The container for one evidence batch: `candidates`, `semantic_noops` (matched functions
+with no representation delta, kept for metrics but excluded from LLM analysis), a
+`source_candidate_digest` of the unfiltered batch, and `unresolved_identities`.
 
 ---
 
@@ -199,14 +182,14 @@ and `evidence_ids`.
 ### `CandidateRunMetrics`
 
 Non-negative counters for one candidate: rounds, elapsed seconds, tool calls, prompt /
-completion / total tokens, evidence records, hypothesis revisions, and semantic changes
-covered. Aggregated by the CLI into `analysis-metrics.json`.
+completion / total tokens, evidence records, and hypothesis revisions. Aggregated by the
+CLI into `analysis-metrics.json`.
 
 ### `HypothesisRevision`
 
 The append-only ledger entry: `hypothesis_id`, `action` (`propose`, `support`,
 `refute`), `invariant`, `causal_operation`, `exploitation_primitive`,
-`demonstrated_effect`, `causal_chain`, `candidate_cwe_ids` (1–6), `change_ids`,
+`demonstrated_effect`, `causal_chain`, `candidate_cwe_ids` (1–6), `diff_hunk_labels`,
 `evidence_refs`, `evidence_ids`, `uncertainty`. `WeaknessHypothesis` subclasses it to
 add descriptions, defaults, and validators for LLM output.
 
@@ -234,32 +217,21 @@ label by `vdentify.cli._resolve_investigation_labels`.
 
 ### Labels — `vdentify.schemas.labels`
 
-No agent authors or copies a pipeline identifier. A `hypothesis_id` is 24 hex
-characters of a content digest and a `change_id` is a full sha256; one wrong character
-is indistinguishable from a different record, and those digests key the append-only
-ledger. A garbled one either invents a second identity for one claim or resolves to
-nothing and drops a finding the evidence supported.
-
-Every identifier an agent has to *name* is therefore enumerated in the prompt as a
-short label and resolved back in code:
+Opaque pipeline identifiers are not model-facing. Hypotheses use short prompt labels, while
+pseudocode changes already carry deterministic candidate-local labels:
 
 | Label | Space | Named in | Pattern |
 |-------|-------|----------|---------|
 | `H<n>` | distinct hypotheses, first-appearance order | `WeaknessHypothesis.refines`, `HypothesisRefutation.hypothesis_label`, `VulnerabilityFinding.hypothesis_label`, `CweAdjudication.hypothesis_label` | `^H[1-9][0-9]*$` |
-| `C<n>` | the candidate's `change_units` | `WeaknessHypothesis.change_labels` | `^C[1-9][0-9]*$` |
+| `D<n>` | the candidate's `pseudocode_diff_hunks` | `WeaknessHypothesis.diff_hunk_labels` | `^D[1-9][0-9]*$` |
 
-Revisions of one claim share a label: the label names the claim, and the revisions are
-its history. A label outside the enumerated set is rejected by the task guardrail
-(`crew._typed_output_guardrail`), which re-prompts with the valid set before the round
-is spent — the point of the design, since downstream an unresolved reference is either
-a discarded round or a silently dropped finding.
+Revisions of one claim share an `H<n>` label. `D<n>` labels are stable only inside one
+candidate and identify the pseudocode hunks that a hypothesis explains. A label outside
+the enumerated set is rejected by the task guardrail before the round is accepted.
 
-`evidence_binding.strip_internal_identifiers` keeps `candidate_id`, `hypothesis_id`,
-`change_ids`, `evidence_id`, `evidence_ids`, and `conclusion_evidence_ids` out of every
-prompt: `SkipJsonSchema` hides a field from the schema an agent must satisfy, but
-`model_dump` still emits it, and reading a digest is the first step to quoting it back.
-
----
+`evidence_binding.strip_internal_identifiers` keeps opaque `candidate_id`, `hypothesis_id`,
+`evidence_id`, `evidence_ids`, and `conclusion_evidence_ids` out of model prompts; these
+are bound deterministically from candidate-owned evidence after parsing.
 
 ## Stage ① — Investigation Output
 
@@ -275,7 +247,7 @@ The stage's `output_pydantic`.
 | `analyses` | `list[DeepAnalysisEntry]` | required | Per-function change analysis |
 | `weakness_hypotheses` | `list[WeaknessHypothesis]` | `[]` | Code-supported security concerns |
 | `hypothesis_refutations` | `list[HypothesisRefutation]` | `[]` | Earlier hypotheses this round's evidence contradicts |
-| `procedure_refutations` | `list[AnalysisProcedureRefutation]` | `[]` | Evidence-backed reasons selected procedures do not apply; `absence_of_evidence` records keep the procedure open |
+| `procedure_refutations` | `list[AnalysisProcedureRefutation]` | `[]` | Evidence-backed reasons a considered procedure does not apply; `absence_of_evidence` records keep the procedure open |
 | `evidence_requests` | `list[EvidenceRequest]` | `[]` | Gaps to fill before the next round |
 | `conclusion` | `Literal["supported","rejected","unresolved"]` | `"unresolved"` | Round outcome |
 | `conclusion_reason` | `str` | `""` | Rationale; `min_length=20` when `rejected` |
@@ -283,10 +255,10 @@ The stage's `output_pydantic`.
 `validate_conclusion` aggregates `WeaknessHypothesis.evidence_status`: any supported
 hypothesis makes the conclusion supported; otherwise hypotheses, requests, or an
 `absence_of_evidence` procedure record make it unresolved, and none of those makes it
-rejected. A procedure recorded as refuted for absence of evidence is an obligation the
-round left open — the deterministic frontier still owes it evidence — so it can never
-dismiss a candidate; only a positively contradicted procedure (`contradictory_evidence`
-with a named `contradicts_fact`) closes one. The validator also rejects a round that
+rejected. A procedure recorded with `absence_of_evidence` is a gap the round left open, so it can
+never dismiss a candidate. The analyst should emit a concrete evidence request when the
+gap is closable; only positively contradicted evidence (`contradictory_evidence` with a
+named `contradicts_fact`) closes the procedure. The validator also rejects a round that
 both refutes a label and continues it through `refines`. The
 comparison runs in label space because that is the only space both sides share at parse
 time — comparing derived `hypothesis_id` values could not detect it at all, since
@@ -315,20 +287,19 @@ A candidate weakness awaiting taxonomy comparison. Subclass of `HypothesisRevisi
 | `causal_chain` | `list[str]` | `[]` | Ordered steps from violation to effect; `CAUSAL_CHAIN_MIN_STEPS` for a classifiable claim |
 | `chain_terminal_cwe_id` | `str` | `""` | Weakness semantics established by the final causal step; may be empty while unresolved |
 | `candidate_cwe_ids` | `list[str]` | required, 1–6 entries | Retrieval keys, not classifications |
-| `change_labels` | `list[str]` | `[]` | Labels of the change units this claim explains |
-| `change_ids` | `list[str]` | `[]` | `SkipJsonSchema`; resolved from `change_labels` |
+| `diff_hunk_labels` | `list[str]` | `[]` | Candidate-local `D<n>` pseudocode hunks this claim explains |
 | `evidence_refs` | `list[HypothesisEvidenceRef]` | `[]` | Records this hypothesis relies on, cited by side and function |
 | `evidence_ids` | `list[str]` | `[]` | Resolved from `evidence_refs`; pipeline-assigned |
 | `uncertainty` | `str` | `""` | Evidence gap distinguishing the alternatives |
 | `frontier_requests` | `list[EvidenceRequest]` | `[]` | Executable requests for this unresolved hypothesis' missing semantic edges |
-| `procedure_ids` | `list[str]` | `[]` | Pre-activated procedures whose obligations this hypothesis evaluates |
+| `procedure_ids` | `list[str]` | `[]` | On-demand analysis procedures whose obligations this hypothesis evaluates |
 
 Validators:
 
 - `validate_candidate_cwe_ids` (field validator) accepts `CWE-<digits>` case-insensitively,
   strips leading zeros so `CWE-0416` normalises to `CWE-416`, deduplicates while
   preserving order, and raises `ValueError` on anything else.
-- `validate_change_labels` (field validator) requires `C<n>` form and deduplicates.
+- `validate_diff_hunk_labels` (field validator) requires `D<n>` form and deduplicates.
 - `scope_covers_the_chain_terminal` (model validator) canonicalises
   `chain_terminal_cwe_id` and appends it to `candidate_cwe_ids` when it is absent, so
   an established terminal record is always in the classification scope.
@@ -342,13 +313,10 @@ Validators:
   the identity of the claim the label names, so a refinement continues one hypothesis
   instead of forking a competing one while the original stays unrefuted.
 
-`change_labels` is what makes `change_ids` a per-hypothesis claim. Every hypothesis
-used to be handed the candidate's entire `change_id` list, because nothing ever asked
-which change a claim explained. `_gate_findings` reads that list as "the changes this
-finding claims" and keeps one finding per change, so identical lists meant the first
-finding claimed every change and every sibling was dropped: a candidate with semantic
-change units could report at most one weakness, however many independent ones its
-evidence established.
+`diff_hunk_labels` scopes each hypothesis to the concrete normalized pseudocode hunks it
+explains. When the candidate has pseudocode hunks, a proposed or supported hypothesis must
+name at least one valid `D<n>` label; this prevents one claim from silently absorbing every
+change in the function.
 
 ### `DeepAnalysisEntry`
 
@@ -358,8 +326,8 @@ carries no CWE or severity — classification is a separate stage.
 
 ### `DeepAnalysisResult`
 
-`analyses` plus `total_functions_explored`. Used by the report crew to present the
-accumulated investigation results to the report writer.
+`analyses` plus `total_functions_explored`. Retained as the aggregate analysis container
+used by deterministic report assembly and output formatting.
 
 ---
 
@@ -485,47 +453,24 @@ state_transition, lifetime, check, dereference, cleanup, …), an `evidence_id`
 
 ## Stage ③ — Report Output
 
-Produced by `create_evidence_report_crew`: application code embeds the classified
-candidate findings in the task for the report writer (LLM key `report_writer`), which
-emits `VulnerabilityReport`. The report writer is skipped when there are no findings.
+The CLI builds `VulnerabilityReport` deterministically from reportable
+`CandidateAssessment` records. There is no report-writing LLM stage in the primary path.
 
 ### `VulnAnalysisResult`
 
-A list of independently classified candidate `findings`. Application code constructs
-this closed set for the report task; the report writer cannot add a merge stage.
+A list of independently classified candidate `findings`, retained as an aggregate model.
 
 ### `PatchDescription`
 
-`what_changed` and `how_it_fixes`, both required. Written by the report writer from the
-investigation analyses.
+`what_changed` and `how_it_fixes`, both required. The deterministic builder uses the
+candidate's `change_description` when available and deliberately avoids asserting a
+stronger repair mechanism than the classified static evidence supports.
 
 ### `VulnerabilityReportEntry`
 
-One vulnerability in the final report.
-
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `function_name` | `str` | required | Affected function |
-| `function_address` | `str` | required | Hex address |
-| `vulnerability_type` | `str` | required, `min_length=3` | Vulnerability class |
-| `cwe_id` | `str` | required | CWE identifier |
-| `root_cause` | `str` | required, `min_length=10` | Root cause |
-| `patch_description` | `PatchDescription` | required | What changed and how it fixes |
-| `severity` | `SeverityLevel` | required | Severity classification |
-| `exploitability` | `str` | required, `min_length=5` | Exploitability assessment |
-| `attack_vectors` | `list[str]` | required, `min_length=1` | Attack vectors |
-| `source_function` | `str \| None` | `None` | Input source / entry point |
-| `sink_function` | `str \| None` | `None` | Sink operation |
-| `call_chain` | `list[str]` | `[]` | Ordered reachability chain |
-| `edge_evidence` | `list[CallEdgeEvidence]` | `[]` | Evidence per call-chain transition |
-| `ordered_evidence` | `list[StaticEvidenceStep]` | `[]` | Ordered static events |
-| `confidence` | `float \| None` | `None`, `0.0 ≤ x ≤ 1.0` | Agent confidence |
-| `analysis_status` | `Literal["supported","unresolved"]` | `"unresolved"` | `SkipJsonSchema`; re-pinned from the candidate finding |
-| `feature_context` | `str` | `""` | Affected subsystem |
-| `exploitation_primitive` | `str` | `""` | Exploitation primitive |
-| `trigger_analysis` | `str` | `""` | How to trigger from external input |
-
-`validate_cwe_format` requires `CWE-NNN`.
+One vulnerability in the final report. Classification, root-cause, severity, call-chain,
+ordered-evidence, source/sink, confidence, and CWE fields are copied from the source
+`VulnerabilityFinding`; `patch_description` is added by the deterministic report builder.
 
 ### `VulnerabilityReport`
 
@@ -533,24 +478,20 @@ The final structured output of the pipeline.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `executive_summary` | `str` | required | High-level summary of all findings |
+| `executive_summary` | `str` | required | Deterministic aggregate summary |
 | `binary_info` | `str` | required | Target binary metadata |
 | `total_findings` | `int` | required (overwritten) | Set to `len(findings)` by a validator |
-| `findings` | `list[VulnerabilityReportEntry]` | required | Detailed entries |
-| `overall_risk_assessment` | `str` | required | Overall risk evaluation |
-| `recommendations` | `list[str]` | `[]` | Remediation recommendations |
+| `findings` | `list[VulnerabilityReportEntry]` | required | Detailed entries copied from reportable assessments |
+| `overall_risk_assessment` | `str` | required | Aggregate risk statement |
+| `recommendations` | `list[str]` | `[]` | Evidence-bounded recommendations |
 | `analysis_diagnostics` | `SkipJsonSchema[list[AnalysisDiagnostic]]` | `[]` | Agent errors and pipeline limitations |
-| `analysis_quality` | `SkipJsonSchema[AnalysisQuality \| None]` | `None` | Final quality score |
-| `unresolved_hypotheses` | `SkipJsonSchema[int]` | `0` | Unresolved security hypotheses retained across candidates |
+| `unresolved_hypotheses` | `SkipJsonSchema[int]` | `0` | Retained unresolved hypotheses |
+| `unresolved_hypothesis_summaries` | `SkipJsonSchema[list[str]]` | `[]` | Short descriptions of unresolved hypotheses |
 | `analysis_incomplete` | `SkipJsonSchema[bool]` | `False` | Whether unresolved hypotheses or pipeline gaps remain |
 
-`sync_total_findings` is a model validator that always overwrites `total_findings` with
-`len(findings)`, so the field cannot disagree with the list even if the LLM miscounts.
-
-`analysis_diagnostics` and `analysis_quality` are annotated `SkipJsonSchema`: they are
-deliberately absent from the JSON schema shown to the LLM, and are filled in afterwards by
-deterministic finalization in `vdentify.agents.analysis_loop`. The LLM is never asked to
-grade its own output.
+`sync_total_findings` always overwrites `total_findings` with `len(findings)`. Finalization
+then validates that report findings match the reportable candidate findings exactly and
+removes unsupported source/sink claims that lack same-run local value-flow provenance.
 
 An empty `findings` list is not a clean verdict by itself. Renderers use
 `unresolved_hypotheses` and `analysis_incomplete` to distinguish “No reportable
@@ -560,22 +501,12 @@ vulnerabilities” from a completed clean result.
 
 `AnalysisDiagnostic` records `category`, a snake_case `code` matching
 `^[a-z][a-z0-9_]*$`, and a `message` (`min_length=10`). `DiagnosticCategory` is a string
-enum of `agent_error` (the model produced bad output) and `pipeline_limitation` (a
-capability was missing), so the two failure modes stay machine-distinguishable.
+enum of `agent_error` and `pipeline_limitation`, so bad model output and missing analysis
+capability remain machine-distinguishable.
 
-A supported investigation whose classification returned no finding reports which of the
-two applies. Evidence requests left outstanding mean the round ended with the classifier
-still waiting, and whether any tool could have served the request is a property of the
-pipeline, so that is `hypothesis_unclassified_pending_evidence`. No requests means it
-declined without asking, which its task forbids:
-`hypothesis_unclassified_without_reason`.
-
-### `AnalysisQuality`
-
-`score` and `acceptance_threshold` (both `0.0 ≤ x ≤ 1.0`) plus `meets_threshold`. Computed
-against `report_quality_threshold`; reported, not used to drive a re-run loop.
-
----
+Runtime report quality scoring was removed from this schema. The former heuristic now
+lives in `vdentify.benchmark.scoring` as evaluation-only `report_quality_score`; it does
+not gate or mutate production analysis.
 
 ## Example: Creating Models Programmatically
 

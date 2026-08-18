@@ -61,21 +61,20 @@ INPUT: V_vuln + V_patched (ELF x86_64 binaries)
 │     Findings + CWE + qualitative severity            │
 │     Output: CandidateAssessment                      │
 │                                                      │
-│  FRONTIER EXPANSION (default 1 round, no LLM select):│
+│  OPTIONAL FRONTIER EXPANSION (default 0):            │
 │     discover_frontier_functions: changed one-hop     │
 │     neighbours of findings + patched-only functions; │
-│     each round runs another CandidatePipeline.       │
+│     each enabled round runs another CandidatePipeline.│
 │                                                      │
-│  ⑤ Evidence Report Crew (LLM) ──────────────────→    │
-│     Write the report from classified findings        │
-│     Output: VulnerabilityReport                      │
+│  ⑤ Deterministic Report Assembly ───────────────→    │
+│     Copy reportable classified findings and build    │
+│     aggregate narrative; Output: VulnerabilityReport │
 │                                                      │
 │  DETERMINISTIC FINALIZATION:                         │
 │     _validate_report_provenance, then                 │
-│     finalize_tool_provenance → finalize_quality →    │
-│     synchronize_result: downgrade                    │
-│     unsupported source/sink claims,                  │
-│     attach diagnostics and a QualityScore.          │
+│     finalize_tool_provenance → synchronize_result:   │
+│     downgrade unsupported source/sink claims and     │
+│     attach diagnostics.                              │
 │                                                      │
 └──────────────────────┬──────────────────────────────┘
                        │
@@ -144,7 +143,7 @@ as `tui-result.json`.
 Scopes are backend-created work-unit identities. System scopes cover preprocessing, MCP
 startup/preflight, candidate selection, and compact evidence. Initial candidate scopes use
 `candidate:<id>:<stage>:r<round>`; frontier scopes prefix that identity with the frontier
-round. The report scope is `report:writer`, followed by explicit
+round. The report scope is `report:deterministic`, followed by explicit
 finalization scopes. A `ContextVar`-backed event context carries these identities safely
 through nested stages and concurrent candidate threads. The frontend never synthesizes a
 candidate or scope ID.
@@ -194,9 +193,9 @@ Binary Files → IDA Analysis → TRAP Files → CodeQL DB → BinQL MCP → Com
                                               │ Classification Agent (LLM) → CandidateAssessment         │
                                               └──────────────────────────────┬───────────────────────────┘
                                                                     │
-                                                    Frontier Expansion (default 1 round, no LLM select)
+                                                    Frontier Expansion (default 0; opt-in)
                                                                     │
-                                              Evidence Report Crew (LLM): correlate → VulnerabilityReport
+                                              Deterministic report assembly → VulnerabilityReport
                                                                     │
                                               Deterministic finalization (validate provenance, gate claims)
 ```
@@ -206,7 +205,7 @@ Binary Files → IDA Analysis → TRAP Files → CodeQL DB → BinQL MCP → Com
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--audit-all` | off | Audit all changed functions (not just top candidates) |
-| `--expand-depth N` | config (1) | Frontier-expansion rounds after the initial pass (0 disables) |
+| `--expand-depth N` | config (0) | Frontier-expansion rounds after the initial pass (0 disables) |
 | `--count N` | 10 | Max BinDiff candidates to analyze |
 
 ## Project Structure
@@ -262,12 +261,11 @@ vdentify/
 │   ├── agents/                      # CrewAI staged-agent pipeline
 │   │   ├── candidate_analyst.py     # Candidate investigation + classification
 │   │   ├── candidate_pipeline.py    # Per-candidate state machine
-│   │   ├── analysis_loop.py         # Deterministic finalization + quality scoring
+│   │   ├── analysis_loop.py         # Deterministic provenance finalization
 │   │   ├── llm_hooks.py             # LLM/tool call logging and counters
-│   │   ├── report_writer.py         # Report Writer Agent
 │   │   ├── crew.py                  # Active crew assembly
 │   │   └── tasks/                   # Task definitions
-│   │       └── report_writing_task.py
+│   │       └── report_writing_task.py # Legacy report-task API (not primary path)
 │   ├── runtime/                     # Structured event contract for the TUI
 │   │   ├── events.py                # EventEnvelope model and enums
 │   │   ├── event_context.py         # ContextVar-backed scope/candidate identity

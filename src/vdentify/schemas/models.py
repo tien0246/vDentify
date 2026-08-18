@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
 from vdentify.schemas.labels import (
-    CHANGE_LABEL_PATTERN,
+    DIFF_HUNK_LABEL_PATTERN,
     HYPOTHESIS_LABEL_PATTERN,
     OPTIONAL_HYPOTHESIS_LABEL_PATTERN,
 )
@@ -101,81 +101,19 @@ class EvidenceReference(BaseModel):
     content_digest: str = ""
 
 
-StructuredOperationSignal = Literal[
-    "arithmetic",
-    "call",
-    "comparison",
-    "control",
-    "conversion",
-    "loop",
-    "memory_access",
-    "memory_write",
-    "return",
-    "update",
-]
+class PseudocodeDiffHunk(BaseModel):
+    """One bounded hunk from lightly normalized before/after pseudocode."""
 
-
-class StructuredSignalProfile(BaseModel):
-    """Side-specific semantic facts derived from changed CTree operations."""
-
-    side: Literal["before", "after"]
-    signals: list[StructuredOperationSignal]
-    operation_count: int = Field(ge=1)
-
-
-class CodeDiffHunk(BaseModel):
-    """Bounded changed region from paired pseudocode."""
-
+    label: str = Field(
+        pattern=DIFF_HUNK_LABEL_PATTERN,
+        description="Stable candidate-local diff label (D1, D2, ...)",
+    )
     before_start: int = Field(ge=0)
     before_end: int = Field(ge=0)
     after_start: int = Field(ge=0)
     after_end: int = Field(ge=0)
     lines: list[str]
     truncated: bool = False
-    semantic_fingerprint: str = Field(
-        default="",
-        description=(
-            "Opaque fingerprint derived from canonical CTree operations; used "
-            "for deterministic grouping and omitted from the LLM context"
-        ),
-    )
-    selection_signals: list[StructuredSignalProfile] = Field(
-        default_factory=list,
-        description=(
-            "Deterministic CTree semantics used only to select candidate-local "
-            "analysis procedures; omitted from the LLM evidence context"
-        ),
-    )
-
-
-class SemanticChangeInstance(BaseModel):
-    """One concrete occurrence of a normalized semantic patch operation."""
-
-    candidate_id: str
-    before_start: int = Field(default=0, ge=0)
-    before_end: int = Field(default=0, ge=0)
-    after_start: int = Field(default=0, ge=0)
-    after_end: int = Field(default=0, ge=0)
-    representations: list[
-        Literal[
-            "function",
-            "pseudocode",
-            "assembly",
-            "call_graph",
-            "strings",
-            "analysis_status",
-        ]
-    ] = Field(default_factory=list)
-
-
-class SemanticChangeUnit(BaseModel):
-    """Content-addressed semantic operation shared by one or more patch instances."""
-
-    change_id: str
-    fingerprint: str
-    instances: list[SemanticChangeInstance] = Field(min_length=1)
-    occurrence_count: int = Field(ge=1)
-    provenance: Literal["normalized_ctree", "representation_delta"]
 
 
 class FunctionSideEvidence(BaseModel):
@@ -204,12 +142,11 @@ class FunctionEvidencePair(BaseModel):
     confidence: float = Field(ge=0.0, le=1.0)
     before: FunctionSideEvidence | None = None
     after: FunctionSideEvidence | None = None
-    structured_diff_hunks: list[CodeDiffHunk] = Field(
+    pseudocode_diff_hunks: list[PseudocodeDiffHunk] = Field(
         default_factory=list,
         description=(
-            "Paired CTree root-operation diff. Lines include the side and instruction "
-            "address, and are the structural view of the delta. Local-variable spelling "
-            "is normalized across the pair, so differing names denote the same local."
+            "Grouped pseudocode changes after BinDiff callee-name canonicalization and "
+            "conservative formatting/address-comment normalization."
         ),
     )
     changed_evidence: list[
@@ -228,9 +165,8 @@ class FunctionEvidencePair(BaseModel):
     removed_callees: list[str] = Field(default_factory=list)
     added_strings: list[str] = Field(default_factory=list)
     removed_strings: list[str] = Field(default_factory=list)
-    has_more_structured_diff_hunks: bool = False
+    has_more_pseudocode_diff_hunks: bool = False
     targeted_evidence: list[TargetedEvidence] = Field(default_factory=list)
-    change_units: list[SemanticChangeUnit] = Field(default_factory=list)
 
 
 class UnresolvedFunctionIdentity(BaseModel):
@@ -261,13 +197,6 @@ class EvidenceBundle(BaseModel):
         description=(
             "BinExport/BinDiff candidate selectors that have no internal CodeQL "
             "function and therefore could not enter analysis"
-        ),
-    )
-    semantic_changes: list[SemanticChangeUnit] = Field(
-        default_factory=list,
-        description=(
-            "Normalized semantic operations across the complete candidate frontier; "
-            "repeated inline instances share one change_id"
         ),
     )
 
@@ -382,17 +311,16 @@ class HypothesisRefutation(BaseModel):
 
 
 class AnalysisProcedureRefutation(BaseModel):
-    """Evidence-backed reason a selected analysis procedure does not apply.
+    """Evidence-backed reason a considered analysis procedure does not apply.
 
     ``evidence_kind`` separates a refutation from a gap. ``contradictory_evidence``
     means the cited records positively establish a fact that contradicts the
     procedure's application, and ``contradicts_fact`` names that fact. Anything
     short of that — a required representation no tool supplied yet, a body no
-    record establishes — is ``absence_of_evidence``: the pipeline keeps such a
-    procedure open as unresolved coverage, schedules its deterministic evidence
-    frontier, and never lets it close a candidate. A record claiming
-    ``contradictory_evidence`` without a named contradicting fact is treated as
-    absence of evidence.
+    record establishes — is ``absence_of_evidence`` and keeps the investigation
+    unresolved until the analyst requests evidence that can close the gap. A record
+    claiming ``contradictory_evidence`` without a named contradicting fact is treated
+    as absence of evidence.
     """
 
     procedure_id: str = Field(pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -452,7 +380,7 @@ class HypothesisRevision(BaseModel):
         min_length=1,
         max_length=MAX_CANDIDATE_CWE_IDS,
     )
-    change_ids: list[str] = Field(default_factory=list)
+    diff_hunk_labels: list[str] = Field(default_factory=list)
     evidence_refs: list[HypothesisEvidenceRef] = Field(default_factory=list)
     evidence_ids: SkipJsonSchema[list[str]] = Field(default_factory=list)
     uncertainty: str = ""
@@ -484,13 +412,6 @@ class CandidateRunMetrics(BaseModel):
     hypothesis_revisions: int = Field(default=0, ge=0)
 
 
-class AnalysisSkillProvenance(BaseModel):
-    """One deterministically selected analysis procedure and its exact content."""
-
-    skill_id: str = Field(pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
-    content_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
-
-
 class CandidateWorkState(BaseModel):
     """Checkpointable state for one deterministic candidate."""
 
@@ -519,24 +440,12 @@ class CandidateWorkState(BaseModel):
     failure_category: Literal["", "agent_error", "pipeline_limitation"] = ""
     hypothesis_ledger: list[HypothesisRevision] = Field(default_factory=list)
     evidence_ids: list[str] = Field(default_factory=list)
-    selected_analysis_skills: list[AnalysisSkillProvenance] = Field(
-        default_factory=list,
-    )
     gate_rejections: list[str] = Field(
         default_factory=list,
         description=(
             "Why the deterministic finding gate dropped each finding of the previous "
             "round. Carried into the next classification so a retry is told what its "
             "own last answer failed on instead of being asked the same question again"
-        ),
-    )
-    negative_review_rounds: int = Field(
-        default=0,
-        ge=0,
-        description=(
-            "Rounds that concluded the change was not security relevant and then "
-            "entered negative review. A later round may still report a finding, but "
-            "one that contradicts a completed negative review is not self-verifying"
         ),
     )
 
@@ -719,15 +628,13 @@ class WeaknessHypothesis(HypothesisRevision):
             "stage given only the second can report only the second"
         ),
     )
-    change_labels: list[str] = Field(
+    diff_hunk_labels: list[str] = Field(
         default_factory=list,
         description=(
-            "Labels of the semantic change units this hypothesis explains, copied "
-            "from the candidate's semantic change table. Name only the changes whose "
-            "operation this claim accounts for"
+            "Candidate-local pseudocode diff labels (D1, D2, ...) whose changed "
+            "operations this hypothesis explains"
         ),
     )
-    change_ids: SkipJsonSchema[list[str]] = Field(default_factory=list)
     uncertainty: str = Field(
         default="",
         description=(
@@ -746,18 +653,18 @@ class WeaknessHypothesis(HypothesisRevision):
     procedure_ids: list[str] = Field(
         default_factory=list,
         description=(
-            "Pre-activated analysis procedures whose proof obligations this "
-            "hypothesis evaluates"
+            "Analysis procedures whose proof obligations this hypothesis evaluates; "
+            "procedures are loaded on demand from the repository skill catalog"
         ),
     )
 
-    @field_validator("change_labels")
+    @field_validator("diff_hunk_labels")
     @classmethod
-    def validate_change_labels(cls, values: list[str]) -> list[str]:
+    def validate_diff_hunk_labels(cls, values: list[str]) -> list[str]:
         deduplicated: list[str] = []
         for value in values:
-            if re.fullmatch(CHANGE_LABEL_PATTERN, value) is None:
-                msg = f"Invalid semantic change label: {value!r}"
+            if re.fullmatch(DIFF_HUNK_LABEL_PATTERN, value) is None:
+                msg = f"Invalid pseudocode diff hunk label: {value!r}"
                 raise ValueError(msg)
             if value not in deduplicated:
                 deduplicated.append(value)
@@ -901,13 +808,9 @@ class CandidateInvestigation(BaseModel):
         # hypothesis while still seeking evidence is the one genuine judgement
         # here, so that is the only cell left to the analyst.
         #
-        # A procedure refuted by absence of evidence is a further obligation
-        # this round left open, not a dismissal. Counting only hypotheses and
-        # requests let a round that recorded a selected procedure as "no body
-        # establishes its scanner" land on rejected with nothing supporting the
-        # dismissal — the deterministic frontier that could have supplied the
-        # missing body then never ran, because it only serves unresolved
-        # hypotheses. The absence record keeps the conclusion unresolved.
+        # A procedure refuted only by absence of evidence is still an open gap,
+        # not a dismissal. The analyst must name a concrete evidence request if the
+        # gap is closable; otherwise the candidate remains explicitly unresolved.
         open_procedures = any(
             refutation.evidence_kind == "absence_of_evidence"
             for refutation in self.procedure_refutations
@@ -1109,8 +1012,9 @@ class CweChainLink(BaseModel):
     and a write past the resulting extent — three distinct weakness semantics
     with three distinct records — and the report could name only one of them.
     Splitting them into competing hypotheses instead is worse: the deterministic
-    gate reads two readings of one semantic change as rivals and drops all but
-    the best-supported, so the chain would be lost there rather than here.
+    gate treats two readings attached to the same changed hunk as rivals and keeps
+    only the best-supported interpretation, so the chain would be lost there rather
+    than here.
     """
 
     role: Literal["root_cause", "intermediate", "impact"] = Field(
@@ -1448,16 +1352,8 @@ class AnalysisDiagnostic(BaseModel):
     message: str = Field(min_length=10)
 
 
-class AnalysisQuality(BaseModel):
-    """Final evidence-aware report quality relative to the configured gate."""
-
-    score: float = Field(ge=0.0, le=1.0)
-    acceptance_threshold: float = Field(ge=0.0, le=1.0)
-    meets_threshold: bool
-
-
 class VulnerabilityReport(BaseModel):
-    """Structured report completed by deterministic provenance and quality gates."""
+    """Structured report completed by deterministic provenance gates."""
 
     executive_summary: str = Field(
         description="High-level summary of all findings",
@@ -1472,10 +1368,6 @@ class VulnerabilityReport(BaseModel):
         description=(
             "Detected agent-output errors and pipeline capability limitations"
         ),
-    )
-    analysis_quality: SkipJsonSchema[AnalysisQuality | None] = Field(
-        default=None,
-        description="Final quality score after evidence gating and refinement",
     )
     unresolved_hypotheses: SkipJsonSchema[int] = Field(default=0, ge=0)
     unresolved_hypothesis_summaries: SkipJsonSchema[list[str]] = Field(

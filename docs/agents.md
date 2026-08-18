@@ -1,8 +1,8 @@
 # Agent Pipeline
 
 vDentify analyzes each changed function on its own. Candidate selection and
-evidence gathering are **deterministic** (no LLM); the LLM is used only for three
-focused reasoning stages, all built on [CrewAI](https://github.com/crewAIInc/crewAI)
+evidence gathering are **deterministic** (no LLM); the LLM is used only for two
+focused per-candidate reasoning stages built on [CrewAI](https://github.com/crewAIInc/crewAI)
 and exchanging validated Pydantic models. Orchestration lives in
 `vdentify.cli.run_analysis` and `vdentify.agents.candidate_pipeline.CandidatePipeline`.
 
@@ -11,41 +11,44 @@ and exchanging validated Pydantic models. Orchestration lives in
 ```
 Deterministic BinDiff candidate selection        (no LLM, vdentify.tools.diff_builder)
         │
-Deterministic compact evidence per candidate      (no LLM, vdentify.tools.codeql_builder)
+Deterministic compact evidence per candidate     (no LLM, normalized pseudocode D-hunks)
         │
-for each candidate  (CandidatePipeline, isolated LLM context, resumable):
-   ① Investigation crew  → CandidateInvestigation   (evidence analysis + CWE hypotheses)
-        │  (targeted deterministic evidence work orders fill gaps, bounded rounds)
-   ② Classification crew → CandidateAssessment       (findings + CWE, scoped taxonomy)
+for each candidate (CandidatePipeline, isolated LLM context, resumable):
+   ① Investigation crew  → CandidateInvestigation
+        │  (model-requested evidence + generic provenance gates; max 2 rounds)
+   ② Classification crew → CandidateAssessment
         │
-Frontier expansion (default 1 round)               (no LLM selection; new candidates)
+Optional frontier expansion (default 0)          (deterministic candidate discovery)
         │
-③ Evidence-report crew → VulnerabilityReport        (write from classified findings)
+Deterministic report assembly → VulnerabilityReport
         │
-Deterministic finalization                          (gate provenance and quality)
+Deterministic finalization                        (report + tool provenance)
 ```
 
-| Stage | Crew factory (`agents/crew.py`) | Agent LLM key | Output |
-|-------|--------------------------------|---------------|--------|
+| Stage | Implementation | Agent LLM key | Output |
+|-------|----------------|---------------|--------|
 | ① Investigation | `create_candidate_investigation_crew` | `candidate_analyst` | `CandidateInvestigation` |
 | ② Classification | `create_candidate_classification_crew` | `candidate_analyst` | `CandidateAssessment` |
-| ③ Report | `create_evidence_report_crew` | `report_writer` | `VulnerabilityReport` |
+| ③ Report | `vdentify.cli._build_deterministic_report` | none | `VulnerabilityReport` |
 
 ---
 
 ## Deterministic Candidate Selection (Preprocessing)
 
 BinDiff candidate selection runs deterministically in the CLI before any agent
-starts (`build_deterministic_diff_result_from_mcp`). Matched functions are filtered
+starts (`build_deterministic_diff_result_with_name_map_from_mcp`). The full BinDiff
+match set first provides an unambiguous after-name → before-name map for pseudocode and
+call-graph normalization. Candidate matches are then filtered
 to `confidence >= min_confidence` and `similarity < 1.0`, then ordered by a fixed
 contract (similarity ascending, confidence descending, address ascending) and
 deduplicated before the `--count` limit is applied. No LLM is involved, so candidate
 selection is reproducible and cannot be reordered or hallucinated by a model.
 
 For each selected function, `build_deterministic_evidence_bundle` collects a compact
-`FunctionEvidencePair` (before/after code slices, changed call-graph edges, strings,
-analysis status, and diff hunks) with a single MCP batch call. Functions with no
-delta are dropped as semantic no-ops before any LLM runs.
+`FunctionEvidencePair` (before/after metadata, normalized pseudocode `D<n>` hunks,
+changed call-graph edges, strings, analysis status, and stable code references) with a
+single MCP batch call. Full pseudocode remains on the evidence server and is requested
+only when needed. Functions with no representation delta are dropped before any LLM runs.
 
 ---
 
@@ -72,39 +75,19 @@ assumed to violate an invariant. `test_investigation_task_does_not_presuppose_pa
 pins this: the phrases asserting either direction must stay out of both the task and
 the analyst's backstory.
 
-The invariant families worth testing are **the skill catalog** under
-`src/vdentify/analysis_skills/` — one CrewAI skill per family, each naming the family it
-covers and the shape of change that puts it in play. The task points at that catalog
-rather than listing families itself, so there is one enumeration instead of two that can
-drift; a family present in one and absent from the other privileged whichever set the
-analyst read first.
-
-CrewAI discloses each skill progressively: at agent setup the analyst sees only
-`<skill name="…">description</skill>` for unselected procedures. Procedures chosen by
-the deterministic selector are pre-activated at `INSTRUCTIONS` disclosure, so all of
-their proof obligations enter that candidate's context before analysis starts. The
-analyst evaluates every selected procedure whose required objects and operations are
-present and compares their distinguishing obligations; selection is not a menu from
-which it chooses the first plausible family. Unselected procedures remain loadable at
-metadata level when later evidence identifies another family.
-
-Coverage is typed rather than inferred from prose. Every selected procedure ID must
-appear in a hypothesis' `procedure_ids` or in a `procedure_refutations` entry. A
-refutation records one of two kinds. `contradictory_evidence` means the cited records
-positively establish a fact against the procedure's application, and `contradicts_fact`
-names that fact; that is the only kind that closes a procedure. `absence_of_evidence`
-means a required representation has merely not been established yet: the pipeline keeps
-that procedure open as unresolved coverage, never lets it dismiss a candidate, and
-schedules its deterministic evidence frontier. A record claiming
-`contradictory_evidence` without a named contradicting fact is downgraded to
-`absence_of_evidence`. The deterministic round gate rejects omissions, unselected IDs,
-and refutations whose evidence references resolve to nothing.
+The analysis procedures are the **skill catalog** under
+`src/vdentify/analysis_skills/`. The full catalog is exposed at CrewAI metadata level,
+but no structural selector pre-activates a subset. The analyst loads a procedure on
+demand when the normalized diff or later evidence raises a family-specific question.
+When it uses a procedure it records the ID in `procedure_ids`; a claimed refutation must
+cite candidate-owned evidence. Mere absence of a representation is not contradictory
+evidence and leaves the investigation unresolved unless an explicit evidence request can
+close the gap.
 
 Prompt ownership is deliberate: the investigation task contains candidate scope,
-evidence, selected-procedure comparison, history, and output intent only. Tool-specific
+normalized pseudocode diff hunks, history, evidence results, and output intent. Tool
 semantics live in MCP tool descriptions; field semantics live in Pydantic schemas; label,
-procedure-coverage, status, and provenance invariants live in guardrails. Regression
-tests cap the static investigation and classification templates at 900 and 600 words.
+status, and provenance invariants live in deterministic guardrails.
 
 Fifteen families are covered:
 
@@ -125,14 +108,6 @@ Fifteen families are covered:
 | `synchronization-shared-state` | conflicting accesses with no ordering or exclusion |
 | `check-use-resource-stability` | a checked property changes before the use relying on it |
 | `resource-consumption-limit` | unbounded consumption of a finite resource |
-
-A deterministic selector (`agents/analysis_skill_selection.py`) reads the candidate's
-changed CTree operations and names the families its structure supports, and the task
-states that list. Six families have an activation rule; the signal vocabulary is ten
-generic operation classes, which cannot separate an exclusion failure from an
-authorization one, so the other nine have none. The selection is therefore a pointer,
-not a filter — every family stays loadable, because a selector that also decided what
-the analyst may not read would answer by omission for the nine it cannot rule on.
 
 Families are not CWEs, and a skill is added only for a distinct causal topology with its
 own proof obligations — one skill can support many taxonomy records, and classification
@@ -191,10 +166,10 @@ direct machine-level transitions.
 conclusion `unresolved` even when no remaining tool can answer the gap. With no
 hypothesis, an outstanding request is `unresolved` and no request is `rejected`.
 An `absence_of_evidence` procedure record also keeps the conclusion `unresolved`:
-the round evaluated the procedure but did not close it, so the deterministic
-frontier still owes it evidence and the candidate cannot be dismissed as benign.
-Only a round whose selected procedures are all positively contradicted, with no
-hypothesis and no request, concludes `rejected`.
+the round considered the procedure but did not close it. The analyst must emit an
+executable evidence request for a closable gap; the pipeline no longer invents a
+family-specific evidence frontier on its behalf. With no hypothesis, request, or open
+procedure gap, the conclusion is `rejected`.
 
 A hypothesis may be `supported` only when it cites evidence, names an
 `exploitation_primitive`, and carries at least `CAUSAL_CHAIN_MIN_STEPS` ordered
@@ -244,73 +219,23 @@ when two candidates describe the same point and the evidence cannot separate the
 
 **Output:** `CandidateAssessment` (findings with CWE and qualitative severity).
 
-Before any disposition is read off the finding list, `_gate_findings` keeps only the
-findings their own structured evidence supports: the latest round must still support
-the hypothesis, that hypothesis must cite evidence and name an exploitation primitive
-with a causal chain, and the finding must carry exactly the CWE its adjudication
-selected. Prose addresses are not interpreted as data operands or control-flow targets;
-address roles are validated only through structured fields and tool evidence.
-One semantic change may carry rival unresolved hypotheses until evidence distinguishes
-them. `evidence_status` leads `_finding_rank`: a supported reading displaces an
-unresolved rival, while supported rivals are resolved by evidence strength rather than
-list position. Distinct established layers of one causal chain remain one hypothesis.
-Which changes a hypothesis claims comes from its own `change_labels`. Every hypothesis
-used to be handed the candidate's whole change list, because nothing asked the analyst
-which change a claim explained, and this gate then read that as the first finding
-claiming every change: a candidate with semantic change units could report at most one
-weakness however many independent ones its evidence established.
-The gate *selects* rather than vetoes: these are all per-finding properties, and a
-whole-assessment veto meant one finding that contradicted its own adjudication, or
-merely shared a change id with a sibling, dropped the candidate to `insufficient` and
-took a well-supported finding down with it. Dropped findings are reported as
-agent-output diagnostics, and a round whose findings are *all* dropped is retried
-rather than read as evidence that the change is benign.
 
-Every unresolved hypothesis carries its own `frontier_requests`. The deterministic
-fallback expands cited and changed helpers side-by-side: read up to three helper bodies
-per round, list their resolved callees, read relevant children, and search bounded call
-paths to unresolved operations. Expansion is initially limited to two callee rings.
-The managed-reachability frontier is triggered by structure, not by what a round
-retained: when the changed hunks carry the managed-root signature (`call`, `control`,
-`memory_write`, plus arithmetic or access updates) and the procedure is selected, the
-frontier runs before the generic call-argument sweep unless the round positively
-contradicted the procedure with a named fact. An unresolved hypothesis carrying the
-procedure and an `absence_of_evidence` record both keep it alive, so a round that saw
-the registry shape but could not show a scanner, reclamation, or later use receives the
-body, flow, and callee evidence instead of being dismissed. Exhausting the
-evidence-round budget preserves the unresolved finding and emits
-`evidence_budget_exhausted`; it does not erase the remaining requests.
+Before a disposition is accepted, `_gate_findings` keeps only findings supported by
+their own latest non-refuted hypothesis, candidate-owned evidence, exploitation
+primitive, causal chain, and selected CWE adjudication. Competing interpretations may
+share a `D<n>` hunk while unresolved; independent hunks remain independently claimable.
 
-A candidate whose round concluded the change was not security relevant enters *negative
-review*: `_derive_negative_review_work_orders` schedules the evidence that would prove
-the negative, and the next round re-reads the change with it. That round is free to
-overturn the conclusion — that is what negative review is for — but it cannot certify
-itself. `state.negative_review_rounds` records that a negative review completed, and a
-later round that reports findings lands on the candidate state `supported` rather than
-`verified`: the same evidence just carried the opposite reading, so the reversal remains
-visible for review.
+Evidence acquisition is intentionally small. The pipeline executes the analyst's
+`EvidenceRequest`s, requests full pseudocode for both available sides when compact hunks
+are truncated/paginated, requests assembly for assembly-only deltas, and enforces generic
+provenance for claims already present in findings: direct call-chain transitions require
+verified call-edge evidence and source/sink claims require an exact local value-flow pair.
+There is no managed-reachability special scheduler, unread-function frontier, automatic
+negative-review checklist, or other family-specific deterministic planner.
 
-Selecting at the end of the chain makes reaching that end an evidence obligation, so a
-positive finding carries one of its own. `_consequence_requirements` demands the changed
-value's def-use edges and the extent of the object its consumer touches, on both sides —
-which side carries the weakness is the question, and one side cannot answer it. The
-requirement is scoped like the rejection path's: a change confined to the call graph
-raises no question about a computed value and owes nothing.
-
-The gate reaches a fixpoint without a round counter, because a query that succeeds is
-recorded as completed and one that cannot be answered is recorded as unavailable, and
-`_outstanding_requests` stops proposing it either way. Dropping the request must not
-also drop the obligation: `_consequence_is_blocked` reads the same requirement list, and
-a candidate whose consumer nothing could trace lands on `supported` with a
-`pipeline_limitation` diagnostic. Without it the gate would pass precisely when the
-evidence is missing.
-
-A capped result is the same gap wearing a success status, so it blocks too. Paging tools
-report `has_more`, and the request carries no offset to follow it with — measured on one
-candidate, listing def-use edges matched 2319 of them, returned the first 200, and the
-gate read that prefix as the whole answer. Those 200 edges are also whole-function and
-unordered with respect to the changed expression, which is why a truncated flow result
-cannot carry a value to its consumer even when the consumer is inside the returned rows.
+Each candidate receives at most two reasoning rounds (`max_evidence_rounds` is constrained
+to 1–2). A permanent tool failure settles that request as unavailable; an unresolved
+claim is retained as `insufficient` rather than converted into a negative finding.
 
 ---
 
@@ -324,8 +249,8 @@ initial `--count` cutoff, plus functions that exist only in the patched binary
 functions and runs another `CandidatePipeline` with its own checkpoint, reusing the
 same investigation/classification stages.
 
-Expansion runs for `expand_frontier_depth` rounds (default 1; `--expand-depth 0`
-disables it) and is capped at `expand_max_new_functions` per round. Because it adds
+Expansion runs only when `expand_frontier_depth` is positive (default 0;
+`--expand-depth 0` keeps it disabled) and is capped at `expand_max_new_functions` per round. Because it adds
 candidates, it increases the number of sequential LLM calls — relevant when the LLM
 endpoint is TPM-limited.
 
@@ -353,51 +278,41 @@ visually distinct. Investigation and classification output is exposed as artifac
 Result tab; failures and agent-output validation errors stay attached to the scope that
 produced them.
 
-The evidence-report crew appears as `report:writer`. Deterministic reconciliation,
-report provenance, tool provenance, and quality gates
-are separate finalization work units. This makes the displayed boundary match the actual
+Report assembly appears as `report:deterministic`. Report provenance and tool provenance
+remain separate deterministic finalization work. This makes the displayed boundary match the actual
 evidence contract: static call edges, value flow, exploitability, and runtime impact remain
 distinct claims rather than being inferred from a shared progress label.
 
 ---
 
-## Stage ③ — Evidence Report
+## Stage ③ — Deterministic Report Assembly
 
-**Crew:** `create_evidence_report_crew` · **Agent:**
-`create_report_writer_agent` · **Tools:** none.
+**Implementation:** `vdentify.cli._build_deterministic_report` · **LLM:** none.
 
-When no candidate produced a finding, the report is built deterministically by
-`_build_report_without_findings` and no report agent runs. The builder receives every
-candidate assessment, not only reportable ones: unresolved hypotheses and incomplete
-analysis produce structured diagnostics plus “No reportable vulnerabilities”, while
-“No vulnerabilities found” is reserved for a completed run with no remaining analysis
-gap. Otherwise application code
-collects the independently classified candidate findings into a `VulnAnalysisResult`
-and embeds that closed finding set directly in the report task. There is no
-cross-candidate merge stage.
+Application code collects reportable `CandidateAssessment` records and copies every
+classification/evidence field into `VulnerabilityReportEntry`. It adds a compact
+`PatchDescription` from the candidate analysis when available and builds aggregate
+summary/risk/recommendation text deterministically. The builder deliberately makes no
+repair claim stronger than the source candidate evidence.
 
-The report writer authors `patch_description` and the run-level narrative sections.
-`_reconcile_report_findings` re-pins every classified and evidence field from the
-source candidate finding. A report entry therefore maps one-to-one to one candidate
-finding; the report stage cannot combine, drop, or reclassify findings.
+Only reportable assessments contribute findings. Unresolved hypotheses and incomplete
+candidate states are still summarized through report diagnostics and incomplete-analysis
+fields, so an empty finding list is not automatically presented as a clean verdict.
 
-**Output:** `VulnerabilityReport` (executive summary, binary info, findings, risk
-assessment, recommendations, diagnostics, quality score).
+**Output:** `VulnerabilityReport` (structured findings, aggregate narrative, diagnostics).
 
 ---
 
 ## Deterministic Finalization and Provenance Gating
 
-Two deterministic gates run after report writing:
+Deterministic gates run after report assembly:
 
-- **`_reconcile_report_findings` then `_validate_report_provenance`** — classified
-  and evidence fields are copied from candidate findings, then the report finding
-  multiset must match the candidate finding multiset exactly. Fabricated, dropped,
+- **`_validate_report_provenance`** — the report finding multiset must match the
+  reportable candidate finding multiset exactly. Fabricated, dropped,
   duplicated, or silently reclassified findings raise an error.
-- **`finalize_tool_provenance` then `finalize_quality` then
-  `synchronize_result`** — unsupported source/sink claims are removed, diagnostics
-  and a completeness `QualityScore` are attached, and the
-  typed report is synchronized into every CrewAI result representation.
+- **`finalize_tool_provenance` then `synchronize_result`** — unsupported source/sink
+  claims are removed, tool diagnostics are attached, and the typed report is
+  synchronized into the result representations consumed by the CLI/runtime.
 
 `CandidatePipeline.require_complete` runs before finalization and blocks only on
 states that mean scheduling did not finish. Candidate diagnostics remain available
@@ -449,7 +364,7 @@ performs a runtime network request.
 Different stages can use different LLM backends, keyed by agent name:
 
 ```dotenv
-VDENTIFY_LLM_AGENT_MODELS={"candidate_analyst":"anthropic/claude-sonnet-4-20250514","report_writer":"gpt-4o"}
+VDENTIFY_LLM_AGENT_MODELS={"candidate_analyst":"anthropic/claude-sonnet-4-20250514"}
 ```
 
 A finding must not name a **Pillar**. Pillars are the most abstract nodes in MITRE's

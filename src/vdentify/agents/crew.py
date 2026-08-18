@@ -1,13 +1,14 @@
 """CrewAI crew assembly for the vDentify per-candidate analysis pipeline.
 
-Assembles the three LLM stages of the evidence-first pipeline:
+Assembles the two LLM stages of the evidence-first pipeline:
 
 - :func:`create_candidate_investigation_crew` — one candidate → evidence analysis
   plus weakness hypotheses (no final CWE),
 - :func:`create_candidate_classification_crew` — investigated candidate → findings
-  classified against a scoped CWE taxonomy,
-- :func:`create_evidence_report_crew` — write the final ``VulnerabilityReport``
-  from classified candidate findings.
+  classified against a scoped CWE taxonomy.
+
+Final report assembly is deterministic in :mod:`vdentify.cli`; this module no longer
+uses an LLM to copy already-structured candidate findings.
 
 Candidate selection and evidence gathering are deterministic (no LLM) and happen
 in ``vdentify.cli`` / ``vdentify.tools`` before these crews run.
@@ -26,8 +27,6 @@ if TYPE_CHECKING:
     from crewai import Crew, Task
 
 from vdentify.agents.evidence_binding import model_context_without_identifiers
-from vdentify.agents.report_writer import create_report_writer_agent
-from vdentify.agents.tasks import create_report_writing_task
 from vdentify.config.llm_config import get_config_value
 from vdentify.runtime import (
     EventCategory,
@@ -35,7 +34,6 @@ from vdentify.runtime import (
     current_event_context,
     emit_event,
 )
-from vdentify.schemas.labels import change_labels as change_label_map
 from vdentify.schemas.labels import (
     finding_shape_ready,
     format_label_set,
@@ -75,9 +73,10 @@ may support reasoning but are not additional candidate records.
 Deterministic candidate evidence:
 {evidence_json}
 
-Start from structured_diff_hunks when present. They identify changed CTree operations;
-omitted code remains unknown. Read additional representations only to close a named
-semantic gap, following each tool's own description and bounds.
+Start from pseudocode_diff_hunks when present. They show lightly normalized before/after
+pseudocode and carry stable candidate-local D<n> labels; omitted code remains unknown.
+Read additional representations only to close a named semantic gap, following each
+tool's own description and bounds.
 
 Patch direction is before to after, but neither side is presumed vulnerable, fixed, or
 security-relevant. An operation present only on one side establishes behavior only for
@@ -85,13 +84,11 @@ that side. An after-only storage or capacity operation cannot by itself prove a
 before-side weakness; keep patch mechanics separate until the before-side violated
 operation and effect are established.
 
-The selected procedures are competing investigation lenses, not conclusions or a menu
-from which to choose the first plausible one:
-{selected_skill_line}
-Evaluate every pre-activated procedure whose required objects and operations occur in
-the changed region. Compare their distinguishing semantic obligations when syntax fits
-more than one. A storage structure may be capacity-managed while serving another
-semantic role; a capacity check alone does not make bounds management the invariant.
+Analysis procedures are optional investigation lenses, not conclusions or a menu from
+which to choose the first plausible one:
+{skill_catalog_line}
+Load a procedure only when the changed region raises that family-specific question.
+Compare distinguishing semantic obligations when syntax fits more than one family.
 
 Reason from these core principles:
 - Establish the relevant object or value identity, operation, ordering, side, and
@@ -117,20 +114,17 @@ emit a new hypothesis only for a materially different claim. Withdraw a prior cl
 only through hypothesis_refutations backed by contradictory evidence.
 
 Return CandidateInvestigation according to its schema. In particular:
-- Account for every pre-activated procedure through procedure_ids on a hypothesis or a
-  procedure_refutations entry. A refutation is only the contradictory_evidence kind:
-  name in contradicts_fact the fact the cited records positively establish against the
-  procedure. A procedure whose required representation is merely not established yet is
-  not refuted: keep it on an unresolved hypothesis with frontier_requests, or record it
-  as evidence_kind absence_of_evidence, which the pipeline keeps open and never treats
-  as a dismissal.
+- When you use a procedure, name it in procedure_ids on the hypothesis it supports. A
+  refutation is only the contradictory_evidence kind: name in contradicts_fact the fact
+  the cited records positively establish against the procedure. Mere absence of a
+  required representation is not contradictory evidence.
 - Every unresolved hypothesis must provide executable frontier_requests for its own
   missing edges. A supported hypothesis must have every required semantic edge closed.
 - Cite only evidence each hypothesis actually uses. The pipeline resolves natural-key
   citations and rejects fabricated identifiers.
-- Associate hypotheses with the semantic changes they explain:
-  {change_label_line}
-  Rival unresolved hypotheses may share a change; distinct established layers of one
+- Associate hypotheses with the normalized pseudocode diff hunks they explain:
+  {diff_hunk_label_line}
+  Rival unresolved hypotheses may share a hunk; distinct established layers of one
   causal chain belong in one hypothesis.
 - candidate_cwe_ids are retrieval hypotheses, not final classifications. Do not assign
   a final CWE or severity in this stage.
@@ -408,38 +402,12 @@ def _parse_typed_output(raw: str, model: type[Any]) -> Any | None:
 
 def _investigation_label_check(
     hypothesis_labels: dict[str, str],
-    change_labels: dict[str, str],
+    diff_hunk_labels: dict[str, str],
     refuted_labels: dict[str, str] | None = None,
-    selected_skill_ids: tuple[str, ...] = (),
 ):
-    """Check every hypothesis label and semantic change label the analyst named."""
+    """Check every hypothesis and pseudocode-diff label the analyst named."""
 
     def check(typed: Any) -> str:
-        selected = set(selected_skill_ids)
-        claimed_procedures = {
-            procedure_id
-            for hypothesis in typed.weakness_hypotheses
-            for procedure_id in getattr(hypothesis, "procedure_ids", ())
-        }
-        procedure_refutations = {
-            refutation.procedure_id
-            for refutation in getattr(typed, "procedure_refutations", ())
-        }
-        unknown_procedures = sorted(
-            (claimed_procedures | procedure_refutations) - selected,
-        )
-        if unknown_procedures:
-            return (
-                "These procedure IDs were not pre-activated for this candidate: "
-                + ", ".join(unknown_procedures)
-            )
-        uncovered = sorted(selected - claimed_procedures - procedure_refutations)
-        if uncovered:
-            return (
-                "Every pre-activated procedure must be evaluated by a hypothesis or "
-                "an evidence-backed procedure_refutations entry. Missing: "
-                + ", ".join(uncovered)
-            )
         # Reintroducing a refuted claim is a round-level failure downstream, and the
         # round is where the budget is: the check that catches it runs after the
         # round is spent, so on the last round the candidate ends in agent_error and
@@ -477,29 +445,28 @@ def _investigation_label_check(
                 "claim you are proposing for the first time."
             )
         unknown = unknown_labels(
-            change_labels,
+            diff_hunk_labels,
             [
                 label
                 for hypothesis in typed.weakness_hypotheses
-                for label in hypothesis.change_labels
+                for label in hypothesis.diff_hunk_labels
             ],
         )
         if unknown:
             return (
-                f"These semantic change labels do not exist: {', '.join(unknown)}. "
-                f"The candidate's change_units offer exactly: "
-                f"{format_label_set(change_labels)}."
+                f"These pseudocode diff labels do not exist: {', '.join(unknown)}. "
+                f"The candidate offers exactly: {format_label_set(diff_hunk_labels)}."
             )
-        if change_labels:
+        if diff_hunk_labels:
             unnamed = [
                 hypothesis.invariant
                 for hypothesis in typed.weakness_hypotheses
-                if not hypothesis.change_labels
+                if not hypothesis.diff_hunk_labels
             ]
             if unnamed:
                 return (
-                    "Every hypothesis must name the semantic changes it explains in "
-                    f"change_labels, chosen from {format_label_set(change_labels)}. "
+                    "Every hypothesis must name the pseudocode diff hunks it explains "
+                    f"in diff_hunk_labels, chosen from {format_label_set(diff_hunk_labels)}. "
                     f"{len(unnamed)} hypothesis(es) named none, starting with: "
                     f"{unnamed[0][:120]}"
                 )
@@ -644,7 +611,6 @@ def create_candidate_investigation_crew(
     work_orders: tuple[Any, ...],
     binql_mcp_tools: list,
     prior_hypotheses: tuple[Any, ...] = (),
-    selected_skill_ids: tuple[str, ...] = (),
 ) -> tuple[Crew, Task]:
     """Investigate one candidate and propose taxonomy hypotheses without findings."""
     from crewai import Crew, Process, Task
@@ -657,7 +623,6 @@ def create_candidate_investigation_crew(
         tools,
         max_iter=_agent_max_iterations(),
         verbose=_agent_verbose(),
-        selected_skill_ids=selected_skill_ids,
     )
     work_order_json = json.dumps(
         [order.model_dump(mode="json") for order in work_orders],
@@ -671,7 +636,9 @@ def create_candidate_investigation_crew(
         for label, digest in prior_labels.items()
         if latest_action.get(digest) == "refute"
     }
-    change_labels = change_label_map(evidence.change_units)
+    diff_hunk_labels = {
+        hunk.label: hunk.label for hunk in evidence.pseudocode_diff_hunks
+    }
     prior_hypothesis_json = json.dumps(
         [
             {
@@ -693,6 +660,7 @@ def create_candidate_investigation_crew(
                 ],
                 "procedure_ids": hypothesis.procedure_ids,
                 "candidate_cwe_ids": hypothesis.candidate_cwe_ids,
+                "diff_hunk_labels": hypothesis.diff_hunk_labels,
                 "evidence_refs": [
                     reference.model_dump(mode="json") for reference in hypothesis.evidence_refs
                 ],
@@ -706,37 +674,23 @@ def create_candidate_investigation_crew(
         description=INVESTIGATION_TASK_TEMPLATE.format(
             scope_block=candidate_scope_block(evidence),
             evidence_json=json.dumps(
-                _labelled_evidence_context(evidence, change_labels),
+                _labelled_evidence_context(evidence),
                 sort_keys=True,
             ),
             work_order_json=work_order_json,
             prior_hypothesis_json=prior_hypothesis_json,
-            change_label_line=(
-                f"The available semantic change labels are exactly: "
-                f"{format_label_set(change_labels)}."
-                if change_labels
-                else "This candidate carries no semantic change units."
+            diff_hunk_label_line=(
+                f"The available pseudocode diff labels are exactly: "
+                f"{format_label_set(diff_hunk_labels)}."
+                if diff_hunk_labels
+                else "This candidate carries no pseudocode diff hunks."
             ),
-            selected_skill_line=(
-                "These candidate-local procedures are pre-activated: "
-                f"{', '.join(selected_skill_ids)}. They are already fully loaded "
-                "into your context, so do not call load_skill for them; load_skill "
-                "only serves unselected metadata-level procedures. Evaluate every "
-                "selected procedure whose required objects and operations are present "
-                "in the changed region. When several fit the same syntax, compare "
-                "their distinguishing semantic obligations before retaining a "
-                "hypothesis. A storage structure may be capacity-managed while "
-                "serving another semantic role; a capacity check alone does not make "
-                "bounds management the security invariant. The rest of the catalog "
-                "remains available at metadata level if later evidence identifies a "
-                "different family."
-                if selected_skill_ids
-                else (
-                    "No procedure satisfied its deterministic activation predicate. "
-                    "Use the generic evidence contract; the catalog remains available "
-                    "at metadata level if later evidence identifies a specific family."
-                )
-            ),
+            skill_catalog_line=(
+                "The full repository procedure catalog is discoverable at metadata "
+                "level. No procedure is pre-activated; load one only when evidence "
+                "identifies a concrete family-specific obligation."
+            )
+
         ),
         expected_output=(
             "CandidateInvestigation with analyses, zero or more causal hypotheses, "
@@ -749,9 +703,8 @@ def create_candidate_investigation_crew(
             "CandidateInvestigation",
             _investigation_label_check(
                 prior_labels,
-                change_labels,
+                diff_hunk_labels,
                 refuted_labels,
-                selected_skill_ids,
             ),
             model=CandidateInvestigation,
             agent=analyst,
@@ -796,7 +749,6 @@ def create_candidate_classification_crew(
             if finding_shape_ready(hypothesis)
         ]
     )
-    change_labels = change_label_map(evidence.change_units)
     # What each retained hypothesis proposed, keyed by the label the task enumerates,
     # so the guardrail can tell a hypothesis nothing answered from one the classifier
     # deliberately declined.
@@ -812,10 +764,7 @@ def create_candidate_classification_crew(
             cwe_reference=cwe_reference,
             scope_block=candidate_scope_block(evidence),
             evidence_json=json.dumps(
-                _labelled_evidence_context(
-                    _classification_evidence(evidence),
-                    change_labels,
-                ),
+                _labelled_evidence_context(_classification_evidence(evidence)),
                 sort_keys=True,
             ),
             investigation_json=json.dumps(
@@ -859,25 +808,13 @@ def create_candidate_classification_crew(
     return crew, classification_task
 
 
-def _labelled_evidence_context(
-    evidence: Any,
-    change_labels: dict[str, str],
-) -> dict[str, Any]:
-    """Serialize candidate evidence with change units named by label, not by digest.
+def _labelled_evidence_context(evidence: Any) -> dict[str, Any]:
+    """Serialize candidate evidence without backend-only identifiers.
 
-    The analyst names a change unit by its label, so the label is the only handle the
-    serialized evidence needs to carry. ``change_id`` and ``fingerprint`` are both
-    full sha256 digests and are dropped.
+    Pseudocode hunks already own direct candidate-local ``D<n>`` labels, so no
+    digest-to-label translation is required.
     """
-    context = model_context_without_identifiers(evidence)
-    labels_by_change_id = {change_id: label for label, change_id in change_labels.items()}
-    for unit in context.get("change_units", []):
-        unit["label"] = labels_by_change_id.get(unit.pop("change_id", ""), "")
-        unit.pop("fingerprint", None)
-    for hunk in context.get("structured_diff_hunks", []):
-        hunk.pop("selection_signals", None)
-        hunk.pop("semantic_fingerprint", None)
-    return context
+    return model_context_without_identifiers(evidence)
 
 
 def _labelled_investigation_context(
@@ -1016,52 +953,3 @@ def _classification_value_flow_edge(edge: dict) -> dict:
         for field in ("edge_index", "storage_kind", "storage_key", "provenance")
         if field in edge
     } | {"source": endpoint(edge.get("source")), "sink": endpoint(edge.get("sink"))}
-
-
-def create_evidence_report_crew(
-    diff_result: Any,
-    assessments: list[Any],
-) -> Crew:
-    """Write the final report from independently classified candidate findings."""
-    from crewai import Crew, Process
-
-    from vdentify.schemas.models import (
-        DeepAnalysisResult,
-        VulnAnalysisResult,
-    )
-
-    report_agent = create_report_writer_agent(
-        max_iter=_agent_max_iterations(),
-        verbose=_agent_verbose(),
-    )
-    vuln_result = VulnAnalysisResult(
-        findings=[
-            finding
-            for assessment in assessments
-            for finding in assessment.findings
-        ],
-    )
-    vuln_analysis_json = json.dumps(
-        model_context_without_identifiers(vuln_result),
-        sort_keys=True,
-    )
-    deep_result = DeepAnalysisResult(
-        analyses=[analysis for assessment in assessments for analysis in assessment.analyses],
-        total_functions_explored=len(assessments),
-    )
-    report_task = create_report_writing_task(
-        report_agent,
-        vuln_analysis_json=vuln_analysis_json,
-        deep_analysis_json=json.dumps(
-            model_context_without_identifiers(deep_result),
-            sort_keys=True,
-        ),
-        diff_check_json=diff_result.model_dump_json(),
-    )
-    return Crew(
-        agents=[report_agent],
-        tasks=[report_task],
-        process=Process.sequential,
-        verbose=False,
-        task_callback=_task_completion_callback,
-    )

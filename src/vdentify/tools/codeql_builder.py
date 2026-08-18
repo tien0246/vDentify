@@ -19,7 +19,6 @@ if TYPE_CHECKING:
         CandidateFunction,
         EvidenceBundle,
         FunctionEvidencePair,
-        SemanticChangeUnit,
         UnmatchedFunction,
         UnresolvedFunctionIdentity,
     )
@@ -32,133 +31,6 @@ _COMPACT_EVIDENCE_BATCH_SIZE = 100
 def _candidate_id(before_address: str, after_address: str) -> str:
     identity = f"{before_address}\0{after_address}".encode()
     return hashlib.sha256(identity).hexdigest()[:24]
-
-
-_HUNK_SIDE_LABELS = {"-": "before: ", "+": "after: ", " ": "both: "}
-_CHANGED_HUNK_LABELS = ("before: ", "after: ")
-_ALL_HUNK_LABELS = ("before: ", "after: ", "both: ")
-
-
-def _label_hunk_line(line: str) -> str:
-    if line.startswith(("+++", "---")):
-        return line
-    label = _HUNK_SIDE_LABELS.get(line[:1])
-    return f"{label}{line[1:]}" if label is not None else line
-
-
-def _split_hunk_line(line: str) -> tuple[str, str]:
-    for label in _ALL_HUNK_LABELS:
-        if line.startswith(label):
-            return label, line[len(label):]
-    if not line.startswith(("+++", "---")):
-        sign_label = _HUNK_SIDE_LABELS.get(line[:1])
-        if sign_label is not None:
-            return sign_label, line[1:]
-    return "", line
-
-
-def _is_changed_hunk_line(line: str) -> bool:
-    """Return whether a hunk line belongs to exactly one side of the diff."""
-    return _split_hunk_line(line)[0] in _CHANGED_HUNK_LABELS
-
-
-def _hunk_fingerprint(hunk) -> str:
-    if hunk.semantic_fingerprint:
-        return str(hunk.semantic_fingerprint)
-    # Old evidence may not carry the canonical CTree fingerprint. Hash its
-    # changed text verbatim rather than guessing C syntax and grouping unrelated
-    # operations. This conservative fallback may under-group, but cannot hide a
-    # distinct change through an ad-hoc normalization rule.
-    changed_lines = [line for line in hunk.lines if _is_changed_hunk_line(line)]
-    encoded = json.dumps(changed_lines, separators=(",", ":")).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()
-
-
-def _representation_fingerprint(candidate: FunctionEvidencePair) -> str:
-    payload = {
-        "changed_evidence": sorted(candidate.changed_evidence),
-        "before_assembly": (
-            candidate.before.assembly_digest if candidate.before is not None else ""
-        ),
-        "after_assembly": (
-            candidate.after.assembly_digest if candidate.after is not None else ""
-        ),
-    }
-    return hashlib.sha256(
-        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8"),
-    ).hexdigest()
-
-
-def _attach_semantic_changes(
-    candidates: list[FunctionEvidencePair],
-) -> list[SemanticChangeUnit]:
-    """Group repeated semantic edit shapes while preserving every local instance."""
-    from vdentify.schemas.models import (
-        SemanticChangeInstance,
-        SemanticChangeUnit,
-    )
-
-    grouped: dict[
-        tuple[str, str],
-        list[SemanticChangeInstance],
-    ] = defaultdict(list)
-    for candidate in candidates:
-        representations = sorted(set(candidate.changed_evidence))
-        for hunk in candidate.structured_diff_hunks:
-            grouped[("normalized_ctree", _hunk_fingerprint(hunk))].append(
-                SemanticChangeInstance(
-                    candidate_id=candidate.candidate_id,
-                    before_start=hunk.before_start,
-                    before_end=hunk.before_end,
-                    after_start=hunk.after_start,
-                    after_end=hunk.after_end,
-                    representations=representations,
-                ),
-            )
-        if (
-            not candidate.structured_diff_hunks
-            or candidate.has_more_structured_diff_hunks
-        ):
-            fingerprint = _representation_fingerprint(candidate)
-            if candidate.has_more_structured_diff_hunks:
-                fingerprint = hashlib.sha256(
-                    f"{fingerprint}\0omitted-hunks\0{candidate.candidate_id}".encode(),
-                ).hexdigest()
-            grouped[("representation_delta", fingerprint)].append(
-                SemanticChangeInstance(
-                    candidate_id=candidate.candidate_id,
-                    representations=representations,
-                ),
-            )
-
-    units: list[SemanticChangeUnit] = []
-    by_candidate: dict[str, list[SemanticChangeUnit]] = defaultdict(list)
-    for (provenance, fingerprint), instances in sorted(grouped.items()):
-        change_id = hashlib.sha256(
-            f"{provenance}\0{fingerprint}".encode(),
-        ).hexdigest()[:24]
-        unit = SemanticChangeUnit(
-            change_id=change_id,
-            fingerprint=fingerprint,
-            instances=instances,
-            occurrence_count=len(instances),
-            provenance=cast(
-                "Literal['normalized_ctree', 'representation_delta']",
-                provenance,
-            ),
-        )
-        units.append(unit)
-        for candidate_id in {instance.candidate_id for instance in instances}:
-            local_instances = [
-                instance for instance in instances if instance.candidate_id == candidate_id
-            ]
-            by_candidate[candidate_id].append(
-                unit.model_copy(update={"instances": local_instances}),
-            )
-
-    for candidate in candidates:
-        candidate.change_units = by_candidate.get(candidate.candidate_id, [])
-    return units
 
 
 def _request_has_selector(
@@ -180,6 +52,8 @@ def _request_has_selector(
 def _collect_compact_evidence(
     batch_tool,
     requests: list[dict[str, str | float]],
+    *,
+    function_name_map: dict[str, str] | None = None,
 ) -> tuple[list[dict], list[UnresolvedFunctionIdentity]]:
     from vdentify.schemas.models import UnresolvedFunctionIdentity
 
@@ -198,6 +72,7 @@ def _collect_compact_evidence(
                     hunk_limit=20,
                     context_lines=3,
                     hunk_line_limit=120,
+                    function_name_map=function_name_map or {},
                 ),
             )
             if payload.get("status") == "success":
@@ -260,6 +135,8 @@ def build_deterministic_evidence_bundle(
     binql_tools: list,
     candidate_functions: list[CandidateFunction],
     unmatched_functions: list[UnmatchedFunction] | None = None,
+    *,
+    function_name_map: dict[str, str] | None = None,
 ) -> EvidenceBundle:
     """Collect compact evidence for functions backed by internal CodeQL entities.
 
@@ -295,6 +172,7 @@ def build_deterministic_evidence_bundle(
     collected_candidates, unresolved_identities = _collect_compact_evidence(
         batch_tool,
         requests,
+        function_name_map=function_name_map,
     )
 
     for unmatched in unmatched_functions or []:
@@ -310,15 +188,10 @@ def build_deterministic_evidence_bundle(
         unmatched_candidates, unmatched_unresolved = _collect_compact_evidence(
             batch_tool,
             [unmatched_request],
+            function_name_map=function_name_map,
         )
         collected_candidates.extend(unmatched_candidates)
         unresolved_identities.extend(unmatched_unresolved)
-
-    for payload in collected_candidates:
-        for hunk in payload.get("structured_diff_hunks") or []:
-            hunk["lines"] = [
-                _label_hunk_line(line) for line in hunk.get("lines") or []
-            ]
 
     if not collected_candidates:
         return EvidenceBundle(
@@ -347,7 +220,6 @@ def build_deterministic_evidence_bundle(
         for candidate in collected.candidates
         if candidate.changed_evidence
     ]
-    semantic_changes = _attach_semantic_changes(changed_candidates)
     if semantic_noops:
         logger.info(
             "Excluded %d semantic no-op candidates before LLM analysis",
@@ -358,7 +230,6 @@ def build_deterministic_evidence_bundle(
         semantic_noops=semantic_noops,
         source_candidate_digest=source_candidate_digest,
         unresolved_identities=unresolved_identities,
-        semantic_changes=semantic_changes,
     )
 
 
@@ -531,6 +402,8 @@ def discover_frontier_functions(
 def resolve_unmatched_candidates(
     binql_tools: list,
     unmatched_functions: list[UnmatchedFunction],
+    *,
+    function_name_map: dict[str, str] | None = None,
 ) -> list[FunctionEvidencePair]:
     """Return the compact evidence for unmatched functions that resolve in CodeQL.
 
@@ -545,7 +418,12 @@ def resolve_unmatched_candidates(
     """
     resolved: list[FunctionEvidencePair] = []
     for unmatched in unmatched_functions:
-        bundle = build_deterministic_evidence_bundle(binql_tools, [], [unmatched])
+        bundle = build_deterministic_evidence_bundle(
+            binql_tools,
+            [],
+            [unmatched],
+            function_name_map=function_name_map,
+        )
         resolved.extend(bundle.candidates)
     return resolved
 

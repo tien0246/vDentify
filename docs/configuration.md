@@ -41,11 +41,12 @@ Under the default `VDENTIFY_LLM_API_FLAVOR=auto`, model identifiers containing
 `claude` use Anthropic's native Messages API and all others require an
 OpenAI-compatible chat-completions endpoint; set the flavor explicitly to override
 that inference. All model identifiers are passed through unchanged.
-Per-agent maps use JSON objects keyed by agent name. The active keys are
-`candidate_analyst` (investigation and classification) and `report_writer`:
+Per-agent maps use JSON objects keyed by agent name. The active analysis key is
+`candidate_analyst`, shared by investigation and classification. Final report assembly
+is deterministic and does not select an LLM model:
 
 ```dotenv
-VDENTIFY_LLM_AGENT_MODELS={"candidate_analyst":"anthropic/claude-sonnet-4-20250514","report_writer":"openai/gpt-4o"}
+VDENTIFY_LLM_AGENT_MODELS={"candidate_analyst":"anthropic/claude-sonnet-4-20250514"}
 VDENTIFY_LLM_AGENT_TEMPERATURES={"candidate_analyst":0.1}
 ```
 
@@ -156,8 +157,7 @@ VDENTIFY_CANDIDATE_FUNCTION_COUNT=10
 VDENTIFY_CANDIDATE_CONCURRENCY=5
 VDENTIFY_DETERMINISTIC_SEED_MIN_CONFIDENCE=0.2
 VDENTIFY_MAX_EVIDENCE_ROUNDS=2
-VDENTIFY_REPORT_QUALITY_THRESHOLD=0.7
-VDENTIFY_EXPAND_FRONTIER_DEPTH=1
+VDENTIFY_EXPAND_FRONTIER_DEPTH=0
 VDENTIFY_EXPAND_MAX_NEW_FUNCTIONS=15
 VDENTIFY_LOG_LEVEL=INFO
 ```
@@ -172,9 +172,8 @@ defaults used when a variable is absent or empty:
 | `VDENTIFY_CANDIDATE_FUNCTION_COUNT` | `10` | `10` | `gt=0` |
 | `VDENTIFY_CANDIDATE_CONCURRENCY` | `5` | `1` | `gt=0` |
 | `VDENTIFY_DETERMINISTIC_SEED_MIN_CONFIDENCE` | `0.2` | `0.2` | `0.0`–`1.0` |
-| `VDENTIFY_MAX_EVIDENCE_ROUNDS` | `2` | `2` | `ge=0` |
-| `VDENTIFY_REPORT_QUALITY_THRESHOLD` | `0.7` | `0.7` | `0.0`–`1.0` |
-| `VDENTIFY_EXPAND_FRONTIER_DEPTH` | `1` | `1` | `ge=0` |
+| `VDENTIFY_MAX_EVIDENCE_ROUNDS` | `2` | `2` | `1`–`2` |
+| `VDENTIFY_EXPAND_FRONTIER_DEPTH` | `0` | `0` | `ge=0` |
 | `VDENTIFY_EXPAND_MAX_NEW_FUNCTIONS` | `15` | `15` | `gt=0` |
 | `VDENTIFY_LOG_LEVEL` | `INFO` | `INFO` | — |
 

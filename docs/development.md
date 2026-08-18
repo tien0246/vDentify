@@ -181,8 +181,9 @@ MCP servers never trigger computation. This ensures:
 
 ## Adding a New Agent
 
-The existing stages are described in [agents.md](agents.md). Their agent LLM keys are
-`candidate_analyst` and `report_writer`.
+The existing LLM stages are described in [agents.md](agents.md). Investigation and
+classification share the `candidate_analyst` LLM key; final report assembly is
+deterministic and has no agent key.
 
 1. **Define the output schema** in `src/vdentify/schemas/models.py` and export it from
    `src/vdentify/schemas/__init__.py`:

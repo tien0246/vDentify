@@ -2,9 +2,9 @@
 
 **Evidence-Gated Binary Patch Vulnerability Analysis**
 
-vDentify analyzes two ELF x86_64 binaries (vulnerable and patched versions) to localize and classify exploitable vulnerabilities in the unpatched binary. Deterministic BinDiff selection and evidence gathering seed three LLM stages assembled with CrewAI: per-candidate investigation, per-candidate classification, and one evidence report crew.
+vDentify analyzes two ELF x86_64 binaries (vulnerable and patched versions) to localize and classify exploitable vulnerabilities in the unpatched binary. Deterministic BinDiff selection and evidence gathering seed two per-candidate LLM stages assembled with CrewAI: investigation and classification. The final `VulnerabilityReport` is assembled deterministically from those classified assessments.
 
-The stages are a pipeline, not a negotiation. Each hands the next a validated Pydantic model — `CandidateInvestigation` → `CandidateAssessment` → `VulnerabilityReport` — and deterministic gates decide what passes between them. Two of the three crews hold a single agent running a single task, every agent is constructed with `allow_delegation=False`, and `candidate_concurrency` defaults to 1; where concurrency is enabled it replicates one agent across candidates rather than having different agents collaborate. Only the report crew runs two agents in sequence.
+The stages are a pipeline, not a negotiation. Each LLM stage hands the next a validated Pydantic model — `CandidateInvestigation` → `CandidateAssessment` — and deterministic gates decide what passes between them. Each crew holds a single agent running a single task with `allow_delegation=False`; `candidate_concurrency` defaults to 1, and higher concurrency replicates the same isolated per-candidate pipeline rather than making agents collaborate.
 
 ---
 
@@ -46,7 +46,7 @@ vdentify --vuln ./vuln_binary --patched ./patched_binary
 Binaries → Docker (IDA + BinDiff + CodeQL)
               → MCP Servers (query layer)
                  → deterministic seeding → per-candidate LLM analysis
-                    → evidence report crew → deterministic finalization
+                    → deterministic report assembly + provenance finalization
                        → Vulnerability Report (Pydantic JSON)
 ```
 
@@ -58,9 +58,9 @@ Binaries → Docker (IDA + BinDiff + CodeQL)
 | 2 | Compact evidence per candidate (deterministic) | Candidate functions | `FunctionEvidencePair` bundle |
 | 3 | Investigation (LLM, BinQL tools) | Compact evidence | `CandidateInvestigation` |
 | 4 | Classification (LLM, scoped CWE) | Investigation | `CandidateAssessment` |
-| 5 | Frontier expansion (deterministic, default 1 round) | Findings + patched-only functions | More candidates through stages 2-4 |
-| 6 | Evidence Report crew (LLM) | All assessments | `VulnerabilityReport` |
-| 7 | Finalization (deterministic) | Report | Provenance-gated report and `QualityScore` |
+| 5 | Frontier expansion (deterministic, default 0) | Findings + patched-only functions | Optional more candidates through stages 2-4 |
+| 6 | Report assembly (deterministic) | Reportable assessments | `VulnerabilityReport` |
+| 7 | Finalization (deterministic) | Report | Provenance-gated report |
 
 Stages 3 and 4 run per candidate in an isolated LLM context. See
 [Agent Pipeline](agents.md) for the full description.

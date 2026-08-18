@@ -33,6 +33,50 @@ class ScoringError(RuntimeError):
     """Raised when benchmark artifacts cannot be scored."""
 
 
+def _has_supported_call_chain(finding: VulnerabilityReportEntry) -> bool:
+    if len(finding.call_chain) < 2:
+        return False
+    if len(finding.edge_evidence) != len(finding.call_chain) - 1:
+        return False
+    expected_pairs = list(zip(finding.call_chain, finding.call_chain[1:], strict=False))
+    actual_pairs = [(edge.caller, edge.callee) for edge in finding.edge_evidence]
+    return actual_pairs == expected_pairs
+
+
+def _has_structured_static_evidence(finding: VulnerabilityReportEntry) -> bool:
+    return bool(
+        _has_supported_call_chain(finding)
+        or len(finding.ordered_evidence) >= 2
+        or (finding.source_instruction_address and finding.sink_instruction_address)
+    )
+
+
+def _report_quality_score(report: VulnerabilityReport) -> float:
+    """Return the former runtime heuristic as a benchmark-only metric."""
+    findings = report.findings
+    if not findings:
+        return 0.0
+    confidences = [finding.confidence for finding in findings if finding.confidence is not None]
+    avg_confidence = statistics.fmean(confidences) if confidences else 0.0
+    has_call_chains = statistics.fmean(
+        float(_has_supported_call_chain(finding)) for finding in findings
+    )
+    has_root_cause = statistics.fmean(
+        float(len(finding.root_cause or "") > 20) for finding in findings
+    )
+    has_static_evidence = statistics.fmean(
+        float(_has_structured_static_evidence(finding)) for finding in findings
+    )
+    count_score = min(len(findings) / 3.0, 1.0)
+    return (
+        0.40 * has_static_evidence
+        + 0.20 * has_call_chains
+        + 0.20 * has_root_cause
+        + 0.10 * avg_confidence
+        + 0.10 * count_score
+    )
+
+
 def _address(value: str) -> int | None:
     text = value.strip().lower()
     if text.startswith(("sub_", "loc_", "off_")):
@@ -185,6 +229,7 @@ def score_case(
         family_false_negative=len(expected_families - predicted_families),
         agent_errors=agent_errors,
         pipeline_limitations=limitations,
+        report_quality_score=_report_quality_score(report),
         performance=run.performance,
     )
 
@@ -350,6 +395,7 @@ def aggregate_scores(workspace: BenchmarkWorkspace, scores: list[CaseScore]) -> 
         "evidence": {
             "agent_errors": sum(score.agent_errors for score in scores),
             "pipeline_limitations": sum(score.pipeline_limitations for score in scores),
+            "mean_report_quality_score": _mean(scores, "report_quality_score"),
         },
         "performance_totals": performance,
     }
@@ -399,6 +445,7 @@ def write_report(workspace: BenchmarkWorkspace) -> dict[str, object]:
     execution = cast("dict[str, float]", report["execution"])
     build = cast("dict[str, float]", report["build"])
     pipeline = cast("dict[str, float]", report["pipeline"])
+    evidence = cast("dict[str, float]", report["evidence"])
     specificity_interval = _format_interval(
         cast(
             "dict[str, float] | None",
@@ -449,6 +496,12 @@ def write_report(workspace: BenchmarkWorkspace) -> dict[str, object]:
 
 - CWE F1: {classification["cwe_f1"]:.4f}
 - CWE family F1: {classification["family_f1"]:.4f}
+
+## Evidence Evaluation
+
+- Mean report quality score: {evidence["mean_report_quality_score"]:.4f}
+- Agent errors: {evidence["agent_errors"]}
+- Pipeline limitations: {evidence["pipeline_limitations"]}
 """
     workspace.report_markdown_path.write_text(markdown, encoding="utf-8")
     return report
