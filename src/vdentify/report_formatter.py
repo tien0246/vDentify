@@ -485,13 +485,36 @@ def format_report(
     _render_summary(console, data)
     _render_binary_info(console, data)
     if not findings:
+        unresolved = data.get("unresolved_hypotheses", 0)
+        incomplete = bool(data.get("analysis_incomplete", False))
+        if isinstance(unresolved, int) and unresolved > 0:
+            message = (
+                "[bold yellow]No reportable vulnerabilities. "
+                f"{unresolved} unresolved security hypothesis record(s) remain.[/bold yellow]"
+            )
+            border_style = "yellow"
+        elif incomplete:
+            message = (
+                "[bold yellow]No reportable vulnerabilities. "
+                "Analysis gaps remain; review diagnostics.[/bold yellow]"
+            )
+            border_style = "yellow"
+        else:
+            message = "[bold green]✅ No vulnerabilities found.[/bold green]"
+            border_style = "green"
         console.print()
         console.print(
             Panel(
-                "[bold green]✅ No vulnerabilities found.[/bold green]",
-                border_style="green",
+                message,
+                border_style=border_style,
             ),
         )
+        summaries = data.get("unresolved_hypothesis_summaries", [])
+        if summaries:
+            console.print()
+            console.print("[bold yellow]Unresolved security hypotheses[/bold yellow]")
+            for summary in summaries:
+                console.print(f"[yellow]- {summary}[/yellow]")
     _render_findings_table(console, findings, "Vulnerabilities")
     for i, f in enumerate(findings, 1):
         _render_finding_detail(console, i, f)

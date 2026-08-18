@@ -11,7 +11,7 @@ import hashlib
 import json
 import re
 from enum import StrEnum
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
@@ -382,12 +382,48 @@ class HypothesisRefutation(BaseModel):
 
 
 class AnalysisProcedureRefutation(BaseModel):
-    """Evidence-backed reason a selected analysis procedure does not apply."""
+    """Evidence-backed reason a selected analysis procedure does not apply.
+
+    ``evidence_kind`` separates a refutation from a gap. ``contradictory_evidence``
+    means the cited records positively establish a fact that contradicts the
+    procedure's application, and ``contradicts_fact`` names that fact. Anything
+    short of that — a required representation no tool supplied yet, a body no
+    record establishes — is ``absence_of_evidence``: the pipeline keeps such a
+    procedure open as unresolved coverage, schedules its deterministic evidence
+    frontier, and never lets it close a candidate. A record claiming
+    ``contradictory_evidence`` without a named contradicting fact is treated as
+    absence of evidence.
+    """
 
     procedure_id: str = Field(pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+    evidence_kind: Literal["contradictory_evidence", "absence_of_evidence"] = Field(
+        default="absence_of_evidence",
+        description=(
+            "contradictory_evidence only when the cited records positively contradict "
+            "the procedure's application; absence_of_evidence when a required "
+            "representation has merely not been established yet"
+        ),
+    )
+    contradicts_fact: str = Field(
+        default="",
+        description=(
+            "The specific fact the cited records establish that contradicts the "
+            "procedure's application. Required for contradictory_evidence; leave "
+            "empty for absence_of_evidence"
+        ),
+    )
     reason: str = Field(min_length=20)
     evidence_refs: list[HypothesisEvidenceRef] = Field(min_length=1)
     evidence_ids: SkipJsonSchema[list[str]] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def contradictory_kind_requires_a_named_fact(self) -> AnalysisProcedureRefutation:
+        if self.evidence_kind == "contradictory_evidence" and not self.contradicts_fact.strip():
+            # Absence of a named contradiction is absence of evidence: the record
+            # stays valid, but as an open evaluation instead of a refutation, so a
+            # round can never be dismissed on a claim it could not substantiate.
+            self.evidence_kind = "absence_of_evidence"
+        return self
 
 
 #: Six, not five: five proposals plus the record for the operation the chain ends
@@ -864,12 +900,24 @@ class CandidateInvestigation(BaseModel):
         # died — three times per candidate in one benchmark case. Holding a
         # hypothesis while still seeking evidence is the one genuine judgement
         # here, so that is the only cell left to the analyst.
+        #
+        # A procedure refuted by absence of evidence is a further obligation
+        # this round left open, not a dismissal. Counting only hypotheses and
+        # requests let a round that recorded a selected procedure as "no body
+        # establishes its scanner" land on rejected with nothing supporting the
+        # dismissal — the deterministic frontier that could have supplied the
+        # missing body then never ran, because it only serves unresolved
+        # hypotheses. The absence record keeps the conclusion unresolved.
+        open_procedures = any(
+            refutation.evidence_kind == "absence_of_evidence"
+            for refutation in self.procedure_refutations
+        )
         if any(
             hypothesis.evidence_status == "supported"
             for hypothesis in self.weakness_hypotheses
         ):
             self.conclusion = "supported"
-        elif self.weakness_hypotheses or self.evidence_requests:
+        elif self.weakness_hypotheses or self.evidence_requests or open_procedures:
             self.conclusion = "unresolved"
         else:
             self.conclusion = "rejected"
@@ -1123,11 +1171,13 @@ class CweAdjudication(BaseModel):
     # already consumed. An adjudication that arrives without a label is refused by
     # the classification guardrail, where the retry can name the valid labels.
     hypothesis_id: SkipJsonSchema[str] = ""
-    selected_cwe_id: str = Field(
+    decision: Literal["selected", "insufficient_evidence", "taxonomy_gap"]
+    selected_cwe_id: str | None = Field(
+        default=None,
         description=(
-            "The most downstream demonstrated reportable weakness in the hypothesis' "
-            "causal chain, or its established specialization. Earlier demonstrated "
-            "weaknesses are preserved in cwe_chain rather than selected here"
+            "For decision=selected, the most downstream demonstrated reportable "
+            "weakness in the hypothesis' causal chain, or its established "
+            "specialization. Null for every non-selected decision"
         ),
     )
     cwe_chain: list[CweChainLink] = Field(
@@ -1151,12 +1201,14 @@ class CweAdjudication(BaseModel):
     evidence_ids: SkipJsonSchema[list[str]] = Field(default_factory=list)
     rationale: str = Field(min_length=20)
 
-    @field_validator("selected_cwe_id")
+    @model_validator(mode="before")
     @classmethod
-    def validate_selected_cwe_id(cls, value: str) -> str:
-        if re.fullmatch(r"CWE-\d{1,5}", value) is None:
-            msg = "CWE adjudication IDs must use CWE-NNN format"
-            raise ValueError(msg)
+    def restore_checkpoint_decision(cls, value: Any) -> Any:
+        """Read checkpoints written before adjudications carried an explicit decision."""
+        if isinstance(value, dict) and "decision" not in value:
+            selected = value.get("selected_cwe_id")
+            if isinstance(selected, str) and re.fullmatch(r"CWE-\d{1,5}", selected):
+                return {**value, "decision": "selected"}
         return value
 
     @field_validator("rejected_cwe_ids")
@@ -1169,6 +1221,21 @@ class CweAdjudication(BaseModel):
 
     @model_validator(mode="after")
     def validate_distinct_alternatives(self) -> CweAdjudication:
+        if self.decision == "selected":
+            if (
+                self.selected_cwe_id is None
+                or re.fullmatch(r"CWE-\d{1,5}", self.selected_cwe_id) is None
+            ):
+                msg = "A selected decision requires a valid CWE-NNN selected_cwe_id"
+                raise ValueError(msg)
+        else:
+            if self.selected_cwe_id is not None:
+                msg = f"A {self.decision} decision must not select a CWE"
+                raise ValueError(msg)
+            if self.cwe_chain:
+                msg = "A non-selected adjudication cannot carry a CWE chain"
+                raise ValueError(msg)
+            return self
         if self.selected_cwe_id in self.rejected_cwe_ids:
             msg = "Selected CWE cannot also be a rejected alternative"
             raise ValueError(msg)
@@ -1250,12 +1317,24 @@ class CandidateClassification(BaseModel):
     )
     cwe_adjudications: list[CweAdjudication] = Field(
         default_factory=list,
-        description="One adjudication per finding, keyed by its hypothesis_id",
+        description=(
+            "Exactly one taxonomy decision per finding-shape-ready retained hypothesis, "
+            "keyed by its hypothesis_label"
+        ),
     )
-    evidence_requests: list[EvidenceRequest] = Field(
-        default_factory=list,
-        description="Evidence still needed to distinguish taxonomy candidates",
-    )
+
+    @model_validator(mode="after")
+    def validate_selected_findings(self) -> CandidateClassification:
+        selected_labels = {
+            adjudication.hypothesis_label
+            for adjudication in self.cwe_adjudications
+            if adjudication.decision == "selected"
+        }
+        finding_labels = {finding.hypothesis_label for finding in self.findings}
+        if finding_labels != selected_labels:
+            msg = "Findings must correspond exactly to selected CWE adjudications"
+            raise ValueError(msg)
+        return self
 
 
 # --- Report Writer Agent Output ---
@@ -1398,6 +1477,12 @@ class VulnerabilityReport(BaseModel):
         default=None,
         description="Final quality score after evidence gating and refinement",
     )
+    unresolved_hypotheses: SkipJsonSchema[int] = Field(default=0, ge=0)
+    unresolved_hypothesis_summaries: SkipJsonSchema[list[str]] = Field(
+        default_factory=list,
+        description="Short descriptions of retained hypotheses that still need evidence",
+    )
+    analysis_incomplete: SkipJsonSchema[bool] = False
 
     @model_validator(mode="after")
     def sync_total_findings(self) -> VulnerabilityReport:

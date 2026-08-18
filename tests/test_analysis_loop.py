@@ -152,6 +152,20 @@ class TestToolProvenance:
         assert entry.source_function == "recv"
         assert entry.sink_function == "memcpy"
 
+    def test_any_pipeline_diagnostic_marks_the_report_incomplete(self):
+        report = _make_report([])
+
+        finalize_tool_provenance(
+            report,
+            tool_diagnostics=((
+                "pipeline_limitation",
+                "classifier_unavailable",
+                "The classifier did not return a usable result.",
+            ),),
+        )
+
+        assert report.analysis_incomplete is True
+
     def test_finalization_syncs_every_result_representation(self):
         entry = _make_entry()
         report = _make_report([entry])

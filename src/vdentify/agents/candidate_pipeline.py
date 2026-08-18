@@ -357,11 +357,6 @@ def _names_discouraged_mapping(cwe_id: str) -> bool:
     return is_discouraged_taxonomy_mapping(cwe_id)
 
 
-def _prose_addresses(text: str) -> frozenset[int]:
-    """Return every address the supplied prose states as a numeric fact."""
-    return frozenset(int(match, 16) for match in _PROSE_ADDRESS.findall(text))
-
-
 UNREAD_FUNCTION_ORDER_LIMIT = 3
 """Body requests derived per round for functions a claim names but never read."""
 
@@ -435,55 +430,6 @@ def _caller_edges(payload: object) -> list[tuple[str, str]]:
         if name or address:
             pairs.append((name, address))
     return pairs
-
-
-def _instruction_rows(payload: object) -> list[dict[str, Any]]:
-    """Collect instruction listings from one retained tool payload.
-
-    ``TargetedEvidence.payload`` is an untyped MCP result, so this is the external
-    boundary where shape checks are unavoidable. Only mappings that carry both an
-    instruction address and its rendered text are treated as instruction rows; every
-    other structure is skipped rather than guessed at.
-    """
-    rows: list[dict[str, Any]] = []
-    pending: list[object] = [payload]
-    while pending:
-        current = pending.pop()
-        if isinstance(current, dict):
-            for key in _INSTRUCTION_LIST_KEYS:
-                listing = current.get(key)
-                if isinstance(listing, list):
-                    rows.extend(
-                        row
-                        for row in listing
-                        if isinstance(row, dict) and "address" in row and "text" in row
-                    )
-            pending.extend(current.values())
-        elif isinstance(current, list):
-            pending.extend(current)
-    return rows
-
-
-def _control_transfer_addresses(rows: list[dict[str, Any]]) -> frozenset[int]:
-    """Return addresses that appear only as the destination of a control transfer.
-
-    A decompiler lowers one call instruction into a constant materialization plus a
-    transfer, and both carry the same instruction address. So every literal written
-    at an instruction address whose group also holds a call or branch is a jump
-    destination, not a data operand -- treating it as an argument attributes a
-    function's own entry address to a value the code never passes.
-    """
-    grouped: dict[str, list[dict[str, Any]]] = {}
-    for row in rows:
-        grouped.setdefault(str(row.get("address", "")), []).append(row)
-    targets: set[int] = set()
-    for group in grouped.values():
-        opcodes = {str(row.get("opcode", "")).upper() for row in group}
-        if not opcodes & _CONTROL_TRANSFER_OPCODES:
-            continue
-        for row in group:
-            targets |= _prose_addresses(str(row.get("text", "")))
-    return frozenset(targets)
 
 
 @dataclass(frozen=True)
@@ -909,6 +855,7 @@ class CandidatePipeline:
         self,
         candidate: FunctionEvidencePair,
         state: CandidateWorkState,
+        accepted: CandidateAssessment | None = None,
     ) -> None:
         """Close a candidate whose last round produced unusable output.
 
@@ -922,7 +869,8 @@ class CandidatePipeline:
 
         The caller has already recorded ``failure_category`` and ``failure_reason``.
         """
-        accepted = self.assessments.get(candidate.candidate_id)
+        if accepted is None:
+            accepted = self.assessments.get(candidate.candidate_id)
         if accepted is None:
             self._set_state(candidate, state, CandidateState.AGENT_ERROR)
         elif accepted.findings and self._supported_gate_satisfied(accepted, state):
@@ -1312,7 +1260,6 @@ class CandidatePipeline:
                         "agent_error",
                         state.failure_reason,
                     )
-                self.assessments[candidate.candidate_id] = assessment
                 if had_findings and not kept:
                     # Every finding was an agent output error. That is not evidence the
                     # change is benign, so this must not reach the no-findings
@@ -1339,9 +1286,11 @@ class CandidatePipeline:
                         )
                         self._checkpoint_unlocked()
                         continue
-                    self._retain_accepted_assessment(candidate, state)
+                    self._retain_accepted_assessment(candidate, state, previous)
                     self._checkpoint_unlocked()
                     break
+
+                self.assessments[candidate.candidate_id] = assessment
 
                 if not assessment.findings:
                     # A round that classified nothing still made claims, and those
@@ -2225,84 +2174,18 @@ class CandidatePipeline:
         return len(kept) == len(assessment.findings)
 
     @staticmethod
-    def _retained_address_index(state: CandidateWorkState) -> frozenset[int]:
-        """Index the addresses only ever reached as a control-transfer destination.
-
-        Read off the retained payloads, so a finding is checked against the
-        evidence the run kept rather than against the tool transcript the model
-        saw and then paraphrased.
-
-        Per-role address sets were built here too, for a check that asked whether
-        an address appears on both sides. That is a fact about the evidence and
-        not about what a finding claims, so nothing reads them now.
-        """
-        transfer_targets: set[int] = set()
-        for evidence in state.targeted_evidence:
-            rows = _instruction_rows(evidence.payload)
-            transfer_targets |= _control_transfer_addresses(rows)
-        return frozenset(transfer_targets)
-
-    @staticmethod
-    def _refuted_address_claim(
-        finding: VulnerabilityFinding,
-        transfer_targets: frozenset[int],
-    ) -> str:
-        """Return why the retained evidence refutes this finding's address claims.
-
-        Two claims are checkable without reading the model's reasoning. An address the
-        finding presents as the before side's distinguishing value cannot also sit
-        unchanged in the after side's evidence, because then it distinguishes nothing
-        and cannot carry a before-side-only defect. And an address that the evidence
-        only ever shows as a call or branch destination is a transfer target, so
-        describing it as a value the code passes or dereferences misreads the listing.
-
-        Only the first is checked. Both once were, and the second could not be:
-        it fired whenever an address the finding mentions also appears in both
-        sides' evidence, which is a fact about the evidence and not about what
-        the finding said. Scanning prose recovers that an address appears, never
-        what the sentence claims about it, so "the guarded write remains at
-        0x1100 on both sides of the patch" -- which asserts the opposite of a
-        side-specific claim -- was dropped for making one. Whether a finding
-        presents an address as distinguishing the before side is not decidable
-        here, so it is no longer guessed at.
-
-        The transfer-target check survives because the evidence settles it
-        positively: an address the listing only ever reaches as a call or branch
-        destination is not a value, whatever sentence mentions it.
-
-        Empty when nothing is refuted, including when the prose states no address
-        at all -- a finding that argues from structure rather than from constants
-        is outside what this check can speak to.
-        """
-        claimed = _prose_addresses(
-            f"{finding.root_cause} {finding.exploitability} {finding.exploitation_primitive} "
-            f"{finding.trigger_analysis}",
-        )
-        for address in sorted(claimed & transfer_targets):
-            return (
-                f"cites {address:#x} as a data operand, but the retained evidence "
-                f"shows it only as a control-transfer destination"
-            )
-        return ""
-
-    @staticmethod
     def _gate_findings(
         assessment: CandidateAssessment,
         state: CandidateWorkState,
     ) -> tuple[list[VulnerabilityFinding], tuple[str, ...]]:
         """Split findings into those their own evidence supports and those it does not.
 
-        A finding qualifies when the retained evidence does not refute the addresses it
-        states as fact, the latest round still supports its hypothesis, that hypothesis
-        cites evidence and names an exploitation primitive with a causal chain, and the
+        A finding qualifies when the latest round still supports its hypothesis, that
+        hypothesis cites evidence and names an exploitation primitive with a causal chain, and the
         finding carries exactly the CWE its adjudication selected. One semantic change
         may back only one finding, so a finding claiming an already-claimed change is
         dropped rather than counted as a second vulnerability — competing
         interpretations of a single changed hunk are not two bugs.
-
-        The address check runs first because it is the only criterion that can contradict
-        a finding the model considered supported: the others ask whether a claim was
-        argued properly, while this one asks whether the evidence says what the claim says.
 
         Every criterion is a property of one finding, so the result selects rather
         than vetoes. A single finding that contradicts its own adjudication used to
@@ -2323,7 +2206,6 @@ class CandidatePipeline:
             )
 
         # Pass 1 — criteria that depend only on the finding and its own hypothesis.
-        transfer_targets = CandidatePipeline._retained_address_index(state)
         eligible: list[tuple[int, VulnerabilityFinding, HypothesisRevision]] = []
         dropped: list[str] = []
         for index, finding in enumerate(assessment.findings):
@@ -2331,13 +2213,7 @@ class CandidatePipeline:
             adjudication = adjudications.get(finding.hypothesis_id)
             if revision is not None:
                 finding.analysis_status = revision.evidence_status
-            refuted = CandidatePipeline._refuted_address_claim(
-                finding,
-                transfer_targets,
-            )
-            if refuted:
-                dropped.append(f"{_label(finding)}: {refuted}")
-            elif _names_taxonomy_pillar(finding.cwe_id):
+            if _names_taxonomy_pillar(finding.cwe_id):
                 dropped.append(
                     f"{_label(finding)}: names a Pillar abstraction, which groups the "
                     f"taxonomy rather than describing a weakness",
@@ -3471,19 +3347,50 @@ class CandidatePipeline:
         assessment: CandidateAssessment,
         state: CandidateWorkState,
     ) -> list[EvidenceRequest]:
-        """Prioritize local value and call-graph facts for an unresolved root claim."""
+        """Prioritize local value and call-graph facts for an unresolved root claim.
+
+        The frontier used to depend on the model having retained an unresolved
+        hypothesis carrying ``managed-reachability-root``. A round that recorded
+        the registry shape but could not show a scanner, reclamation, or later use
+        then refuted the procedure for absence of evidence — which removed the one
+        hook that would have scheduled the missing body, flow, and callee evidence
+        — and the empty round validated as ``rejected``, killing the candidate
+        before classification. The trigger is therefore structural: the changed
+        hunks must carry the managed-root signature, the procedure must be
+        selected, and only a positively contradicted refutation with nothing still
+        open may stop the frontier.
+        """
+        from vdentify.agents.analysis_skill_selection import (
+            managed_root_signature_present,
+        )
+
         if not any(
             skill.skill_id == "managed-reachability-root"
             for skill in state.selected_analysis_skills
         ):
             return []
+        if not managed_root_signature_present(candidate):
+            return []
+        gc_refutations = [
+            refutation
+            for refutation in assessment.procedure_refutations
+            if refutation.procedure_id == "managed-reachability-root"
+        ]
+        open_gap = any(
+            refutation.evidence_kind == "absence_of_evidence"
+            for refutation in gc_refutations
+        )
+        positively_closed = any(
+            refutation.evidence_kind == "contradictory_evidence"
+            for refutation in gc_refutations
+        )
         hypotheses = [
             hypothesis
             for hypothesis in assessment.weakness_hypotheses
             if hypothesis.evidence_status == "unresolved"
             and "managed-reachability-root" in hypothesis.procedure_ids
         ]
-        if not hypotheses:
+        if positively_closed and not open_gap and not hypotheses:
             return []
 
         answered = {

@@ -4,11 +4,13 @@ import pytest
 from pydantic import ValidationError
 
 from vdentify.schemas.models import (
+    AnalysisProcedureRefutation,
     CandidateFunction,
     CandidateInvestigation,
     DeepAnalysisEntry,
     DeepAnalysisResult,
     DiffCheckResult,
+    HypothesisEvidenceRef,
     PatchDescription,
     SeverityLevel,
     StaticEvidenceStep,
@@ -69,6 +71,84 @@ def test_an_investigation_that_found_and_wants_nothing_is_a_rejection():
         ),
     )
 
+    assert investigation.conclusion == "rejected"
+
+
+def _absence_refutation() -> AnalysisProcedureRefutation:
+    return AnalysisProcedureRefutation(
+        procedure_id="managed-reachability-root",
+        evidence_kind="absence_of_evidence",
+        reason=(
+            "No available body establishes that the registry is runtime-scanned."
+        ),
+        evidence_refs=[
+            HypothesisEvidenceRef(role="before", function_name="copy_field"),
+        ],
+    )
+
+
+def test_a_procedure_refuted_for_absence_of_evidence_is_not_a_rejection():
+    """Missing representations are open obligations, never a dismissal.
+
+    The pipeline only runs the managed-reachability evidence frontier for
+    unresolved work, so a round that recorded "no body establishes the scanner"
+    as a refutation used to land on ``rejected`` — with the one hook that could
+    have scheduled the missing body already removed. Absence of evidence now
+    keeps the conclusion unresolved whatever the round stated.
+    """
+    investigation = CandidateInvestigation(
+        candidate_id="candidate-1",
+        analyses=[],
+        procedure_refutations=[_absence_refutation()],
+        conclusion="rejected",
+        conclusion_reason=(
+            "The change is equivalent on both sides and requires no analysis."
+        ),
+    )
+
+    assert investigation.conclusion == "unresolved"
+
+
+def test_a_contradiction_without_a_named_fact_is_absence_of_evidence():
+    refutation = AnalysisProcedureRefutation(
+        procedure_id="managed-reachability-root",
+        evidence_kind="contradictory_evidence",
+        reason="The cited body shows no scanner consuming the registry.",
+        evidence_refs=[
+            HypothesisEvidenceRef(role="before", function_name="copy_field"),
+        ],
+    )
+
+    assert refutation.evidence_kind == "absence_of_evidence"
+
+
+def test_a_named_contradiction_is_the_only_refutation_that_closes():
+    refutation = AnalysisProcedureRefutation(
+        procedure_id="managed-reachability-root",
+        evidence_kind="contradictory_evidence",
+        contradicts_fact=(
+            "The cited body shows the storage is a stack-local array whose "
+            "extent this function owns."
+        ),
+        reason=(
+            "The cited body shows the storage is a stack-local array whose extent "
+            "this function owns, not runtime-managed state."
+        ),
+        evidence_refs=[
+            HypothesisEvidenceRef(role="before", function_name="copy_field"),
+        ],
+    )
+    investigation = CandidateInvestigation(
+        candidate_id="candidate-1",
+        analyses=[],
+        procedure_refutations=[refutation],
+        conclusion="rejected",
+        conclusion_reason=(
+            "Every selected procedure is positively contradicted by the cited body."
+        ),
+    )
+
+    assert refutation.evidence_kind == "contradictory_evidence"
     assert investigation.conclusion == "rejected"
 
 
@@ -222,7 +302,6 @@ def test_classification_schema_excludes_what_the_investigation_already_decided()
     assert properties == {
         "findings",
         "cwe_adjudications",
-        "evidence_requests",
     }
 
 
@@ -819,6 +898,52 @@ def test_an_adjudication_records_each_layer_of_one_causal_chain():
         "CWE-122",
     ]
     assert adjudication.cwe_chain[1].causal_step_indexes == [1, 2]
+
+
+def test_a_selected_adjudication_requires_a_valid_cwe():
+    from vdentify.schemas.models import CweAdjudication
+
+    with pytest.raises(ValidationError, match="valid CWE-NNN"):
+        CweAdjudication(
+            hypothesis_label="H1",
+            decision="selected",
+            selected_cwe_id="",
+            rationale="The weakness mechanism has a selected taxonomy identity.",
+        )
+
+
+@pytest.mark.parametrize("decision", ["insufficient_evidence", "taxonomy_gap"])
+def test_a_non_selected_adjudication_uses_null(decision):
+    from vdentify.schemas.models import CweAdjudication
+
+    adjudication = CweAdjudication(
+        hypothesis_label="H1",
+        decision=decision,
+        selected_cwe_id=None,
+        rationale="The available evidence does not permit a selected taxonomy record.",
+    )
+
+    assert adjudication.selected_cwe_id is None
+
+
+def test_a_non_selected_adjudication_cannot_carry_a_cwe_chain():
+    from vdentify.schemas.models import CweAdjudication, CweChainLink
+
+    with pytest.raises(ValidationError, match="cannot carry a CWE chain"):
+        CweAdjudication(
+            hypothesis_label="H1",
+            decision="insufficient_evidence",
+            selected_cwe_id=None,
+            cwe_chain=[
+                CweChainLink(
+                    role="impact",
+                    cwe_id="CWE-787",
+                    causal_step_indexes=[1],
+                    rationale="The proposed write would exceed the destination extent.",
+                ),
+            ],
+            rationale="The allocation extent needed to prove the weakness is unresolved.",
+        )
 
 
 def test_the_impact_link_is_the_selected_record():

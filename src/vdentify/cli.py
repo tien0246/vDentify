@@ -336,6 +336,11 @@ def _unfulfilled_evidence_requests(
     ]
 
 
+def _taxonomy_must_wait(investigation: Any) -> bool:
+    """Return whether investigation still owns actionable evidence work."""
+    return bool(investigation.evidence_requests)
+
+
 def _validate_report_provenance(
     report: Any,
     assessments: list[Any],
@@ -375,53 +380,95 @@ class _DeterministicReportResult:
         self.token_usage = self._TokenUsage()
 
 
-def _build_report_without_findings(diff_result: Any) -> Any:
-    """Build the report for a run that classified no vulnerability.
-
-    With no findings there is nothing to narrate: the
-    executive summary, risk assessment, and recommendations are fully determined
-    by the deterministic patch scope. Spending an LLM call to restate that
-    invited fabrication — the report writer's only remaining freedom was to
-    describe findings that do not exist.
-    """
-    from vdentify.schemas.models import VulnerabilityReport
+def _build_report_without_findings(
+    diff_result: Any,
+    assessments: list[Any] | tuple[Any, ...] = (),
+) -> Any:
+    """Build a finding-free report without conflating empty output with proof."""
+    from vdentify.schemas.models import (
+        AnalysisDiagnostic,
+        DiagnosticCategory,
+        VulnerabilityReport,
+    )
 
     candidate_count = len(getattr(diff_result, "candidate_functions", []) or [])
     summary = (getattr(diff_result, "summary", "") or "").strip()
+    unresolved_count = sum(
+        hypothesis.evidence_status == "unresolved"
+        for assessment in assessments
+        for hypothesis in assessment.weakness_hypotheses
+    )
+    unresolved_summaries = [
+        hypothesis.invariant
+        for assessment in assessments
+        for hypothesis in assessment.weakness_hypotheses
+        if hypothesis.evidence_status == "unresolved"
+    ]
+    incomplete = any(
+        assessment.conclusion == "unresolved" or assessment.evidence_requests
+        for assessment in assessments
+    )
+    diagnostics: list[AnalysisDiagnostic] = []
+    if unresolved_count:
+        diagnostics.append(AnalysisDiagnostic(
+            category=DiagnosticCategory.PIPELINE_LIMITATION,
+            code="unresolved_security_hypotheses",
+            message=(
+                f"{unresolved_count} unresolved security hypothesis record(s) remain; "
+                "the run produced no reportable finding for them."
+            ),
+        ))
+    elif incomplete:
+        diagnostics.append(AnalysisDiagnostic(
+            category=DiagnosticCategory.PIPELINE_LIMITATION,
+            code="analysis_incomplete_without_findings",
+            message=(
+                "Candidate analysis remains incomplete and produced no reportable findings."
+            ),
+        ))
+
+    if unresolved_count:
+        executive_summary = (
+            f"No reportable vulnerabilities were produced. {unresolved_count} unresolved "
+            "security hypothesis record(s) remain and require additional evidence."
+        )
+        risk = (
+            "No aggregate risk level is assigned because unresolved security hypotheses "
+            "remain without reportable findings."
+        )
+    elif incomplete:
+        executive_summary = (
+            "No reportable vulnerabilities were produced, but candidate analysis remains "
+            "incomplete. Review the diagnostics before interpreting this as a clean result."
+        )
+        risk = "No aggregate risk level is assigned while analysis gaps remain."
+    else:
+        executive_summary = (
+            f"Deterministic analysis of {candidate_count} candidate function(s) found no "
+            "evidence-backed vulnerability."
+        )
+        risk = "No evidence-backed security risk was identified in the analyzed candidates."
+
+    recommendations = ["Apply the analyzed patch to all deployed instances."]
+    if diagnostics:
+        recommendations.append(
+            "Resolve the remaining analysis diagnostics and rerun the affected candidates."
+        )
     return VulnerabilityReport(
-        executive_summary=(
-            f"Deterministic patch comparison selected {candidate_count} candidate "
-            "function(s) for analysis. No candidate produced an evidence-backed "
-            "vulnerability classification, so this report contains no findings. "
-            "This is not proof that the patch is not security relevant: it means "
-            "the static evidence collected in this run did not establish a "
-            "violated invariant, a causal operation, and a demonstrated effect for "
-            "any candidate. Review the diagnostics for candidates whose required "
-            "evidence was unavailable."
-        ),
+        executive_summary=executive_summary,
         binary_info=(
             summary
-            or f"Deterministic patch comparison over {candidate_count} candidate "
-            "function(s)."
+            or f"Deterministic patch comparison over {candidate_count} candidate function(s)."
         ),
         total_findings=0,
         findings=[],
-        overall_risk_assessment=(
-            "No risk level is assigned. No finding reached classification, so "
-            "there is no evidence-backed severity to aggregate and no attack "
-            "surface claim this run can support."
-        ),
-        recommendations=[
-            "Apply the analyzed patch to all deployed instances.",
-            (
-                "Review the analysis diagnostics for candidates whose required "
-                "semantic evidence was unavailable, and re-run those candidates "
-                "once the missing evidence can be collected."
-            ),
-        ],
+        overall_risk_assessment=risk,
+        recommendations=recommendations,
+        analysis_diagnostics=diagnostics,
+        unresolved_hypotheses=unresolved_count,
+        unresolved_hypothesis_summaries=unresolved_summaries,
+        analysis_incomplete=bool(unresolved_count or incomplete),
     )
-
-
 # Evidence fields a report finding must inherit verbatim from its source candidate.
 # Patch description is the report writer's only finding-level contribution.
 _PRESERVED_REPORT_FIELDS = (
@@ -1156,16 +1203,36 @@ def run_analysis(
                 investigation.evidence_requests,
                 candidate.targeted_evidence,
             )
+            # Investigation owns evidence acquisition. Do not ask taxonomy to decide
+            # that a hypothesis is insufficient while its explicit frontier is still
+            # actionable; return the request to CandidatePipeline for another round.
+            if _taxonomy_must_wait(investigation):
+                return (
+                    CandidateAssessment(
+                        candidate_id=investigation.candidate_id,
+                        analyses=investigation.analyses,
+                        findings=[],
+                        cwe_adjudications=[],
+                        evidence_requests=investigation.evidence_requests,
+                        weakness_hypotheses=investigation.weakness_hypotheses,
+                        hypothesis_refutations=investigation.hypothesis_refutations,
+                        procedure_refutations=investigation.procedure_refutations,
+                        conclusion=investigation.conclusion,
+                        conclusion_reason=investigation.conclusion_reason,
+                        conclusion_evidence_ids=investigation.conclusion_evidence_ids,
+                    ),
+                    investigation_metrics,
+                )
             # The same predicate the classification task's label set is built from, so
             # the labels it offers and the list this resolves them against agree.
             # Labels are positional: filtering one side and not the other would attach
             # a finding to a different claim than the one named.
-            from vdentify.schemas.labels import classifiable
+            from vdentify.schemas.labels import finding_shape_ready
 
             classifiable_hypotheses = [
                 hypothesis
                 for hypothesis in investigation.weakness_hypotheses
-                if classifiable(hypothesis)
+                if finding_shape_ready(hypothesis)
             ]
             if not classifiable_hypotheses:
                 return (
@@ -1312,7 +1379,6 @@ def run_analysis(
                     CandidatePipeline._request_key(request): request
                     for request in (
                         investigation.evidence_requests
-                        + classification.evidence_requests
                     )
                 }.values()),
             )
@@ -1350,6 +1416,7 @@ def run_analysis(
         )
         expand_max_new = int(get_config_value("expand_max_new_functions", 15))
         all_assessments: list = []
+        all_candidate_assessments: list = []
         expansion_pipelines: list = []
         expansion_diagnostics: tuple[tuple[str, str, str], ...] = ()
 
@@ -1375,6 +1442,7 @@ def run_analysis(
             logger.info("Candidate execution metrics written to %s", metrics_path)
             pipeline.require_complete()
             all_assessments = list(pipeline.reportable_assessments())
+            all_candidate_assessments = list(pipeline.assessments.values())
 
             # ── Frontier expansion ──────────────────────────────────────
             # Expand only from explicit unresolved graph obligations. Changed-region
@@ -1601,6 +1669,9 @@ def run_analysis(
                     round_pipeline.run(analyze_candidate)
                     round_pipeline.require_complete()
                     all_assessments.extend(round_pipeline.reportable_assessments())
+                    all_candidate_assessments.extend(
+                        round_pipeline.assessments.values(),
+                    )
                     expansion_pipelines.append(round_pipeline)
                 except (RuntimeError, ConnectionError, OSError, TimeoutError) as error:
                     logger.exception(
@@ -1653,7 +1724,10 @@ def run_analysis(
                 result = cast(
                     "Any",
                     _DeterministicReportResult(
-                        _build_report_without_findings(prebuilt_diff_result),
+                        _build_report_without_findings(
+                            prebuilt_diff_result,
+                            all_candidate_assessments,
+                        ),
                     ),
                 )
         else:
@@ -1671,6 +1745,25 @@ def run_analysis(
                 raise RuntimeError(
                     msg,
                 )
+        result.pydantic.unresolved_hypotheses = sum(
+            hypothesis.evidence_status == "unresolved"
+            for assessment in all_candidate_assessments
+            for hypothesis in assessment.weakness_hypotheses
+        )
+        result.pydantic.unresolved_hypothesis_summaries = [
+            hypothesis.invariant
+            for assessment in all_candidate_assessments
+            for hypothesis in assessment.weakness_hypotheses
+            if hypothesis.evidence_status == "unresolved"
+        ]
+        result.pydantic.analysis_incomplete = bool(
+            result.pydantic.unresolved_hypotheses
+            or any(
+                assessment.conclusion == "unresolved" or assessment.evidence_requests
+                for assessment in all_candidate_assessments
+            )
+            or expansion_diagnostics
+        )
         # Pin report findings to their source candidates, then gate the set.
         with _runtime_scope(
             "finalization:reconcile", "finalization", "Reconciling report findings",

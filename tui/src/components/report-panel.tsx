@@ -25,6 +25,15 @@ export function ReportPanel(props: ReportPanelProps) {
   const unresolved = () => props.report.findings.filter((finding) => finding.analysisStatus === "unresolved")
   const counts = () => severityCounts(props.report)
   const noFindings = () => props.report.findings.length === 0
+  const emptyMessage = () => {
+    if (props.report.unresolvedHypotheses > 0) {
+      return `No reportable vulnerabilities. ${props.report.unresolvedHypotheses} unresolved security hypothesis record(s) remain.`
+    }
+    if (props.report.analysisIncomplete) {
+      return "No reportable vulnerabilities. Analysis gaps remain."
+    }
+    return "No vulnerabilities found."
+  }
 
   return (
     <box flexDirection="column" flexShrink={0}>
@@ -34,8 +43,11 @@ export function ReportPanel(props: ReportPanelProps) {
             counts().length > 0 ? `   (${counts()})` : ""
           }`}
         </text>
-        <text visible={noFindings()} fg={theme.success}>
-          {noFindings() ? "No vulnerabilities found." : ""}
+        <text
+          visible={noFindings()}
+          fg={props.report.analysisIncomplete ? theme.warning : theme.success}
+        >
+          {noFindings() ? emptyMessage() : ""}
         </text>
       </box>
 

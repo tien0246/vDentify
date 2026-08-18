@@ -75,8 +75,8 @@ def hypothesis_labels(
     return labels
 
 
-def classifiable(revision: HypothesisRevision) -> bool:
-    """Whether a finding classified from this claim can survive the finding gate.
+def finding_shape_ready(revision: HypothesisRevision) -> bool:
+    """Whether a finding from this claim can survive the finding gate.
 
     The gate keeps a finding only when its hypothesis cites evidence, names an
     exploitation primitive, and carries at least two ordered causal steps. Offering the

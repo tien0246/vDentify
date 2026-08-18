@@ -177,6 +177,8 @@ def finalize_tool_provenance(
             message=message,
         ))
         diagnostic_codes.add(code)
+    if report.analysis_diagnostics:
+        report.analysis_incomplete = True
     return downgraded
 
 

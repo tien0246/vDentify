@@ -21,6 +21,7 @@ from vdentify.schemas.models import (
     CandidateClassification,
     CandidateInvestigation,
     CweAdjudication,
+    EvidenceRequest,
     HypothesisRefutation,
     HypothesisRevision,
     SemanticChangeInstance,
@@ -202,12 +203,12 @@ class TestModelContract:
 
 def test_classifiable_needs_evidence_a_primitive_and_ordered_steps():
     """Each is a criterion the finding gate applies, so each must gate the label."""
-    from vdentify.schemas.labels import classifiable
+    from vdentify.schemas.labels import finding_shape_ready
 
-    assert classifiable(_revision("complete-id"))
-    assert not classifiable(_revision("no-primitive-id", primitive=""))
-    assert not classifiable(_revision("one-step-id", steps=1))
-    assert not classifiable(
+    assert finding_shape_ready(_revision("complete-id"))
+    assert not finding_shape_ready(_revision("no-primitive-id", primitive=""))
+    assert not finding_shape_ready(_revision("one-step-id", steps=1))
+    assert not finding_shape_ready(
         _revision("no-evidence-id").model_copy(update={"evidence_ids": []}),
     )
 
@@ -218,12 +219,33 @@ def test_filtering_renumbers_labels_so_both_sides_must_use_one_list():
     Enumerating the prompt over completed claims while resolving over every claim
     would silently attach a finding to a different hypothesis than the one named.
     """
-    from vdentify.schemas.labels import classifiable, hypothesis_labels
+    from vdentify.schemas.labels import finding_shape_ready, hypothesis_labels
 
     incomplete = _revision("incomplete-id", primitive="", steps=0)
     complete = _revision("complete-id")
     every = [incomplete, complete]
 
     assert hypothesis_labels(every)["H1"] == "incomplete-id"
-    offered = [revision for revision in every if classifiable(revision)]
+    offered = [revision for revision in every if finding_shape_ready(revision)]
     assert hypothesis_labels(offered)["H1"] == "complete-id"
+
+
+def test_finding_shape_ready_does_not_mean_taxonomy_ready():
+    """An actionable unresolved frontier must run before taxonomy despite its shape."""
+    from vdentify.schemas.labels import finding_shape_ready
+
+    revision = _revision("unresolved-id").model_copy(
+        update={
+            "evidence_status": "unresolved",
+            "frontier_requests": [
+                EvidenceRequest(
+                    kind="pseudocode",
+                    role="after",
+                    function_name_or_address="sub_helper",
+                    reason="Need the helper body to close the reachability edge.",
+                ),
+            ],
+        },
+    )
+
+    assert finding_shape_ready(revision)

@@ -44,6 +44,8 @@ export interface ReportView {
   recommendations: string[]
   findings: FindingView[]
   qualityScore?: number
+  unresolvedHypotheses: number
+  analysisIncomplete: boolean
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -116,6 +118,8 @@ function normalizeReport(data: Record<string, unknown>): ReportView {
     recommendations: strArray(data.recommendations),
     findings: normalizeFindings(data.findings),
     qualityScore: quality ? num(quality.score) : undefined,
+    unresolvedHypotheses: num(data.unresolved_hypotheses) ?? 0,
+    analysisIncomplete: data.analysis_incomplete === true,
   }
 }
 
@@ -140,6 +144,8 @@ export function detectReport(value: unknown, candidateId?: string | null): Repor
         isFullReport: false,
         recommendations: [],
         findings: normalizeFindings(assessment.findings),
+        unresolvedHypotheses: 0,
+        analysisIncomplete: false,
       }
     }
   }

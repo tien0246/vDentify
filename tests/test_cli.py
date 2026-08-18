@@ -691,10 +691,63 @@ class TestReportWithoutFindings:
         assert report.total_findings == 0
         assert report.findings == []
         assert "2 candidate function(s)" in report.executive_summary
-        assert "not proof" in report.executive_summary
+        assert "found no evidence-backed vulnerability" in report.executive_summary
+        assert report.unresolved_hypotheses == 0
+        assert report.analysis_incomplete is False
         assert report.binary_info == "Two functions changed in libfoo.so."
-        assert "No risk level is assigned" in report.overall_risk_assessment
+        assert "No evidence-backed security risk" in report.overall_risk_assessment
         assert any("Apply the analyzed patch" in item for item in report.recommendations)
+
+    def test_unresolved_hypothesis_is_not_rendered_as_a_clean_result(self):
+        from vdentify.cli import _build_report_without_findings
+
+        assessment = SimpleNamespace(
+            conclusion="unresolved",
+            evidence_requests=[],
+            weakness_hypotheses=[
+                SimpleNamespace(
+                    evidence_status="unresolved",
+                    invariant="Managed object reachability remains unresolved.",
+                ),
+            ],
+        )
+
+        report = _build_report_without_findings(
+            SimpleNamespace(candidate_functions=[object()], summary="One changed function."),
+            [assessment],
+        )
+
+        assert report.unresolved_hypotheses == 1
+        assert report.unresolved_hypothesis_summaries == [
+            "Managed object reachability remains unresolved.",
+        ]
+        assert report.analysis_incomplete is True
+        assert "No reportable vulnerabilities" in report.executive_summary
+        assert "1 unresolved security hypothesis" in report.executive_summary
+        assert {item.code for item in report.analysis_diagnostics} == {
+            "unresolved_security_hypotheses",
+        }
+
+    def test_multiple_unresolved_hypotheses_are_counted(self):
+        from vdentify.cli import _build_report_without_findings
+
+        assessment = SimpleNamespace(
+            conclusion="unresolved",
+            evidence_requests=[],
+            weakness_hypotheses=[
+                SimpleNamespace(evidence_status="unresolved", invariant="First gap."),
+                SimpleNamespace(evidence_status="unresolved", invariant="Second gap."),
+                SimpleNamespace(evidence_status="unresolved", invariant="Third gap."),
+            ],
+        )
+
+        report = _build_report_without_findings(
+            SimpleNamespace(candidate_functions=[object()], summary="One changed function."),
+            [assessment],
+        )
+
+        assert report.unresolved_hypotheses == 3
+        assert "3 unresolved security hypothesis" in report.executive_summary
 
     def test_report_survives_a_diff_result_without_a_summary(self):
         from vdentify.cli import _build_report_without_findings
@@ -812,6 +865,18 @@ class TestUnfulfilledEvidenceRequests:
         )
 
         assert remaining == []
+
+
+class TestTaxonomyReadiness:
+    def test_actionable_investigation_request_blocks_taxonomy(self):
+        from vdentify.cli import _taxonomy_must_wait
+
+        assert _taxonomy_must_wait(SimpleNamespace(evidence_requests=[object()]))
+
+    def test_exhausted_investigation_frontier_allows_taxonomy(self):
+        from vdentify.cli import _taxonomy_must_wait
+
+        assert not _taxonomy_must_wait(SimpleNamespace(evidence_requests=[]))
 
 
 class TestLabelResolution:
@@ -1028,7 +1093,8 @@ class TestLabelResolution:
                 ),
                 CweAdjudication(
                     hypothesis_label="H5",
-                    selected_cwe_id="CWE-787",
+                    decision="taxonomy_gap",
+                    selected_cwe_id=None,
                     rationale="This label was never recorded by the investigation.",
                 ),
             ],
@@ -1067,8 +1133,9 @@ class TestLabelResolution:
             cwe_adjudications=[
                 CweAdjudication(
                     hypothesis_label="H1",
-                    selected_cwe_id="CWE-416",
-                    rationale="The lifetime evidence matches this record exactly.",
+                    decision="insufficient_evidence",
+                    selected_cwe_id=None,
+                    rationale="The terminal lifetime witness remains unresolved.",
                 ),
             ],
         )
@@ -1080,7 +1147,8 @@ class TestLabelResolution:
         restored = CandidateClassification.model_validate(
             classification.model_dump(mode="json"),
         )
-        assert restored.cwe_adjudications[0].selected_cwe_id == "CWE-416"
+        assert restored.cwe_adjudications[0].decision == "insufficient_evidence"
+        assert restored.cwe_adjudications[0].selected_cwe_id is None
 
     def test_the_response_schema_still_demands_an_adjudication_label(self):
         """Accepting the cleared value must not make the field optional to emit."""

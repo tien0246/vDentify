@@ -43,7 +43,12 @@ defect: a record may serve ordering, iteration, debugging, or bookkeeping unrela
 reclamation, so establish the registry's role from its own representation. Where the
 representation shows the registry's structure but no operation reading it as a
 reachability set, the hypothesis is unresolved and the missing reader belongs in
-uncertainty. Do not assign a classification.
+uncertainty. Do not assign a classification. Do not record such a hypothesis as
+procedure_refutations either: a refutation (evidence_kind contradictory_evidence) must
+name in contradicts_fact what the cited records positively establish against the
+registry, the span, or the reclamation. A representation that has merely not been
+established yet is absence_of_evidence — the pipeline keeps the procedure open and
+schedules its deterministic evidence frontier.
 
 This procedure covers a value the runtime may reclaim because nothing records it as
 reachable. object-lifetime-reclamation covers a value that an identifiable operation

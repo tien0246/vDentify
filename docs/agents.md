@@ -89,9 +89,16 @@ which it chooses the first plausible family. Unselected procedures remain loadab
 metadata level when later evidence identifies another family.
 
 Coverage is typed rather than inferred from prose. Every selected procedure ID must
-appear in a hypothesis' `procedure_ids` or in an evidence-backed
-`procedure_refutations` entry. The deterministic round gate rejects omissions,
-unselected IDs, and refutations whose evidence references resolve to nothing.
+appear in a hypothesis' `procedure_ids` or in a `procedure_refutations` entry. A
+refutation records one of two kinds. `contradictory_evidence` means the cited records
+positively establish a fact against the procedure's application, and `contradicts_fact`
+names that fact; that is the only kind that closes a procedure. `absence_of_evidence`
+means a required representation has merely not been established yet: the pipeline keeps
+that procedure open as unresolved coverage, never lets it dismiss a candidate, and
+schedules its deterministic evidence frontier. A record claiming
+`contradictory_evidence` without a named contradicting fact is downgraded to
+`absence_of_evidence`. The deterministic round gate rejects omissions, unselected IDs,
+and refutations whose evidence references resolve to nothing.
 
 Prompt ownership is deliberate: the investigation task contains candidate scope,
 evidence, selected-procedure comparison, history, and output intent only. Tool-specific
@@ -183,6 +190,11 @@ direct machine-level transitions.
 `supported`; hypotheses whose required semantic edge is still missing keep the
 conclusion `unresolved` even when no remaining tool can answer the gap. With no
 hypothesis, an outstanding request is `unresolved` and no request is `rejected`.
+An `absence_of_evidence` procedure record also keeps the conclusion `unresolved`:
+the round evaluated the procedure but did not close it, so the deterministic
+frontier still owes it evidence and the candidate cannot be dismissed as benign.
+Only a round whose selected procedures are all positively contradicted, with no
+hypothesis and no request, concludes `rejected`.
 
 A hypothesis may be `supported` only when it cites evidence, names an
 `exploitation_primitive`, and carries at least `CAUSAL_CHAIN_MIN_STEPS` ordered
@@ -233,22 +245,11 @@ when two candidates describe the same point and the evidence cannot separate the
 **Output:** `CandidateAssessment` (findings with CWE and qualitative severity).
 
 Before any disposition is read off the finding list, `_gate_findings` keeps only the
-findings their own evidence supports: the retained evidence must not refute the
-addresses the finding states as fact, the latest round must still support the
-hypothesis, that hypothesis must cite evidence and name an exploitation primitive with
-a causal chain, and the finding must carry exactly the CWE its adjudication selected.
-
-Two address claims are checkable in code, both read off `state.targeted_evidence`
-rather than off the tool transcript the model paraphrased. A decompiler lowers one call
-into a constant materialization plus a transfer, and both rows carry the same
-instruction address — so a constant written at an instruction address whose group also
-holds a call or branch is a *jump destination*, and a finding describing it as a value
-the code passes or dereferences has attributed a function's own entry address to an
-argument. Separately, an address the finding presents as one side's distinguishing
-value cannot also sit unchanged in the other side's evidence, because then it
-distinguishes nothing and cannot carry a before-side-only defect. A finding that states
-no address is untouched: an argument from structure is outside what an address check can
-speak to.
+findings their own structured evidence supports: the latest round must still support
+the hypothesis, that hypothesis must cite evidence and name an exploitation primitive
+with a causal chain, and the finding must carry exactly the CWE its adjudication
+selected. Prose addresses are not interpreted as data operands or control-flow targets;
+address roles are validated only through structured fields and tool evidence.
 One semantic change may carry rival unresolved hypotheses until evidence distinguishes
 them. `evidence_status` leads `_finding_rank`: a supported reading displaces an
 unresolved rival, while supported rivals are resolved by evidence strength rather than
@@ -269,10 +270,16 @@ Every unresolved hypothesis carries its own `frontier_requests`. The determinist
 fallback expands cited and changed helpers side-by-side: read up to three helper bodies
 per round, list their resolved callees, read relevant children, and search bounded call
 paths to unresolved operations. Expansion is initially limited to two callee rings.
-When a managed-reachability procedure is selected, this body/call-graph frontier runs
-before the generic call-argument sweep. Exhausting the evidence-round budget preserves
-the unresolved finding and emits `evidence_budget_exhausted`; it does not erase the
-remaining requests.
+The managed-reachability frontier is triggered by structure, not by what a round
+retained: when the changed hunks carry the managed-root signature (`call`, `control`,
+`memory_write`, plus arithmetic or access updates) and the procedure is selected, the
+frontier runs before the generic call-argument sweep unless the round positively
+contradicted the procedure with a named fact. An unresolved hypothesis carrying the
+procedure and an `absence_of_evidence` record both keep it alive, so a round that saw
+the registry shape but could not show a scanner, reclamation, or later use receives the
+body, flow, and callee evidence instead of being dismissed. Exhausting the
+evidence-round budget preserves the unresolved finding and emits
+`evidence_budget_exhausted`; it does not erase the remaining requests.
 
 A candidate whose round concluded the change was not security relevant enters *negative
 review*: `_derive_negative_review_work_orders` schedules the evidence that would prove
@@ -360,7 +367,11 @@ distinct claims rather than being inferred from a shared progress label.
 `create_report_writer_agent` · **Tools:** none.
 
 When no candidate produced a finding, the report is built deterministically by
-`_build_report_without_findings` and no report agent runs. Otherwise application code
+`_build_report_without_findings` and no report agent runs. The builder receives every
+candidate assessment, not only reportable ones: unresolved hypotheses and incomplete
+analysis produce structured diagnostics plus “No reportable vulnerabilities”, while
+“No vulnerabilities found” is reserved for a completed run with no remaining analysis
+gap. Otherwise application code
 collects the independently classified candidate findings into a `VulnAnalysisResult`
 and embeds that closed finding set directly in the report task. There is no
 cross-candidate merge stage.

@@ -37,7 +37,7 @@ from vdentify.runtime import (
 )
 from vdentify.schemas.labels import change_labels as change_label_map
 from vdentify.schemas.labels import (
-    classifiable,
+    finding_shape_ready,
     format_label_set,
     hypothesis_labels,
     label_of,
@@ -117,8 +117,13 @@ emit a new hypothesis only for a materially different claim. Withdraw a prior cl
 only through hypothesis_refutations backed by contradictory evidence.
 
 Return CandidateInvestigation according to its schema. In particular:
-- Account for every pre-activated procedure through procedure_ids on a hypothesis or an
-  evidence-backed procedure_refutations entry.
+- Account for every pre-activated procedure through procedure_ids on a hypothesis or a
+  procedure_refutations entry. A refutation is only the contradictory_evidence kind:
+  name in contradicts_fact the fact the cited records positively establish against the
+  procedure. A procedure whose required representation is merely not established yet is
+  not refuted: keep it on an unresolved hypothesis with frontier_requests, or record it
+  as evidence_kind absence_of_evidence, which the pipeline keeps open and never treats
+  as a dismissal.
 - Every unresolved hypothesis must provide executable frontier_requests for its own
   missing edges. A supported hypothesis must have every required semantic edge closed.
 - Cite only evidence each hypothesis actually uses. The pipeline resolves natural-key
@@ -131,10 +136,11 @@ Return CandidateInvestigation according to its schema. In particular:
   a final CWE or severity in this stage.
 
 Candidate conclusion is the aggregate of hypothesis evidence states: any supported
-hypothesis makes it supported; otherwise retained hypotheses or requests make it
-unresolved; no hypothesis and no request makes it rejected. Rejection requires cited
-evidence that establishes semantic equivalence, a non-security change, or that the
-claimed invariant is upheld.
+hypothesis makes it supported; otherwise retained hypotheses, requests, or an open
+absence-of-evidence procedure make it unresolved; only positively refuted procedures
+with no hypothesis and no request make it rejected. Rejection requires cited evidence
+that establishes semantic equivalence, a non-security change, or that the claimed
+invariant is upheld.
 """
 """Static investigation instructions.
 
@@ -162,12 +168,14 @@ match its invariant, causal operation, demonstrated effect, and established cond
 Do not prefer a child, parent, first candidate, or familiar operation shape without the
 condition that distinguishes it.
 
-Evidence status controls proof completeness; it does not force taxonomy
-generalization. An unresolved execution, reachability, or provenance edge does not by
-itself justify replacing a specific weakness identity with its ancestor. Conversely, a
-record does not match when the hypothesis lacks a defining semantic condition that the
-record requires. Preserve the unresolved status attached by application code rather
-than inventing a different causal theory.
+CWE identity and evidence completeness are separate decisions. Select a CWE when the
+retained hypothesis establishes a distinctive weakness mechanism sufficient to identify
+that CWE, even if an execution witness needed to fully support the vulnerability remains
+unresolved. The pipeline preserves that incompleteness in analysis_status. Use
+decision=insufficient_evidence when the missing condition prevents distinguishing whether
+that weakness exists at all, rather than merely preventing full execution proof. Use
+decision=taxonomy_gap only when the established weakness semantics do not match any
+supplied reportable CWE. Never use an empty string as selected_cwe_id.
 
 When one established causal chain contains distinct weakness layers, record them in
 cwe_chain from root cause toward the selected final layer. Roles are semantic positions,
@@ -177,8 +185,8 @@ cwe_chain empty for a single-layer weakness.
 
 Do not select a Pillar or a record marked unsuitable for weakness mapping. A record not
 listed in candidate_cwe_ids remains eligible when it lies in the supplied scope and
-matches the established semantics more closely. If no supplied record matches, return
-no finding for that hypothesis and state the taxonomy gap; do not reopen investigation.
+matches the established semantics more closely. If no supplied record matches, emit a
+taxonomy_gap adjudication and no finding; do not reopen investigation.
 
 One-sided operation evidence remains one-sided. Do not use an after-only operation to
 classify a before-side weakness without an established before-side violated operation
@@ -186,9 +194,11 @@ and effect. This candidate's valid identities are:
 {scope_block}
 Copy the identity for the side the hypothesis describes.
 
-Return CandidateClassification according to its schema. Emit at most one finding and
-one CweAdjudication per retained hypothesis, using the same hypothesis label. Compare
-all proposed alternatives not retained in cwe_chain:
+Return CandidateClassification according to its schema. Emit exactly one CweAdjudication
+for each retained hypothesis, with decision selected, insufficient_evidence, or
+taxonomy_gap. A selected decision requires a CWE-NNN and one finding with the same
+hypothesis label. A non-selected decision requires selected_cwe_id=null, an empty
+cwe_chain, and no finding. Compare all proposed alternatives not retained in cwe_chain:
 {hypothesis_label_line}
 The pipeline attaches evidence provenance and analysis_status. Assign severity only
 from demonstrated impact and recorded uncertainty; do not infer deployment conditions,
@@ -527,7 +537,7 @@ def _investigation_label_check(
 
 def _classification_label_check(
     hypothesis_labels: dict[str, str],
-    supported_labels: dict[str, tuple[str, ...]] | None = None,
+    classifiable_labels: dict[str, tuple[str, ...]] | None = None,
 ):
     """Check that every finding and adjudication names a recorded hypothesis."""
 
@@ -547,33 +557,34 @@ def _classification_label_check(
         # response schema requires the field but accepts the empty string, because
         # that is the value the pipeline writes back once it has resolved the label.
         # Nothing the classifier produces may arrive already in that state.
-        # A retained hypothesis owes a finding or an explicit taxonomy gap; the task
-        # says so, and nothing checked the direction. A classifier once left a
-        # supported hypothesis unanswered even though its proposed records were in
-        # the supplied reference, so "no record matches" was not a valid reason.
-        if supported_labels:
-            answered = {finding.hypothesis_label for finding in typed.findings} | {
-                adjudication.hypothesis_label for adjudication in typed.cwe_adjudications
-            }
+        if classifiable_labels:
+            adjudication_labels = [
+                adjudication.hypothesis_label
+                for adjudication in typed.cwe_adjudications
+            ]
+            duplicates = sorted(
+                label for label in set(adjudication_labels) if adjudication_labels.count(label) > 1
+            )
+            if duplicates:
+                return "Each hypothesis requires exactly one adjudication; repeated: " + ", ".join(
+                    duplicates
+                )
             silent = sorted(
                 f"{label} (proposed {', '.join(records)})"
-                for label, records in supported_labels.items()
-                if label not in answered and records
+                for label, records in classifiable_labels.items()
+                if label not in adjudication_labels
             )
             if silent:
                 return (
-                    "These hypotheses are retained and supported but no finding or "
-                    f"adjudication answers them: {'; '.join(silent)}. Emit one for "
-                    "each, or state in an answering finding's uncertainty why no "
-                    "supplied record matches the recorded semantics — an evidence "
-                    "gap is not that reason, and the records named are in the "
-                    "supplied reference."
+                    "These hypotheses were retained for taxonomy consideration but "
+                    f"have no adjudication: {'; '.join(silent)}. Emit exactly one "
+                    "selected, insufficient_evidence, or taxonomy_gap decision for each."
                 )
 
         unlabelled = [
             finding.cwe_id for finding in typed.findings if not finding.hypothesis_label
         ] + [
-            adjudication.selected_cwe_id
+            adjudication.selected_cwe_id or adjudication.decision
             for adjudication in typed.cwe_adjudications
             if not adjudication.hypothesis_label
         ]
@@ -708,14 +719,17 @@ def create_candidate_investigation_crew(
             ),
             selected_skill_line=(
                 "These candidate-local procedures are pre-activated: "
-                f"{', '.join(selected_skill_ids)}. Evaluate every selected procedure "
-                "whose required objects and operations are present in the changed "
-                "region. When several fit the same syntax, compare their distinguishing "
-                "semantic obligations before retaining a hypothesis. A storage "
-                "structure may be capacity-managed while serving another semantic "
-                "role; a capacity check alone does not make bounds management the "
-                "security invariant. The rest of the catalog remains available at "
-                "metadata level if later evidence identifies a different family."
+                f"{', '.join(selected_skill_ids)}. They are already fully loaded "
+                "into your context, so do not call load_skill for them; load_skill "
+                "only serves unselected metadata-level procedures. Evaluate every "
+                "selected procedure whose required objects and operations are present "
+                "in the changed region. When several fit the same syntax, compare "
+                "their distinguishing semantic obligations before retaining a "
+                "hypothesis. A storage structure may be capacity-managed while "
+                "serving another semantic role; a capacity check alone does not make "
+                "bounds management the security invariant. The rest of the catalog "
+                "remains available at metadata level if later evidence identifies a "
+                "different family."
                 if selected_skill_ids
                 else (
                     "No procedure satisfied its deterministic activation predicate. "
@@ -776,16 +790,20 @@ def create_candidate_classification_crew(
         verbose=_agent_verbose(),
     )
     recorded_labels = hypothesis_labels(
-        [hypothesis for hypothesis in investigation.weakness_hypotheses if classifiable(hypothesis)]
+        [
+            hypothesis
+            for hypothesis in investigation.weakness_hypotheses
+            if finding_shape_ready(hypothesis)
+        ]
     )
     change_labels = change_label_map(evidence.change_units)
     # What each retained hypothesis proposed, keyed by the label the task enumerates,
     # so the guardrail can tell a hypothesis nothing answered from one the classifier
     # deliberately declined.
-    supported_records = {
+    classifiable_records = {
         label: tuple(hypothesis.candidate_cwe_ids)
         for hypothesis in investigation.weakness_hypotheses
-        if classifiable(hypothesis)
+        if finding_shape_ready(hypothesis)
         for label, digest in recorded_labels.items()
         if digest == hypothesis.hypothesis_id
     }
@@ -826,7 +844,7 @@ def create_candidate_classification_crew(
         output_pydantic=CandidateClassification,
         guardrail=_typed_output_guardrail(
             "CandidateClassification",
-            _classification_label_check(recorded_labels, supported_records),
+            _classification_label_check(recorded_labels, classifiable_records),
             model=CandidateClassification,
             agent=classifier,
         ),

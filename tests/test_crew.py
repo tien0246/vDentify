@@ -346,7 +346,7 @@ def test_the_whole_procedure_catalog_reaches_the_candidate_analyst(monkeypatch):
     assert not classifier.skills
 
 
-def test_selected_procedures_are_compared_without_a_loader_instruction(monkeypatch):
+def test_selected_procedures_are_preloaded_not_reloadable(monkeypatch):
     from vdentify.agents.crew import create_candidate_investigation_crew
 
     _stub_agent_construction(monkeypatch)
@@ -362,8 +362,12 @@ def test_selected_procedures_are_compared_without_a_loader_instruction(monkeypat
     assert "pre-activated" in task.description
     assert "Evaluate every selected procedure" in task.description
     assert "competing investigation lenses" in task.description
-    assert "Load one" not in task.description
-    assert "skill loader" not in task.description
+    # Pre-activated procedures reach the context at INSTRUCTIONS disclosure, so a
+    # load_skill call for one only burns a tool call and reports the skill as
+    # unavailable; the loader stays for unselected metadata-level procedures.
+    assert "already fully loaded" in task.description
+    assert "do not call load_skill for them" in task.description
+    assert "load_skill only serves unselected metadata-level procedures" in task.description
 
 
 def test_every_selected_procedure_requires_a_hypothesis_or_refutation():
@@ -389,6 +393,46 @@ def test_every_selected_procedure_requires_a_hypothesis_or_refutation():
 
     assert "Missing: managed-reachability-root" in check(uncovered)
     assert check(refuted) == ""
+
+
+def test_an_absence_of_evidence_record_covers_its_selected_procedure():
+    """Missing representations stay recorded, but as open coverage, not dismissal.
+
+    The round that produced the observed false negative refuted
+    managed-reachability-root for absence of evidence and emitted no hypothesis.
+    Rejecting that record here would force a retry loop; accepting it keeps the
+    coverage gate satisfied while ``validate_conclusion`` and the deterministic
+    frontier keep the procedure open.
+    """
+    from vdentify.agents.crew import _investigation_label_check
+
+    check = _investigation_label_check(
+        {},
+        {},
+        selected_skill_ids=("managed-reachability-root",),
+    )
+    covered = SimpleNamespace(
+        weakness_hypotheses=[],
+        hypothesis_refutations=[],
+        procedure_refutations=[
+            SimpleNamespace(
+                procedure_id="managed-reachability-root",
+                evidence_kind="absence_of_evidence",
+            ),
+        ],
+    )
+
+    assert check(covered) == ""
+
+
+def test_investigation_task_states_the_refutation_kinds():
+    from vdentify.agents.crew import INVESTIGATION_TASK_TEMPLATE
+
+    template = " ".join(INVESTIGATION_TASK_TEMPLATE.lower().split())
+
+    assert "contradictory_evidence" in template
+    assert "absence_of_evidence" in template
+    assert "keeps open and never treats" in template
 
 
 def _stub_agent_construction(monkeypatch):
@@ -531,7 +575,7 @@ def test_classification_picks_the_record_a_established_condition_matches():
 
     assert "condition that distinguishes it" in template
     assert "definition and abstraction best match" in template
-    assert "lacks a defining semantic condition" in template
+    assert "distinctive weakness mechanism sufficient to identify that CWE" in template
 
 
 def test_classification_splits_a_composite_record_into_chain_layers():
@@ -646,10 +690,11 @@ def test_unresolved_evidence_does_not_force_taxonomy_generalization():
 
     template = " ".join(CLASSIFICATION_TASK_TEMPLATE.split())
 
-    assert "Evidence status controls proof completeness" in template
-    assert "does not force taxonomy generalization" in template
-    assert "unresolved execution, reachability, or provenance edge" in template
-    assert "lacks a defining semantic condition" in template
+    assert "CWE identity and evidence completeness are separate decisions" in template
+    assert "execution witness needed to fully support the vulnerability" in template
+    assert "pipeline preserves that incompleteness in analysis_status" in template
+    assert "missing condition prevents distinguishing whether that weakness exists" in template
+    assert "Never use an empty string as selected_cwe_id" in template
 
 
 def test_a_rejected_classification_is_restated_to_the_round_that_retries_it(monkeypatch):
@@ -1635,7 +1680,10 @@ def test_investigation_task_permits_an_empty_hypothesis_list():
     template = " ".join(INVESTIGATION_TASK_TEMPLATE.lower().split())
 
     assert "return candidateinvestigation according to its schema" in template
-    assert "no hypothesis and no request makes it rejected" in template
+    assert (
+        "only positively refuted procedures with no hypothesis and no request make it rejected"
+        in template
+    )
     assert (
         "a concrete operation plus a plausible invariant relationship may remain unresolved"
         in template
@@ -2069,8 +2117,8 @@ def test_a_mappable_class_is_not_rejected_by_the_mapping_usage_rule():
     assert not is_discouraged_taxonomy_mapping("CWE-787")
 
 
-def test_a_supported_hypothesis_with_no_finding_is_refused():
-    """The task says a retained hypothesis owes a finding or a taxonomy gap.
+def test_a_classifiable_hypothesis_with_no_adjudication_is_refused():
+    """Every retained classifiable hypothesis owes one explicit taxonomy decision.
 
     Nothing checked that direction. One measured candidate carried a supported
     hypothesis proposing CWE-787 and CWE-119, emitted no finding or adjudication for
@@ -2100,6 +2148,7 @@ def test_a_supported_hypothesis_with_no_finding_is_refused():
     assert accepted is False
     assert "H2" in feedback
     assert "CWE-787" in feedback
+    assert "insufficient_evidence" in feedback
 
 
 def test_an_answered_hypothesis_passes_the_same_check():
@@ -2122,6 +2171,25 @@ def test_an_answered_hypothesis_passes_the_same_check():
 
     accepted, _ = guardrail(output)
     assert accepted is True
+
+
+def test_a_non_selected_adjudication_answers_a_classifiable_hypothesis():
+    """An evidence gap is explicit and does not require inventing a finding."""
+    from vdentify.agents.crew import _classification_label_check
+
+    check = _classification_label_check({"H1": "digest-a"}, {"H1": ("CWE-787",)})
+    typed = SimpleNamespace(
+        findings=[],
+        cwe_adjudications=[
+            SimpleNamespace(
+                hypothesis_label="H1",
+                decision="insufficient_evidence",
+                selected_cwe_id=None,
+            ),
+        ],
+    )
+
+    assert check(typed) == ""
 
 
 def test_reintroducing_a_refuted_hypothesis_is_caught_by_the_guardrail():

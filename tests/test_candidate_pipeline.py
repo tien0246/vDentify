@@ -14,6 +14,7 @@ from vdentify.agents.candidate_pipeline import (
     CandidatePipeline,
 )
 from vdentify.schemas.models import (
+    AnalysisProcedureRefutation,
     AnalysisSkillProvenance,
     CallEdgeEvidence,
     CandidateAssessment,
@@ -35,6 +36,7 @@ from vdentify.schemas.models import (
     SemanticChangeUnit,
     SeverityLevel,
     StaticEvidenceStep,
+    StructuredSignalProfile,
     TargetedEvidence,
     VulnerabilityFinding,
     WeaknessHypothesis,
@@ -77,6 +79,28 @@ def _scoped_candidate(candidate_id: str = "candidate-1") -> FunctionEvidencePair
             function_address="0x00001020",
         ),
     )
+
+
+def _managed_root_candidate(candidate_id: str = "candidate-1") -> FunctionEvidencePair:
+    """A scoped candidate whose changed hunks carry the managed-root signature."""
+    candidate = _scoped_candidate(candidate_id)
+    candidate.structured_diff_hunks = [
+        CodeDiffHunk(
+            before_start=1,
+            before_end=2,
+            after_start=1,
+            after_end=2,
+            lines=["before: registry write", "after: registry write"],
+            selection_signals=[
+                StructuredSignalProfile(
+                    side="before",
+                    signals=["call", "control", "memory_write", "arithmetic"],
+                    operation_count=4,
+                ),
+            ],
+        ),
+    ]
+    return candidate
 
 
 def _semantic_candidate(candidate_id: str = "candidate-1") -> FunctionEvidencePair:
@@ -1789,7 +1813,7 @@ def test_a_direct_callee_is_not_asked_about_because_adjacency_is_already_known()
 
 
 def test_managed_reachability_orders_body_then_flow_then_callees():
-    candidate = _scoped_candidate("candidate-1")
+    candidate = _managed_root_candidate("candidate-1")
     assessment = _verified_with_flow_claim()
     hypothesis = assessment.weakness_hypotheses[0]
     hypothesis.evidence_status = "unresolved"
@@ -1832,6 +1856,116 @@ def test_managed_reachability_orders_body_then_flow_then_callees():
     assert [order.kind for order in callee_orders] == ["callees", "callees"]
 
 
+def _managed_root_state(candidate_id: str = "candidate-1") -> CandidateWorkState:
+    return CandidateWorkState(
+        candidate_id=candidate_id,
+        selected_analysis_skills=[
+            AnalysisSkillProvenance(
+                skill_id="managed-reachability-root",
+                content_digest="0" * 64,
+            ),
+        ],
+    )
+
+
+def test_managed_reachability_orders_run_on_an_absence_of_evidence_refutation():
+    """A refutation for missing representations must not kill the frontier.
+
+    The observed false negative round emitted no hypothesis and refuted
+    managed-reachability-root because "no available body establishes a
+    runtime-scanned registry". That absence record is unresolved coverage, so the
+    deterministic frontier still owes the candidate the body, flow, and callee
+    evidence the scanner question is answered from.
+    """
+    candidate = _managed_root_candidate()
+    assessment = CandidateAssessment(
+        candidate_id=candidate.candidate_id,
+        analyses=[],
+        findings=[],
+        conclusion="unresolved",
+        procedure_refutations=[
+            AnalysisProcedureRefutation(
+                procedure_id="managed-reachability-root",
+                evidence_kind="absence_of_evidence",
+                reason=(
+                    "No available body establishes that the registry is "
+                    "runtime-scanned."
+                ),
+                evidence_refs=[
+                    HypothesisEvidenceRef(role="before", function_name="copy_field"),
+                ],
+            ),
+        ],
+    )
+    state = _managed_root_state()
+
+    orders = CandidatePipeline._managed_reachability_orders(
+        candidate, assessment, state,
+    )
+
+    assert [order.kind for order in orders] == ["pseudocode", "pseudocode"]
+    assert {order.role for order in orders} == {"before", "after"}
+
+
+def test_managed_reachability_orders_stop_after_a_named_contradiction():
+    candidate = _managed_root_candidate()
+    assessment = CandidateAssessment(
+        candidate_id=candidate.candidate_id,
+        analyses=[],
+        findings=[],
+        conclusion="rejected",
+        procedure_refutations=[
+            AnalysisProcedureRefutation(
+                procedure_id="managed-reachability-root",
+                evidence_kind="contradictory_evidence",
+                contradicts_fact=(
+                    "The cited body shows the storage is a stack-local array "
+                    "whose extent this function owns."
+                ),
+                reason=(
+                    "The cited body shows the storage is a stack-local array whose "
+                    "extent this function owns, not runtime-managed state."
+                ),
+                evidence_refs=[
+                    HypothesisEvidenceRef(role="before", function_name="copy_field"),
+                ],
+            ),
+        ],
+    )
+
+    orders = CandidatePipeline._managed_reachability_orders(
+        candidate, assessment, _managed_root_state(),
+    )
+
+    assert orders == []
+
+
+def test_managed_reachability_orders_require_the_structural_signature():
+    """Selection alone does not sustain the frontier: the hunks must still match.
+
+    ``state.selected_analysis_skills`` is a union over every round, so a procedure
+    selected once stays recorded forever. The frontier reads the candidate's own
+    changed CTree operations so it stops following a signature the structure no
+    longer carries.
+    """
+    candidate = _scoped_candidate()  # No structured diff hunks.
+    hypothesis = _verified_with_flow_claim().weakness_hypotheses[0]
+    hypothesis.evidence_status = "unresolved"
+    hypothesis.procedure_ids = ["managed-reachability-root"]
+    assessment = CandidateAssessment(
+        candidate_id=candidate.candidate_id,
+        analyses=[],
+        findings=[],
+        weakness_hypotheses=[hypothesis],
+    )
+
+    orders = CandidatePipeline._managed_reachability_orders(
+        candidate, assessment, _managed_root_state(),
+    )
+
+    assert orders == []
+
+
 def test_round_must_cover_every_deterministically_selected_procedure(tmp_path):
     candidate = _semantic_candidate()
     pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
@@ -1852,6 +1986,9 @@ def test_round_must_cover_every_deterministically_selected_procedure(tmp_path):
     assessment.weakness_hypotheses[0].procedure_ids = [
         "managed-reachability-root",
     ]
+    # The semantic-change gate requires the hypothesis to name the change unit it
+    # explains when the candidate carries one; the fixture candidate does.
+    assessment.weakness_hypotheses[0].change_ids = ["change-1"]
     assert CandidatePipeline._merge_round_artifacts(candidate, state, assessment) == ""
 
 
@@ -3386,13 +3523,10 @@ def _microcode_evidence(role: str, rows: list[dict[str, object]]) -> TargetedEvi
     )
 
 
-class TestRetainedAddressClaims:
-    """A finding's stated addresses are checked against the evidence the run kept."""
+class TestProseAddresses:
+    """Address semantics cannot be recovered from unstructured finding prose."""
 
-    def test_call_target_cited_as_a_data_operand_is_dropped(self):
-        # One call instruction lowers into a constant materialization plus the
-        # transfer, and both rows carry the same instruction address. The constant is
-        # therefore the callee, not an argument the code passes.
+    def test_call_target_address_in_prose_is_not_reinterpreted_as_data(self):
         rows = [
             {
                 "address": "0x00000000001d88ac",
@@ -3424,8 +3558,8 @@ class TestRetainedAddressClaims:
 
         kept, dropped = CandidatePipeline._gate_findings(assessment, state)
 
-        assert kept == []
-        assert any("control-transfer destination" in reason for reason in dropped)
+        assert len(kept) == 1
+        assert dropped == ()
 
     def test_prose_saying_an_address_is_the_same_on_both_sides_is_not_refuted(self):
         """Mentioning an address is not claiming it distinguishes a side.
@@ -3843,6 +3977,63 @@ def test_last_valid_assessment_survives_later_agent_output_error(tmp_path):
     assert state.failure_category == "agent_error"
     assert pipeline.reportable_assessments() == [assessment]
     pipeline.require_complete()
+
+
+def test_last_valid_assessment_survives_a_later_round_whose_findings_are_all_dropped(
+    tmp_path,
+    monkeypatch,
+):
+    accepted = _verified_with_flow_claim()
+    accepted.evidence_requests = [
+        EvidenceRequest(
+            kind="pseudocode",
+            role="before",
+            function_name_or_address="copy_field",
+            reason="Inspect the complete changed function.",
+        ),
+    ]
+    rejected_round = accepted.model_copy(deep=True)
+    rejected_round.evidence_requests = []
+    rejected_round.findings[0].confidence = 1.0
+    rejected_round.findings[0].root_cause = "DROP_THIS otherwise well-formed finding"
+
+    original_gate = CandidatePipeline._gate_findings
+
+    def gate(assessment, state):
+        if any("DROP_THIS" in finding.root_cause for finding in assessment.findings):
+            return [], ("forced regression rejection",)
+        return original_gate(assessment, state)
+
+    monkeypatch.setattr(CandidatePipeline, "_gate_findings", staticmethod(gate))
+    calls = 0
+
+    def analyze(_call):
+        nonlocal calls
+        calls += 1
+        return (
+            accepted if calls == 1 else rejected_round,
+            CandidateRunMetrics(total_tokens=10),
+        )
+
+    pipeline = CandidatePipeline(
+        [_candidate()],
+        tmp_path / "state.json",
+        max_evidence_rounds=2,
+        work_order_executor=lambda requests: [
+            TargetedEvidence(
+                request=request,
+                payload={"status": "success", "code": "return value;"},
+            )
+            for request in requests
+        ],
+    )
+
+    result = pipeline.run(analyze)
+
+    assert result == [accepted]
+    assert pipeline.assessments["candidate-1"] == accepted
+    assert pipeline.states["candidate-1"].state is CandidateState.SUPPORTED
+    assert pipeline.states["candidate-1"].failure_category == "agent_error"
 
 
 def test_repeated_targeted_evidence_stops_without_another_llm_round(tmp_path):

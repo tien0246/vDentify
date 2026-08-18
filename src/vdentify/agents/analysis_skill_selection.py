@@ -222,6 +222,26 @@ def select_analysis_skill_ids(
     return selected
 
 
+def managed_root_signature_present(candidate: FunctionEvidencePair) -> bool:
+    """Whether the changed CTree operations carry the managed-root registry shape.
+
+    This is the structural half of the managed-reachability trigger, read straight
+    off the candidate's diff hunks so it never depends on what a round's model
+    output did or did not retain. A region with a call, control flow, a memory
+    write, and arithmetic or access updates is where a registry entry write, a
+    cursor advance, and a bracketed span live; the shape activates the procedure's
+    evidence frontier, it does not establish that a registry is scanned or that
+    reclamation occurs.
+    """
+    rule = next(
+        rule
+        for rule in _ACTIVATION_RULES
+        if rule.skill_id == "managed-reachability-root"
+    )
+    profiles = _candidate_signal_profiles(candidate)
+    return any(rule.matches(profile, frozenset()) for profile in profiles)
+
+
 def selected_skill_provenance(
     skill_ids: Iterable[str],
 ) -> tuple[AnalysisSkillProvenance, ...]:

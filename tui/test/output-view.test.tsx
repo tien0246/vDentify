@@ -92,6 +92,33 @@ test("shows finding and severity counts", async () => {
   expect(frame).toContain("1 high")
 })
 
+test("does not present unresolved hypotheses as a clean result", async () => {
+  const setup = await testRender(
+    () => (
+      <OutputView
+        output={[
+          {
+            path: "tui-result.json",
+            value: {
+              executive_summary: "No reportable findings; one hypothesis remains unresolved.",
+              findings: [],
+              unresolved_hypotheses: 1,
+              analysis_incomplete: true,
+            },
+          },
+        ]}
+      />
+    ),
+    { width: 120, height: 40 },
+  )
+  destroy = () => setup.renderer.destroy()
+  await setup.renderOnce()
+  const frame = setup.captureCharFrame()
+  expect(frame).toContain("No reportable vulnerabilities")
+  expect(frame).toContain("1 unresolved security hypothesis")
+  expect(frame).not.toContain("No vulnerabilities found")
+})
+
 test("extracts only the selected candidate's findings from the shared checkpoint wrapper", async () => {
   const setup = await testRender(
     () => (

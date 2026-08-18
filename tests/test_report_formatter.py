@@ -191,6 +191,34 @@ class TestFormatReportEdgeCases:
         output = _capture_report(data)
         assert "No vulnerabilities found" in output
 
+    def test_unresolved_hypotheses_are_not_presented_as_a_clean_result(self):
+        data = _make_report_data(
+            findings=[],
+            total_findings=0,
+            unresolved_hypotheses=2,
+            unresolved_hypothesis_summaries=["Managed reachability remains unresolved."],
+            analysis_incomplete=True,
+        )
+
+        output = _capture_report(data)
+
+        assert "No reportable vulnerabilities" in output
+        assert "2 unresolved security hypothesis" in output
+        assert "Managed reachability remains unresolved." in output
+        assert "No vulnerabilities found" not in output
+
+    def test_incomplete_analysis_without_hypotheses_is_not_presented_as_clean(self):
+        data = _make_report_data(
+            findings=[],
+            total_findings=0,
+            analysis_incomplete=True,
+        )
+
+        output = _capture_report(data)
+
+        assert "Analysis gaps remain" in output
+        assert "No vulnerabilities found" not in output
+
     def test_severity_as_dict(self):
         finding = _make_finding(severity={"value": "high"})
         data = _make_report_data(findings=[finding])

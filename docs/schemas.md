@@ -275,15 +275,19 @@ The stage's `output_pydantic`.
 | `analyses` | `list[DeepAnalysisEntry]` | required | Per-function change analysis |
 | `weakness_hypotheses` | `list[WeaknessHypothesis]` | `[]` | Code-supported security concerns |
 | `hypothesis_refutations` | `list[HypothesisRefutation]` | `[]` | Earlier hypotheses this round's evidence contradicts |
-| `procedure_refutations` | `list[AnalysisProcedureRefutation]` | `[]` | Evidence-backed reasons selected procedures do not apply |
+| `procedure_refutations` | `list[AnalysisProcedureRefutation]` | `[]` | Evidence-backed reasons selected procedures do not apply; `absence_of_evidence` records keep the procedure open |
 | `evidence_requests` | `list[EvidenceRequest]` | `[]` | Gaps to fill before the next round |
 | `conclusion` | `Literal["supported","rejected","unresolved"]` | `"unresolved"` | Round outcome |
 | `conclusion_reason` | `str` | `""` | Rationale; `min_length=20` when `rejected` |
 
 `validate_conclusion` aggregates `WeaknessHypothesis.evidence_status`: any supported
-hypothesis makes the conclusion supported; otherwise hypotheses or requests make it
-unresolved, and neither makes it rejected. It also rejects a round that both refutes a
-label and continues it through `refines`. The
+hypothesis makes the conclusion supported; otherwise hypotheses, requests, or an
+`absence_of_evidence` procedure record make it unresolved, and none of those makes it
+rejected. A procedure recorded as refuted for absence of evidence is an obligation the
+round left open — the deterministic frontier still owes it evidence — so it can never
+dismiss a candidate; only a positively contradicted procedure (`contradictory_evidence`
+with a named `contradicts_fact`) closes one. The validator also rejects a round that
+both refutes a label and continues it through `refines`. The
 comparison runs in label space because that is the only space both sides share at parse
 time — comparing derived `hypothesis_id` values could not detect it at all, since
 refining a claim's text changes its content digest.
@@ -537,6 +541,8 @@ The final structured output of the pipeline.
 | `recommendations` | `list[str]` | `[]` | Remediation recommendations |
 | `analysis_diagnostics` | `SkipJsonSchema[list[AnalysisDiagnostic]]` | `[]` | Agent errors and pipeline limitations |
 | `analysis_quality` | `SkipJsonSchema[AnalysisQuality \| None]` | `None` | Final quality score |
+| `unresolved_hypotheses` | `SkipJsonSchema[int]` | `0` | Unresolved security hypotheses retained across candidates |
+| `analysis_incomplete` | `SkipJsonSchema[bool]` | `False` | Whether unresolved hypotheses or pipeline gaps remain |
 
 `sync_total_findings` is a model validator that always overwrites `total_findings` with
 `len(findings)`, so the field cannot disagree with the list even if the LLM miscounts.
@@ -545,6 +551,10 @@ The final structured output of the pipeline.
 deliberately absent from the JSON schema shown to the LLM, and are filled in afterwards by
 deterministic finalization in `vdentify.agents.analysis_loop`. The LLM is never asked to
 grade its own output.
+
+An empty `findings` list is not a clean verdict by itself. Renderers use
+`unresolved_hypotheses` and `analysis_incomplete` to distinguish “No reportable
+vulnerabilities” from a completed clean result.
 
 ### `AnalysisDiagnostic` and `DiagnosticCategory`
 

@@ -4,6 +4,7 @@ import re
 
 from vdentify.agents.analysis_skill_selection import (
     analysis_skill_catalog,
+    managed_root_signature_present,
     select_analysis_skill_ids,
     selected_skill_provenance,
 )
@@ -110,6 +111,24 @@ def test_state_registration_combination_selects_reachability_procedure():
     )
 
     assert selected == ("managed-reachability-root",)
+
+
+def test_managed_root_signature_is_read_off_the_changed_hunks():
+    matching = _candidate("call", "control", "memory_write", "arithmetic")
+    assert managed_root_signature_present(matching)
+
+    missing_write = _candidate("call", "control", "memory_access", "arithmetic")
+    assert not managed_root_signature_present(missing_write)
+
+
+def test_managed_root_signature_requires_a_changed_hunk():
+    bare = FunctionEvidencePair(
+        candidate_id="opaque-candidate",
+        similarity=0.7,
+        confidence=0.9,
+    )
+
+    assert not managed_root_signature_present(bare)
 
 
 def test_after_only_memory_update_around_call_selects_release_accounting():
