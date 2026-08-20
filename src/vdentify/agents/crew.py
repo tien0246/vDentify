@@ -107,6 +107,12 @@ Reason from these core principles:
   relation. It does not prove aliasing, attacker control, runtime execution, or impact.
 - Do not infer semantics from names, familiar patch shapes, constants, or operation
   categories. Tool unavailability and bounded negative results are not negative proof.
+- A symbol the binary imports from a shared library is not such a name. Stripping
+  removes local symbols; an import stays because the dynamic linker resolves it, so a
+  call rendered against an imported symbol is evidence that the call reaches that
+  library function, and its published contract is what that call does. A decompiler's
+  own label for a local function proves nothing about it and still has to be read. Say
+  which of the two a claim rests on.
 - Identify object extent only for hypotheses whose semantics depend on an extent.
 - Keep rival unresolved explanations until evidence distinguishes them. Supported
   hypotheses outrank unresolved rivals; refutation requires contradictory evidence.

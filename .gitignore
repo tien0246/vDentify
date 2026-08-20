@@ -41,6 +41,7 @@ patched/
 vuln/
 *.BinDiff.coverage
 tests/fixtures/bounds_check/before
+tests_binary/
 
 .DS_Store
 
