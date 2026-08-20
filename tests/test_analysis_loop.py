@@ -1,20 +1,17 @@
-"""Tests for report finalization: quality scoring and tool-evidence gating."""
+"""Tests for report finalization: tool-evidence gating and provenance."""
 
 import itertools
 from types import SimpleNamespace
 
 from vdentify.agents.analysis_loop import (
     _enforce_tool_provenance,
-    finalize_quality,
     finalize_tool_provenance,
-    score_report,
     synchronize_result,
 )
 from vdentify.schemas.models import (
     CallEdgeEvidence,
     PatchDescription,
     SeverityLevel,
-    StaticEvidenceStep,
     VulnerabilityReport,
     VulnerabilityReportEntry,
 )
@@ -83,51 +80,6 @@ def _observed_flow(entry: VulnerabilityReportEntry):
     )})
 
 
-class TestQualityScoring:
-    def test_empty_report_scores_zero(self):
-        score = score_report(_make_report([]))
-        assert score.score == 0.0
-        assert score.findings_count == 0
-
-    def test_structured_finding_scores_high(self):
-        score = score_report(_make_report([_make_entry()]))
-        assert score.score >= 0.7
-        assert score.has_static_evidence == 1.0
-        assert score.has_call_chains == 1.0
-
-    def test_call_chain_without_edge_evidence_gets_no_path_credit(self):
-        score = score_report(_make_report([_make_entry(with_edges=False)]))
-        assert score.has_call_chains == 0.0
-
-    def test_ordered_events_count_as_structured_evidence(self):
-        entry = _make_entry(call_chain=[], source=None, sink=None)
-        entry.ordered_evidence = [
-            StaticEvidenceStep(
-                role="before",
-                function_name=entry.function_name,
-                function_address=entry.function_address,
-                kind="lifetime",
-                evidence_id="before-reference",
-                description="The object remains live across the operation.",
-            ),
-            StaticEvidenceStep(
-                role="after",
-                function_name=entry.function_name,
-                function_address=entry.function_address,
-                kind="lifetime",
-                evidence_id="after-reference",
-                description="The changed operation records the lifetime boundary.",
-            ),
-        ]
-        score = score_report(_make_report([entry]))
-        assert score.has_static_evidence == 1.0
-
-    def test_low_confidence_scores_lower(self):
-        low = _make_entry(confidence=0.2, call_chain=[], source=None, sink=None)
-        high = _make_entry(confidence=0.9)
-        assert score_report(_make_report([low])).score < score_report(_make_report([high])).score
-
-
 class TestToolProvenance:
     def test_unobserved_value_flow_is_removed_and_diagnosed(self):
         entry = _make_entry()
@@ -172,10 +124,8 @@ class TestToolProvenance:
         result = SimpleNamespace(pydantic=None, json_dict=None, raw=None)
 
         assert finalize_tool_provenance(report) == 1
-        finalize_quality(report)
         synchronize_result(result, report)
 
-        assert report.analysis_quality is not None
         assert result.pydantic is report
         assert result.json_dict == report.model_dump(mode="json")
         assert result.raw == report.model_dump_json()

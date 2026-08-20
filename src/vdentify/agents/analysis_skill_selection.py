@@ -25,6 +25,12 @@ class AnalysisSkillDefinition:
     identifier: str
     source_text: str
     content_digest: str
+    #: Frontmatter activation description. Read on its own to build the catalog an
+    #: analyst chooses from, so a procedure is named without its full text being
+    #: supplied first.
+    description: str = ""
+    #: Instruction body without frontmatter: the proof obligations themselves.
+    body: str = ""
 
 
 def _frontmatter_and_body(text: str, path: Path) -> tuple[dict[str, object], str]:
@@ -71,5 +77,7 @@ def analysis_skill_catalog() -> dict[str, AnalysisSkillDefinition]:
             identifier=identifier,
             source_text=raw,
             content_digest=digest.hexdigest(),
+            description=description,
+            body=body,
         )
     return catalog

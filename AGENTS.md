@@ -14,6 +14,8 @@ Application code lives in `src/vdentify/`; extraction is in `preprocessor/`, and
 - Preserve the Docker `keygen.py` flow. Do not copy, mount, or require host IDA licenses. Do not add filename-specific artifact skips; clean unwanted files separately.
 - Keep runtime settings and credentials in the ignored `.env` file; update `.env.example` when adding a setting.
 - Distinguish agent output errors from pipeline limitations. Static call edges do not prove taint flow, exploitability, or runtime impact.
+- Avoid overengineering, solve the immediate, concrete requirement without building speculative abstractions, unnecessary wrapper layers, generic plugin architectures, or premature performance optimizations.
+- Implement the simplest design that satisfies typed contracts, passes tests, and preserves generic analysis. Refactor for abstraction only when at least two distinct concrete use cases demand it.
 
 ## Build, Test, and Development
 

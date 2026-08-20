@@ -27,19 +27,7 @@ module ControlFlow {
     exists(Assembly::Call call | call.getCaller() = caller and call.getCallee() = callee)
   }
 
-  predicate pseudocodeEdge(
-    Pseudocode::PseudocodeInstruction predecessor,
-    Pseudocode::PseudocodeInstruction successor
-  ) {
-    successor = predecessor.getASuccessor()
-  }
 
-  predicate pseudocodeReaches(
-    Pseudocode::PseudocodeInstruction source,
-    Pseudocode::PseudocodeInstruction sink
-  ) {
-    sink = source.getASuccessor*()
-  }
 
   predicate microcodeBlockReaches(
     Microcode::MicrocodeBlock source, Microcode::MicrocodeBlock sink

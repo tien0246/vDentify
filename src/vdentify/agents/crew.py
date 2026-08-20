@@ -19,6 +19,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import sys
 from typing import TYPE_CHECKING, Any
 
@@ -35,7 +36,6 @@ from vdentify.runtime import (
     current_event_context,
     emit_event,
 )
-from vdentify.schemas.labels import change_labels as change_label_map
 from vdentify.schemas.labels import (
     finding_shape_ready,
     format_label_set,
@@ -45,23 +45,6 @@ from vdentify.schemas.labels import (
 )
 
 logger = logging.getLogger(__name__)
-
-DEEP_ANALYSIS_TOOLS = {
-    "get_address_references",
-    "get_assembly_diff",
-    "get_pseudocode",
-    "get_callers",
-    "get_callees",
-    "get_function_types",
-    "get_microcode_slice",
-    "list_local_def_use_edges",
-    "summarize_local_def_use_edges",
-    "list_call_arguments",
-    "read_memory",
-    "check_local_microcode_def_use",
-    "verify_call_chain",
-    "find_call_path",
-}
 
 
 INVESTIGATION_TASK_TEMPLATE = """\
@@ -75,7 +58,7 @@ may support reasoning but are not additional candidate records.
 Deterministic candidate evidence:
 {evidence_json}
 
-Start from structured_diff_hunks when present. They identify changed CTree operations;
+Start from pseudocode_diff_hunks when present. They are the changed pseudocode lines;
 omitted code remains unknown. Read additional representations only to close a named
 semantic gap, following each tool's own description and bounds.
 
@@ -85,9 +68,37 @@ that side. An after-only storage or capacity operation cannot by itself prove a
 before-side weakness; keep patch mechanics separate until the before-side violated
 operation and effect are established.
 
-Loading a procedure is exploratory, not an assertion that its weakness exists. Load a procedure when observed operations raise that family\'s question; its proof obligations decide whether the hypothesis is supported, unresolved, or contradicted.
-Before committing to the first procedure, consider the whole lifetime of the changed value/object across the hunk: where it is produced, where it is stored, what execution it spans, and where that storage/state is removed or restored. Load every procedure whose activation description matches a distinct observed role; do not stop at the first syntactic match. A storage structure may be capacity-managed while serving another
-semantic role; a capacity check alone does not make bounds management the invariant.
+Repository-owned analysis procedures, by activation description:
+{procedure_catalog}
+
+Naming a procedure in a hypothesis' procedure_ids is exploratory, not an assertion that
+its weakness exists. A named procedure's full proof obligations are supplied to the next
+round, so name every procedure whose question the observed operations raise.
+
+{procedure_obligations}
+
+Before settling on a family, consider the whole lifetime of the changed value or object
+across the hunk: where it is produced, what quantity is derived from it, which operations
+consume that quantity, where it is stored, what execution it spans, and where that storage
+is removed or restored.
+
+Carry the smallest set of hypotheses the changed operations themselves motivate. One is
+the normal answer. Open a second only when the same changed operation genuinely carries
+two distinct security readings that its procedures' obligations would separate — a
+quantity that both decides which inputs are accepted and sizes a later access, a
+structure that is both capacity-managed and lifetime-managed. A procedure is a checklist
+for investigating a hypothesis you already have reason to hold, not a reason to open one:
+naming a family whose question the observations do not raise spends the round's evidence
+on a branch that was never going anywhere.
+
+A claim states one weakness, not a menu. Where the same operations could realise either
+of two specialisations of one weakness — an access described as reading past an extent or
+as writing past it, a resource released twice or used after release — do not carry both in
+one claim: the procedure requires stating which, and the two are separate findings with
+separate records. Decide from the evidence the procedure points at, say which in the
+claim, and carry a second hypothesis when the evidence establishes both. A claim that
+names both leaves the next stage unable to identify the weakness at all, so the run
+reports nothing for work it had already done.
 
 Reason from these core principles:
 - Establish the relevant object or value identity, operation, ordering, side, and
@@ -101,6 +112,14 @@ Reason from these core principles:
   hypotheses outrank unresolved rivals; refutation requires contradictory evidence.
 - A concrete operation plus a plausible invariant relationship may remain unresolved.
   Preserve established steps and state each missing semantic edge explicitly.
+- These principles bound what evidence proves; they do not add obligations to a loaded
+  procedure. Where a procedure states how one of its own obligations is discharged, that
+  statement governs, including when it says an obligation may be discharged on a weaker
+  form of the evidence or that a named gap belongs in uncertainty rather than gating the
+  claim. Do not hold a hypothesis unresolved for a condition its procedure explicitly
+  excludes from its obligations: whether an external input can reach a value, and which
+  caller supplies an object, are exploitability questions recorded in uncertainty and
+  analysis status unless the procedure makes them an obligation.
 
 Work orders already executed for this round:
 {work_order_json}
@@ -113,13 +132,16 @@ emit a new hypothesis only for a materially different claim. Withdraw a prior cl
 only through hypothesis_refutations backed by contradictory evidence.
 
 Return CandidateInvestigation according to its schema. In particular:
-- Account for every pre-activated procedure through procedure_ids on a hypothesis.
-- Every unresolved hypothesis must provide executable frontier_requests for its own
-  missing edges. A supported hypothesis must have every required semantic edge closed.
+- Record any analysis procedure a hypothesis evaluates through its procedure_ids.
+- Set identity_established for every hypothesis. It answers one question: are the
+  changed operations, and the object or value they act on, established well enough for
+  its procedures to name a weakness family? Gaps about what happens at run time — an
+  extent known only relatively, an unproven reachable input, an access not shown to
+  execute — belong in missing and leave it true.
+- Every unresolved hypothesis must provide missing edges. A supported hypothesis must have every required semantic edge closed.
 - Cite only evidence each hypothesis actually uses. The pipeline resolves natural-key
   citations and rejects fabricated identifiers.
-- Associate hypotheses with the semantic changes they explain:
-  {change_label_line}
+- Associate hypotheses with the semantic changes they explain.
   Rival unresolved hypotheses may share a change; distinct established layers of one
   causal chain belong in one hypothesis.
 - candidate_cwe_ids are retrieval hypotheses, not final classifications. Do not assign
@@ -149,6 +171,15 @@ Deterministic candidate evidence:
 Completed investigation with hypothesis labels:
 {investigation_json}
 
+Proof obligations of the procedures those hypotheses evaluated:
+{procedure_obligations}
+
+A procedure states which of its obligations may be discharged on a weaker form of the
+evidence and which gaps it records rather than gates on. Read a retained hypothesis
+against its own procedure: a condition that procedure does not require, or explicitly
+assigns to uncertainty, is not a missing identity condition and does not make the
+weakness indistinguishable.
+
 Scoped taxonomy reference:
 {cwe_reference}
 
@@ -163,9 +194,48 @@ retained hypothesis establishes a distinctive weakness mechanism sufficient to i
 that CWE, even if an execution witness needed to fully support the vulnerability remains
 unresolved. The pipeline preserves that incompleteness in analysis_status. Use
 decision=insufficient_evidence when the missing condition prevents distinguishing whether
-that weakness exists at all, rather than merely preventing full execution proof. Use
+that weakness exists at all, rather than merely preventing full execution proof.
+
+The investigation's identity_established records whether it considers the weakness family
+named. Read it as the analyst's own assessment, not as an instruction: it does not settle
+whether the evidence establishes that the weakness exists. Select a record when the
+recorded evidence establishes the weakness itself and only its runtime trigger, attacker
+reachability, or impact remain open. Where the evidence leaves it open whether the
+weakness exists at all — a constraint added on one side with no unsafe operation
+established on the other, two operations whose difference is not established to change
+behavior — the answer is insufficient_evidence however the field is set, and the claim
+stays an unresolved hypothesis rather than becoming a finding.
+
+Separate the two by what the missing condition is about. A condition about the changed
+operations themselves — which object or value they act on, their ordering, which side
+performs them — is an identity condition: without it no weakness family can be named, and
+the decision is insufficient_evidence. A condition about what happens at run time around
+operations the investigation already identified — that an object's extent is actually
+exceeded, that reclamation actually occurs during a span, that a later operation actually
+consumes the value, that an attacker-reachable input actually drives it — is an execution
+witness. A retained hypothesis whose identity conditions are established and whose
+remaining gaps are execution witnesses names its weakness distinctly: choose selected and
+let the pipeline record the incompleteness in analysis_status, because a finding carrying
+its unresolved state is what the report is built to hold, while a dismissal discards the
+mechanism the investigation did establish. Use
 decision=taxonomy_gap only when the established weakness semantics do not match any
 supplied reportable CWE. Never use an empty string as selected_cwe_id.
+
+A record naming the faulty quantity or the operation's mechanism — an incorrect length,
+a wrong index computation, a missing check — sits upstream of the record naming the access
+that leaves the object and what that access does there. Where the hypothesis states the
+access and its direction, the access record is the selected layer and the mechanism record
+belongs in cwe_chain as its root cause; selecting the mechanism instead reports the step
+and drops the weakness the step causes. Tell the two apart by what the record's own
+definition is about: a record about a quantity being wrong, unchecked, or inconsistent is
+a mechanism record, while a record about where an access lands with respect to an object
+and what it does there is an access record. Where the supplied reference contains an
+access record for the direction the claim states, that record is the selection and the
+mechanism record is a cwe_chain layer; a selected mechanism record with an empty
+cwe_chain is the one combination to avoid. Read the claim for the direction it states: a
+length or offset that is not bounded by the extent of the object being stored into
+identifies a write past that object, and one not bounded by the extent being read from
+identifies a read past it.
 
 When one established causal chain contains distinct weakness layers, record them in
 cwe_chain from root cause toward the selected final layer. Roles are semantic positions,
@@ -205,9 +275,51 @@ fixed wording, rather than a prompt assembled inline per candidate.
 """
 
 
-def _select_tools(tools: list, allowed_names: set[str]) -> list:
-    """Select the MCP tools relevant to one analysis stage."""
-    return [tool for tool in tools if tool.name in allowed_names]
+def _procedure_catalog_block() -> str:
+    """List every procedure an analyst may name, by activation description only.
+
+    The catalog is metadata: naming a procedure costs nothing and its obligations
+    arrive next round. Supplying all fifteen bodies at once would be 44 KB of
+    instructions per round, and supplying none left the analyst guessing which family
+    its own observations belonged to.
+    """
+    from vdentify.agents.analysis_skill_selection import analysis_skill_catalog
+
+    return "\n".join(
+        f"- {identifier}: {skill.description}"
+        for identifier, skill in sorted(analysis_skill_catalog().items())
+    )
+
+
+def _procedure_obligations_block(prior_hypotheses: tuple[Any, ...]) -> str:
+    """Supply the obligations of procedures earlier rounds named.
+
+    A procedure is what decides whether a claim is supported, so the round that carries
+    a claim needs its obligations in full. Bounding this to the procedures already named
+    keeps the prompt to what the run is actually working on.
+    """
+    from vdentify.agents.analysis_skill_selection import analysis_skill_catalog
+
+    catalog = analysis_skill_catalog()
+    named: list[str] = []
+    for hypothesis in prior_hypotheses:
+        for procedure_id in hypothesis.procedure_ids:
+            if procedure_id in catalog and procedure_id not in named:
+                named.append(procedure_id)
+    if not named:
+        return (
+            "No procedure was named in an earlier round, so no proof obligations are "
+            "supplied yet. Name the procedures the observed operations raise."
+        )
+    return "\n\n".join(
+        f"Proof obligations for {identifier}:\n{catalog[identifier].body}"
+        for identifier in named[:_MAX_SUPPLIED_PROCEDURES]
+    )
+
+
+#: Procedures whose full obligations one round may carry. Two rival families is the most
+#: any measured candidate pursued at once; more crowds out the evidence.
+_MAX_SUPPLIED_PROCEDURES = 3
 
 
 def candidate_scope_block(evidence: Any) -> str:
@@ -398,31 +510,25 @@ def _parse_typed_output(raw: str, model: type[Any]) -> Any | None:
 
 def _investigation_label_check(
     hypothesis_labels: dict[str, str],
-    selected_skill_ids: tuple[str, ...] = (),
 ):
     """Check every hypothesis label the analyst named."""
 
     def check(typed: Any) -> str:
-        selected = set(selected_skill_ids)
+        from vdentify.agents.analysis_skill_selection import analysis_skill_catalog
+
+        catalog = set(analysis_skill_catalog())
         claimed_procedures = {
             procedure_id
             for hypothesis in typed.weakness_hypotheses
             for procedure_id in getattr(hypothesis, "procedure_ids", ())
         }
-        
-        unknown_procedures = sorted(claimed_procedures - selected)
+        unknown_procedures = sorted(claimed_procedures - catalog)
         if unknown_procedures:
             return (
-                "These procedure IDs were not pre-activated for this candidate: "
+                "These procedure IDs are not repository-owned analysis procedures: "
                 + ", ".join(unknown_procedures)
             )
-        uncovered = sorted(selected - claimed_procedures)
-        if uncovered:
-            return (
-                "Every pre-activated procedure must be evaluated by a hypothesis. Missing: "
-                + ", ".join(uncovered)
-            )
-            
+
         named_hypotheses = [
             hypothesis.refines for hypothesis in typed.weakness_hypotheses if hypothesis.refines
         ]
@@ -560,7 +666,6 @@ def _classification_label_check(
 def create_candidate_investigation_crew(
     evidence: Any,
     work_orders: tuple[Any, ...],
-    binql_mcp_tools: list,
     prior_hypotheses: tuple[Any, ...] = (),
     selected_skill_ids: tuple[str, ...] = (),
 ) -> tuple[Crew, Task]:
@@ -568,6 +673,7 @@ def create_candidate_investigation_crew(
     from crewai import Crew, Process, Task
 
     from vdentify.agents.candidate_analyst import create_candidate_analyst
+    from vdentify.agents.candidate_pipeline import CandidatePipeline
     from vdentify.schemas.models import CandidateInvestigation
 
     tools = []
@@ -575,7 +681,6 @@ def create_candidate_investigation_crew(
         tools,
         max_iter=_agent_max_iterations(),
         verbose=_agent_verbose(),
-        selected_skill_ids=selected_skill_ids,
     )
     work_order_json = json.dumps(
         [order.model_dump(mode="json") for order in work_orders],
@@ -589,7 +694,6 @@ def create_candidate_investigation_crew(
         for label, digest in prior_labels.items()
         if latest_action.get(digest) == "refute"
     }
-    change_labels = change_label_map(evidence.change_units)
     prior_hypothesis_json = json.dumps(
         [
             {
@@ -597,10 +701,9 @@ def create_candidate_investigation_crew(
                 "action": hypothesis.action,
                 "claim": hypothesis.claim,
                 "candidate_cwe_ids": hypothesis.candidate_cwe_ids,
-                "evidence_refs": [
-                    reference.model_dump(mode="json") for reference in hypothesis.evidence_refs
-                ],
-                "uncertainty": hypothesis.uncertainty,
+                "evidence": hypothesis.evidence,
+                "missing": hypothesis.missing,
+                "procedure_ids": hypothesis.procedure_ids,
             }
             for hypothesis in prior_hypotheses
         ],
@@ -610,36 +713,19 @@ def create_candidate_investigation_crew(
         description=INVESTIGATION_TASK_TEMPLATE.format(
             scope_block=candidate_scope_block(evidence),
             evidence_json=json.dumps(
-                _labelled_evidence_context(evidence, change_labels),
+                _labelled_evidence_context(
+                    evidence,
+                    frozenset(
+                        CandidatePipeline._request_key(order) for order in work_orders
+                    ),
+                    compact_older_evidence=bool(work_orders),
+                ),
                 sort_keys=True,
             ),
             work_order_json=work_order_json,
             prior_hypothesis_json=prior_hypothesis_json,
-            change_label_line=(
-                f"The available semantic change labels are exactly: "
-                f"{format_label_set(change_labels)}."
-                if change_labels
-                else "This candidate carries no semantic change units."
-            ),
-            selected_skill_line=(
-                "These candidate-local procedures are pre-activated: "
-                f"{', '.join(selected_skill_ids)}. They are already fully loaded "
-                "into your context. Evaluate every "
-                "selected procedure whose required objects and operations are present "
-                "in the changed region. When several fit the same syntax, compare "
-                "their distinguishing semantic obligations before retaining a "
-                "hypothesis. A storage structure may be capacity-managed while "
-                "serving another semantic role; a capacity check alone does not make "
-                "bounds management the security invariant. The rest of the catalog "
-                "remains available at metadata level if later evidence identifies a "
-                "different family."
-                if selected_skill_ids
-                else (
-                    "No procedure satisfied its deterministic activation predicate. "
-                    "Use the generic evidence contract; the catalog remains available "
-                    "at metadata level if later evidence identifies a specific family."
-                )
-            ),
+            procedure_catalog=_procedure_catalog_block(),
+            procedure_obligations=_procedure_obligations_block(prior_hypotheses),
         ),
         expected_output=(
             "CandidateInvestigation with analyses, zero or more causal hypotheses, "
@@ -650,7 +736,7 @@ def create_candidate_investigation_crew(
         output_pydantic=CandidateInvestigation,
         guardrail=_typed_output_guardrail(
             "CandidateInvestigation",
-            _investigation_label_check(prior_labels, selected_skill_ids),
+            _investigation_label_check(prior_labels),
             model=CandidateInvestigation,
             agent=analyst,
         ),
@@ -694,7 +780,6 @@ def create_candidate_classification_crew(
             if finding_shape_ready(hypothesis)
         ]
     )
-    change_labels = change_label_map(evidence.change_units)
     # What each retained hypothesis proposed, keyed by the label the task enumerates,
     # so the guardrail can tell a hypothesis nothing answered from one the classifier
     # deliberately declined.
@@ -712,13 +797,21 @@ def create_candidate_classification_crew(
             evidence_json=json.dumps(
                 _labelled_evidence_context(
                     _classification_evidence(evidence),
-                    change_labels,
                 ),
                 sort_keys=True,
             ),
             investigation_json=json.dumps(
                 _labelled_investigation_context(investigation, recorded_labels),
                 sort_keys=True,
+            ),
+            # The classifier used to decide identity without the contract the
+            # investigation reasoned under. Six measured adjudications in one run read
+            # "does not establish the destination extent" as making the weakness
+            # indistinguishable, while the procedure the hypothesis named permits that
+            # obligation to be discharged on a relative extent and assigns input
+            # reachability to uncertainty.
+            procedure_obligations=_procedure_obligations_block(
+                tuple(investigation.weakness_hypotheses),
             ),
             hypothesis_label_line=format_label_set(recorded_labels),
             gate_rejection_line=(
@@ -757,24 +850,95 @@ def create_candidate_classification_crew(
     return crew, classification_task
 
 
+#: A hunk line that only declares a local. Hex-Rays renumbers locals whenever the
+#: compiler adds a temporary, so an unchanged function body still yields a declaration
+#: block that differs on every line. One measured candidate spent its entire hunk
+#: budget on that block, reached no changed statement, and the round concluded the
+#: change was a rename. Declared types remain available through type_context evidence.
+_DECLARATION_LINE = re.compile(
+    r"^(?:before|after|both):\s+[A-Za-z_][A-Za-z0-9_ ]*[ *]+\**[A-Za-z_][A-Za-z0-9_]*"
+    r"(?:\[[0-9]*\])?;",
+)
+
+
+def _significant_hunk_lines(lines: list[str]) -> list[str]:
+    """Drop bare local declarations from one hunk's lines.
+
+    The test is the line's own syntactic form, not the identity of anything it names:
+    a statement that only introduces a local carries no operation to reason about, and
+    the declared types remain available through type_context evidence.
+    """
+    return [line for line in lines if not _DECLARATION_LINE.match(line)]
+
+
+def _collapse_repeated_payloads(items: list[dict[str, Any]]) -> None:
+    """Render one payload once, and point later identical answers at it.
+
+    Two orders that differ only in a field the queried tool does not read return the
+    same answer, and every one of them was rendered in full into every later round. One
+    measured candidate carried forty-two evidence records holding fourteen distinct
+    payloads, replaying roughly half a million characters of duplicate text. Each
+    repeat keeps its own record, so the order still reads as answered, but its payload
+    becomes a reference to the first record carrying that content.
+    """
+    first_by_digest: dict[str, int] = {}
+    for position, item in enumerate(items, start=1):
+        payload = item.get("payload")
+        if not isinstance(payload, dict) or not payload:
+            continue
+        digest = hashlib.sha256(
+            json.dumps(payload, default=str, sort_keys=True).encode("utf-8"),
+        ).hexdigest()
+        seen = first_by_digest.get(digest)
+        if seen is None:
+            first_by_digest[digest] = position
+            continue
+        item["payload"] = {
+            "status": payload.get("status", ""),
+            "same_answer_as_record": seen,
+            "note": (
+                "This order returned the same answer as the record above; the tool "
+                "does not distinguish them."
+            ),
+        }
+
+
 def _labelled_evidence_context(
     evidence: Any,
-    change_labels: dict[str, str],
+    fresh_request_keys: frozenset[Any] = frozenset(),
+    *,
+    compact_older_evidence: bool = False,
 ) -> dict[str, Any]:
-    """Serialize candidate evidence with change units named by label, not by digest.
+    """Serialize candidate evidence for one prompt.
 
-    The analyst names a change unit by its label, so the label is the only handle the
-    serialized evidence needs to carry. ``change_id`` and ``fingerprint`` are both
-    full sha256 digests and are dropped.
+    ``fresh_request_keys`` names the orders executed for this round. When
+    ``compact_older_evidence`` is set, everything else is rendered as a manifest
+    instead of its full payload: an earlier round already read those answers and wrote
+    what it concluded from them into its hypotheses, while replaying them cost more
+    each round than they added. One measured candidate carried forty-two records and
+    roughly half a million characters of evidence into a two-hundred-thousand-token
+    prompt, having recorded the same conclusions three rounds earlier.
     """
     context = model_context_without_identifiers(evidence)
-    labels_by_change_id = {change_id: label for label, change_id in change_labels.items()}
-    for unit in context.get("change_units", []):
-        unit["label"] = labels_by_change_id.get(unit.pop("change_id", ""), "")
-        unit.pop("fingerprint", None)
-    for hunk in context.get("structured_diff_hunks", []):
-        hunk.pop("selection_signals", None)
-        hunk.pop("semantic_fingerprint", None)
+    if compact_older_evidence:
+        from vdentify.agents.candidate_pipeline import CandidatePipeline
+
+        for item, record in zip(
+            context.get("targeted_evidence", []),
+            evidence.targeted_evidence,
+            strict=True,
+        ):
+            if CandidatePipeline._request_key(record.request) in fresh_request_keys:
+                continue
+            item["payload"] = _classification_evidence_manifest(
+                record.request.model_dump(mode="json"),
+                record.payload,
+            )
+    _collapse_repeated_payloads(context.get("targeted_evidence", []))
+    for hunk in context.get("pseudocode_diff_hunks", []):
+        lines = hunk.get("lines")
+        if isinstance(lines, list):
+            hunk["lines"] = _significant_hunk_lines(lines)
     return context
 
 

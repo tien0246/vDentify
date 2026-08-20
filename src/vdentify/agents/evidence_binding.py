@@ -13,7 +13,6 @@ from vdentify.schemas.models import (
     CandidateAssessment,
     CandidateInvestigation,
     FunctionEvidencePair,
-    HypothesisEvidenceRef,
 )
 from vdentify.tools.codeql_builder import _canonical_address
 
@@ -76,17 +75,29 @@ def bind_assessment_evidence(
     )
     _bind_investigation_fields(candidate, assessment, owned_ids)
 
-    hypotheses = {
-        hypothesis.hypothesis_id: hypothesis
-        for hypothesis in assessment.weakness_hypotheses
-        if hypothesis.hypothesis_id
-    }
+    # Only an assessment declares procedure refutations, so they are bound here rather
+    # than in the shared helper, which also serves CandidateInvestigation.
+    owned = set(owned_ids)
+    for refutation in assessment.procedure_refutations:
+        refutation.evidence_ids = sorted({
+            evidence_id
+            for reference in refutation.evidence_refs
+            for evidence_id in _matching_evidence_ids(
+                candidate,
+                reference.role,
+                reference.function_name,
+                reference.function_address,
+                owned,
+                reference.kind,
+            )
+        })
+
     chains_by_hypothesis: dict[str, list] = {}
     for adjudication in assessment.cwe_adjudications:
-        hypothesis = hypotheses.get(adjudication.hypothesis_id)
-        adjudication.evidence_ids = (
-            list(hypothesis.evidence_ids) if hypothesis is not None else []
-        )
+        # Provenance citations were removed from the hypothesis schema, so an
+        # adjudication is attributed the candidate's owned evidence rather than a
+        # per-hypothesis subset it can no longer cite.
+        adjudication.evidence_ids = list(owned_ids)
         if adjudication.hypothesis_id:
             chains_by_hypothesis[adjudication.hypothesis_id] = adjudication.cwe_chain
 
@@ -135,57 +146,9 @@ def _bind_investigation_fields(
     claim, and the ``CweAdjudication.evidence_ids`` that reach the final report
     named records the adjudication never consulted. A hypothesis now gets the
     changed function bodies — which by construction underpin any claim about
-    this candidate — plus whatever it cites through ``evidence_refs``.
-
-    A citation is resolved against ``owned_ids`` only, so naming a record that
-    was never collected adds nothing instead of manufacturing support.
+    this candidate, so no per-hypothesis citation is resolved here.
     """
-    owned = set(owned_ids)
-    body_ids = [
-        evidence_id
-        for evidence_id in body_evidence_ids(candidate)
-        if evidence_id in owned
-    ]
-    for hypothesis in investigation.weakness_hypotheses:
-        cited = {
-            evidence_id
-            for reference in hypothesis.evidence_refs
-            for evidence_id in _matching_evidence_ids(
-                candidate,
-                reference.role,
-                reference.function_name,
-                reference.function_address,
-                owned,
-                reference.kind,
-            )
-        }
-        hypothesis.evidence_ids = sorted(cited.union(body_ids))
-        _backfill_evidence_refs(candidate, hypothesis)
-
-    for refutation in investigation.procedure_refutations:
-        refutation.evidence_ids = sorted({
-            evidence_id
-            for reference in refutation.evidence_refs
-            for evidence_id in _matching_evidence_ids(
-                candidate,
-                reference.role,
-                reference.function_name,
-                reference.function_address,
-                owned,
-                reference.kind,
-            )
-        })
-
-    if investigation.conclusion == "rejected":
-        investigation.conclusion_evidence_ids = list(owned_ids)
-    elif investigation.conclusion == "supported":
-        investigation.conclusion_evidence_ids = sorted({
-            evidence_id
-            for hypothesis in investigation.weakness_hypotheses
-            for evidence_id in hypothesis.evidence_ids
-        })
-    else:
-        investigation.conclusion_evidence_ids = list(owned_ids)
+    investigation.conclusion_evidence_ids = list(owned_ids)
 
 
 def _matching_evidence_ids(
@@ -247,53 +210,6 @@ def _resolve_step_evidence_id(
         owned_ids,
     )
     return matches[0] if matches else ""
-
-
-def _backfill_evidence_refs(
-    candidate: FunctionEvidencePair,
-    hypothesis: Any,
-) -> None:
-    """State the evidence the pipeline attributed, not only what the model cited.
-
-    ``evidence_ids`` are opaque and are stripped before any later stage sees the
-    investigation, so ``evidence_refs`` is the only channel that carries provenance
-    forward. That channel was model-generated, and when the analyst left it empty the
-    taxonomy stage saw a supported hypothesis citing nothing at all and declined to
-    classify it — even though the changed function bodies underpin every hypothesis
-    about the candidate by construction and were already attributed in code.
-
-    Refs are natural keys, so backfilling them exposes no identifier: each added ref
-    names a side and a function the candidate owns. Citations the analyst made are kept
-    as emitted and are never duplicated.
-    """
-    def key(role: str, name: str, address: str) -> tuple[str, str]:
-        # One side plus one function is one citation. Names are compared when present
-        # because the analyst writes an address in whatever width it read, while the
-        # records carry the canonical form.
-        return (role, name.strip() or _normalize_address(address))
-
-    cited = {
-        key(
-            reference.role,
-            reference.function_name,
-            reference.function_address,
-        )
-        for reference in hypothesis.evidence_refs
-    }
-    attributed = set(hypothesis.evidence_ids)
-    for evidence_id, role, name, address, _kind in _evidence_records(candidate):
-        if evidence_id not in attributed:
-            continue
-        if key(role, name, address) in cited:
-            continue
-        cited.add(key(role, name, address))
-        hypothesis.evidence_refs.append(
-            HypothesisEvidenceRef(
-                role=cast("Any", role),
-                function_name=name,
-                function_address=address,
-            ),
-        )
 
 
 def _evidence_records(

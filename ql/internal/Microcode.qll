@@ -63,13 +63,6 @@ class MicrocodeBlock extends @microcode_block {
   string toString() { result = this.getSerial().toString() }
 }
 
-class MicrocodeBlockSuccessor extends @microcode_block_successor {
-  MicrocodeBlockSuccessor() { microcode_block_successors(this, _, _) }
-  MicrocodeBlock getPredecessor() { microcode_block_successors(this, result, _) }
-  MicrocodeBlock getSuccessor() { microcode_block_successors(this, _, result) }
-  string toString() { result = this.getPredecessor().toString() }
-}
-
 class MicrocodeInstruction extends @microcode_instruction {
   MicrocodeInstruction() { microcode_instructions(this, _, _, _, _, _) }
   MicrocodeBlock getBlock() { microcode_instructions(this, result, _, _, _, _) }
@@ -147,42 +140,9 @@ class MicrocodeDefUseEdge extends @microcode_def_use_edge {
   string toString() { result = this.getIndex().toString() }
 }
 
-class MicrocodeRegisterOperand extends MicrocodeOperand {
-  MicrocodeRegisterOperand() { microcode_operand_registers(this, _, _) }
-  int getRegisterNumber() { microcode_operand_registers(this, result, _) }
-  string getRegisterName() { microcode_operand_registers(this, _, result) }
-}
-
-class MicrocodeNumberOperand extends MicrocodeOperand {
-  MicrocodeNumberOperand() { microcode_operand_numbers(this, _, _) }
-  string getSignedValue() { microcode_operand_numbers(this, result, _) }
-  string getUnsignedValue() { microcode_operand_numbers(this, _, result) }
-}
-
 class MicrocodeAddressOperand extends MicrocodeOperand {
   MicrocodeAddressOperand() { microcode_operand_addresses(this, _) }
   Files::Address getTargetAddress() { microcode_operand_addresses(this, result) }
-}
-
-class MicrocodeStackOperand extends MicrocodeOperand {
-  MicrocodeStackOperand() { microcode_operand_stack_variables(this, _) }
-  int getStackOffset() { microcode_operand_stack_variables(this, result) }
-  int getFrameIndex() { microcode_operand_stack_frames(this, result) }
-}
-
-class MicrocodeBlockOperand extends MicrocodeOperand {
-  MicrocodeBlockOperand() { microcode_operand_block_refs(this, _) }
-  MicrocodeBlock getTargetBlock() { microcode_operand_block_refs(this, result) }
-}
-
-class MicrocodeHelperOperand extends MicrocodeOperand {
-  MicrocodeHelperOperand() { microcode_operand_helpers(this, _) }
-  string getHelperName() { microcode_operand_helpers(this, result) }
-}
-
-class MicrocodeStringOperand extends MicrocodeOperand {
-  MicrocodeStringOperand() { microcode_operand_strings(this, _) }
-  string getValue() { microcode_operand_strings(this, result) }
 }
 
 class MicrocodeCallInfoOperand extends MicrocodeOperand {

@@ -13,11 +13,10 @@ import re
 from enum import StrEnum
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
 from vdentify.schemas.labels import (
-    CHANGE_LABEL_PATTERN,
     HYPOTHESIS_LABEL_PATTERN,
     OPTIONAL_HYPOTHESIS_LABEL_PATTERN,
 )
@@ -115,13 +114,6 @@ StructuredOperationSignal = Literal[
 ]
 
 
-class StructuredSignalProfile(BaseModel):
-    """Side-specific semantic facts derived from changed CTree operations."""
-
-    side: Literal["before", "after"]
-    signals: list[StructuredOperationSignal]
-    operation_count: int = Field(ge=1)
-
 
 class CodeDiffHunk(BaseModel):
     """Bounded changed region from paired pseudocode."""
@@ -132,50 +124,12 @@ class CodeDiffHunk(BaseModel):
     after_end: int = Field(ge=0)
     lines: list[str]
     truncated: bool = False
-    semantic_fingerprint: str = Field(
+    label: str = Field(
         default="",
-        description=(
-            "Opaque fingerprint derived from canonical CTree operations; used "
-            "for deterministic grouping and omitted from the LLM context"
-        ),
-    )
-    selection_signals: list[StructuredSignalProfile] = Field(
-        default_factory=list,
-        description=(
-            "Deterministic CTree semantics used only to select candidate-local "
-            "analysis procedures; omitted from the LLM evidence context"
-        ),
+        description="Candidate-local hunk label supplied by the diff tool",
     )
 
 
-class SemanticChangeInstance(BaseModel):
-    """One concrete occurrence of a normalized semantic patch operation."""
-
-    candidate_id: str
-    before_start: int = Field(default=0, ge=0)
-    before_end: int = Field(default=0, ge=0)
-    after_start: int = Field(default=0, ge=0)
-    after_end: int = Field(default=0, ge=0)
-    representations: list[
-        Literal[
-            "function",
-            "pseudocode",
-            "assembly",
-            "call_graph",
-            "strings",
-            "analysis_status",
-        ]
-    ] = Field(default_factory=list)
-
-
-class SemanticChangeUnit(BaseModel):
-    """Content-addressed semantic operation shared by one or more patch instances."""
-
-    change_id: str
-    fingerprint: str
-    instances: list[SemanticChangeInstance] = Field(min_length=1)
-    occurrence_count: int = Field(ge=1)
-    provenance: Literal["normalized_ctree", "representation_delta"]
 
 
 class FunctionSideEvidence(BaseModel):
@@ -199,17 +153,27 @@ class FunctionSideEvidence(BaseModel):
 class FunctionEvidencePair(BaseModel):
     """Compact deterministic evidence supplied to one candidate analysis."""
 
+    model_config = ConfigDict(populate_by_name=True)
+
     candidate_id: str
     similarity: float = Field(ge=0.0, le=1.0)
     confidence: float = Field(ge=0.0, le=1.0)
     before: FunctionSideEvidence | None = None
     after: FunctionSideEvidence | None = None
-    structured_diff_hunks: list[CodeDiffHunk] = Field(
+    # The compare_function_evidence_batch tool names these fields
+    # ``pseudocode_diff_hunks`` / ``has_more_pseudocode_diff_hunks``. Reading them
+    # under the pipeline's own names by alias keeps one contract: without it every
+    # candidate validated with an empty hunk list and the analyst received no code
+    # diff at all, leaving only callee and string deltas to reason from.
+    pseudocode_diff_hunks: list[CodeDiffHunk] = Field(
         default_factory=list,
+        validation_alias=AliasChoices(
+            "pseudocode_diff_hunks",
+            "structured_diff_hunks",
+        ),
         description=(
-            "Paired CTree root-operation diff. Lines include the side and instruction "
-            "address, and are the structural view of the delta. Local-variable spelling "
-            "is normalized across the pair, so differing names denote the same local."
+            "Paired pseudocode diff. Lines carry the side each belongs to and are the "
+            "view of the delta this analysis reasons from."
         ),
     )
     changed_evidence: list[
@@ -228,9 +192,14 @@ class FunctionEvidencePair(BaseModel):
     removed_callees: list[str] = Field(default_factory=list)
     added_strings: list[str] = Field(default_factory=list)
     removed_strings: list[str] = Field(default_factory=list)
-    has_more_structured_diff_hunks: bool = False
+    has_more_pseudocode_diff_hunks: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "has_more_pseudocode_diff_hunks",
+            "has_more_structured_diff_hunks",
+        ),
+    )
     targeted_evidence: list[TargetedEvidence] = Field(default_factory=list)
-    change_units: list[SemanticChangeUnit] = Field(default_factory=list)
 
 
 class UnresolvedFunctionIdentity(BaseModel):
@@ -261,13 +230,6 @@ class EvidenceBundle(BaseModel):
         description=(
             "BinExport/BinDiff candidate selectors that have no internal CodeQL "
             "function and therefore could not enter analysis"
-        ),
-    )
-    semantic_changes: list[SemanticChangeUnit] = Field(
-        default_factory=list,
-        description=(
-            "Normalized semantic operations across the complete candidate frontier; "
-            "repeated inline instances share one change_id"
         ),
     )
 
@@ -444,6 +406,7 @@ class HypothesisRevision(BaseModel):
     evidence: list[str] = Field(default_factory=list)
     missing: list[str] = Field(default_factory=list)
     procedure_ids: list[str] = Field(default_factory=list)
+    identity_established: bool = False
 
 
 class CandidateState(StrEnum):
@@ -664,8 +627,21 @@ class WeaknessHypothesis(HypothesisRevision):
     procedure_ids: list[str] = Field(
         default_factory=list,
         description=(
-            "Pre-activated analysis procedures whose proof obligations this "
-            "hypothesis evaluates"
+            "Analysis procedures whose proof obligations this hypothesis evaluates"
+        ),
+    )
+    identity_established: bool = Field(
+        default=False,
+        description=(
+            "True when the changed operations this claim is about are established: "
+            "which object or value they act on, their ordering, and which side "
+            "performs them, to the extent the named procedures require for naming a "
+            "weakness family. Set it independently of whether the weakness is proven "
+            "to occur at run time: an object's extent that is only relatively "
+            "established, an input whose reachability is unproven, or an access not "
+            "shown to execute leave this true and are recorded in missing. Set it "
+            "false when the operations themselves, or the object or value they act "
+            "on, are not established, because then no family can be named at all"
         ),
     )
 
@@ -1180,13 +1156,6 @@ class AnalysisDiagnostic(BaseModel):
     message: str = Field(min_length=10)
 
 
-class AnalysisQuality(BaseModel):
-    """Final evidence-aware report quality relative to the configured gate."""
-
-    score: float = Field(ge=0.0, le=1.0)
-    acceptance_threshold: float = Field(ge=0.0, le=1.0)
-    meets_threshold: bool
-
 
 class VulnerabilityReport(BaseModel):
     """Structured report completed by deterministic provenance and quality gates."""
@@ -1204,10 +1173,6 @@ class VulnerabilityReport(BaseModel):
         description=(
             "Detected agent-output errors and pipeline capability limitations"
         ),
-    )
-    analysis_quality: SkipJsonSchema[AnalysisQuality | None] = Field(
-        default=None,
-        description="Final quality score after evidence gating and refinement",
     )
     unresolved_hypotheses: SkipJsonSchema[int] = Field(default=0, ge=0)
     unresolved_hypothesis_summaries: SkipJsonSchema[list[str]] = Field(

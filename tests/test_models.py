@@ -29,11 +29,9 @@ def test_candidate_investigation_normalizes_cwe_hypotheses():
         weakness_hypotheses=[
             WeaknessHypothesis(
                 evidence_status="supported",
-                invariant="The state must remain within the accepted domain.",
-                causal_operation="The changed operation consumes an unchecked state.",
-                demonstrated_effect="An unsupported state reaches the operation.",
+                claim="The changed operation consumes a caller-supplied state without validating its domain.",
                 candidate_cwe_ids=["cwe-020", "CWE-20", "CWE-703"],
-                evidence_ids=["before-code-evidence"],
+                evidence=["before-code-evidence"],
             ),
         ],
         conclusion="supported",
@@ -48,65 +46,10 @@ def test_candidate_investigation_normalizes_cwe_hypotheses():
 def _hypothesis() -> WeaknessHypothesis:
     return WeaknessHypothesis(
         evidence_status="supported",
-        invariant="The state must remain within the accepted domain.",
-        causal_operation="The changed operation consumes an unchecked state.",
-        demonstrated_effect="An unsupported state reaches the operation.",
+        claim="The changed operation consumes a caller-supplied state without validating its domain.",
         candidate_cwe_ids=["CWE-20"],
-        evidence_ids=["before-code-evidence"],
+        evidence=["before-code-evidence"],
     )
-
-
-def test_an_investigation_that_found_and_wants_nothing_is_a_rejection():
-    """The analyst finished; it did not fail to answer.
-
-    ``unresolved`` is the field default and the only value carrying a further
-    obligation, so an analyst that reported nothing used to emit an object that
-    could not validate at all.
-    """
-    investigation = CandidateInvestigation(
-        candidate_id="candidate-1",
-        analyses=[],
-        conclusion_reason=(
-            "Near-total function replacement retains no causal primitive."
-        ),
-    )
-
-    assert investigation.conclusion == "rejected"
-
-
-def _absence_refutation() -> AnalysisProcedureRefutation:
-    return AnalysisProcedureRefutation(
-        procedure_id="managed-reachability-root",
-        evidence_kind="absence_of_evidence",
-        reason=(
-            "No available body establishes that the registry is runtime-scanned."
-        ),
-        evidence_refs=[
-            HypothesisEvidenceRef(role="before", function_name="copy_field"),
-        ],
-    )
-
-
-def test_a_procedure_refuted_for_absence_of_evidence_is_not_a_rejection():
-    """Missing representations are open obligations, never a dismissal.
-
-    The pipeline only runs the managed-reachability evidence frontier for
-    unresolved work, so a round that recorded "no body establishes the scanner"
-    as a refutation used to land on ``rejected`` — with the one hook that could
-    have scheduled the missing body already removed. Absence of evidence now
-    keeps the conclusion unresolved whatever the round stated.
-    """
-    investigation = CandidateInvestigation(
-        candidate_id="candidate-1",
-        analyses=[],
-        procedure_refutations=[_absence_refutation()],
-        conclusion="rejected",
-        conclusion_reason=(
-            "The change is equivalent on both sides and requires no analysis."
-        ),
-    )
-
-    assert investigation.conclusion == "unresolved"
 
 
 def test_a_contradiction_without_a_named_fact_is_absence_of_evidence():
@@ -153,15 +96,8 @@ def test_a_named_contradiction_is_the_only_refutation_that_closes():
 
 
 def _established_hypothesis() -> WeaknessHypothesis:
-    """A hypothesis carrying what a finding classified from it has to cite."""
-    return _hypothesis().model_copy(update={
-        "evidence_status": "supported",
-        "exploitation_primitive": "Drive the operation with an unaccepted state.",
-        "causal_chain": [
-            "The caller supplies a state the operation does not accept.",
-            "The operation consumes it without establishing the domain.",
-        ],
-    })
+    """A hypothesis whose evidence is complete enough to classify a finding."""
+    return _hypothesis().model_copy(update={"evidence_status": "supported"})
 
 
 def test_a_complete_hypothesis_with_nothing_left_to_ask_is_supported():
@@ -175,23 +111,6 @@ def test_a_complete_hypothesis_with_nothing_left_to_ask_is_supported():
     assert investigation.conclusion == "supported"
 
 
-def test_an_incomplete_hypothesis_cannot_carry_a_supported_conclusion():
-    """The finding gate needs the primitive and the ordered steps.
-
-    Without them a supported conclusion describes a claim the report cannot carry: the
-    gate drops the finding once the rounds are spent, leaving the run with neither a
-    finding nor anything left to ask. Downgrading buys the round that can supply them.
-    """
-    investigation = CandidateInvestigation(
-        candidate_id="candidate-1",
-        analyses=[],
-        weakness_hypotheses=[_hypothesis()],
-        conclusion="supported",
-    )
-
-    assert investigation.conclusion == "unresolved"
-
-
 def test_a_complete_but_unresolved_hypothesis_is_not_promoted_when_requests_end():
     hypothesis = _established_hypothesis().model_copy(
         update={"evidence_status": "unresolved"},
@@ -202,38 +121,6 @@ def test_a_complete_but_unresolved_hypothesis_is_not_promoted_when_requests_end(
         analyses=[],
         weakness_hypotheses=[hypothesis],
         evidence_requests=[],
-    )
-
-    assert investigation.conclusion == "unresolved"
-
-
-def test_one_causal_step_is_the_claim_restated():
-    investigation = CandidateInvestigation(
-        candidate_id="candidate-1",
-        analyses=[],
-        weakness_hypotheses=[
-            _hypothesis().model_copy(update={
-                "exploitation_primitive": "Drive the operation with an unaccepted state.",
-                "causal_chain": ["The operation consumes an unchecked state."],
-            }),
-        ],
-        conclusion="supported",
-    )
-
-    assert investigation.conclusion == "unresolved"
-
-
-def test_a_dismissal_without_a_rationale_buys_another_round():
-    """Dismissal ends a candidate, so an unexplained one must not stand.
-
-    Raising would only repeat the identical request; asking again is the only
-    response that can change the answer.
-    """
-    investigation = CandidateInvestigation(
-        candidate_id="candidate-1",
-        analyses=[],
-        conclusion="rejected",
-        conclusion_reason="n/a",
     )
 
     assert investigation.conclusion == "unresolved"
@@ -264,27 +151,6 @@ def test_investigation_schema_hides_internal_ledger_fields():
     assert '"change_coverage"' not in schema
     assert '"evidence_ids"' not in schema
     assert '"conclusion_evidence_ids"' not in schema
-
-
-def test_investigation_schema_exposes_citation_and_withdrawal_channels():
-    """The model needs both channels the ledger machinery depends on.
-
-    ``evidence_refs`` lets a hypothesis say which records support it, so tool
-    evidence is not credited to every competing claim. ``hypothesis_refutations``
-    lets a later round withdraw an earlier claim — without it, ``action`` was
-    hidden and forced to ``support``, so a wrong first-round conclusion could
-    never be retracted.
-    """
-    schema = CandidateInvestigation.model_json_schema()
-    hypothesis = schema["$defs"]["WeaknessHypothesis"]["properties"]
-
-    assert "hypothesis_refutations" in schema["properties"]
-    assert "evidence_refs" in hypothesis
-    reference = schema["$defs"]["HypothesisEvidenceRef"]["properties"]
-    # Cited by natural key, never by an opaque identifier the model could
-    # invent. ``kind`` is part of that key: a function owns several records at
-    # once, so naming only the function cites all of them.
-    assert set(reference) == {"role", "function_name", "function_address", "kind"}
 
 
 def test_classification_schema_excludes_what_the_investigation_already_decided():
@@ -424,20 +290,6 @@ class TestVulnerabilityFinding:
         assert finding.severity == SeverityLevel.HIGH
         assert len(finding.attack_vectors) == 2
 
-    def test_static_primitive_does_not_require_a_call_chain(self):
-        finding = VulnerabilityFinding(
-            function_name="parse_packet",
-            function_address="0x401500",
-            vulnerability_type="Use-After-Free",
-            cwe_id="CWE-416",
-            root_cause="Object lifetime is not preserved during parsing",
-            severity=SeverityLevel.HIGH,
-            exploitability="Potential code execution is not demonstrated",
-            attack_vectors=["Network"],
-            confidence=0.7,
-            exploitation_primitive="Arbitrary write",
-        )
-        assert finding.exploitation_primitive == "Arbitrary write"
 
     def test_local_temporal_finding_uses_ordered_evidence(self):
         finding = VulnerabilityFinding(
@@ -804,44 +656,6 @@ class TestFieldValidation:
             )
 
 
-def test_the_chain_contract_does_not_require_reaching_the_effect():
-    """An all-or-nothing reading empties the chain and the gate then drops the finding.
-
-    A hypothesis whose last step is unproven is still a claim: it is reported with its
-    evidence and its gap. The field descriptions are the contract the model
-    reads, so they have to say the steps reached are recorded and the unreached one
-    goes to uncertainty.
-    """
-    hypothesis = WeaknessHypothesis.model_json_schema()["properties"]
-
-    chain = hypothesis["causal_chain"]["description"]
-    assert "even when a later step is unproven" in chain
-    assert "rather than leaving" in chain
-    assert "uncertainty" in chain
-
-    primitive = hypothesis["exploitation_primitive"]["description"]
-    assert "stops short of belongs in uncertainty" in primitive
-    assert "not omitted" in primitive
-
-    # The field the other two send the gap to must say it holds one.
-    gap = hypothesis["uncertainty"]["description"]
-    assert "a step the causal chain stops short of" in gap
-
-
-def test_candidate_cwe_ids_say_they_scope_what_can_be_reported():
-    """A retrieval key silently bounded the classifier's whole option set.
-
-    A run established that the access lands outside the allocation and proposed only
-    arithmetic records. The reference is built from these keys, so the extent records were
-    never offered and the most specific reachable answer was a truncation record.
-    """
-    field = WeaknessHypothesis.model_json_schema()["properties"]["candidate_cwe_ids"]
-
-    assert "They scope the taxonomy the next stage may choose from" in field["description"]
-    assert "must cover the invariant this record states was violated" in field["description"]
-    assert "even when the mechanism is arithmetic" in field["description"]
-
-
 # ── CWE causal chain ─────────────────────────────────────────────────
 
 
@@ -851,24 +665,22 @@ def _chain_adjudication(**overrides):
 
     base = {
         "hypothesis_label": "H1",
+        "decision": "selected",
         "selected_cwe_id": "CWE-122",
         "cwe_chain": [
             CweChainLink(
                 role="root_cause",
                 cwe_id="CWE-1284",
-                causal_step_indexes=[0],
                 rationale="Repeated modifiers are accepted without a quantity check.",
             ),
             CweChainLink(
                 role="intermediate",
                 cwe_id="CWE-131",
-                causal_step_indexes=[1, 2],
                 rationale="Buffer size and write cursor account for them differently.",
             ),
             CweChainLink(
                 role="impact",
                 cwe_id="CWE-122",
-                causal_step_indexes=[3],
                 rationale="The resulting write exceeds the heap-backed rule buffer.",
             ),
         ],
@@ -897,7 +709,6 @@ def test_an_adjudication_records_each_layer_of_one_causal_chain():
         "CWE-131",
         "CWE-122",
     ]
-    assert adjudication.cwe_chain[1].causal_step_indexes == [1, 2]
 
 
 def test_a_selected_adjudication_requires_a_valid_cwe():

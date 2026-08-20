@@ -868,15 +868,17 @@ class TestUnfulfilledEvidenceRequests:
 
 
 class TestTaxonomyReadiness:
-    def test_actionable_investigation_request_blocks_taxonomy(self):
-        from vdentify.cli import _taxonomy_must_wait
+    def test_open_evidence_requests_no_longer_block_taxonomy(self):
+        """A finding-shaped hypothesis is classified even while its frontier is open.
 
-        assert _taxonomy_must_wait(SimpleNamespace(evidence_requests=[object()]))
+        The old ``_taxonomy_must_wait`` gate handed control back to the pipeline
+        whenever any evidence request remained, which blocked classification of an
+        already finding-shaped hypothesis. CWE identity and evidence completeness are
+        separate decisions now, so the gate was removed.
+        """
+        import vdentify.cli as cli
 
-    def test_exhausted_investigation_frontier_allows_taxonomy(self):
-        from vdentify.cli import _taxonomy_must_wait
-
-        assert not _taxonomy_must_wait(SimpleNamespace(evidence_requests=[]))
+        assert not hasattr(cli, "_taxonomy_must_wait")
 
 
 class TestLabelResolution:

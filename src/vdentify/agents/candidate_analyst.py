@@ -11,10 +11,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from crewai import Agent
 
-from vdentify.agents.analysis_skill_selection import (
-    ANALYSIS_SKILLS_ROOT,
-    analysis_skill_catalog,
-)
+from vdentify.agents.analysis_skill_selection import analysis_skill_catalog
 from vdentify.config.llm_config import get_llm
 
 
@@ -29,21 +26,6 @@ def analysis_skill_contract() -> dict[str, str]:
         skill_id: skill.content_digest
         for skill_id, skill in sorted(analysis_skill_catalog().items())
     }
-
-
-def _crewai_skills() -> list:
-    """Expose the full procedure catalog at CrewAI metadata level.
-
-    The primary pipeline no longer pre-activates procedures from structural diff
-    signals. The analyst can load a procedure when its own reasoning identifies a
-    family-specific question.
-    """
-    from crewai.skills import discover_skills
-
-    return sorted(
-        discover_skills(ANALYSIS_SKILLS_ROOT),
-        key=lambda skill: skill.frontmatter.name,
-    )
 
 
 FUNCTION_BODY_EVIDENCE_RULE = (
@@ -76,8 +58,12 @@ CANDIDATE_ANALYST_BACKSTORY = (
     "preserve uncertainty when no available representation closes it. "
     f"{FUNCTION_BODY_EVIDENCE_RULE} "
     "Keep competing procedure hypotheses separate until their distinguishing proof "
-    "obligations are resolved. All conclusions must be derived from static binary "
-    "evidence."
+    "obligations are resolved. A procedure you load stays in context for the rest of "
+    "this round: loading it again returns the same text and spends an iteration you "
+    "need for the analysis, and walking the catalog to read every procedure spends the "
+    "round without reading any evidence. Load a procedure when observed operations "
+    "raise its question, then answer that question from the evidence. All conclusions "
+    "must be derived from static binary evidence."
 )
 
 
@@ -122,7 +108,13 @@ def create_candidate_analyst(
         backstory=CANDIDATE_ANALYST_BACKSTORY,
         llm=get_llm("candidate_analyst"),
         tools=list(tools),
-        skills=_crewai_skills() or None,
+        # No CrewAI skills tool. Exposing the catalog as a loadable tool turned each
+        # round into a load loop: one measured candidate issued load_skill for the same
+        # procedure thirty times and emitted no analysis, another walked all fifteen
+        # procedures repeatedly, and both ended their rounds having requested no
+        # evidence at all. Procedures now reach the prompt deterministically — the
+        # catalog's activation descriptions always, and the full obligations of any
+        # procedure a hypothesis named in an earlier round.
         tool_failure_policy=ToolFailurePolicy.WARN,
         max_iter=max_iter,
         verbose=verbose,

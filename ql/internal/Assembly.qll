@@ -133,13 +133,6 @@ class BasicBlock extends @basic_block {
   string toString() { result = this.getAddressStart() }
 }
 
-class Successor extends @basic_block_successor {
-  Successor() { basic_block_successors(this, _, _) }
-  BasicBlock getPredecessor() { basic_block_successors(this, result, _) }
-  BasicBlock getSuccessor() { basic_block_successors(this, _, result) }
-  string toString() { result = this.getPredecessor().getAddressStart() }
-}
-
 class Call extends @call {
   Call() { calls(this, _, _) }
   Instruction getInstruction() { calls(this, result, _) }
@@ -170,17 +163,6 @@ class Name extends @name {
   string getAddress() { result = this.getNameAddress().getValue() }
   string getValue() { names(this, _, _, result) }
   string toString() { result = this.getValue() }
-}
-
-class ImportSymbol extends @import_symbol {
-  ImportSymbol() { import_symbols(this, _, _, _, _, _) }
-  Files::File getFile() { import_symbols(this, result, _, _, _, _) }
-  Files::Address getImportAddress() { import_symbols(this, _, result, _, _, _) }
-  string getAddress() { result = this.getImportAddress().getValue() }
-  string getModuleName() { import_symbols(this, _, _, result, _, _) }
-  string getName() { import_symbols(this, _, _, _, result, _) }
-  int getOrdinal() { import_symbols(this, _, _, _, _, result) }
-  string toString() { result = this.getName() }
 }
 
 class DecompiledCode extends @decompiled_code {

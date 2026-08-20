@@ -253,27 +253,16 @@ def _resolve_investigation_labels(
     and demonstrated effect, so refining any of that text would otherwise register a
     second competing claim while the original stayed in the ledger unrefuted.
     """
-    from vdentify.schemas.labels import change_labels, hypothesis_labels, resolve_labels
+    from vdentify.schemas.labels import hypothesis_labels
 
     investigation.candidate_id = candidate.candidate_id
     prior_labels = hypothesis_labels(prior_hypotheses)
-    unit_labels = change_labels(candidate.change_units)
-
-    for refutation in investigation.hypothesis_refutations:
-        refutation.hypothesis_id = prior_labels.get(refutation.hypothesis_label, "")
-    investigation.hypothesis_refutations = [
-        refutation
-        for refutation in investigation.hypothesis_refutations
-        if refutation.hypothesis_id
-    ]
 
     for hypothesis in investigation.weakness_hypotheses:
         continued = prior_labels.get(hypothesis.refines, "")
         if continued:
             hypothesis.hypothesis_id = continued
-        hypothesis.change_ids = resolve_labels(unit_labels, hypothesis.change_labels)
         hypothesis.refines = ""
-        hypothesis.change_labels = []
 
 
 def _resolve_classification_labels(
@@ -336,22 +325,57 @@ def _unfulfilled_evidence_requests(
     ]
 
 
-def _taxonomy_must_wait(investigation: Any) -> bool:
-    """Return whether investigation still owns actionable evidence work."""
-    return bool(investigation.evidence_requests)
-
-
 def _validate_report_provenance(
     report: Any,
     assessments: list[Any],
+    candidate_assessments: list[Any] | tuple[Any, ...] = (),
 ) -> None:
-    """Ensure report findings correspond one-to-one with candidate findings."""
+    """Ensure report findings correspond one-to-one with candidate findings.
+
+    Entries carrying ``analysis_status="unresolved"`` are checked against the recorded
+    hypotheses instead: they are rendered from a claim the run kept open rather than from
+    a classified finding, so requiring a finding of their own would reject the report that
+    carries them.
+    """
+    # Unresolved entries are rendered from every candidate the run investigated, not
+    # only the reportable subset ``assessments`` carries, so they are checked against
+    # that same wider set.
+    unresolved_records = {
+        cwe_id
+        for assessment in (candidate_assessments or assessments)
+        for hypothesis in assessment.weakness_hypotheses
+        if hypothesis.evidence_status == "unresolved"
+        for cwe_id in hypothesis.candidate_cwe_ids
+    }
+    unbacked = sorted(
+        finding.cwe_id
+        for finding in report.findings
+        if finding.analysis_status == "unresolved"
+        and finding.cwe_id not in unresolved_records
+        and _finding_identity(finding)
+        not in {
+            _finding_identity(candidate_finding)
+            for assessment in assessments
+            for candidate_finding in assessment.findings
+        }
+    )
+    if unbacked:
+        msg = (
+            "Final report carries unresolved entries with no recorded hypothesis: "
+            f"{unbacked}"
+        )
+        raise RuntimeError(msg)
     expected = Counter(
         _finding_identity(finding)
         for assessment in assessments
         for finding in assessment.findings
     )
-    actual = Counter(_finding_identity(finding) for finding in report.findings)
+    actual = Counter(
+        _finding_identity(finding)
+        for finding in report.findings
+        if finding.analysis_status != "unresolved"
+        or _finding_identity(finding) in expected
+    )
     if actual != expected:
         missing = sorted((expected - actual).elements())
         unexpected = sorted((actual - expected).elements())
@@ -380,6 +404,69 @@ class _DeterministicReportResult:
         self.token_usage = self._TokenUsage()
 
 
+def _unresolved_report_entries(
+    diff_result: Any,
+    assessments: list[Any] | tuple[Any, ...],
+) -> list[Any]:
+    """Render each unresolved hypothesis as a report entry that says it is unresolved.
+
+    A record the run identified but did not establish still belongs in the report: a
+    reader asked to review a patch needs the weakness named, not a count of things left
+    unsaid. ``analysis_status`` stays ``unresolved`` and severity stays informational, so
+    the entry reads as a lead to finish rather than a demonstrated vulnerability, and the
+    formatter lists it apart from supported findings.
+    """
+    from vdentify.schemas.models import (
+        PatchDescription,
+        SeverityLevel,
+        VulnerabilityReportEntry,
+    )
+    from vdentify.tools.codeql_builder import _candidate_id
+
+    identities: dict[str, tuple[str, str]] = {}
+    for candidate in getattr(diff_result, "candidate_functions", []) or []:
+        before = getattr(candidate, "primary_address", "") or ""
+        after = getattr(candidate, "secondary_address", "") or ""
+        identities[_candidate_id(before, after)] = (
+            getattr(candidate, "primary_name", "") or getattr(candidate, "secondary_name", ""),
+            before or after,
+        )
+
+    entries: list[Any] = []
+    for assessment in assessments:
+        name, address = identities.get(assessment.candidate_id, ("", ""))
+        if not address:
+            continue
+        for hypothesis in assessment.weakness_hypotheses:
+            if hypothesis.evidence_status != "unresolved":
+                continue
+            if not hypothesis.candidate_cwe_ids:
+                continue
+            missing = "; ".join(hypothesis.missing) or "No further evidence was named."
+            entries.append(
+                VulnerabilityReportEntry(
+                    function_name=name or address,
+                    function_address=address,
+                    vulnerability_type=f"Unresolved {hypothesis.candidate_cwe_ids[0]} hypothesis",
+                    cwe_id=hypothesis.candidate_cwe_ids[0],
+                    root_cause=hypothesis.claim,
+                    patch_description=PatchDescription(
+                        what_changed="See the recorded claim for the changed operations.",
+                        how_it_fixes=(
+                            "Not established: the run did not confirm that the change "
+                            "removes a weakness."
+                        ),
+                    ),
+                    severity=SeverityLevel.INFO,
+                    exploitability=f"Unresolved. Evidence still required: {missing}",
+                    attack_vectors=["unestablished"],
+                    confidence=None,
+                    analysis_status="unresolved",
+                )
+            )
+    return entries
+
+
 def _build_report_without_findings(
     diff_result: Any,
     assessments: list[Any] | tuple[Any, ...] = (),
@@ -398,8 +485,15 @@ def _build_report_without_findings(
         for assessment in assessments
         for hypothesis in assessment.weakness_hypotheses
     )
+    # Name the record each unresolved claim points at. The count alone told a reader
+    # that something remained without saying what, so the weakness the run did identify
+    # was absent from the report even as prose.
     unresolved_summaries = [
-        hypothesis.claim
+        (
+            f"{'/'.join(hypothesis.candidate_cwe_ids)}: {hypothesis.claim}"
+            if hypothesis.candidate_cwe_ids
+            else hypothesis.claim
+        )
         for assessment in assessments
         for hypothesis in assessment.weakness_hypotheses
         if hypothesis.evidence_status == "unresolved"
@@ -428,9 +522,18 @@ def _build_report_without_findings(
         ))
 
     if unresolved_count:
+        unresolved_records = sorted({
+            cwe_id
+            for assessment in assessments
+            for hypothesis in assessment.weakness_hypotheses
+            if hypothesis.evidence_status == "unresolved"
+            for cwe_id in hypothesis.candidate_cwe_ids
+        })
         executive_summary = (
-            f"No reportable vulnerabilities were produced. {unresolved_count} unresolved "
-            "security hypothesis record(s) remain and require additional evidence."
+            f"{unresolved_count} unresolved security hypothesis record(s) remain"
+            + (f", pointing at {', '.join(unresolved_records)}" if unresolved_records else "")
+            + ". Each names a weakness the evidence identified but did not establish, so "
+            "none is reported as a confirmed finding."
         )
         risk = (
             "No aggregate risk level is assigned because unresolved security hypotheses "
@@ -454,14 +557,15 @@ def _build_report_without_findings(
         recommendations.append(
             "Resolve the remaining analysis diagnostics and rerun the affected candidates."
         )
+    unresolved_entries = _unresolved_report_entries(diff_result, assessments)
     return VulnerabilityReport(
         executive_summary=executive_summary,
         binary_info=(
             summary
             or f"Deterministic patch comparison over {candidate_count} candidate function(s)."
         ),
-        total_findings=0,
-        findings=[],
+        total_findings=len(unresolved_entries),
+        findings=unresolved_entries,
         overall_risk_assessment=risk,
         recommendations=recommendations,
         analysis_diagnostics=diagnostics,
@@ -857,11 +961,32 @@ def run_analysis(
         def worker_binql_tools_by_name() -> dict:
             return {tool.name: tool for tool in worker_binql_tools()}
 
+        def _normalize_selector(value: str) -> str:
+            """Reduce a model-supplied selector to one the evidence tools resolve.
+
+            The analyst sometimes emits a combined ``name@0xADDRESS`` identity
+            (both halves of the candidate scope joined), which names no function on
+            either side and returns no body. The tools resolve a bare function name
+            or a bare entry address, so an address half is preferred when present
+            and the name half is used otherwise.
+            """
+            selector = value.strip()
+            if "@" not in selector:
+                return selector
+            parts = [part.strip() for part in selector.split("@") if part.strip()]
+            for part in parts:
+                lowered = part.lower()
+                if lowered.startswith("0x") and all(
+                    character in "0123456789abcdef" for character in lowered[2:]
+                ):
+                    return part
+            return parts[0] if parts else selector
+
         def execute_work_orders(work_orders):
             binql_tools_by_name = worker_binql_tools_by_name()
             results = []
             for work_order in work_orders:
-                selector = work_order.function_name_or_address.strip()
+                selector = _normalize_selector(work_order.function_name_or_address)
                 if not selector:
                     results.append(TargetedEvidence(
                         request=work_order,
@@ -967,7 +1092,9 @@ def run_analysis(
                         max_depth=work_order.max_depth or 6,
                     )
                 elif work_order.kind == "assembly_diff":
-                    paired_selector = work_order.paired_function_name_or_address.strip()
+                    paired_selector = _normalize_selector(
+                        work_order.paired_function_name_or_address,
+                    )
                     if not paired_selector:
                         results.append(TargetedEvidence(
                             request=work_order,
@@ -992,13 +1119,21 @@ def run_analysis(
                         hunk_offset=0,
                     )
                 elif work_order.kind == "microcode_slice":
+                    # Honour the region the order names. Pinning offset 0 with an empty
+                    # start address returned the same first page for every order, so an
+                    # analyst that asked for a later region received the slice it had
+                    # already read and asked again: one measured candidate spent three
+                    # rounds re-requesting a widening window and grew its prompt past
+                    # 200k tokens without ever seeing the instructions it named.
                     raw = call_tool(
                         binql_tools_by_name["get_microcode_slice"],
                         role=work_order.role,
                         function_name_or_address=selector,
                         offset=0,
-                        limit=200,
-                        start_address="",
+                        limit=work_order.length or 200,
+                        start_address=_normalize_selector(
+                            work_order.source_instruction_address,
+                        ),
                     )
                 elif work_order.kind == "memory":
                     raw = call_tool(
@@ -1080,7 +1215,6 @@ def run_analysis(
                 crew, _task = create_candidate_investigation_crew(
                     candidate,
                     work_orders,
-                    worker_binql_tools(),
                     call.prior_hypotheses,
                     selected_skill_ids,
                 )
@@ -1160,14 +1294,38 @@ def run_analysis(
                     )
             investigation = investigation.model_copy(deep=True)
             bind_investigation_evidence(candidate, investigation)
-            # A refuted hypothesis is dropped from the carried-forward set here so
-            # later rounds neither re-present it to the classifier nor keep any
-            # finding built on it. The refutation itself still reaches the ledger
-            # via the assessment, which is what makes the withdrawal durable.
-            refuted_ids = {
-                refutation.hypothesis_id
-                for refutation in investigation.hypothesis_refutations
-            }
+            # A round that read the evidence it asked for, kept no hypothesis, and has
+            # nothing further to ask has withdrawn the claim it started from. Carrying
+            # the earlier round's hypothesis forward past that decision reinstates a
+            # claim the analyst just abandoned, and the taxonomy stage then classifies
+            # it: one measured candidate had its two helper bodies read, concluded the
+            # replacement performed matching reclamation, and still reached the report
+            # as a use-after-free. The final investigation state is authoritative.
+            if (
+                investigation.conclusion == "rejected"
+                and not investigation.weakness_hypotheses
+                and not investigation.evidence_requests
+            ):
+                return (
+                    CandidateAssessment(
+                        candidate_id=investigation.candidate_id,
+                        analyses=[],
+                        findings=[],
+                        cwe_adjudications=[],
+                        evidence_requests=[],
+                        weakness_hypotheses=[],
+                        conclusion="rejected",
+                        conclusion_reason=investigation.conclusion_reason,
+                        conclusion_evidence_ids=(
+                            investigation.conclusion_evidence_ids
+                        ),
+                    ),
+                    investigation_metrics,
+                )
+            # No hypothesis is withdrawn by an explicit refutation: the investigation
+            # schema carries none, so a claim's standing is the latest round's own
+            # hypothesis list plus what earlier rounds proposed.
+            refuted_ids: set[str] = set()
             retained_hypotheses = {
                 hypothesis.hypothesis_id: WeaknessHypothesis.model_validate(
                     hypothesis.model_dump(mode="json"),
@@ -1176,11 +1334,6 @@ def run_analysis(
                 if hypothesis.action in {"propose", "support"}
                 and hypothesis.hypothesis_id not in refuted_ids
             }
-            # change_ids stay as _resolve_investigation_labels set them, from each
-            # hypothesis' own change_labels. CandidatePipeline._gate_findings reads
-            # that list as "the changes this finding claims" and keeps one finding per
-            # change, so widening it here would make one finding claim every change
-            # and drop every sibling as a competing reading of it.
             retained_hypotheses.update({
                 hypothesis.hypothesis_id: hypothesis.model_copy(
                     update={"action": "support"},
@@ -1189,39 +1342,44 @@ def run_analysis(
                 if hypothesis.hypothesis_id not in refuted_ids
             })
             investigation.weakness_hypotheses = list(retained_hypotheses.values())
-            investigation.evidence_requests = [
-                *investigation.evidence_requests,
-                *(
-                    request
-                    for hypothesis in investigation.weakness_hypotheses
-                    if hypothesis.evidence_status == "unresolved"
-                    for request in hypothesis.frontier_requests
-                ),
-            ]
             investigation.evidence_requests = _unfulfilled_evidence_requests(
                 investigation.evidence_requests,
                 candidate.targeted_evidence,
             )
-            # Investigation owns evidence acquisition. Do not ask taxonomy to decide
-            # that a hypothesis is insufficient while its explicit frontier is still
-            # actionable; return the request to CandidatePipeline for another round.
-            if _taxonomy_must_wait(investigation):
+            # Gather-then-resolve: while an actionable evidence frontier remains and
+            # rounds are left, return the investigation for another evidence round
+            # rather than classifying now. This drives an unresolved hypothesis
+            # toward supported on the evidence it names, instead of asking taxonomy to
+            # judge it on an incomplete frontier and settle for insufficient_evidence.
+            # Identity and completeness stay separate: on the final round, or once the
+            # frontier is exhausted, classification runs on whatever was established.
+            # Reserve the final round for classification. Deferring whenever any
+            # request is open spent the whole budget gathering: one measured candidate
+            # ran four investigation rounds, never reached the taxonomy stage at all,
+            # and produced no finding from a hypothesis it had already named. A claim
+            # that is still gathering on the last round is classified on what it
+            # established, with the incompleteness carried in analysis_status.
+            gathering_rounds = max(1, max_evidence_rounds - 1)
+            may_gather_again = call.round_number < gathering_rounds
+            if investigation.evidence_requests and may_gather_again:
                 return (
                     CandidateAssessment(
                         candidate_id=investigation.candidate_id,
-                        analyses=investigation.analyses,
+                        analyses=[],
                         findings=[],
                         cwe_adjudications=[],
                         evidence_requests=investigation.evidence_requests,
                         weakness_hypotheses=investigation.weakness_hypotheses,
-                        hypothesis_refutations=investigation.hypothesis_refutations,
-                        procedure_refutations=investigation.procedure_refutations,
                         conclusion=investigation.conclusion,
                         conclusion_reason=investigation.conclusion_reason,
                         conclusion_evidence_ids=investigation.conclusion_evidence_ids,
                     ),
                     investigation_metrics,
                 )
+            # Once the frontier is exhausted (or on the final round), CWE identity and
+            # evidence completeness are separate decisions: a finding-shaped hypothesis
+            # is classified even while unresolved, with the incompleteness preserved in
+            # analysis_status.
             # The same predicate the classification task's label set is built from, so
             # the labels it offers and the list this resolves them against agree.
             # Labels are positional: filtering one side and not the other would attach
@@ -1237,14 +1395,10 @@ def run_analysis(
                 return (
                     CandidateAssessment(
                         candidate_id=investigation.candidate_id,
-                        analyses=investigation.analyses,
+                        analyses=[],
                         findings=[],
                         evidence_requests=investigation.evidence_requests,
                         weakness_hypotheses=investigation.weakness_hypotheses,
-                        hypothesis_refutations=(
-                            investigation.hypothesis_refutations
-                        ),
-                        procedure_refutations=investigation.procedure_refutations,
                         conclusion=investigation.conclusion,
                         conclusion_reason=investigation.conclusion_reason,
                         conclusion_evidence_ids=(
@@ -1365,12 +1519,10 @@ def run_analysis(
             # decision the investigation already made.
             assessment = CandidateAssessment(
                 candidate_id=investigation.candidate_id,
-                analyses=investigation.analyses,
+                analyses=[],
                 findings=classification.findings,
                 cwe_adjudications=classification.cwe_adjudications,
                 weakness_hypotheses=investigation.weakness_hypotheses,
-                hypothesis_refutations=investigation.hypothesis_refutations,
-                procedure_refutations=investigation.procedure_refutations,
                 conclusion=investigation.conclusion,
                 conclusion_reason=investigation.conclusion_reason,
                 conclusion_evidence_ids=investigation.conclusion_evidence_ids,
@@ -1475,13 +1627,36 @@ def run_analysis(
 
                 # Full patched-only set (count=None) — frontier coverage must not be
                 # bounded by --count the way the initial DiffCheckResult is.
-                frontier_unmatched = build_unmatched_functions_from_mcp(
-                    diff_tools=mcp.diff_tools,
-                    diff_path=inputs["diff_path"],
-                    vuln_export=inputs["vuln_export"],
-                    patched_export=inputs["patched_export"],
-                    count=None,
-                )
+                #
+                # The Diff session was opened before the candidate phase, which runs
+                # for as long as the evidence rounds take, so the server can retire it
+                # before this query. One measured run lost every completed candidate to
+                # "Session terminated" here — the analysis was done and the report was
+                # never written. Reconnect once and re-issue rather than ending the run
+                # on a transport state that says nothing about the analysis.
+                try:
+                    frontier_unmatched = build_unmatched_functions_from_mcp(
+                        diff_tools=mcp.diff_tools,
+                        diff_path=inputs["diff_path"],
+                        vuln_export=inputs["vuln_export"],
+                        patched_export=inputs["patched_export"],
+                        count=None,
+                    )
+                except Exception as error:
+                    logger.warning(
+                        "Diff MCP query for frontier expansion failed (%s); "
+                        "reconnecting once and retrying",
+                        error,
+                    )
+                    mcp.close()
+                    mcp.connect()
+                    frontier_unmatched = build_unmatched_functions_from_mcp(
+                        diff_tools=mcp.diff_tools,
+                        diff_path=inputs["diff_path"],
+                        vuln_export=inputs["vuln_export"],
+                        patched_export=inputs["patched_export"],
+                        count=None,
+                    )
 
             for depth in range(max(0, expand_rounds)):
                 seed_sources = [pipeline, *expansion_pipelines]
@@ -1776,6 +1951,7 @@ def run_analysis(
             _validate_report_provenance(
                 result.pydantic,
                 all_assessments,
+                all_candidate_assessments,
             )
         finalization_metrics = {
             "elapsed_seconds": time.monotonic() - finalization_started,
@@ -1797,7 +1973,6 @@ def run_analysis(
         )
 
         from vdentify.agents.analysis_loop import (
-            finalize_quality,
             finalize_tool_provenance,
             synchronize_result,
         )
@@ -1824,13 +1999,7 @@ def run_analysis(
                 value_flow_paths=run_value_flow_paths,
                 tool_diagnostics=tool_diagnostics,
             )
-        with _runtime_scope(
-            "finalization:quality", "finalization", "Scoring report quality",
-        ):
-            finalize_quality(
-                result.pydantic,
-                acceptance_threshold=acceptance_threshold,
-            )
+
         synchronize_result(result, result.pydantic)
         if runtime_context.run_id is not None:
             # A distinct scope id from "finalization:quality" above — that one
@@ -1851,7 +2020,6 @@ def run_analysis(
                     message="Final analysis metrics updated",
                     data={
                         **finalization_metrics,
-                        "quality_score": result.pydantic.analysis_quality.score,
                         "finding_count": len(result.pydantic.findings),
                         "llm_usage": get_llm_usage_summary(),
                     },

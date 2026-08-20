@@ -68,7 +68,7 @@ from
   Binary::MicrocodeDefUseEdge microcodeEdge,
   Binary::FunctionMicrocodeSummary microcodeSummary,
   Binary::MicrocodeKeyInstruction keyInstruction,
-  Binary::PseudocodeExpression source, Binary::PseudocodeExpression sink
+  Binary::CallExpression call
 where
   Binary::ControlFlow::callGraphEdge(caller, callee)
   or Binary::LocalFlow::definitionReachesUse(definition, use)
@@ -77,7 +77,7 @@ where
   or microcodeEdge.getFunction() = caller and
     microcodeEdge.getDefinition() = definition and
     microcodeEdge.getUse() = use
-  or Binary::DecompileFlow::flowsTo(source, sink)
+  or call.getFunction() = caller
   or exists(Binary::FunctionAnalysisStatus status |
     status.getFunction() = caller and (status.succeeded() or status.failed()))
   or exists(Binary::MicrocodeCallInfoOperand callInfo |
@@ -134,21 +134,3 @@ def test_shared_tail_relations_allow_multiple_owners() -> None:
     assert "#keyset[instruction]" not in relation_prefix
 
 
-def test_decompile_flow_crosses_no_call() -> None:
-    """`flowsTo` relates expressions in one function body and nothing further.
-
-    Both interprocedural steps this module once had were context-insensitive. The
-    return step joined a callee's return value to every call of that callee, without
-    distinguishing the invocation that consumed it. The argument step matched a call
-    argument to a callee parameter by position alone, so a value entering one callsite
-    reached uses reachable only from another. Restoring either needs the step tied to
-    the invocation it belongs to.
-    """
-    source = (QL_PACK_ROOT / "dataflow" / "DecompileFlow.qll").read_text(
-        encoding="utf-8",
-    )
-
-    assert "argumentStep" not in source
-    assert "returnStep" not in source
-    assert "getCallee()" not in source
-    assert "TypeModel::getArgument" not in source

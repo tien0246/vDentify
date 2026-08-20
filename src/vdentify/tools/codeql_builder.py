@@ -33,6 +33,13 @@ def _candidate_id(before_address: str, after_address: str) -> str:
     return hashlib.sha256(identity).hexdigest()[:24]
 
 
+def _diff_hunk_line_limit() -> int:
+    """Lines of paired pseudocode to keep per diff hunk."""
+    from vdentify.config.llm_config import get_config_value
+
+    return int(get_config_value("diff_hunk_line_limit", 600))
+
+
 def _request_has_selector(
     request: dict[str, str | float],
     *,
@@ -71,7 +78,7 @@ def _collect_compact_evidence(
                     hunk_offset=0,
                     hunk_limit=20,
                     context_lines=3,
-                    hunk_line_limit=120,
+                    hunk_line_limit=_diff_hunk_line_limit(),
                     function_name_map=function_name_map or {},
                 ),
             )

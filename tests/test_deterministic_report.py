@@ -1,6 +1,6 @@
 from types import SimpleNamespace
 
-from vdentify.cli import _build_deterministic_report, _validate_report_provenance
+from vdentify.cli import _validate_report_provenance
 from vdentify.schemas.models import (
     CandidateAssessment,
     DeepAnalysisEntry,

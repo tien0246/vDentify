@@ -1,6 +1,6 @@
 ---
 name: parser-structural-consistency
-description: Proof obligations for a format-consistency hypothesis - a relation between input fields that a parser must enforce, and an operation consuming a structure that violates it. Load before asserting such a hypothesis is established.
+description: Use when the change alters which inputs a parser accepts or rejects and the weakness would be that a later operation consumes a structure whose fields contradict each other - a declared count or length disagreeing with the data present, a delimiter or terminator missing, a field pair the format requires to agree. Not for a changed length or index quantity feeding a copy or indexed access, which is a bounds question about an object extent rather than a relation between input fields.
 ---
 
 For a hypothesis using this procedure, establish every proof obligation separately.

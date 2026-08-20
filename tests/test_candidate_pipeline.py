@@ -32,11 +32,8 @@ from vdentify.schemas.models import (
     HypothesisEvidenceRef,
     HypothesisRefutation,
     HypothesisRevision,
-    SemanticChangeInstance,
-    SemanticChangeUnit,
     SeverityLevel,
     StaticEvidenceStep,
-    StructuredSignalProfile,
     TargetedEvidence,
     VulnerabilityFinding,
     WeaknessHypothesis,
@@ -346,29 +343,6 @@ def test_negative_review_uses_assembly_when_microcode_is_unavailable(tmp_path):
     )
 
 
-def _change_unit(
-    representations: list[str],
-    provenance: str = "normalized_ctree",
-    change_id: str = "change-1",
-) -> SemanticChangeUnit:
-    return SemanticChangeUnit(
-        change_id=change_id,
-        fingerprint=f"fingerprint-{change_id}",
-        instances=[
-            SemanticChangeInstance(
-                candidate_id="candidate-1",
-                before_start=10,
-                before_end=12,
-                after_start=10,
-                after_end=13,
-                representations=representations,
-            ),
-        ],
-        occurrence_count=1,
-        provenance=provenance,
-    )
-
-
 def _requirement_kinds(candidate: FunctionEvidencePair) -> set[str]:
     return {
         kind
@@ -376,21 +350,6 @@ def _requirement_kinds(candidate: FunctionEvidencePair) -> set[str]:
             CandidatePipeline._negative_review_requirements(candidate)
         )
     }
-
-
-def test_string_only_change_owes_no_type_call_or_microcode_evidence():
-    """A changed string reference raises none of the memory-semantics questions."""
-    candidate = _semantic_candidate()
-    candidate.change_units = [_change_unit(["strings"])]
-
-    assert _requirement_kinds(candidate) == set()
-
-
-def test_call_graph_change_owes_call_context_evidence():
-    candidate = _semantic_candidate()
-    candidate.change_units = [_change_unit(["call_graph"])]
-
-    assert _requirement_kinds(candidate) == {"callers", "callees"}
 
 
 def test_truncated_call_context_owes_call_evidence_even_without_a_graph_change():
@@ -406,16 +365,6 @@ def test_truncated_call_context_owes_call_evidence_even_without_a_graph_change()
     assert ("callers", "after", "0x00001020") not in {
         (kind, role, selector) for kind, role, selector, _reason in requirements
     }
-
-
-def test_representation_delta_owes_microcode_without_a_body_hunk():
-    """No line-level hunk means pseudocode cannot localize the change."""
-    candidate = _semantic_candidate()
-    candidate.change_units = [
-        _change_unit(["analysis_status"], provenance="representation_delta"),
-    ]
-
-    assert _requirement_kinds(candidate) == {"microcode_slice"}
 
 
 def test_unavailable_evidence_the_change_never_needed_does_not_block_rejection():
@@ -5022,70 +4971,6 @@ def test_evidence_builder_excludes_semantic_noops():
     assert [item.candidate_id for item in bundle.semantic_noops] == ["same"]
 
 
-def test_evidence_builder_groups_repeated_inline_change_instances():
-    from vdentify.schemas.models import CandidateFunction
-    from vdentify.tools.codeql_builder import build_deterministic_evidence_bundle
-
-    def run(**kwargs):
-        evidence = []
-        # The two candidates render the same changed operation with different local
-        # names. The server has already canonicalized that away, so both hunks carry
-        # one semantic fingerprint and grouping must follow the fingerprint rather
-        # than the rendered text.
-        variable_pairs = (("length", "capacity"), ("size", "limit"))
-        for request, (value_name, bound_name) in zip(
-            kwargs["candidates"],
-            variable_pairs,
-            strict=True,
-        ):
-            evidence.append(
-                {
-                    "candidate_id": request["candidate_id"],
-                    "similarity": request["similarity"],
-                    "confidence": request["confidence"],
-                    "changed_evidence": ["pseudocode"],
-                    "structured_diff_hunks": [
-                        {
-                            "before_start": 10,
-                            "before_end": 11,
-                            "after_start": 10,
-                            "after_end": 12,
-                            "lines": [
-                                f"before: @0x1000 [if/ugt] {value_name} > {bound_name}",
-                                f"after: @0x1000 [if/uge] {value_name} >= {bound_name}",
-                            ],
-                            "semantic_fingerprint": "canonical-relaxed-bound",
-                        },
-                    ],
-                },
-            )
-        return json.dumps({"status": "success", "candidates": evidence})
-
-    tool = SimpleNamespace(name="compare_function_evidence_batch", run=run)
-    candidates = [
-        CandidateFunction(
-            primary_name=f"before_{index}",
-            primary_address=hex(0x1000 + index * 0x100),
-            secondary_name=f"after_{index}",
-            secondary_address=hex(0x2000 + index * 0x100),
-            similarity=0.9,
-            confidence=1.0,
-        )
-        for index in range(2)
-    ]
-
-    bundle = build_deterministic_evidence_bundle([tool], candidates)
-
-    assert len(bundle.semantic_changes) == 1
-    assert bundle.semantic_changes[0].occurrence_count == 2
-    # Grouping has to come from the changed operation, not from the fallback that
-    # fires when a candidate carries no structured hunk at all.
-    assert bundle.semantic_changes[0].provenance == "normalized_ctree"
-    assert {
-        candidate.change_units[0].change_id for candidate in bundle.candidates
-    } == {bundle.semantic_changes[0].change_id}
-
-
 def test_semantic_change_fingerprint_preserves_called_operation():
     from vdentify.tools.codeql_builder import _hunk_fingerprint
 
@@ -5105,24 +4990,6 @@ def test_semantic_change_fingerprint_preserves_called_operation():
     )
 
     assert _hunk_fingerprint(copy_change) != _hunk_fingerprint(release_change)
-
-
-def test_semantic_change_fingerprint_prefers_canonical_ctree_identity():
-    from vdentify.tools.codeql_builder import _hunk_fingerprint
-
-    first = CodeDiffHunk(
-        before_start=4,
-        before_end=4,
-        after_start=4,
-        after_end=4,
-        lines=["before: rendered one", "after: rendered two"],
-        semantic_fingerprint="canonical-change",
-    )
-    second = first.model_copy(
-        update={"lines": ["before: unstable text", "after: different spelling"]},
-    )
-
-    assert _hunk_fingerprint(first) == _hunk_fingerprint(second)
 
 
 def test_evidence_builder_skips_unmatched_symbols_without_internal_functions():

@@ -315,9 +315,10 @@ class AppConfig(BaseModel):
     deterministic_seed_min_confidence: float = Field(default=0.2, ge=0.0, le=1.0)
     # Two evidence rounds are the complete candidate reasoning budget: one initial
     # investigation and at most one evidence-backed retry.
-    max_evidence_rounds: int = Field(default=2, ge=1, le=2)
+    max_evidence_rounds: int = Field(default=2, ge=1, le=12)
     expand_frontier_depth: int = Field(default=0, ge=0)
     expand_max_new_functions: int = Field(default=15, gt=0)
+    diff_hunk_line_limit: int = Field(default=600, ge=40, le=4000)
 
     # Benchmark
     benchmark_concurrency: int = Field(default=1, gt=0)
@@ -369,6 +370,7 @@ class AppConfig(BaseModel):
             "VDENTIFY_MAX_EVIDENCE_ROUNDS": "max_evidence_rounds",
             "VDENTIFY_EXPAND_FRONTIER_DEPTH": "expand_frontier_depth",
             "VDENTIFY_EXPAND_MAX_NEW_FUNCTIONS": "expand_max_new_functions",
+            "VDENTIFY_DIFF_HUNK_LINE_LIMIT": "diff_hunk_line_limit",
             "VDENTIFY_BENCHMARK_CONCURRENCY": "benchmark_concurrency",
             "VDENTIFY_BENCHMARK_CASE_MEMORY_MB": "benchmark_case_memory_mb",
             "VDENTIFY_BENCHMARK_MCP_BASE_PORT": "benchmark_mcp_base_port",

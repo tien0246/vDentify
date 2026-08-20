@@ -16,51 +16,21 @@ class Type extends @type {
   string toString() { result = this.getSpelling() }
 }
 
-class VoidType extends @void_type, Type { }
-class PointerType extends @pointer_type, Type {
-  Type getTargetType() { pointer_type_targets(this, result) }
-}
-class ArrayType extends @array_type, Type {
-  Type getElementType() { array_type_elements(this, result, _) }
-  int getLength() { array_type_elements(this, _, result) }
-}
 class FunctionType extends @function_type, Type {
   Type getReturnType() { function_type_returns(this, result) }
   FunctionTypeParameter getParameter(int index) {
     function_type_parameters(result, this, index, _, _)
   }
 }
-class StructType extends @struct_type, Type { }
-class UnionType extends @union_type, Type { }
 class EnumType extends @enum_type, Type {
   EnumMember getMember(int index) { enum_members(result, this, index, _, _) }
 }
-class BooleanType extends @boolean_type, Type { }
-class BitfieldType extends @bitfield_type, Type { }
-class FloatingType extends @floating_type, Type { }
-class IntegerType extends @integer_type, Type { }
-class OtherType extends @other_type, Type { }
-
 class FunctionTypeParameter extends @function_type_parameter {
   FunctionTypeParameter() { function_type_parameters(this, _, _, _, _) }
   FunctionType getFunctionType() { function_type_parameters(this, result, _, _, _) }
   int getIndex() { function_type_parameters(this, _, result, _, _) }
   string getName() { function_type_parameters(this, _, _, result, _) }
   Type getType() { function_type_parameters(this, _, _, _, result) }
-  string toString() { result = this.getName() }
-}
-
-class TypeMember extends @type_member {
-  TypeMember() { type_members(this, _, _, _, _, _, _) }
-  Type getOwner() { type_members(this, result, _, _, _, _, _) }
-  int getIndex() { type_members(this, _, result, _, _, _, _) }
-  string getName() { type_members(this, _, _, result, _, _, _) }
-  Type getType() { type_members(this, _, _, _, result, _, _) }
-  int getOffset() { type_members(this, _, _, _, _, result, _) }
-  int getSize() { type_members(this, _, _, _, _, _, result) }
-  predicate isBitfield() { bitfield_members(this, _, _) }
-  int getBitOffset() { bitfield_members(this, result, _) }
-  int getBitSize() { bitfield_members(this, _, result) }
   string toString() { result = this.getName() }
 }
 
@@ -130,39 +100,6 @@ class PseudocodeNode extends @pseudocode_node {
   string toString() { result = this.getIndex().toString() }
 }
 
-class PseudocodeInstruction extends @pseudocode_instruction {
-  PseudocodeInstruction() { pseudocode_instructions(this, _, _) }
-  PseudocodeNode getNode() { result = this }
-  Assembly::Function getFunction() { result = this.getNode().getFunction() }
-  int getIndex() { result = this.getNode().getIndex() }
-  int getOpcode() { pseudocode_instructions(this, result, _) }
-  string getOp() { pseudocode_instructions(this, _, result) }
-  Files::Address getInstructionAddress() { result = this.getNode().getNodeAddress() }
-  string getAddress() { result = this.getNode().getAddress() }
-  PseudocodeInstruction getASuccessor() {
-    pseudocode_cfg_edges(_, this, result, _)
-  }
-  PseudocodeInstruction getAPredecessor() {
-    pseudocode_cfg_edges(_, result, this, _)
-  }
-  predicate isEntry() { function_pseudocode_entries(this.getFunction(), this) }
-  string getACaseValue() { pseudocode_case_values(this, result) }
-  predicate isDefaultCase() { pseudocode_default_cases(this) }
-  string toString() { result = this.getOp() }
-}
-
-class PseudocodeCfgEdge extends @pseudocode_cfg_edge {
-  PseudocodeCfgEdge() { pseudocode_cfg_edges(this, _, _, _) }
-  PseudocodeInstruction getPredecessor() {
-    pseudocode_cfg_edges(this, result, _, _)
-  }
-  PseudocodeInstruction getSuccessor() {
-    pseudocode_cfg_edges(this, _, result, _)
-  }
-  string getKind() { pseudocode_cfg_edges(this, _, _, result) }
-  string toString() { result = this.getKind() }
-}
-
 class PseudocodeExpression extends @pseudocode_expression {
   PseudocodeExpression() { pseudocode_expressions(this, _, _, _, _) }
   PseudocodeNode getNode() { result = this }
@@ -180,50 +117,6 @@ class PseudocodeExpression extends @pseudocode_expression {
   }
   predicate isCall() { this = any(@pseudo_call_expression call) }
   string toString() { result = this.getText() }
-}
-
-class AssignmentExpression extends @pseudo_assignment_expression, PseudocodeExpression {
-  PseudocodeExpression getTarget() { result = this.getNode().getChildByRole("target") }
-  PseudocodeExpression getValue() { result = this.getNode().getChildByRole("value") }
-}
-
-class SimpleAssignmentExpression extends @pseudo_assign_expression, AssignmentExpression { }
-
-class CompoundAssignmentExpression extends
-  @pseudo_compound_assignment_expression, AssignmentExpression
-{ }
-
-class BinaryExpression extends @pseudo_binary_expression, PseudocodeExpression {
-  PseudocodeExpression getLeftOperand() {
-    result = this.getNode().getChildByRole("left")
-  }
-  PseudocodeExpression getRightOperand() {
-    result = this.getNode().getChildByRole("right")
-  }
-}
-
-class UnaryExpression extends @pseudo_unary_expression, PseudocodeExpression {
-  PseudocodeExpression getOperand() {
-    result = this.getNode().getChildByRole("operand")
-  }
-}
-
-class TernaryExpression extends @pseudo_ternary_expression, PseudocodeExpression {
-  PseudocodeExpression getCondition() {
-    result = this.getNode().getChildByRole("condition")
-  }
-  PseudocodeExpression getThenExpression() {
-    result = this.getNode().getChildByRole("then")
-  }
-  PseudocodeExpression getElseExpression() {
-    result = this.getNode().getChildByRole("else")
-  }
-}
-
-class UpdateExpression extends @pseudo_update_expression, PseudocodeExpression {
-  PseudocodeExpression getOperand() {
-    result = this.getNode().getChildByRole("operand")
-  }
 }
 
 class CallExpression extends @pseudo_call_expression, PseudocodeExpression {
@@ -244,26 +137,9 @@ class CallExpression extends @pseudo_call_expression, PseudocodeExpression {
   predicate isResolved() { exists(this.getCallee()) }
 }
 
-class VariableExpression extends @pseudo_variable_expression, PseudocodeExpression {
-  LocalVariable getVariable() { pseudocode_variable_references(this, result) }
-}
-
-class NumberExpression extends @pseudo_number_expression, PseudocodeExpression {
-  string getSignedValue() { pseudocode_numbers(this, result, _) }
-  string getUnsignedValue() { pseudocode_numbers(this, _, result) }
-}
-
-class StringExpression extends @pseudo_string_expression, PseudocodeExpression {
-  string getValue() { pseudocode_strings(this, result) }
-}
-
 class ObjectExpression extends @pseudo_object_expression, PseudocodeExpression {
   Files::Address getTargetAddress() { pseudocode_objects(this, result, _) }
   string getName() { pseudocode_objects(this, _, result) }
-}
-
-class HelperExpression extends @pseudo_helper_expression, PseudocodeExpression {
-  string getName() { pseudocode_helpers(this, result) }
 }
 
 class MemberAccessExpression extends
@@ -277,38 +153,4 @@ class PointerAccessExpression extends
   @pseudo_pointer_access_expression, PseudocodeExpression
 {
   int getAccessSize() { pseudocode_pointer_accesses(this, result) }
-}
-
-class CastExpression extends @pseudo_cast_expression, PseudocodeExpression {
-  Type getTargetType() { result = this.getType() }
-}
-
-class IndexExpression extends @pseudo_index_expression, PseudocodeExpression {
-  PseudocodeExpression getBase() { result = this.getNode().getChildByRole("base") }
-  PseudocodeExpression getIndexExpression() {
-    result = this.getNode().getChildByRole("index")
-  }
-}
-
-class IfInstruction extends @pseudo_if_instruction, PseudocodeInstruction {
-  PseudocodeExpression getCondition() {
-    result = this.getNode().getChildByRole("condition")
-  }
-  PseudocodeInstruction getThen() { result = this.getNode().getChildByRole("then") }
-  PseudocodeInstruction getElse() { result = this.getNode().getChildByRole("else") }
-}
-
-class LoopInstruction extends @pseudo_loop_instruction, PseudocodeInstruction {
-  PseudocodeExpression getCondition() {
-    result = this.getNode().getChildByRole("condition")
-  }
-  PseudocodeInstruction getBody() { result = this.getNode().getChildByRole("body") }
-}
-
-class ReturnInstruction extends @pseudo_return_instruction, PseudocodeInstruction {
-  PseudocodeExpression getValue() { result = this.getNode().getChildByRole("value") }
-}
-
-class GotoInstruction extends @pseudo_goto_instruction, PseudocodeInstruction {
-  PseudocodeInstruction getTarget() { pseudocode_goto_targets(this, result) }
 }

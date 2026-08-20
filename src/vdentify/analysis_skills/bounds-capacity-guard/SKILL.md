@@ -1,6 +1,6 @@
 ---
 name: bounds-capacity-guard
-description: Use when an access on the potentially vulnerable side is related to an object extent and the patch newly constrains that same access. An access introduced only on the after side together with its own capacity management does not by itself identify a before-side bounds weakness.
+description: Use when one side computes or compares a length, size, index, offset, or remaining-space quantity that reaches a copy, store, or indexed access, and the change alters that quantity, its comparison, or the base it is measured from. Loading is exploratory, and the obligations decide whether a before-side access can leave an object extent. An access introduced only on the after side together with its own capacity management does not by itself identify a before-side bounds weakness.
 ---
 
 For a hypothesis using this procedure, establish every proof obligation separately.
@@ -53,7 +53,14 @@ withholds the violated invariant.
    value that access uses. Reaching the constraint earlier in the text or in one predecessor is
    not domination.
 6. State whether the unconstrained access reads or writes, because a read past the extent and
-   a write past it are different weaknesses.
+   a write past it are different weaknesses. A copy or move primitive performs both: the same
+   length bounds a read of the source and a write of the destination. Decide from the extent
+   the constraint measures, not from the primitive's name. Where the compared quantity is the
+   space remaining in the object the primitive writes into — a difference taken from that
+   object's base or cursor, a capacity held alongside it — the write is the access the change
+   identifies, and a length that exceeds it stores outside that object. Where the compared
+   quantity measures the span the primitive reads from, the read is that access. Where the
+   evidence establishes both extents, each is its own claim.
 7. If the complete vulnerable-side candidate body contains no corresponding access and the questioned access is introduced only on the other side, do not retain a bounds hypothesis for that access merely by searching unrelated helpers for an equivalent one. The procedure requires a vulnerable-side access.
 
 Mark an obligation unresolved when its required representation is absent or does not connect
