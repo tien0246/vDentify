@@ -75,23 +75,6 @@ def bind_assessment_evidence(
     )
     _bind_investigation_fields(candidate, assessment, owned_ids)
 
-    # Only an assessment declares procedure refutations, so they are bound here rather
-    # than in the shared helper, which also serves CandidateInvestigation.
-    owned = set(owned_ids)
-    for refutation in assessment.procedure_refutations:
-        refutation.evidence_ids = sorted({
-            evidence_id
-            for reference in refutation.evidence_refs
-            for evidence_id in _matching_evidence_ids(
-                candidate,
-                reference.role,
-                reference.function_name,
-                reference.function_address,
-                owned,
-                reference.kind,
-            )
-        })
-
     chains_by_hypothesis: dict[str, list] = {}
     for adjudication in assessment.cwe_adjudications:
         # Provenance citations were removed from the hypothesis schema, so an

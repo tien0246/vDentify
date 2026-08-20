@@ -47,10 +47,13 @@ Each agent receives tools from the appropriate MCP server:
 |-------|------------|-------|
 | BinDiff candidate selection (deterministic) | Diff (8891) | `get_diff_summary`, `list_matched_functions`, `list_unmatched_functions` |
 | Compact evidence per candidate (deterministic) | BinQL (8892) | `compare_function_evidence_batch` |
-| Investigation (LLM) | BinQL (8892) | the 14 tools in `DEEP_ANALYSIS_TOOLS` (see below) |
+| Targeted evidence (deterministic executor, on the analyst's request) | BinQL (8892) | the 14 evidence tools below |
 | Frontier expansion (deterministic) | Diff (8891) + BinQL (8892) | `list_matched_functions`, `list_unmatched_functions`, `compare_function_evidence_batch` |
 
-Classification and the Evidence Report crew receive no MCP tools.
+**No agent receives MCP tools.** The candidate analyst, the classifier, and the Evidence
+Report writer are all built with `tools=[]`. The analyst names what it needs as typed
+`EvidenceRequest` records and the deterministic executor issues the query, so the tools
+below are called by the pipeline rather than by a model.
 
 Connection uses FastMCP's HTTP transport (`mcp.run(transport="http", ...)`);
 `pyproject.toml` and both server images pin `fastmcp>=2.0.0`.
@@ -219,24 +222,25 @@ caller must state them.
 
 ### Tools
 
-The server exposes 15 tools. One is for the deterministic orchestrator; the other
-14 form the investigation agent's allowlist (`DEEP_ANALYSIS_TOOLS` in
-`src/vdentify/agents/crew.py`).
+The server exposes 15 tools. One serves the compact-evidence pass; the other 14 are the
+kinds an `EvidenceRequest` can name, executed by the pipeline on the analyst's behalf. No
+agent holds any of them: there is no agent-facing allowlist any more, because there is no
+agent-facing tool list to narrow.
 
 | Tool | Consumer |
 |------|----------|
-| `compare_function_evidence_batch` | Deterministic orchestrator only |
-| `read_memory` | Investigation agent |
-| `get_address_references` | Investigation agent |
-| `get_microcode_slice` | Investigation agent |
-| `get_assembly_diff` | Investigation agent |
-| `get_pseudocode` | Investigation agent |
-| `get_function_types` | Investigation agent |
-| `list_local_def_use_edges` | Investigation agent |
-| `check_local_microcode_def_use` | Investigation agent |
-| `get_callers` | Investigation agent |
-| `get_callees` | Investigation agent |
-| `verify_call_chain` | Investigation agent |
+| `compare_function_evidence_batch` | Compact-evidence pass |
+| `read_memory` | Evidence executor |
+| `get_address_references` | Evidence executor |
+| `get_microcode_slice` | Evidence executor |
+| `get_assembly_diff` | Evidence executor |
+| `get_pseudocode` | Evidence executor |
+| `get_function_types` | Evidence executor |
+| `list_local_def_use_edges` | Evidence executor |
+| `check_local_microcode_def_use` | Evidence executor |
+| `get_callers` | Evidence executor |
+| `get_callees` | Evidence executor |
+| `verify_call_chain` | Evidence executor |
 
 #### `compare_function_evidence_batch` (orchestrator)
 

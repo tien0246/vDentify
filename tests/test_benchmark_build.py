@@ -220,7 +220,7 @@ def test_source_locations_are_preserved_for_oracle_mapping() -> None:
     assert _location_lines(case) == {"src/parser.c": frozenset({10, 11, 12})}
 
 
-def test_harness_build_preserves_tooling_compiler_environment(
+def test_harness_build_drops_instrumentation_without_touching_compiler_flags(
     monkeypatch, tmp_path: Path,
 ) -> None:
     workspace = BenchmarkWorkspace(tmp_path / "workspace")
@@ -273,10 +273,32 @@ def test_harness_build_preserves_tooling_compiler_environment(
     )
 
     build_command = next(command for command in commands if "build_fuzzers" in command)
+    # Coverage instrumentation is off, because it decompiles into every changed
+    # function and buries the semantic difference the diff exists to expose.
+    assert "--sanitizer" in build_command
+    assert build_command[build_command.index("--sanitizer") + 1] == "none"
+    assert "COVERAGE_FLAGS=" in build_command
+    # AFL++'s allowlist selects which functions to instrument; an allowlist
+    # with no entries matches nothing, so the pass rewrites nothing.
+    assert "AFL_LLVM_ALLOWLIST=/dev/null" in build_command
+    # -pthread is the one thing the sanitizer carried that is not
+    # instrumentation: -fsanitize=address and -fsanitize=fuzzer both link
+    # libpthread, and a harness Makefile can be relying on that to resolve a
+    # thread-using static library it links without naming -lpthread itself.
+    assert "SANITIZER_FLAGS=-pthread" in build_command
+    # The engine stays AFL because compile_afl is the only engine script that
+    # leaves $LIB_FUZZING_ENGINE a plain archive path. compile_libfuzzer leaves
+    # -fsanitize=fuzzer, which instruments the whole target whenever a build.sh
+    # compiles and links in one command; compile_honggfuzz puts a
+    # -fsanitize-coverage= value back into COVERAGE_FLAGS; and --engine none
+    # populates nothing, so no harness gets a main.
+    assert "--engine" in build_command
+    assert build_command[build_command.index("--engine") + 1] == "afl"
+    # CFLAGS and CXXFLAGS remain the image defaults. Replacing them would drop
+    # -gline-tables-only, and oracle extraction has no other way to map the
+    # patch's source lines onto binary functions.
     assert not any(argument.startswith("CFLAGS=") for argument in build_command)
     assert not any(argument.startswith("CXXFLAGS=") for argument in build_command)
-    assert "--engine" not in build_command
-    assert "--sanitizer" not in build_command
     assert destination.read_bytes() == b"binary"
 
 

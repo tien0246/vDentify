@@ -1,14 +1,15 @@
 {
   "case_id": "d16c954607180c98",
   "ok": true,
-  "before_sha256": "sha256:70e546be0be0b622d1349a64dcf86681845a4196ecfc894eb04afc3595287ab8",
-  "after_sha256": "sha256:05bbcb538477c973eb601cc786ec57ae43d04d21d86d2af4987a09532ec713e1",
-  "before_unstripped_sha256": "sha256:9fffa47615fe56be85d21dfbe6739deb43d89e09b35a6052e38622e85b5a0245",
-  "after_unstripped_sha256": "sha256:d794b624fddac44d08caf26a5e7efd74e0ead73e15449f62ceb48ceba8b6209f",
+  "case_digest": "ac231eba8d40a7c28cc605f88a55fabbc09cae126f89657a13b0143d92baa25a",
+  "before_sha256": "sha256:128c70bd8c95e423db8d505b656894b9732243f89c64cb5331100595b3642e53",
+  "after_sha256": "sha256:542be83cd8b7131a8a1a92dd17182be7cc64028b3df4766b732b0b94b697544a",
+  "before_unstripped_sha256": "sha256:9c9f9dabd1143e77208afbc103c22e17bacd80f1bf5207b079e57555316dcaf5",
+  "after_unstripped_sha256": "sha256:813fb57a3fc475890873ecafddfa9189cfaa18b41a275a1d44797a2142831cff",
   "affected_functions": [
     "exif_data_load_data"
   ],
-  "duration_seconds": 328.9382817580008,
+  "duration_seconds": 92.72322519589216,
   "failure_stage": "",
   "detail": ""
 }

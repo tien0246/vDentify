@@ -1,14 +1,15 @@
 {
   "case_id": "de43d6b92ba60125",
   "ok": true,
-  "before_sha256": "sha256:f827febe935141636da463b7081d55009c8dd813082b3f47fdebaaac606d63ad",
-  "after_sha256": "sha256:8d50cf7b1e980abeccf94db0d0e9c758471e995376070910fc758aee2faf3f2a",
-  "before_unstripped_sha256": "sha256:88529bc7c8fdf0d6e389838be500e3ab7681eb58008bcfd0aca78af1cfa52c4d",
-  "after_unstripped_sha256": "sha256:bfc6c565ed11afc6445fdb30137c95bd4f6d353925583676da9e823717470e5c",
+  "case_digest": "1873d8ca7dbdaaf7b311b264d5d6fb6f30859fb209e13608c692d3dd4cde8baa",
+  "before_sha256": "sha256:a3f308a69c7e216ac927819977e15b48d7bdd8538df5625ba393f0b9cbbaec3a",
+  "after_sha256": "sha256:04510f0f460fc8e8173dddf498b1ec909a730affe7ade143e6a05793e9f4dc6a",
+  "before_unstripped_sha256": "sha256:11be120266711378d556d758e26e3f7e005d7494f9cd46568cf9a995b73b4853",
+  "after_unstripped_sha256": "sha256:ad69ff0285999cf89ced4dc3b95d605942f4b6e0b81862803b0e0d8b70e7e68f",
   "affected_functions": [
     "mg_json_get"
   ],
-  "duration_seconds": 351.4852509680004,
+  "duration_seconds": 52.436457393923774,
   "failure_stage": "",
   "detail": ""
 }

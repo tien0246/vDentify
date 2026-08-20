@@ -17,7 +17,6 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 from pydantic.json_schema import SkipJsonSchema
 
 from vdentify.schemas.labels import (
-    HYPOTHESIS_LABEL_PATTERN,
     OPTIONAL_HYPOTHESIS_LABEL_PATTERN,
 )
 
@@ -287,114 +286,6 @@ class TargetedEvidence(BaseModel):
         return self
 
 
-class HypothesisEvidenceRef(BaseModel):
-    """A natural-key citation from one hypothesis to one evidence record.
-
-    Hypotheses cite evidence the same way :class:`StaticEvidenceStep` does: by
-    naming the side and the function it came from, never by quoting an opaque
-    ``evidence_id``. The pipeline resolves the citation against the records the
-    candidate actually owns, so a reference to evidence that was never collected
-    contributes nothing rather than fabricating provenance.
-    """
-
-    role: Literal["before", "after"]
-    function_name: str = Field(
-        default="",
-        description="Function whose evidence supports this hypothesis",
-    )
-    function_address: str = Field(
-        default="",
-        description="Hex address of that function, when known",
-    )
-    kind: str = Field(
-        default="",
-        description=(
-            "Which record of that function is cited -- pseudocode, type_context, "
-            "call_chain, value_flow, and so on. A function usually owns several "
-            "at once, so a citation without this names all of them and lets "
-            "evidence unrelated to the claim stand behind it. Leave empty only "
-            "when the claim genuinely rests on every record of the function"
-        ),
-    )
-
-
-class HypothesisRefutation(BaseModel):
-    """Withdrawal of an earlier hypothesis that new evidence contradicts.
-
-    The target is named by the label the prompt enumerated;
-    :func:`vdentify.cli._resolve_investigation_labels` resolves it to
-    ``hypothesis_id``.
-    """
-
-    hypothesis_label: str = Field(
-        pattern=HYPOTHESIS_LABEL_PATTERN,
-        description=(
-            "Label of the earlier hypothesis that no longer holds, copied from the "
-            "hypothesis history in the task"
-        ),
-    )
-    hypothesis_id: SkipJsonSchema[str] = ""
-    reason: str = Field(
-        min_length=20,
-        description=(
-            "Evidence that contradicts the hypothesis. Absence of a demonstrated "
-            "exploit is not a contradiction; name the record that disproves it"
-        ),
-    )
-
-
-class AnalysisProcedureRefutation(BaseModel):
-    """Evidence-backed reason a selected analysis procedure does not apply.
-
-    ``evidence_kind`` separates a refutation from a gap. ``contradictory_evidence``
-    means the cited records positively establish a fact that contradicts the
-    procedure's application, and ``contradicts_fact`` names that fact. Anything
-    short of that — a required representation no tool supplied yet, a body no
-    record establishes — is ``absence_of_evidence``: the pipeline keeps such a
-    procedure open as unresolved coverage, schedules its deterministic evidence
-    frontier, and never lets it close a candidate. A record claiming
-    ``contradictory_evidence`` without a named contradicting fact is treated as
-    absence of evidence.
-    """
-
-    procedure_id: str = Field(pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
-    evidence_kind: Literal["contradictory_evidence", "absence_of_evidence"] = Field(
-        default="absence_of_evidence",
-        description=(
-            "contradictory_evidence only when the cited records positively contradict "
-            "the procedure's application; absence_of_evidence when a required "
-            "representation has merely not been established yet"
-        ),
-    )
-    contradicts_fact: str = Field(
-        default="",
-        description=(
-            "The specific fact the cited records establish that contradicts the "
-            "procedure's application. Required for contradictory_evidence; leave "
-            "empty for absence_of_evidence"
-        ),
-    )
-    reason: str = Field(min_length=20)
-    evidence_refs: list[HypothesisEvidenceRef] = Field(min_length=1)
-    evidence_ids: SkipJsonSchema[list[str]] = Field(default_factory=list)
-
-    @model_validator(mode="after")
-    def contradictory_kind_requires_a_named_fact(self) -> AnalysisProcedureRefutation:
-        if self.evidence_kind == "contradictory_evidence" and not self.contradicts_fact.strip():
-            # Absence of a named contradiction is absence of evidence: the record
-            # stays valid, but as an open evaluation instead of a refutation, so a
-            # round can never be dismissed on a claim it could not substantiate.
-            self.evidence_kind = "absence_of_evidence"
-        return self
-
-
-#: Six, not five: five proposals plus the record for the operation the chain ends
-#: at, which :meth:`WeaknessHypothesis.scope_covers_the_chain_terminal` adds when
-#: the model left it out. Shared by the answer and the ledger entry it becomes, so
-#: a record the one accepts is never a record the other refuses.
-MAX_CANDIDATE_CWE_IDS = 6
-
-
 class HypothesisRevision(BaseModel):
     """One immutable update to an evidence-derived weakness hypothesis."""
 
@@ -425,7 +316,17 @@ class CandidateRunMetrics(BaseModel):
 
     rounds: int = Field(default=0, ge=0)
     elapsed_seconds: float = Field(default=0.0, ge=0.0)
-    tool_calls: int = Field(default=0, ge=0)
+    # Two counters, not one. These used to share the name ``tool_calls``, which made
+    # the metric unreadable: a candidate that issued six MCP queries and zero agent
+    # tool calls reported the same number as one that did the reverse, and no agent in
+    # this pipeline can do the reverse at all.
+    #
+    # evidence_queries counts deterministic MCP queries the evidence executor ran for
+    # this candidate's work orders. agent_tool_calls counts native tool calls the model
+    # made itself, which is structurally zero while every agent is built with tools=[]
+    # and exists so that reintroducing a tool would not be silently unmeasured.
+    evidence_queries: int = Field(default=0, ge=0)
+    agent_tool_calls: int = Field(default=0, ge=0)
     prompt_tokens: int = Field(default=0, ge=0)
     completion_tokens: int = Field(default=0, ge=0)
     total_tokens: int = Field(default=0, ge=0)
@@ -994,14 +895,11 @@ class CandidateAssessment(BaseModel):
     findings: list[VulnerabilityFinding]
     evidence_requests: list[EvidenceRequest] = Field(default_factory=list)
     weakness_hypotheses: list[WeaknessHypothesis] = Field(default_factory=list)
-    # Carried through from the investigation, never authored by the classifier:
-    # withdrawing a hypothesis is an evidence decision, not a taxonomy decision.
-    hypothesis_refutations: SkipJsonSchema[list[HypothesisRefutation]] = Field(
-        default_factory=list,
-    )
-    procedure_refutations: SkipJsonSchema[list[AnalysisProcedureRefutation]] = Field(
-        default_factory=list,
-    )
+    # There is no refutation field. A claim is withdrawn by omission from the latest
+    # investigation round, which CandidatePipeline._merge_round_artifacts records as a
+    # refute revision. The authored-refutation fields that used to sit here were
+    # excluded from the JSON schema and absent from CandidateInvestigation entirely,
+    # so no stage could ever populate them.
     conclusion: Literal["supported", "rejected", "unresolved"] = "unresolved"
     conclusion_reason: str = ""
     conclusion_evidence_ids: SkipJsonSchema[list[str]] = Field(default_factory=list)

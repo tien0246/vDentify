@@ -82,11 +82,17 @@ def candidate_analyst_prompt_contract() -> dict[str, str]:
 
 
 def create_candidate_analyst(
-    tools: list,
     max_iter: int,
     verbose: bool,
 ) -> Agent:
     """Create an analyst whose context is limited to one candidate.
+
+    No tools. This stage is a planner, not a tool user: the analyst reasons over the
+    evidence it was given and names what else it needs as typed EvidenceRequest records,
+    which the pipeline executes against the MCP servers between rounds. The parameter
+    that used to carry a tool list was always passed an empty one, which made the
+    architecture look broken in the logs — every request recorded ``tools=[]`` — when it
+    was working exactly as designed.
 
     No planning. Enabling it swaps CrewAI's executor for the experimental one,
     which decomposes the task into steps and asks for the typed result only in a
@@ -107,7 +113,7 @@ def create_candidate_analyst(
         goal=CANDIDATE_ANALYST_GOAL,
         backstory=CANDIDATE_ANALYST_BACKSTORY,
         llm=get_llm("candidate_analyst"),
-        tools=list(tools),
+        tools=[],
         # No CrewAI skills tool. Exposing the catalog as a loadable tool turned each
         # round into a load loop: one measured candidate issued load_skill for the same
         # procedure thirty times and emitted no analysis, another walked all fifteen

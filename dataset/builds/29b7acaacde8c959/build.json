@@ -1,14 +1,15 @@
 {
   "case_id": "29b7acaacde8c959",
   "ok": true,
-  "before_sha256": "sha256:b1d913b03b12d55bb2fbb4f66f737e2c5357cd21d5ab08c64cd00506926773b5",
-  "after_sha256": "sha256:60074b97dd21afceeb8bba8e8622147db2e3f027087fc734d589aa13d265c19f",
-  "before_unstripped_sha256": "sha256:adbc2baf901862dbc75316adb171cc43dd84b5f4efe703cf26a2a096e32f20cb",
-  "after_unstripped_sha256": "sha256:e2fa19bd9f222288b89c52bd1b0b12185cc0cfb35d86dc209560bb503e4e3912",
+  "case_digest": "1978b20585b8c0b9406105231b30b4f41fe8f9b977321cde61ff981e6c9ab316",
+  "before_sha256": "sha256:4580434ac0744347a67d082f655471241c96f72afa40bd1c1d352fb019b49eea",
+  "after_sha256": "sha256:be8488489d4f7dcb0263bff04b0815383819b51421955c03297f85fe1bb9a1ec",
+  "before_unstripped_sha256": "sha256:c56be6f0b7462841467f189b07609ef6f2449808396d6f70f74de9a1e39eb17f",
+  "after_unstripped_sha256": "sha256:0b48b384b4c0d317761d9d43959a78f66850f4621db994095937d144082e8b4b",
   "affected_functions": [
     "freerdp_certificate_get_pem_ex"
   ],
-  "duration_seconds": 440.6861427249969,
+  "duration_seconds": 178.73630627500825,
   "failure_stage": "",
   "detail": ""
 }

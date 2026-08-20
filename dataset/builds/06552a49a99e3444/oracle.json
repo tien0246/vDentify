@@ -11000,6 +11000,10 @@
     "changed_functions": [
       "dict_do"
     ],
+    "function_hints": [
+      "dict_do"
+    ],
+    "symbol_mapped_functions": [],
     "unresolved_paths": [],
     "uncovered_paths": [],
     "matched_files": [
@@ -22002,6 +22006,10 @@
     "changed_functions": [
       "dict_do"
     ],
+    "function_hints": [
+      "dict_do"
+    ],
+    "symbol_mapped_functions": [],
     "unresolved_paths": [],
     "uncovered_paths": [],
     "matched_files": [

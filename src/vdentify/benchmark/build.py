@@ -50,6 +50,76 @@ _IMAGE_LOCKS: dict[str, threading.Lock] = {}
 _IMAGE_LOCKS_GUARD = threading.Lock()
 
 
+#: Extra ``build_fuzzers`` arguments that drop fuzzing instrumentation.
+#:
+#: The pipeline decompiles these binaries, so coverage instrumentation is not
+#: overhead, it is noise in the primary input. SanitizerCoverage puts a
+#: ``__sanitizer_cov_trace_pc_guard`` call at the head of every basic block and
+#: a ``__sanitizer_cov_trace_cmp`` call at every comparison, and AFL++ adds a
+#: shared-memory counter update per edge. All of it decompiles into the
+#: pseudocode of every changed function, where it outnumbers the statements the
+#: patch changed and buries the semantic difference the diff exists to expose.
+#: Measured on the mongoose case, this turns 2605 instrumentation call sites in
+#: the target into 11, all of them inside the fuzzing driver's own code, which
+#: no analysis stage reads.
+#:
+#: Instrumentation reaches the compiler by three independent routes, and each
+#: argument closes one:
+#:
+#: * ``--sanitizer none`` leaves ``SANITIZER_FLAGS`` empty, because base-builder
+#:   defines ``SANITIZER_FLAGS_address`` and friends but no
+#:   ``SANITIZER_FLAGS_none``.
+#: * ``COVERAGE_FLAGS=`` clears the image default ``-fsanitize=fuzzer-no-link``.
+#:   ``compile`` also clears it for the AFL engine, so this is belt and braces,
+#:   kept because the reason it must be empty does not depend on the engine.
+#: * ``SANITIZER_FLAGS=-pthread`` puts back the one thing the sanitizer was
+#:   carrying that is not instrumentation. ``-fsanitize=address`` and
+#:   ``-fsanitize=fuzzer`` both make clang link ``libpthread``, and a harness
+#:   Makefile that links a thread-using static library without naming
+#:   ``-lpthread`` itself was relying on that. ``compile`` only falls back to
+#:   ``SANITIZER_FLAGS_${SANITIZER}`` when ``SANITIZER_FLAGS`` is unset, so
+#:   setting it here replaces an empty default rather than dropping any flag.
+#: * ``AFL_LLVM_ALLOWLIST`` is AFL++'s partial-instrumentation allowlist: only
+#:   functions matching an entry are instrumented. Pointing it at ``/dev/null``
+#:   gives an allowlist with no entries, so nothing matches and the pass rewrites
+#:   nothing, while ``afl-clang-fast`` still behaves as the driver expects.
+#:
+#: The remaining question is why the engine stays ``afl`` when the point is not
+#: to fuzz. ``compile`` sources ``compile_${FUZZING_ENGINE}``, and what those
+#: scripts leave in ``$LIB_FUZZING_ENGINE`` is what decides whether a project's
+#: own build instruments itself. ``compile_libfuzzer`` leaves the flag
+#: ``-fsanitize=fuzzer``, and a ``build.sh`` that compiles and links in one
+#: command -- the normal shape for a single-file harness that includes the
+#: library -- then instruments the whole target no matter what else is set.
+#: ``compile_honggfuzz`` puts a ``-fsanitize-coverage=`` value back into
+#: ``COVERAGE_FLAGS``, overriding the ``-e`` above. ``compile_afl`` leaves a
+#: plain archive path, which is a linker input wherever it lands and instruments
+#: nothing.
+#:
+#: ``--engine none`` sources no script at all, which sounds better still, but
+#: then nothing populates ``$LIB_FUZZING_ENGINE`` and no harness has a ``main``.
+#: Naming AFL++'s driver and runtime objects by hand makes the value two
+#: whitespace-separated paths, and a CMake-based project forwards
+#: ``$ENV{LIB_FUZZING_ENGINE}`` to the linker as a single filename, so the build
+#: fails looking for a file whose name contains a space.
+#:
+#: Nothing else is overridden. In particular ``CFLAGS`` keeps the image default
+#: ``-gline-tables-only``, which oracle extraction needs to map the patch's
+#: source lines onto binary functions.
+_UNINSTRUMENTED_BUILD_ARGUMENTS: tuple[str, ...] = (
+    "--engine",
+    "afl",
+    "--sanitizer",
+    "none",
+    "-e",
+    "COVERAGE_FLAGS=",
+    "-e",
+    "SANITIZER_FLAGS=-pthread",
+    "-e",
+    "AFL_LLVM_ALLOWLIST=/dev/null",
+)
+
+
 class BuildError(RuntimeError):
     """Raised when a case cannot produce a sound binary pair."""
 
@@ -128,6 +198,11 @@ def _case_digest(case: BenchmarkCase) -> str:
             "base_commit": getattr(case, "base_commit", ""),
             "patch_file": case.patch_file,
             "kind": case.kind,
+            # Compiler settings decide what the binaries look like as much as
+            # the source does. Left out, a flag change kept every previous
+            # build.json and every later stage analysed binaries built under
+            # the old flags.
+            "build_arguments": _UNINSTRUMENTED_BUILD_ARGUMENTS,
         },
         sort_keys=True,
         separators=(",", ":"),
@@ -430,6 +505,7 @@ def _build_harness(
                     for path, lines in changed_line_items
                 ),
                 "\x1e".join(sorted(function_hints)),
+                "\x1e".join(_UNINSTRUMENTED_BUILD_ARGUMENTS),
             ),
         ).encode(),
     ).hexdigest()
@@ -490,6 +566,7 @@ def _build_harness(
                     "--clean",
                     "--architecture",
                     "x86_64",
+                    *_UNINSTRUMENTED_BUILD_ARGUMENTS,
                     *image_arguments,
                     case.project,
                     str(source.resolve()),

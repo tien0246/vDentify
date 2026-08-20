@@ -21,8 +21,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-_TOOL_CALL_PROBE_ATTEMPTS = 3
-_TOOL_CALL_PROBE_RETRY_DELAY_SECONDS = 2.0
+_MODEL_PROBE_ATTEMPTS = 3
+_MODEL_PROBE_RETRY_DELAY_SECONDS = 2.0
 
 
 def _is_retryable_probe_failure(error: Exception) -> bool:
@@ -59,27 +59,34 @@ def _uses_anthropic_adapter(model: str, api_flavor: str = "auto") -> bool:
     return "claude" in model.casefold()
 
 
-class ToolCallProbeStatus(StrEnum):
-    """Whether the configured endpoint accepted a tool definition."""
+class ModelProbeStatus(StrEnum):
+    """Whether the configured endpoint served a trivial completion."""
 
-    SUPPORTED = "supported"
+    REACHABLE = "reachable"
     UNAVAILABLE = "unavailable"
 
 
-def probe_model_tool_calling(
+def probe_model_endpoint(
     model_name: str | None = None,
-) -> ToolCallProbeStatus:
-    """Probe the selected native or compatible API for tool support.
+) -> ModelProbeStatus:
+    """Probe the selected native or compatible API for a usable completion.
 
-    Sends a trivial completion with a dummy tool via the selected client.
-    A successful response proves that the endpoint accepts tool definitions.
-    The model may choose not to call a tool for an individual probe, so tool
-    selection itself is not used as the capability signal.
+    Sends a trivial completion via the selected client so an expensive run fails
+    before its first candidate rather than part-way through, when the configured
+    endpoint, model name, or credentials are wrong.
 
-    An exception does not establish whether the endpoint supports tools: API
-    gateways commonly use the same error shape for transient failures and
-    unsupported request features. Preserve that uncertainty for the caller
-    instead of guessing from provider-specific message text.
+    This used to send a dummy tool definition and require the endpoint to accept
+    it. Nothing in the run needs that: no agent in the pipeline is given tools.
+    The candidate analyst, the classifier, and the report writer are all built
+    with ``tools=[]``, and every MCP query is issued by the deterministic evidence
+    executor rather than by a model. The probe therefore refused endpoints that
+    would have served the whole run correctly, purely for a capability it never
+    exercised.
+
+    An exception does not establish anything about the endpoint's capabilities:
+    API gateways commonly use the same error shape for transient failures and
+    unsupported request features. Preserve that uncertainty for the caller instead
+    of guessing from provider-specific message text.
     """
     cfg = get_config().llm
     model = model_name or cfg.resolve_model()
@@ -96,31 +103,21 @@ def probe_model_tool_calling(
         try:
             anthropic_client.messages.create(
                 model=model,
-                messages=[{"role": "user", "content": "Call the ping tool."}],
-                tools=[{
-                    "name": "ping",
-                    "description": "Return pong",
-                    "input_schema": {
-                        "type": "object",
-                        "properties": {},
-                        "required": [],
-                    },
-                }],
-                tool_choice={"type": "auto"},
+                messages=[{"role": "user", "content": "Reply with ok."}],
                 max_tokens=32,
             )
-            logger.info("Tool-call probe: Claude model '%s' accepted tools", model)
-            return ToolCallProbeStatus.SUPPORTED
+            logger.info("Endpoint probe: Claude model '%s' is reachable", model)
+            return ModelProbeStatus.REACHABLE
         except Exception as exc:
             logger.warning(
-                "Tool-call probe unavailable for Claude model '%s': %s",
+                "Endpoint probe unavailable for Claude model '%s': %s",
                 model,
                 exc,
             )
-            return ToolCallProbeStatus.UNAVAILABLE
+            return ModelProbeStatus.UNAVAILABLE
 
     from openai import OpenAI
-    from openai.types.chat import ChatCompletionMessageParam, ChatCompletionToolParam
+    from openai.types.chat import ChatCompletionMessageParam
 
     openai_client = OpenAI(
         api_key=api_key,
@@ -129,55 +126,39 @@ def probe_model_tool_calling(
     )
 
     messages: list[ChatCompletionMessageParam] = [
-        {"role": "user", "content": "Call the ping tool."},
+        {"role": "user", "content": "Reply with ok."},
     ]
-    dummy_tool: ChatCompletionToolParam = {
-        "type": "function",
-        "function": {
-            "name": "ping",
-            "description": "Return pong",
-            "parameters": {"type": "object", "properties": {}, "required": []},
-        },
-    }
-    for attempt in range(_TOOL_CALL_PROBE_ATTEMPTS):
+    for attempt in range(_MODEL_PROBE_ATTEMPTS):
         try:
-            resp = openai_client.chat.completions.create(
+            openai_client.chat.completions.create(
                 model=model,
                 messages=messages,
-                tools=[dummy_tool],
-                tool_choice="auto",
                 max_tokens=32,
             )
-            choice = resp.choices[0] if resp.choices else None
-            called_tool = bool(choice and getattr(choice.message, "tool_calls", None))
-            logger.info(
-                "Tool-call probe: model '%s' accepted tools (called ping=%s)",
-                model,
-                called_tool,
-            )
-            return ToolCallProbeStatus.SUPPORTED
+            logger.info("Endpoint probe: model '%s' is reachable", model)
+            return ModelProbeStatus.REACHABLE
         except Exception as exc:
             if (
-                attempt + 1 < _TOOL_CALL_PROBE_ATTEMPTS
+                attempt + 1 < _MODEL_PROBE_ATTEMPTS
                 and _is_retryable_probe_failure(exc)
             ):
                 logger.warning(
-                    "Tool-call probe for '%s' hit a retryable endpoint condition "
+                    "Endpoint probe for '%s' hit a retryable endpoint condition "
                     "(%s); retrying (attempt %d/%d)",
                     model,
                     exc,
                     attempt + 1,
-                    _TOOL_CALL_PROBE_ATTEMPTS,
+                    _MODEL_PROBE_ATTEMPTS,
                 )
-                time.sleep(_TOOL_CALL_PROBE_RETRY_DELAY_SECONDS)
+                time.sleep(_MODEL_PROBE_RETRY_DELAY_SECONDS)
                 continue
             logger.warning(
-                "Tool-call probe unavailable for '%s': %s",
+                "Endpoint probe unavailable for '%s': %s",
                 model,
                 exc,
             )
-            return ToolCallProbeStatus.UNAVAILABLE
-    return ToolCallProbeStatus.UNAVAILABLE
+            return ModelProbeStatus.UNAVAILABLE
+    return ModelProbeStatus.UNAVAILABLE
 
 
 class LLMConfig(BaseModel):
@@ -313,9 +294,7 @@ class AppConfig(BaseModel):
     candidate_function_count: int = Field(default=10, gt=0)
     candidate_concurrency: int = Field(default=1, gt=0)
     deterministic_seed_min_confidence: float = Field(default=0.2, ge=0.0, le=1.0)
-    # Two evidence rounds are the complete candidate reasoning budget: one initial
-    # investigation and at most one evidence-backed retry.
-    max_evidence_rounds: int = Field(default=2, ge=1, le=12)
+    max_evidence_rounds: int = Field(default=2, ge=1, le=2)
     expand_frontier_depth: int = Field(default=0, ge=0)
     expand_max_new_functions: int = Field(default=15, gt=0)
     diff_hunk_line_limit: int = Field(default=600, ge=40, le=4000)

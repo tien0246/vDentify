@@ -1,14 +1,16 @@
 {
   "case_id": "ea5c5e63067d12b3",
   "ok": true,
-  "before_sha256": "sha256:dcab66c46047abeeb6ad59faaeacafd3a874f86157cce3bbc09ab43a6a8b992c",
-  "after_sha256": "sha256:89b2affb8ea8c4c8b3fe070b4fc6283b1aa24103e19648d6ce2978c67f5cf2cc",
-  "before_unstripped_sha256": "sha256:add123d43cdbad010d6e28a5d1b9c3781ea89b3ab494fc3c2edab3242077e440",
-  "after_unstripped_sha256": "sha256:a3214540ad21d30dd86d08e6a5d46e9e2eab0bc2e01914e6680f62ecb9c2e933",
+  "case_digest": "cead6e452f1d1534427d26191c427e42ce6cd23b092d77eb9b79c2cba4f63c01",
+  "before_sha256": "sha256:3fdcb83b4219dc16a0e2240b2ff35741cc49857da62f5f4352043d49465d95ee",
+  "after_sha256": "sha256:523f61cf62e7037782cc373cdb94d266e10d252dc33124a33102da466886f30c",
+  "before_unstripped_sha256": "sha256:c1b1c6f6f5f85c8fe25848af4828c510b9b91c7c0058407e8483c54459bc7b71",
+  "after_unstripped_sha256": "sha256:5771bc6e614efdbd4e196f5a4f88ef68594d4a2dea86ed9c52d08b784e428a63",
   "affected_functions": [
-    "compute_tree_checksum"
+    "compute_tree_checksum",
+    "create_tree"
   ],
-  "duration_seconds": 139.39148298700002,
+  "duration_seconds": 87.94970164587721,
   "failure_stage": "",
   "detail": ""
 }

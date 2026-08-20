@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from vdentify.cli import _evidence_failure_payload
-from vdentify.config.llm_config import ToolCallProbeStatus
+from vdentify.config.llm_config import ModelProbeStatus
 
 # Sensible defaults for the get_config_value mock used by run_analysis tests.
 _CONFIG_DEFAULTS = {
@@ -465,8 +465,8 @@ class TestRunAnalysisFailFast:
 
     @patch("vdentify.tools.codeql_builder.build_deterministic_evidence_bundle")
     @patch(
-        "vdentify.config.llm_config.probe_model_tool_calling",
-        return_value=ToolCallProbeStatus.SUPPORTED,
+        "vdentify.config.llm_config.probe_model_endpoint",
+        return_value=ModelProbeStatus.REACHABLE,
     )
     @patch("vdentify.config.llm_config.get_config")
     @patch("vdentify.cli.build_deterministic_diff_result_from_mcp")

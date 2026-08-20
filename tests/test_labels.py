@@ -21,7 +21,6 @@ from vdentify.schemas.models import (
     CandidateClassification,
     CandidateInvestigation,
     CweAdjudication,
-    HypothesisRefutation,
     HypothesisRevision,
     WeaknessHypothesis,
 )
@@ -39,6 +38,8 @@ def _revision(
         action=action,
         claim=claim,
         candidate_cwe_ids=["CWE-787"],
+        evidence=["E1"],
+        identity_established=True,
     )
 
 
@@ -110,8 +111,7 @@ class TestModelContract:
             CandidateInvestigation,
             CandidateClassification,
             WeaknessHypothesis,
-            HypothesisRefutation,
-            CweAdjudication,
+                    CweAdjudication,
         ],
     )
     def test_no_pipeline_identifier_reaches_the_agent_schema(self, model):
@@ -156,13 +156,6 @@ class TestModelContract:
         with pytest.raises(ValueError):
             _hypothesis(refines="digest-a")
 
-    def test_a_refutation_names_its_target_by_label(self):
-        with pytest.raises(ValueError):
-            HypothesisRefutation(
-                hypothesis_label="digest-a",
-                reason="The microcode contradicts the recorded causal operation.",
-            )
-
 
 def test_finding_shape_ready_requires_a_substantive_claim():
     """The finding gate needs a claim of real length; a stub cannot be classified."""
@@ -170,6 +163,35 @@ def test_finding_shape_ready_requires_a_substantive_claim():
     assert not finding_shape_ready(
         _revision("stub-id").model_copy(update={"claim": "short"}),
     )
+
+
+def test_finding_shape_ready_requires_something_for_taxonomy_to_compare():
+    """A long claim alone is not a classifiable shape.
+
+    Claim length was the whole gate, so a speculative hypothesis with no cited
+    evidence and no established identity still consumed a classification call
+    whose only available answer was ``insufficient_evidence``.
+    """
+    complete = _revision("complete-id")
+
+    assert not finding_shape_ready(complete.model_copy(update={"candidate_cwe_ids": []}))
+    assert not finding_shape_ready(complete.model_copy(update={"evidence": []}))
+    assert not finding_shape_ready(
+        complete.model_copy(update={"identity_established": False}),
+    )
+
+
+def test_finding_shape_ready_does_not_require_a_supported_status():
+    """An established mechanism with open runtime questions still has a CWE identity.
+
+    Requiring ``supported`` here would report the weakness with no family at all,
+    which is exactly what the unresolved-entry path exists to avoid.
+    """
+    unresolved = _revision("unresolved-id").model_copy(
+        update={"evidence_status": "unresolved", "missing": ["caller-supplied extent"]},
+    )
+
+    assert finding_shape_ready(unresolved)
 
 
 def test_filtering_renumbers_labels_so_both_sides_must_use_one_list():

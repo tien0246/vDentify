@@ -139,7 +139,7 @@ def test_active_security_prompts_do_not_embed_cwe_decision_tables():
         patch("crewai.Agent", _FakeAgent),
         patch("vdentify.agents.candidate_analyst.get_llm", return_value="fake-llm"),
     ):
-        analyst = create_candidate_analyst([], max_iter=10, verbose=False)
+        analyst = create_candidate_analyst(max_iter=10, verbose=False)
         classifier = create_candidate_classifier(max_iter=10, verbose=False)
 
     prompts = (

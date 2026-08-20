@@ -11,10 +11,10 @@ from vdentify.config.compatible_llm import StructuredOutputMode
 from vdentify.config.llm_config import (
     AppConfig,
     LLMConfig,
-    ToolCallProbeStatus,
+    ModelProbeStatus,
     get_config_value,
     load_llm_config,
-    probe_model_tool_calling,
+    probe_model_endpoint,
 )
 
 
@@ -58,44 +58,43 @@ def configured_singleton():
     llm_config._config = previous
 
 
-class TestToolCallingProbe:
+class TestEndpointProbe:
     @patch("anthropic.Anthropic")
     def test_claude_uses_native_anthropic_probe(self, mock_anthropic):
-        assert probe_model_tool_calling("anthropic/claude-sonnet-4-5") is (
-            ToolCallProbeStatus.SUPPORTED
+        assert probe_model_endpoint("anthropic/claude-sonnet-4-5") is (
+            ModelProbeStatus.REACHABLE
         )
 
         client = mock_anthropic.return_value
         kwargs = client.messages.create.call_args.kwargs
         assert kwargs["model"] == "anthropic/claude-sonnet-4-5"
-        assert kwargs["tool_choice"] == {"type": "auto"}
-        assert kwargs["tools"][0]["name"] == "ping"
 
     @patch("openai.OpenAI")
-    def test_forces_ping_tool(self, mock_openai):
-        tool_call = MagicMock()
-        response = MagicMock()
-        response.choices = [MagicMock()]
-        response.choices[0].message.tool_calls = [tool_call]
-        mock_openai.return_value.chat.completions.create.return_value = response
+    def test_the_probe_sends_no_tool_definition(self, mock_openai):
+        """The probe must not require a capability the run never exercises.
 
-        assert probe_model_tool_calling("opencode/deepseek-v4-pro") is (
-            ToolCallProbeStatus.SUPPORTED
+        Every agent in the pipeline is built with ``tools=[]`` and each MCP query is
+        issued by the deterministic evidence executor, so an endpoint that serves
+        completions but rejects tool definitions runs the pipeline correctly. Probing
+        with a dummy tool refused those endpoints before the first candidate.
+        """
+        mock_openai.return_value.chat.completions.create.return_value = MagicMock()
+
+        assert probe_model_endpoint("opencode/deepseek-v4-pro") is (
+            ModelProbeStatus.REACHABLE
         )
 
         kwargs = mock_openai.return_value.chat.completions.create.call_args.kwargs
         assert kwargs["model"] == "opencode/deepseek-v4-pro"
-        assert kwargs["tool_choice"] == "auto"
+        assert "tools" not in kwargs
+        assert "tool_choice" not in kwargs
 
     @patch("openai.OpenAI")
-    def test_successful_request_is_capability_signal(self, mock_openai):
-        response = MagicMock()
-        response.choices = [MagicMock()]
-        response.choices[0].message.tool_calls = None
-        mock_openai.return_value.chat.completions.create.return_value = response
+    def test_a_served_completion_is_the_signal(self, mock_openai):
+        mock_openai.return_value.chat.completions.create.return_value = MagicMock()
 
-        assert probe_model_tool_calling("opencode/deepseek-v4-pro") is (
-            ToolCallProbeStatus.SUPPORTED
+        assert probe_model_endpoint("opencode/deepseek-v4-pro") is (
+            ModelProbeStatus.REACHABLE
         )
 
     @patch("openai.OpenAI")
@@ -111,8 +110,6 @@ class TestToolCallingProbe:
         from openai import APIStatusError
 
         response = MagicMock()
-        response.choices = [MagicMock()]
-        response.choices[0].message.tool_calls = None
         create = mock_openai.return_value.chat.completions.create
         create.side_effect = [
             APIStatusError(
@@ -125,26 +122,26 @@ class TestToolCallingProbe:
             response,
         ]
 
-        assert probe_model_tool_calling("opencode/deepseek-v4-pro") is (
-            ToolCallProbeStatus.SUPPORTED
+        assert probe_model_endpoint("opencode/deepseek-v4-pro") is (
+            ModelProbeStatus.REACHABLE
         )
         assert create.call_count == 2
 
     @patch("openai.OpenAI")
-    def test_rejection_by_the_model_is_not_retried(self, mock_openai):
-        """A refusal is an answer about capability; repeating it changes nothing."""
+    def test_a_non_transient_rejection_is_not_retried(self, mock_openai):
+        """A 4xx is an answer about the request; repeating it changes nothing."""
         import httpx
         from openai import APIStatusError
 
         create = mock_openai.return_value.chat.completions.create
         create.side_effect = APIStatusError(
-            "tools are not supported",
+            "model not found",
             response=httpx.Response(400, request=httpx.Request("POST", "https://endpoint.invalid")),
             body=None,
         )
 
-        assert probe_model_tool_calling("opencode/deepseek-v4-pro") is (
-            ToolCallProbeStatus.UNAVAILABLE
+        assert probe_model_endpoint("opencode/deepseek-v4-pro") is (
+            ModelProbeStatus.UNAVAILABLE
         )
         assert create.call_count == 1
 
@@ -496,26 +493,26 @@ class TestAppConfig:
         cfg = AppConfig.from_env(
             {
                 **_MINIMAL_ENV,
-                "VDENTIFY_MAX_REFINEMENT_ITERATIONS": "5",
+                "VDENTIFY_MAX_REFINEMENT_ITERATIONS": "1",
                 "VDENTIFY_LOOP_ACCEPT_THRESHOLD": "0.9",
             },
         )
 
-        assert cfg.max_evidence_rounds == 5
+        assert cfg.max_evidence_rounds == 1
         assert cfg.report_quality_threshold == 0.9
 
     def test_current_env_name_wins_over_its_retired_alias(self):
         cfg = AppConfig.from_env(
             {
                 **_MINIMAL_ENV,
-                "VDENTIFY_MAX_EVIDENCE_ROUNDS": "7",
-                "VDENTIFY_MAX_REFINEMENT_ITERATIONS": "5",
+                "VDENTIFY_MAX_EVIDENCE_ROUNDS": "2",
+                "VDENTIFY_MAX_REFINEMENT_ITERATIONS": "1",
                 "VDENTIFY_REPORT_QUALITY_THRESHOLD": "0.3",
                 "VDENTIFY_LOOP_ACCEPT_THRESHOLD": "0.9",
             },
         )
 
-        assert cfg.max_evidence_rounds == 7
+        assert cfg.max_evidence_rounds == 2
         assert cfg.report_quality_threshold == 0.3
 
 
@@ -1579,7 +1576,7 @@ class TestUnavailableToolCallProbe:
             "Error code: 400 - {'error': {'message': 'system busy, retry later'}}",
         )
 
-        assert probe_model_tool_calling("some-openai-model") is (ToolCallProbeStatus.UNAVAILABLE)
+        assert probe_model_endpoint("some-openai-model") is (ModelProbeStatus.UNAVAILABLE)
 
 
 class TestReasoningCapture:

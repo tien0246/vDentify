@@ -1,14 +1,16 @@
 {
   "case_id": "37bfc15f80d71d9e",
   "ok": true,
-  "before_sha256": "sha256:e962d714026a40c192d9050593443e98ffc7c6f731c9740cc4736f45316acc9d",
-  "after_sha256": "sha256:7080cbc4b548366cc617745de51b1ac013c19636623f7971f4cd4add1afbf973",
-  "before_unstripped_sha256": "sha256:34cb6c7c7729d4f5897afb606f60282213341cf37f290b996d5ebb1064f1a3ab",
-  "after_unstripped_sha256": "sha256:981cec502f93cec93ef5f413e91cd09f3029d395c93a2ab858c9f5421931b59e",
+  "case_digest": "f4d7e1969959519588a078276c36ae26bb6e841a3f59336fba18f47d97b484c2",
+  "before_sha256": "sha256:688d8157527058844c7a57bab024590e934201b44a5e4213330f788d058769ce",
+  "after_sha256": "sha256:52c931e84818da55cd586b83e53d91d6b57e61a685e4dbd8a8b3e9a972bbd367",
+  "before_unstripped_sha256": "sha256:19ca760949b9eb17ca3ad44c5dd91bdd94aa3a170f8aa161f72381c2a8bcb67a",
+  "after_unstripped_sha256": "sha256:243a0dccc44e6256e6ffef7ce7f49d866c9e6aeb72222037673d94bd237c5c9e",
   "affected_functions": [
-    "_ZL5rx_ipP11mg_tcpip_ifP3pkt"
+    "_ZL5rx_ipP11mg_tcpip_ifP3pkt",
+    "mg_tcpip_rx"
   ],
-  "duration_seconds": 56.322196913999505,
+  "duration_seconds": 59.11213002586737,
   "failure_stage": "",
   "detail": ""
 }

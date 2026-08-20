@@ -59,8 +59,9 @@ Deterministic candidate evidence:
 {evidence_json}
 
 Start from pseudocode_diff_hunks when present. They are the changed pseudocode lines;
-omitted code remains unknown. Read additional representations only to close a named
-semantic gap, following each tool's own description and bounds.
+omitted code remains unknown. You do not call tools. When a named semantic gap needs
+another representation to close it, emit the narrowest EvidenceRequest that would close
+that gap; the pipeline executes it and supplies the result in the next round.
 
 Patch direction is before to after, but neither side is presumed vulnerable, fixed, or
 security-relevant. An operation present only on one side establishes behavior only for
@@ -73,7 +74,11 @@ Repository-owned analysis procedures, by activation description:
 
 Naming a procedure in a hypothesis' procedure_ids is exploratory, not an assertion that
 its weakness exists. A named procedure's full proof obligations are supplied to the next
-round, so name every procedure whose question the observed operations raise.
+round, so name the fewest that the changed operations actually require. One is the normal
+answer. Name a second only when one changed operation genuinely carries two readings whose
+obligations differ, and never to hedge between families the same evidence would separate:
+a procedure is a checklist for verifying a claim you already hold, not a way to generate
+claims.
 
 {procedure_obligations}
 
@@ -131,11 +136,12 @@ Work orders already executed for this round:
 {work_order_json}
 Use their results to answer the stated questions or preserve the remaining gap.
 
-Standing non-refuted hypotheses from earlier rounds:
+Standing hypotheses from earlier rounds:
 {prior_hypothesis_json}
-Re-derive each claim from current evidence. Continue the same causal claim with refines;
-emit a new hypothesis only for a materially different claim. Withdraw a prior claim
-only through hypothesis_refutations backed by contradictory evidence.
+Re-derive each claim from current evidence. This round's hypothesis list is the complete
+set of claims that still stand: continue a claim you still hold with refines, and simply
+omit one the evidence no longer supports. An omitted claim is withdrawn. Emit a new
+hypothesis only for a materially different claim.
 
 Return CandidateInvestigation according to its schema. In particular:
 - Record any analysis procedure a hypothesis evaluates through its procedure_ids.
@@ -526,7 +532,7 @@ def _investigation_label_check(
         claimed_procedures = {
             procedure_id
             for hypothesis in typed.weakness_hypotheses
-            for procedure_id in getattr(hypothesis, "procedure_ids", ())
+            for procedure_id in hypothesis.procedure_ids
         }
         unknown_procedures = sorted(claimed_procedures - catalog)
         if unknown_procedures:
@@ -682,9 +688,7 @@ def create_candidate_investigation_crew(
     from vdentify.agents.candidate_pipeline import CandidatePipeline
     from vdentify.schemas.models import CandidateInvestigation
 
-    tools = []
     analyst = create_candidate_analyst(
-        tools,
         max_iter=_agent_max_iterations(),
         verbose=_agent_verbose(),
     )
@@ -693,13 +697,6 @@ def create_candidate_investigation_crew(
         sort_keys=True,
     )
     prior_labels = hypothesis_labels(prior_hypotheses)
-    # The ledger is append-only, so a claim's standing is its latest revision.
-    latest_action = {hypothesis.hypothesis_id: hypothesis.action for hypothesis in prior_hypotheses}
-    refuted_labels = {
-        label: digest
-        for label, digest in prior_labels.items()
-        if latest_action.get(digest) == "refute"
-    }
     prior_hypothesis_json = json.dumps(
         [
             {

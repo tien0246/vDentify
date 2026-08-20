@@ -25,6 +25,7 @@ from vdentify.benchmark.models import (
     SourceLocation,
     VulnerabilityMetadata,
 )
+from vdentify.benchmark.pinned_cases import pinned_cases
 from vdentify.benchmark.workspace import BenchmarkWorkspace
 from vdentify.cwe_taxonomy import cwe_catalog_path
 
@@ -72,6 +73,21 @@ def read_jsonl[ModelT: BaseModel](path: Path, model: type[ModelT]) -> tuple[Mode
 
 
 def load_cases(workspace: BenchmarkWorkspace) -> tuple[BenchmarkCase, ...]:
+    """Return the case set every later stage builds, runs, and scores.
+
+    TEMPORARY: the pinned ten-case manifest wins over the synced one, so a
+    workspace does not have to be synced before it can be built, and two
+    machines benchmark the same ten cases regardless of what upstream added
+    since they last synced. Remove ``pinned_cases`` and this branch to go back
+    to whatever ``sync`` wrote.
+    """
+    pinned = pinned_cases()
+    del workspace
+    return pinned
+
+
+def synced_cases(workspace: BenchmarkWorkspace) -> tuple[BenchmarkCase, ...]:
+    """Return the manifest ``sync`` wrote, ignoring the pinned override."""
     return read_jsonl(workspace.cases_path, BenchmarkCase)
 
 

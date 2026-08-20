@@ -220,15 +220,15 @@ deterministic and has no agent key.
 3. **Build the crew** in `agents/crew.py`. Each stage is its own
    `create_*_crew(...) -> tuple["Crew", "Task"]` factory that constructs its agent and
    tasks inline, calls `_agent_max_iterations()` / `_agent_verbose()` for the config
-   values, narrows MCP tools with `_select_tools(tools, allowed_names)`, and returns the
-   crew together with the task whose `output_pydantic` holds the result:
+   values, and returns the crew together with the task whose `output_pydantic` holds the
+   result. Agents are built without tools: what an agent needs is expressed as typed
+   request records the pipeline executes, not as tools it calls.
    ```python
-   def create_new_crew(evidence: Any, mcp_tools: list) -> tuple["Crew", "Task"]:
+   def create_new_crew(evidence: Any) -> tuple["Crew", "Task"]:
        from crewai import Crew, Process, Task
        from vdentify.schemas.models import NewAgentResult
 
        agent = create_new_agent(
-           _select_tools(mcp_tools, DEEP_ANALYSIS_TOOLS),
            max_iter=_agent_max_iterations(),
            verbose=_agent_verbose(),
        )

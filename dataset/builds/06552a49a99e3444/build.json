@@ -1,6 +1,7 @@
 {
   "case_id": "06552a49a99e3444",
   "ok": true,
+  "case_digest": "41fd1117b7c3d2350d6631b568fef6e3909a7d0b89745168249b82c29deeb84d",
   "before_sha256": "sha256:45d62c22ff3ead2b1314f891488854f75d1a8b4b788d6b4735d03c1dfb0e8c8e",
   "after_sha256": "sha256:b37be65e3a64f5a846058e325cad7dfc30aabb349cc365d9f7a2292ce3c5db40",
   "before_unstripped_sha256": "sha256:13629ecfd2c4a6e7f16aaf0411d655cd9583e8b279ce39718ae90c156ef0d589",
@@ -8,7 +9,7 @@
   "affected_functions": [
     "dict_do"
   ],
-  "duration_seconds": 349.5406885499833,
+  "duration_seconds": 405.6395102238748,
   "failure_stage": "",
   "detail": ""
 }

@@ -666,12 +666,12 @@ def run_analysis(
         reset_tool_call_counter,
     )
     from vdentify.config.llm_config import (
-        ToolCallProbeStatus,
+        ModelProbeStatus,
         get_config,
         get_config_value,
         load_llm_config,
         override_model,
-        probe_model_tool_calling,
+        probe_model_endpoint,
     )
     from vdentify.tools.mcp import create_mcp_connection
 
@@ -789,14 +789,14 @@ def run_analysis(
             encoding="utf-8",
         )
 
-        # The evidence-first pipeline requires focused tool calls. Do not begin
-        # an expensive run until this endpoint has accepted a tool definition.
+        # Do not begin an expensive run against an endpoint that cannot serve a
+        # trivial completion. This checks reachability only: the pipeline gives no
+        # agent tools, so an endpoint that rejects tool definitions still runs it.
         model_name = get_config().llm.resolve_model()
-        tool_probe = probe_model_tool_calling(model_name)
-        if tool_probe is not ToolCallProbeStatus.SUPPORTED:
+        if probe_model_endpoint(model_name) is not ModelProbeStatus.REACHABLE:
             msg = (
-                f"Unable to confirm tool support for model {model_name!r}; "
-                "retry when the configured LLM endpoint is available"
+                f"Unable to reach the configured LLM endpoint for model "
+                f"{model_name!r}; retry when it is available"
             )
             raise RuntimeError(
                 msg,
@@ -836,7 +836,6 @@ def run_analysis(
             CandidateAssessment,
             CandidateRunMetrics,
             TargetedEvidence,
-            WeaknessHypothesis,
         )
         from vdentify.tools.codeql_builder import (
             _address_sort_key,
@@ -1322,26 +1321,6 @@ def run_analysis(
                     ),
                     investigation_metrics,
                 )
-            # No hypothesis is withdrawn by an explicit refutation: the investigation
-            # schema carries none, so a claim's standing is the latest round's own
-            # hypothesis list plus what earlier rounds proposed.
-            refuted_ids: set[str] = set()
-            retained_hypotheses = {
-                hypothesis.hypothesis_id: WeaknessHypothesis.model_validate(
-                    hypothesis.model_dump(mode="json"),
-                )
-                for hypothesis in call.prior_hypotheses
-                if hypothesis.action in {"propose", "support"}
-                and hypothesis.hypothesis_id not in refuted_ids
-            }
-            retained_hypotheses.update({
-                hypothesis.hypothesis_id: hypothesis.model_copy(
-                    update={"action": "support"},
-                )
-                for hypothesis in investigation.weakness_hypotheses
-                if hypothesis.hypothesis_id not in refuted_ids
-            })
-            investigation.weakness_hypotheses = list(retained_hypotheses.values())
             investigation.evidence_requests = _unfulfilled_evidence_requests(
                 investigation.evidence_requests,
                 candidate.targeted_evidence,
@@ -1955,7 +1934,10 @@ def run_analysis(
             )
         finalization_metrics = {
             "elapsed_seconds": time.monotonic() - finalization_started,
-            "tool_calls": max(
+            # The report writer is built with tools=[], so this is zero unless that
+            # changes. It is recorded under its own name rather than merged with the
+            # evidence executor's MCP query count.
+            "agent_tool_calls": max(
                 0, get_tool_call_count() - finalization_tool_calls_before,
             ),
             "prompt_tokens": result.token_usage.prompt_tokens,
@@ -2316,8 +2298,22 @@ def execute(
                 "analysis_seconds": phase2_elapsed,
                 "total_seconds": total_elapsed,
             }
+            # evidence_queries is read back out of the pipeline aggregates rather
+            # than from a global counter: the deterministic evidence executor issues
+            # MCP queries directly, so the agent tool-call hook never sees them. The
+            # benchmark reads this block, and while the two shared one name it
+            # recorded every run's query count as zero.
+            aggregates = [execution_metrics.get("aggregate") or {}]
+            aggregates += [
+                round_metrics.get("aggregate") or {}
+                for round_metrics in (execution_metrics.get("expansion") or [])
+            ]
             execution_metrics["totals"] = {
-                "tool_calls": get_tool_call_count(),
+                "evidence_queries": sum(
+                    int(aggregate.get("evidence_queries", 0) or 0)
+                    for aggregate in aggregates
+                ),
+                "agent_tool_calls": get_tool_call_count(),
             }
             execution_metrics["llm_usage"] = get_llm_usage_summary()
             metrics_path.write_text(

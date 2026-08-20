@@ -1,10 +1,11 @@
 {
   "case_id": "95330dd8629ca312",
   "ok": true,
-  "before_sha256": "sha256:6b5e6e24682f9bca9747a6733e2176916bd47e3c66ecdbf792c270d734b5a028",
-  "after_sha256": "sha256:ff8b4e74f62852e4261ff6c31b32fb100763c3b394338ccd64f7aafc51602449",
-  "before_unstripped_sha256": "sha256:930b298e8b142a2a4da28c11166500760b3301f2ba041ee82a3a07484149a729",
-  "after_unstripped_sha256": "sha256:527ea5ac92a9f1d02fc2a7f4064853fe48965a63276ea0b8de5618dbabeba2ab",
+  "case_digest": "0bd7434876d8261c34ce4b862ffc0e790398d3418e433b5f7d6325d376ecce38",
+  "before_sha256": "sha256:e80c029ea6429fc3bf7efa22e4554c8d8ee0b71fd3464e3b95f044acc8d18a2b",
+  "after_sha256": "sha256:5415859f11e5ce59cbc027d3f3dc76f72c05d749f8d205447282c45cfb5e6cf5",
+  "before_unstripped_sha256": "sha256:2936b6e5fdba5e1c6b8388afb566973914845617fb4b75d8537c0721c3a58003",
+  "after_unstripped_sha256": "sha256:be690d9b02a82c924c0983743c949259bfe71f32b9eaed3935889ac5beeb8666",
   "affected_functions": [
     "__unique_prefix_static_destructor_wrapper19",
     "__unique_prefix_static_destructor_wrapper20",
@@ -19,7 +20,6 @@
     "get_sub_state_one_unit",
     "get_unit_by_pid",
     "get_unit_list_recursive",
-    "give_log_control1_hint",
     "halt_parse_argv",
     "invalid_callback",
     "list_dependencies_one",
@@ -32,7 +32,6 @@
     "print_property",
     "runlevel_parse_argv",
     "show_one",
-    "show_system_status",
     "shutdown_parse_argv",
     "systemctl_help",
     "systemctl_parse_argv",
@@ -69,7 +68,7 @@
     "verb_whoami",
     "warn_triggering_units"
   ],
-  "duration_seconds": 697.1822827719998,
+  "duration_seconds": 637.2112286661286,
   "failure_stage": "",
   "detail": ""
 }

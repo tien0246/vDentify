@@ -58,8 +58,13 @@ def hypothesis_labels(
 
 
 def finding_shape_ready(revision: HypothesisRevision) -> bool:
-    """Whether a finding from this claim can survive the finding gate."""
-    return bool(revision.claim and len(revision.claim) >= 10)
+    return bool(
+        revision.claim
+        and len(revision.claim) >= 10
+        and revision.candidate_cwe_ids
+        and revision.evidence
+        and revision.identity_established
+    )
 
 
 def label_of(labels: dict[str, str], identifier: str) -> str:

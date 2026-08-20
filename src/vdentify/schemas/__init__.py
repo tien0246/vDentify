@@ -1,5 +1,4 @@
 from vdentify.schemas.models import (
-    AnalysisProcedureRefutation,
     CandidateAssessment,
     CandidateClassification,
     CandidateFunction,
@@ -18,8 +17,6 @@ from vdentify.schemas.models import (
     FunctionAnalysisStatus,
     FunctionEvidencePair,
     FunctionSideEvidence,
-    HypothesisEvidenceRef,
-    HypothesisRefutation,
     HypothesisRevision,
     PatchDescription,
     SeverityLevel,
@@ -33,7 +30,6 @@ from vdentify.schemas.models import (
 )
 
 __all__ = [
-    "AnalysisProcedureRefutation",
     "CandidateAssessment",
     "CandidateClassification",
     "CandidateFunction",
@@ -52,8 +48,6 @@ __all__ = [
     "FunctionAnalysisStatus",
     "FunctionEvidencePair",
     "FunctionSideEvidence",
-    "HypothesisEvidenceRef",
-    "HypothesisRefutation",
     "HypothesisRevision",
     "PatchDescription",
     "SeverityLevel",

@@ -55,15 +55,42 @@ only when needed. Functions with no representation delta are dropped before any 
 ## Stage ① — Candidate Investigation
 
 **Crew:** `create_candidate_investigation_crew` · **Agent:** `create_candidate_analyst`
-· **Tools:** focused BinQL MCP tools (`DEEP_ANALYSIS_TOOLS`: code slices, call
-neighbours, value flow, chain verification, assembly/microcode, memory).
+· **Tools:** none.
+
+**The analyst is a planner, not a tool user.** It is built with `tools=[]` and cannot
+emit a native tool call. When it needs another representation it says so in typed
+`EvidenceRequest` records, and the deterministic executor issues the MCP queries between
+rounds:
+
+```
+LLM  ──EvidenceRequest[]──▶  CandidatePipeline  ──▶  MCP (diff / binql)
+ ▲                                                        │
+ └───────────────  TargetedEvidence  ◀───────────────────┘
+```
+
+This is a deliberate choice, not a workaround. Round count is bounded, every request is
+schema-validated before execution, results are checkpointable, dedupable, and traceable
+to provenance, and the model cannot loop tools indefinitely. The alternative was measured:
+one candidate under an agentic planner/executor took 130 steps and 2.1M tokens and
+produced no hypothesis at all.
+
+Two consequences worth knowing when reading logs or metrics:
+
+- Every investigation request records `"tools": []`. That is correct, not broken.
+- Agent tool calls and MCP evidence queries are counted separately, as
+  `agent_tool_calls` and `evidence_queries`. They shared the name `tool_calls`, which
+  made both unreadable — and because the benchmark read the agent counter, it recorded
+  every run's query count as zero.
+
+Preflight checks only that the endpoint serves a trivial completion. It used to require
+that the endpoint accept a dummy *tool definition*, which refused endpoints that would
+have run the whole pipeline correctly, for a capability nothing exercises.
 
 The analyst reasons over one candidate's compact evidence. It first reconstructs the
-changed invariant, causal operation, demonstrated effect, external influence, and
-evidence gaps as `DeepAnalysisEntry` records — **without** assigning a final CWE. It
-then proposes a `WeaknessHypothesis` for each code-supported security concern, each
-naming up to five candidate CWE IDs as *retrieval keys*, not classifications. When
-evidence is missing it emits a precise `EvidenceRequest` instead of guessing.
+changed operations and evidence gaps as `DeepAnalysisEntry` records — **without**
+assigning a final CWE. It then proposes a `WeaknessHypothesis` for each code-supported
+security concern, each naming candidate CWE IDs as *retrieval keys*, not classifications.
+When evidence is missing it emits a precise `EvidenceRequest` instead of guessing.
 
 The task states the **patch direction** — `before` to `after` — as an ordering and
 nothing more. It does not say that `before` is vulnerable or that `after` is a fix:
@@ -79,10 +106,13 @@ The analysis procedures are the **skill catalog** under
 `src/vdentify/analysis_skills/`. The full catalog is exposed at CrewAI metadata level,
 but no structural selector pre-activates a subset. The analyst loads a procedure on
 demand when the normalized diff or later evidence raises a family-specific question.
-When it uses a procedure it records the ID in `procedure_ids`; a claimed refutation must
-cite candidate-owned evidence. Mere absence of a representation is not contradictory
-evidence and leaves the investigation unresolved unless an explicit evidence request can
-close the gap.
+When it uses a procedure it records the ID in `procedure_ids`. It is asked for the fewest
+a change actually requires — one is the normal answer, two only when one changed operation
+genuinely carries two readings whose obligations differ. Naming every procedure whose
+question the operations raised is what the prompt used to ask for, and it turned the
+catalog into a hypothesis generator rather than a checklist for verifying a claim already
+held. Mere absence of a representation is not contradictory evidence and leaves the
+investigation unresolved unless an explicit evidence request can close the gap.
 
 Prompt ownership is deliberate: the investigation task contains candidate scope,
 normalized pseudocode diff hunks, history, evidence results, and output intent. Tool
@@ -171,18 +201,37 @@ executable evidence request for a closable gap; the pipeline no longer invents a
 family-specific evidence frontier on its behalf. With no hypothesis, request, or open
 procedure gap, the conclusion is `rejected`.
 
-A hypothesis may be `supported` only when it cites evidence, names an
-`exploitation_primitive`, and carries at least `CAUSAL_CHAIN_MIN_STEPS` ordered
-steps. Missing structure downgrades that hypothesis to `unresolved`; absence of a
-request never upgrades it.
+A hypothesis is `supported` only when every semantic edge it requires is closed, and
+`unresolved` while a required edge remains in `missing`. Absence of a request never
+upgrades it. The separate `invariant`, `causal_operation`, `exploitation_primitive`,
+`demonstrated_effect`, and `causal_chain` fields this used to require were collapsed
+into a single `claim`.
 
-The classification stage is offered a label only for a hypothesis satisfying that whole
-gate condition — `vdentify.schemas.labels.classifiable`. Guaranteeing one complete
-hypothesis does not stop the classifier choosing an incomplete one, and the label set is
-closed, so withholding the label is what prevents a finding the gate would discard. The
-prompt's enumeration and the resolution back to digests read the same filtered list:
-labels are positional, so filtering one side and not the other would attach a finding to
-a different claim than the one named.
+The classification stage is offered a label only for a hypothesis that gives taxonomy
+something to compare — `vdentify.schemas.labels.finding_shape_ready`: a claim of real
+length, at least one retrieval CWE, at least one cited evidence record, and
+`identity_established`. Claim length alone was the whole gate, so a hypothesis reading
+"this may potentially be an out-of-bounds write", with no evidence and no established
+identity, consumed a classification call whose only available answer was
+`insufficient_evidence`.
+
+`evidence_status == "supported"` is deliberately not part of that gate. A weakness whose
+mechanism is established but whose runtime reachability is not still has a CWE identity,
+and the incompleteness is carried into the finding's `analysis_status` instead.
+
+The label set is closed, so withholding the label is what prevents a finding the gate
+would discard. The prompt's enumeration and the resolution back to digests read the same
+filtered list: labels are positional, so filtering one side and not the other would
+attach a finding to a different claim than the one named.
+
+The latest investigation round is authoritative for which claims still stand. Earlier
+rounds reach the prompt so a claim can be continued through `refines`, but they are not
+unioned back into the answer: a round that stops carrying a claim has withdrawn it, and
+`_merge_round_artifacts` records that omission as a `refute` revision in the ledger.
+There is no authored-refutation field. The one that existed was never part of
+`CandidateInvestigation`, so no analyst could populate it and no claim was ever
+withdrawn — a round that read the evidence and abandoned one of two hypotheses had it
+restored from the prior set on the way out.
 
 **Output:** `CandidateInvestigation` (analyses, weakness hypotheses, evidence requests).
 
@@ -221,8 +270,8 @@ when two candidates describe the same point and the evidence cannot separate the
 
 
 Before a disposition is accepted, `_gate_findings` keeps only findings supported by
-their own latest non-refuted hypothesis, candidate-owned evidence, exploitation
-primitive, causal chain, and selected CWE adjudication. Competing interpretations may
+their own latest non-refuted hypothesis, candidate-owned evidence, and a selected CWE
+adjudication. Competing interpretations may
 share a `D<n>` hunk while unresolved; independent hunks remain independently claimable.
 
 Evidence acquisition is intentionally small. The pipeline executes the analyst's
@@ -230,12 +279,35 @@ Evidence acquisition is intentionally small. The pipeline executes the analyst's
 are truncated/paginated, requests assembly for assembly-only deltas, and enforces generic
 provenance for claims already present in findings: direct call-chain transitions require
 verified call-edge evidence and source/sink claims require an exact local value-flow pair.
-There is no managed-reachability special scheduler, unread-function frontier, automatic
-negative-review checklist, or other family-specific deterministic planner.
 
-Each candidate receives at most two reasoning rounds (`max_evidence_rounds` is constrained
-to 1–2). A permanent tool failure settles that request as unavailable; an unresolved
-claim is retained as `insufficient` rather than converted into a negative finding.
+Beyond the analyst's own requests it adds exactly two things, both deterministic and
+neither speculative:
+
+- **Unread bodies it named** (`_unread_function_orders`). A claim may not assign a
+  function a purpose, an allocation behaviour, or a write contract without body evidence
+  for that function. A rejection is held to the same obligation through its own
+  `conclusion_reason`: excluding an operation because a helper performs matching
+  reclamation assigns that helper a behaviour. Only decompiler-generated names already
+  known to the candidate are used, capped per round.
+- **Microcode for a rejection that rests on equivalence**
+  (`_negative_review_requirements`). When the patch changed what the function computes,
+  a rejection claiming the two sides are equivalent must cite a representation that could
+  show otherwise; normalized pseudocode hides operand width, signedness, and which memory
+  operation executes.
+
+There is no managed-reachability special scheduler, no callee frontier, and no
+family-specific deterministic planner. The callee frontier that expanded two
+resolved-callee rings, and the negative-review checklist that demanded type context for
+both sides plus callers and callees whenever the call structure changed, were both
+removed: the checklist made a negative result cost up to six extra queries to establish
+— more than a positive one — and because an unavailable query blocks a rejection, evidence
+with no bearing on the change turned legitimately non-security candidates into lost ones.
+
+Each candidate receives at most two reasoning rounds. `max_evidence_rounds` is bounded to
+1–2 by its own schema rather than only by comment: a measured four-round candidate spent
+its whole budget gathering and reached the taxonomy stage with nothing classified. A
+permanent tool failure settles that request as unavailable; an unresolved claim is
+retained as `insufficient` rather than converted into a negative finding.
 
 ---
 

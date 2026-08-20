@@ -4,13 +4,11 @@ import pytest
 from pydantic import ValidationError
 
 from vdentify.schemas.models import (
-    AnalysisProcedureRefutation,
     CandidateFunction,
     CandidateInvestigation,
     DeepAnalysisEntry,
     DeepAnalysisResult,
     DiffCheckResult,
-    HypothesisEvidenceRef,
     PatchDescription,
     SeverityLevel,
     StaticEvidenceStep,
@@ -50,49 +48,6 @@ def _hypothesis() -> WeaknessHypothesis:
         candidate_cwe_ids=["CWE-20"],
         evidence=["before-code-evidence"],
     )
-
-
-def test_a_contradiction_without_a_named_fact_is_absence_of_evidence():
-    refutation = AnalysisProcedureRefutation(
-        procedure_id="managed-reachability-root",
-        evidence_kind="contradictory_evidence",
-        reason="The cited body shows no scanner consuming the registry.",
-        evidence_refs=[
-            HypothesisEvidenceRef(role="before", function_name="copy_field"),
-        ],
-    )
-
-    assert refutation.evidence_kind == "absence_of_evidence"
-
-
-def test_a_named_contradiction_is_the_only_refutation_that_closes():
-    refutation = AnalysisProcedureRefutation(
-        procedure_id="managed-reachability-root",
-        evidence_kind="contradictory_evidence",
-        contradicts_fact=(
-            "The cited body shows the storage is a stack-local array whose "
-            "extent this function owns."
-        ),
-        reason=(
-            "The cited body shows the storage is a stack-local array whose extent "
-            "this function owns, not runtime-managed state."
-        ),
-        evidence_refs=[
-            HypothesisEvidenceRef(role="before", function_name="copy_field"),
-        ],
-    )
-    investigation = CandidateInvestigation(
-        candidate_id="candidate-1",
-        analyses=[],
-        procedure_refutations=[refutation],
-        conclusion="rejected",
-        conclusion_reason=(
-            "Every selected procedure is positively contradicted by the cited body."
-        ),
-    )
-
-    assert refutation.evidence_kind == "contradictory_evidence"
-    assert investigation.conclusion == "rejected"
 
 
 def _established_hypothesis() -> WeaknessHypothesis:

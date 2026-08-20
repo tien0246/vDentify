@@ -12,6 +12,12 @@ commits, challenge metadata, vulnerability metadata, and official good patches.
 Both agent classification and benchmark scoring use the vendored
 `knowledge/cwe-catalog.json` generated from MITRE's Comprehensive View.
 
+TEMPORARY: `load_cases` currently ignores the synced manifest and returns the
+ten pinned cases in `src/vdentify/benchmark/pinned_cases.py`, so `build` and
+`run` work without a `sync` pass and two machines measure the same ten cases.
+The workspace still needs `dataset/raw` for the patches the manifest names.
+Delete that module and the branch in `load_cases` to restore discovery.
+
 The benchmark unit is one `(challenge, vulnerability, harness)` case. The
 vulnerable challenge source is the `before` revision and the official
 `good_patch` produces the `after` revision. Challenges without a declared
@@ -29,9 +35,45 @@ oracles remain under the benchmark workspace. vDentify receives only stripped
 `before` and `after` binaries. The benchmark invokes the normal `vdentify`
 console command and reads the model and endpoint from `.env`.
 
-Binary pairs use the pinned AIxCC tooling revision's default fuzzing engine,
-sanitizer, and compiler environment. vDentify does not override those settings,
-so each build follows the challenge's tested OSS-Fuzz contract.
+Binary pairs are built through the pinned AIxCC tooling revision's own
+OSS-Fuzz contract, with fuzzing instrumentation removed. `build_fuzzers` runs
+with `--sanitizer none`, `COVERAGE_FLAGS=`, `SANITIZER_FLAGS=-pthread` and
+`AFL_LLVM_ALLOWLIST=/dev/null`.
+The pipeline's primary input is decompiled pseudocode, and SanitizerCoverage's
+per-basic-block `__sanitizer_cov_trace_pc_guard` call, its per-comparison
+`__sanitizer_cov_trace_cmp` call, and AFL++'s per-edge counter update all
+decompile into every changed function, where they outnumber the statements the
+patch changed. On the mongoose case this drops instrumentation call sites in the
+target from 2605 to 11, all of them inside the fuzzing driver's own code, which
+no analysis stage reads.
+
+`-pthread` puts back the one thing the sanitizer carried that is not
+instrumentation: `-fsanitize=address` and `-fsanitize=fuzzer` both make clang
+link `libpthread`, and a harness Makefile that links a thread-using static
+library without naming `-lpthread` itself was relying on that. `compile` only
+falls back to `SANITIZER_FLAGS_${SANITIZER}` when `SANITIZER_FLAGS` is unset, so
+setting it replaces an empty default rather than dropping a flag.
+
+`AFL_LLVM_ALLOWLIST` is AFL++'s partial-instrumentation allowlist: only
+functions matching an entry are instrumented, so an allowlist with no entries
+instruments nothing while `afl-clang-fast` still behaves as the driver expects.
+The engine stays `afl` for a reason that is about `$LIB_FUZZING_ENGINE` rather
+than about fuzzing: `compile_libfuzzer` leaves the flag `-fsanitize=fuzzer`
+there, which instruments the whole target whenever a project compiles and links
+in one command -- the normal shape for a single-file harness that includes the
+library. `compile_honggfuzz` puts a `-fsanitize-coverage=` value back into
+`COVERAGE_FLAGS`. `compile_afl` leaves a plain archive path, which is a linker
+input wherever it lands and instruments nothing. `--engine none` sources no
+script, but then nothing populates `$LIB_FUZZING_ENGINE` and no harness has a
+`main`; naming AFL++'s driver and runtime by hand makes the value two paths, and
+a CMake project forwards `$ENV{LIB_FUZZING_ENGINE}` to the linker as one
+filename.
+
+Nothing else is overridden, in particular not `CFLAGS`: the image default keeps
+`-gline-tables-only`, which oracle extraction needs to map the patch's source
+lines onto binary functions. The engine, sanitizer, and environment overrides
+are part of the case digest and of the binary cache key, so changing them
+rebuilds rather than reusing binaries built under the previous flags.
 
 Benchmark runs use the normal `VDENTIFY_CANDIDATE_FUNCTION_COUNT` analysis
 budget. Candidate ranking favors stable before/after function identities, then
