@@ -13,6 +13,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import threading
+import time
 from collections.abc import Callable
 from typing import Any, Self
 
@@ -45,6 +46,44 @@ def _check_health(base_url: str, timeout: float = 5.0) -> bool:
         return False
 
 
+def wait_until_ready(
+    urls: tuple[str, ...],
+    timeout: float = 120.0,
+    poll_interval: float = 2.0,
+) -> bool:
+    """Poll ``/health`` until every server answers, or the timeout elapses.
+
+    Readiness is checked here, once, rather than by a container healthcheck.
+    ``docker compose up --wait`` treats a service with no healthcheck as ready as
+    soon as it is *running*, which is before the server can accept a connection —
+    so something has to wait, and doing it here is the only place the wait is
+    bounded by one startup rather than repeated for the life of the container. A
+    5s compose healthcheck probed forever and every probe was an access-log line,
+    which left a run's server log mostly health checks.
+
+    The timeout only has to cover the gap between compose reporting the service
+    running and the server binding its port, because ``up --wait`` has already
+    waited for the container. It is bounded rather than generous on purpose: this
+    is reachable from a unit test that mocks compose but not this, and a long
+    default turns that into a hang instead of a failure.
+    """
+    deadline = time.monotonic() + timeout
+    pending = list(urls)
+    while pending:
+        pending = [url for url in pending if not _check_health(url, timeout=poll_interval)]
+        if not pending:
+            return True
+        if time.monotonic() >= deadline:
+            logger.error(
+                "MCP servers did not become ready within %.0fs: %s",
+                timeout,
+                ", ".join(pending),
+            )
+            return False
+        time.sleep(poll_interval)
+    return True
+
+
 def _build_server_params(base_url: str) -> dict[str, Any]:
     """Build MCPServerAdapter-compatible params for a streamable-http server."""
     return {
@@ -59,7 +98,7 @@ class MCPConnection:
     Usage as context manager (recommended):
         with MCPConnection(diff_url, binql_url) as mcp:
             crew, _task = create_candidate_investigation_crew(
-                evidence, work_orders, mcp.binql_tools,
+                evidence, mcp.binql_tools,
             )
             result = crew.kickoff()
 

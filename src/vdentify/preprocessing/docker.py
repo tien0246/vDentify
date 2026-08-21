@@ -307,11 +307,22 @@ def start_mcp_servers(
             text=True,
             env=compose_env,
         )
-        logger.info("All MCP servers are healthy")
-        return True
     except subprocess.CalledProcessError as e:
         logger.exception("Failed to start MCP servers: %s", e.stderr)
         return False
+
+    # Compose reports a service with no healthcheck ready as soon as it is
+    # running, which is before the server binds its port, so readiness is
+    # established here instead.
+    from vdentify.tools.mcp import wait_until_ready
+
+    if not wait_until_ready((
+        f"http://127.0.0.1:{diff_port}",
+        f"http://127.0.0.1:{binql_port}",
+    )):
+        return False
+    logger.info("All MCP servers are ready")
+    return True
 
 
 def stop_preprocess_containers(output_dir: Path) -> tuple[str, ...]:

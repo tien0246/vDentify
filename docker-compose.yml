@@ -32,11 +32,6 @@ services:
       - "127.0.0.1:${VDENTIFY_MCP_DIFF_PORT:-8891}:8891"
     volumes:
       - ${VDENTIFY_OUTPUT_DIR:-./output}:/data/output:ro
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8891/health', timeout=2)"]
-      interval: 5s
-      timeout: 3s
-      retries: 12
     restart: unless-stopped
 
   # ── BinQL MCP Server ────────────────────────────────────────────────
@@ -59,9 +54,4 @@ services:
       - "127.0.0.1:${VDENTIFY_MCP_BINQL_PORT:-8892}:8892"
     volumes:
       - ${VDENTIFY_OUTPUT_DIR:-./output}:/data/output
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8892/health', timeout=2)"]
-      interval: 5s
-      timeout: 3s
-      retries: 12
     restart: unless-stopped

@@ -394,12 +394,19 @@ class TestStartMCPServers:
 
     @patch("vdentify.preprocessing.docker.subprocess.run")
     def test_compose_wait_passes(self, mock_run, tmp_path):
+        """Readiness is patched: compose returning is not the servers answering.
+
+        There is no container healthcheck, so ``--wait`` returns once the service
+        is running and ``start_mcp_servers`` polls ``/health`` itself. Unpatched,
+        that poll runs its timeout against ports nothing is serving.
+        """
         from vdentify.preprocessing import start_mcp_servers
 
         compose = tmp_path / "docker-compose.yml"
         compose.write_text("services: {}")
 
-        result = start_mcp_servers(docker_compose_file=compose)
+        with patch("vdentify.tools.mcp.wait_until_ready", return_value=True):
+            result = start_mcp_servers(docker_compose_file=compose)
 
         assert result is True
         assert "--wait" in mock_run.call_args.args[0]

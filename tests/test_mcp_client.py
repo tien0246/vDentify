@@ -371,3 +371,55 @@ class TestBinQLDatabaseBoundary:
 
         with pytest.raises(ValueError, match="escapes output root"):
             server._validate_database_path(str(database))
+
+
+class TestWaitUntilReady:
+    """Readiness is established once, at startup, not by a container healthcheck.
+
+    ``docker compose up --wait`` treats a service with no healthcheck as ready as
+    soon as it is running, which is before the server binds its port — so the wait
+    has to happen here. The compose healthcheck it replaced probed ``/health``
+    every five seconds for the life of the container, and every probe was an
+    access-log line.
+    """
+
+    @staticmethod
+    def _wait(**kwargs):
+        from vdentify.tools.mcp import wait_until_ready
+
+        return wait_until_ready(**kwargs)
+
+    @patch("vdentify.tools.mcp.httpx.get")
+    def test_returns_once_every_server_answers(self, mock_get):
+        mock_get.return_value = MagicMock(status_code=200)
+
+        assert self._wait(urls=("http://a:1", "http://b:2")) is True
+        assert {call.args[0] for call in mock_get.call_args_list} == {
+            "http://a:1/health",
+            "http://b:2/health",
+        }
+
+    @patch("vdentify.tools.mcp.time.sleep", lambda _seconds: None)
+    @patch("vdentify.tools.mcp.httpx.get")
+    def test_a_server_that_answers_late_is_still_waited_for(self, mock_get):
+        """One slow server must not be dropped, and a ready one is not re-polled."""
+        answers = {"http://a:1/health": [200], "http://b:2/health": [500, 500, 200]}
+
+        def respond(url, **_kwargs):
+            queue = answers[url]
+            return MagicMock(status_code=queue.pop(0) if len(queue) > 1 else queue[0])
+
+        mock_get.side_effect = respond
+
+        assert self._wait(urls=("http://a:1", "http://b:2")) is True
+        # The ready server is polled once; only the pending one is retried.
+        polled = [call.args[0] for call in mock_get.call_args_list]
+        assert polled.count("http://a:1/health") == 1
+        assert polled.count("http://b:2/health") == 3
+
+    @patch("vdentify.tools.mcp.time.sleep", lambda _seconds: None)
+    @patch("vdentify.tools.mcp.httpx.get")
+    def test_an_unreachable_server_times_out_rather_than_hanging(self, mock_get):
+        mock_get.side_effect = ConnectionError("refused")
+
+        assert self._wait(urls=("http://a:1",), timeout=0.0) is False

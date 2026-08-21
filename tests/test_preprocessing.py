@@ -704,6 +704,19 @@ class TestRunPreprocessingWithCache:
 
 
 class TestStartMCPServers:
+    """These cover the compose invocation; readiness is covered in test_mcp_client.
+
+    ``start_mcp_servers`` polls ``/health`` after compose returns, because compose
+    reports a service with no healthcheck ready as soon as it is running. Left
+    unpatched here, that poll runs its full timeout against ports nothing is
+    serving.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _ready(self):
+        with patch("vdentify.tools.mcp.wait_until_ready", return_value=True) as ready:
+            yield ready
+
     @patch("vdentify.preprocessing.docker.subprocess.run")
     def test_passes_resolved_output_dir_to_compose(
         self, mock_run, tmp_path,
@@ -825,3 +838,45 @@ class TestImageIdentityInCacheKey:
         mock_run.side_effect = OSError("no docker")
 
         assert _docker_image_id("vdentify-preprocessor") == ""
+
+
+class TestStartMCPServersReadiness:
+    """Compose returning is not the same as the servers being able to answer.
+
+    ``docker compose up --wait`` waits for *healthy* only where a healthcheck is
+    declared. There is none: a 5s container healthcheck polled ``/health`` for the
+    life of the container, and every probe was an access-log line. So readiness is
+    established once, here, and a failure to reach it is a startup failure.
+    """
+
+    def test_servers_that_never_answer_fail_the_startup(self, tmp_path):
+        from vdentify.preprocessing import start_mcp_servers
+
+        compose = tmp_path / "docker-compose.yml"
+        compose.write_text("services: {}", encoding="utf-8")
+
+        with patch("vdentify.preprocessing.docker.subprocess.run"), patch(
+            "vdentify.tools.mcp.wait_until_ready", return_value=False,
+        ):
+            assert start_mcp_servers(compose, output_dir=tmp_path / "out") is False
+
+    def test_the_configured_ports_are_the_ones_polled(self, tmp_path):
+        from vdentify.preprocessing import start_mcp_servers
+
+        compose = tmp_path / "docker-compose.yml"
+        compose.write_text("services: {}", encoding="utf-8")
+
+        with patch("vdentify.preprocessing.docker.subprocess.run"), patch(
+            "vdentify.tools.mcp.wait_until_ready", return_value=True,
+        ) as ready:
+            assert start_mcp_servers(
+                compose,
+                output_dir=tmp_path / "out",
+                diff_port=19001,
+                binql_port=19002,
+            )
+
+        assert ready.call_args.args[0] == (
+            "http://127.0.0.1:19001",
+            "http://127.0.0.1:19002",
+        )
