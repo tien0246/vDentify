@@ -7,1429 +7,1151 @@
   ],
   "before": {
     "role": "before",
-    "unstripped_sha256": "sha256:9c9f9dabd1143e77208afbc103c22e17bacd80f1bf5207b079e57555316dcaf5",
+    "unstripped_sha256": "sha256:9b1dca5264bd4d35f6c074622bd92df4e5697fb17f5746523ed4b91266566094",
     "text": {
       "name": ".text",
-      "address": 74992,
-      "size": 151477,
-      "sha256": "sha256:6480d9e966cc291306bfb4aa7a5bb89e1f71ed47bbb6c798c92e75a74812b52c"
+      "address": 70240,
+      "size": 67813,
+      "sha256": "sha256:f3c6feb5518a3f4c9b84c2277c4477ccfe245ed669cc5e71185465f26ece21be"
     },
     "functions": [
       {
         "name": "_start",
-        "start": 74992,
-        "end": 75039
+        "start": 70240,
+        "end": 70287
       },
       {
         "name": "LLVMFuzzerTestOneInput",
-        "start": 75232,
-        "end": 75626
+        "start": 70480,
+        "end": 70686
       },
       {
         "name": "_ZL9data_funcP12_ExifContentPv",
-        "start": 75632,
-        "end": 75681
+        "start": 70688,
+        "end": 70707
       },
       {
         "name": "_ZL10dump_valueP10_ExifEntryPv",
-        "start": 75696,
-        "end": 75763
-      },
-      {
-        "name": "sancov.module_ctor_trace_pc_guard",
-        "start": 75776,
-        "end": 75800
-      },
-      {
-        "name": "__asan_poison_memory_region",
-        "start": 75808,
-        "end": 75809
-      },
-      {
-        "name": "__asan_unpoison_memory_region",
-        "start": 75824,
-        "end": 75825
-      },
-      {
-        "name": "__decide_deferred_forkserver",
-        "start": 75840,
-        "end": 75893
-      },
-      {
-        "name": "LLVMFuzzerMutate",
-        "start": 75904,
-        "end": 75907
+        "start": 70720,
+        "end": 70757
       },
       {
         "name": "main",
-        "start": 75920,
-        "end": 76126
-      },
-      {
-        "name": "LLVMFuzzerRunDriver",
-        "start": 76128,
-        "end": 77469
-      },
-      {
-        "name": "ExecuteFilesOnyByOne",
-        "start": 77472,
-        "end": 77779
+        "start": 70768,
+        "end": 71075
       },
       {
         "name": "exif_content_new",
-        "start": 77792,
-        "end": 78024
+        "start": 71088,
+        "end": 71201
       },
       {
         "name": "exif_content_new_mem",
-        "start": 78032,
-        "end": 78248
+        "start": 71216,
+        "end": 71312
       },
       {
         "name": "exif_content_ref",
-        "start": 78256,
-        "end": 78351
+        "start": 71312,
+        "end": 71329
       },
       {
         "name": "exif_content_unref",
-        "start": 78352,
-        "end": 78465
+        "start": 71344,
+        "end": 71369
       },
       {
         "name": "exif_content_free",
-        "start": 78480,
-        "end": 78917
+        "start": 71376,
+        "end": 71533
       },
       {
         "name": "exif_content_dump",
-        "start": 78928,
-        "end": 79226
+        "start": 71536,
+        "end": 71706
       },
       {
         "name": "exif_content_add_entry",
-        "start": 79232,
-        "end": 79666
+        "start": 71712,
+        "end": 71911
       },
       {
         "name": "exif_content_get_entry",
-        "start": 79680,
-        "end": 79857
+        "start": 71920,
+        "end": 71974
       },
       {
         "name": "exif_content_remove_entry",
-        "start": 79872,
-        "end": 80395
+        "start": 71984,
+        "end": 72255
       },
       {
         "name": "exif_content_foreach_entry",
-        "start": 80400,
-        "end": 80657
+        "start": 72256,
+        "end": 72338
       },
       {
         "name": "exif_content_log",
-        "start": 80672,
-        "end": 80877
+        "start": 72352,
+        "end": 72433
       },
       {
         "name": "exif_content_get_ifd",
-        "start": 80880,
-        "end": 81143
+        "start": 72448,
+        "end": 72533
       },
       {
         "name": "exif_content_fix",
-        "start": 81152,
-        "end": 82718
+        "start": 72544,
+        "end": 73301
       },
       {
         "name": "exif_data_get_mnote_data",
-        "start": 82720,
-        "end": 82839
+        "start": 73312,
+        "end": 73339
       },
       {
         "name": "exif_data_new",
-        "start": 82848,
-        "end": 82920
+        "start": 73344,
+        "end": 73386
       },
       {
         "name": "exif_data_new_mem",
-        "start": 82928,
-        "end": 83429
+        "start": 73392,
+        "end": 73576
       },
       {
         "name": "exif_data_free",
-        "start": 83440,
-        "end": 84243
+        "start": 73584,
+        "end": 73812
       },
       {
         "name": "exif_data_set_option",
-        "start": 84256,
-        "end": 84353
+        "start": 73824,
+        "end": 73842
       },
       {
         "name": "exif_data_set_data_type",
-        "start": 84368,
-        "end": 84485
+        "start": 73856,
+        "end": 73879
       },
       {
         "name": "exif_data_new_from_data",
-        "start": 84496,
-        "end": 84594
+        "start": 73888,
+        "end": 73956
       },
       {
         "name": "exif_data_load_data",
-        "start": 84608,
-        "end": 86470
+        "start": 73968,
+        "end": 75103
       },
       {
         "name": "exif_data_load_data_content",
-        "start": 86480,
-        "end": 89993
+        "start": 75104,
+        "end": 77248
       },
       {
         "name": "interpret_maker_note",
-        "start": 90000,
-        "end": 91048
+        "start": 77248,
+        "end": 77888
       },
       {
         "name": "exif_data_fix",
-        "start": 91056,
-        "end": 91200
+        "start": 77888,
+        "end": 78123
       },
       {
         "name": "exif_data_save_data",
-        "start": 91200,
-        "end": 91769
+        "start": 78128,
+        "end": 78479
       },
       {
         "name": "exif_data_save_data_content",
-        "start": 91776,
-        "end": 95365
+        "start": 78480,
+        "end": 80725
       },
       {
         "name": "exif_data_new_from_file",
-        "start": 95376,
-        "end": 95462
+        "start": 80736,
+        "end": 80792
       },
       {
         "name": "exif_data_ref",
-        "start": 95472,
-        "end": 95568
+        "start": 80800,
+        "end": 80818
       },
       {
         "name": "exif_data_unref",
-        "start": 95568,
-        "end": 95682
+        "start": 80832,
+        "end": 80858
       },
       {
         "name": "exif_data_dump",
-        "start": 95696,
-        "end": 96528
+        "start": 80864,
+        "end": 81062
       },
       {
         "name": "exif_data_get_byte_order",
-        "start": 96528,
-        "end": 96625
+        "start": 81072,
+        "end": 81092
       },
       {
         "name": "exif_data_foreach_content",
-        "start": 96640,
-        "end": 96823
+        "start": 81104,
+        "end": 81180
       },
       {
         "name": "exif_data_set_byte_order",
-        "start": 96832,
-        "end": 97117
+        "start": 81184,
+        "end": 81311
       },
       {
         "name": "exif_data_log",
-        "start": 97120,
-        "end": 97331
+        "start": 81312,
+        "end": 81408
       },
       {
         "name": "exif_data_get_log",
-        "start": 97344,
-        "end": 97463
+        "start": 81408,
+        "end": 81435
       },
       {
         "name": "exif_data_option_get_name",
-        "start": 97472,
-        "end": 97631
+        "start": 81440,
+        "end": 81506
       },
       {
         "name": "exif_data_option_get_description",
-        "start": 97632,
-        "end": 97791
+        "start": 81520,
+        "end": 81586
       },
       {
         "name": "exif_data_unset_option",
-        "start": 97792,
-        "end": 97891
-      },
-      {
-        "name": "fix_func",
-        "start": 97904,
-        "end": 98336
+        "start": 81600,
+        "end": 81620
       },
       {
         "name": "exif_data_get_data_type",
-        "start": 98336,
-        "end": 98457
+        "start": 81632,
+        "end": 81660
       },
       {
         "name": "exif_data_load_data_thumbnail",
-        "start": 98464,
-        "end": 99050
+        "start": 81664,
+        "end": 82023
       },
       {
         "name": "cmp_func_intel",
-        "start": 99056,
-        "end": 99190
+        "start": 82032,
+        "end": 82090
       },
       {
         "name": "cmp_func_motorola",
-        "start": 99200,
-        "end": 99328
+        "start": 82096,
+        "end": 82148
       },
       {
         "name": "entry_set_byte_order",
-        "start": 99328,
-        "end": 99445
+        "start": 82160,
+        "end": 82200
       },
       {
         "name": "exif_entry_new",
-        "start": 99456,
-        "end": 99674
+        "start": 82208,
+        "end": 82316
       },
       {
         "name": "exif_entry_new_mem",
-        "start": 99680,
-        "end": 99882
+        "start": 82320,
+        "end": 82411
       },
       {
         "name": "exif_entry_ref",
-        "start": 99888,
-        "end": 99983
+        "start": 82416,
+        "end": 82433
       },
       {
         "name": "exif_entry_unref",
-        "start": 99984,
-        "end": 100180
+        "start": 82448,
+        "end": 82534
       },
       {
         "name": "exif_entry_free",
-        "start": 100192,
-        "end": 100387
+        "start": 82544,
+        "end": 82629
       },
       {
         "name": "exif_entry_fix",
-        "start": 100400,
-        "end": 103944
+        "start": 82640,
+        "end": 84589
       },
       {
         "name": "exif_entry_log",
-        "start": 103952,
-        "end": 104224
+        "start": 84592,
+        "end": 84775
       },
       {
         "name": "exif_entry_alloc",
-        "start": 104224,
-        "end": 104492
+        "start": 84784,
+        "end": 84891
       },
       {
         "name": "exif_entry_realloc",
-        "start": 104496,
-        "end": 104808
+        "start": 84896,
+        "end": 85017
       },
       {
         "name": "exif_entry_dump",
-        "start": 104816,
-        "end": 105149
+        "start": 85024,
+        "end": 85279
       },
       {
         "name": "exif_entry_get_value",
-        "start": 105152,
-        "end": 116986
+        "start": 85280,
+        "end": 91954
       },
       {
         "name": "exif_entry_format_value",
-        "start": 116992,
-        "end": 119592
+        "start": 91968,
+        "end": 93744
       },
       {
         "name": "exif_entry_initialize",
-        "start": 119600,
-        "end": 124840
+        "start": 93744,
+        "end": 96760
       },
       {
         "name": "exif_format_get_name",
-        "start": 124848,
-        "end": 125188
+        "start": 96768,
+        "end": 96869
       },
       {
         "name": "exif_format_get_size",
-        "start": 125200,
-        "end": 125497
+        "start": 96880,
+        "end": 96923
       },
       {
         "name": "exif_ifd_get_name",
-        "start": 125504,
-        "end": 125681
+        "start": 96928,
+        "end": 96978
       },
       {
         "name": "exif_loader_write_file",
-        "start": 125696,
-        "end": 126108
+        "start": 96992,
+        "end": 97202
       },
       {
         "name": "exif_loader_write",
-        "start": 126112,
-        "end": 128942
+        "start": 97216,
+        "end": 98652
       },
       {
         "name": "exif_loader_reset",
-        "start": 128944,
-        "end": 129091
+        "start": 98656,
+        "end": 98726
       },
       {
         "name": "exif_loader_new",
-        "start": 129104,
-        "end": 129293
+        "start": 98736,
+        "end": 98817
       },
       {
         "name": "exif_loader_new_mem",
-        "start": 129296,
-        "end": 129448
+        "start": 98832,
+        "end": 98900
       },
       {
         "name": "exif_loader_ref",
-        "start": 129456,
-        "end": 129548
+        "start": 98912,
+        "end": 98926
       },
       {
         "name": "exif_loader_unref",
-        "start": 129552,
-        "end": 129745
+        "start": 98928,
+        "end": 99033
       },
       {
         "name": "exif_loader_get_data",
-        "start": 129760,
-        "end": 129938
+        "start": 99040,
+        "end": 99121
       },
       {
         "name": "exif_loader_get_buf",
-        "start": 129952,
-        "end": 130273
+        "start": 99136,
+        "end": 99250
       },
       {
         "name": "exif_loader_log",
-        "start": 130288,
-        "end": 130415
+        "start": 99264,
+        "end": 99311
       },
       {
         "name": "exif_log_code_get_title",
-        "start": 130416,
-        "end": 130575
+        "start": 99312,
+        "end": 99378
       },
       {
         "name": "exif_log_code_get_message",
-        "start": 130576,
-        "end": 130735
+        "start": 99392,
+        "end": 99458
       },
       {
         "name": "exif_log_new_mem",
-        "start": 130736,
-        "end": 130870
+        "start": 99472,
+        "end": 99531
       },
       {
         "name": "exif_log_new",
-        "start": 130880,
-        "end": 131038
+        "start": 99536,
+        "end": 99611
       },
       {
         "name": "exif_log_ref",
-        "start": 131040,
-        "end": 131131
+        "start": 99616,
+        "end": 99629
       },
       {
         "name": "exif_log_unref",
-        "start": 131136,
-        "end": 131332
+        "start": 99632,
+        "end": 99688
       },
       {
         "name": "exif_log_free",
-        "start": 131344,
-        "end": 131526
+        "start": 99696,
+        "end": 99755
       },
       {
         "name": "exif_log_set_func",
-        "start": 131536,
-        "end": 131638
+        "start": 99760,
+        "end": 99779
       },
       {
         "name": "exif_log",
-        "start": 131648,
-        "end": 131891
+        "start": 99792,
+        "end": 99925
       },
       {
         "name": "exif_logv",
-        "start": 131904,
-        "end": 132039
+        "start": 99936,
+        "end": 99963
       },
       {
         "name": "exif_mem_new",
-        "start": 132048,
-        "end": 132272
+        "start": 99968,
+        "end": 100064
       },
       {
         "name": "exif_mem_ref",
-        "start": 132272,
-        "end": 132363
+        "start": 100064,
+        "end": 100077
       },
       {
         "name": "exif_mem_unref",
-        "start": 132368,
-        "end": 132495
+        "start": 100080,
+        "end": 100107
       },
       {
         "name": "exif_mem_free",
-        "start": 132496,
-        "end": 132614
+        "start": 100112,
+        "end": 100138
       },
       {
         "name": "exif_mem_alloc",
-        "start": 132624,
-        "end": 132799
+        "start": 100144,
+        "end": 100192
       },
       {
         "name": "exif_mem_realloc",
-        "start": 132800,
-        "end": 132923
+        "start": 100192,
+        "end": 100222
       },
       {
         "name": "exif_mem_new_default",
-        "start": 132928,
-        "end": 133080
+        "start": 100224,
+        "end": 100293
       },
       {
         "name": "exif_mem_alloc_func",
-        "start": 133088,
-        "end": 133135
+        "start": 100304,
+        "end": 100321
       },
       {
         "name": "exif_mem_realloc_func",
-        "start": 133136,
-        "end": 133178
+        "start": 100336,
+        "end": 100348
       },
       {
         "name": "exif_mem_free_func",
-        "start": 133184,
-        "end": 133224
+        "start": 100352,
+        "end": 100362
       },
       {
         "name": "exif_mnote_data_construct",
-        "start": 133232,
-        "end": 133421
+        "start": 100368,
+        "end": 100445
       },
       {
         "name": "exif_mnote_data_ref",
-        "start": 133424,
-        "end": 133538
+        "start": 100448,
+        "end": 100469
       },
       {
         "name": "exif_mnote_data_unref",
-        "start": 133552,
-        "end": 133840
+        "start": 100480,
+        "end": 100590
       },
       {
         "name": "exif_mnote_data_load",
-        "start": 133840,
-        "end": 133956
+        "start": 100592,
+        "end": 100615
       },
       {
         "name": "exif_mnote_data_save",
-        "start": 133968,
-        "end": 134084
+        "start": 100624,
+        "end": 100647
       },
       {
         "name": "exif_mnote_data_set_byte_order",
-        "start": 134096,
-        "end": 134212
+        "start": 100656,
+        "end": 100679
       },
       {
         "name": "exif_mnote_data_set_offset",
-        "start": 134224,
-        "end": 134340
+        "start": 100688,
+        "end": 100711
       },
       {
         "name": "exif_mnote_data_count",
-        "start": 134352,
-        "end": 134468
+        "start": 100720,
+        "end": 100745
       },
       {
         "name": "exif_mnote_data_get_id",
-        "start": 134480,
-        "end": 134598
+        "start": 100752,
+        "end": 100777
       },
       {
         "name": "exif_mnote_data_get_name",
-        "start": 134608,
-        "end": 134726
+        "start": 100784,
+        "end": 100809
       },
       {
         "name": "exif_mnote_data_get_title",
-        "start": 134736,
-        "end": 134854
+        "start": 100816,
+        "end": 100841
       },
       {
         "name": "exif_mnote_data_get_description",
-        "start": 134864,
-        "end": 134982
+        "start": 100848,
+        "end": 100873
       },
       {
         "name": "exif_mnote_data_get_value",
-        "start": 134992,
-        "end": 135111
+        "start": 100880,
+        "end": 100905
       },
       {
         "name": "exif_mnote_data_log",
-        "start": 135120,
-        "end": 135247
+        "start": 100912,
+        "end": 100959
       },
       {
         "name": "exif_tag_table_count",
-        "start": 135248,
-        "end": 135289
+        "start": 100960,
+        "end": 100971
       },
       {
         "name": "exif_tag_table_get_tag",
-        "start": 135296,
-        "end": 135406
+        "start": 100976,
+        "end": 101008
       },
       {
         "name": "exif_tag_table_get_name",
-        "start": 135408,
-        "end": 135520
+        "start": 101008,
+        "end": 101044
       },
       {
         "name": "exif_tag_get_name_in_ifd",
-        "start": 135520,
-        "end": 136386
+        "start": 101056,
+        "end": 101324
       },
       {
         "name": "exif_tag_get_title_in_ifd",
-        "start": 136400,
-        "end": 137307
+        "start": 101328,
+        "end": 101671
       },
       {
         "name": "exif_tag_get_description_in_ifd",
-        "start": 137312,
-        "end": 138346
+        "start": 101680,
+        "end": 102033
       },
       {
         "name": "exif_tag_get_name",
-        "start": 138352,
-        "end": 138685
+        "start": 102048,
+        "end": 102125
       },
       {
         "name": "exif_tag_get_title",
-        "start": 138688,
-        "end": 139021
+        "start": 102128,
+        "end": 102205
       },
       {
         "name": "exif_tag_get_description",
-        "start": 139024,
-        "end": 139357
+        "start": 102208,
+        "end": 102285
       },
       {
         "name": "exif_tag_from_name",
-        "start": 139360,
-        "end": 139611
+        "start": 102288,
+        "end": 102383
       },
       {
         "name": "exif_tag_get_support_level_in_ifd",
-        "start": 139616,
-        "end": 141442
+        "start": 102384,
+        "end": 102963
       },
       {
         "name": "exif_array_set_byte_order",
-        "start": 141456,
-        "end": 144259
+        "start": 102976,
+        "end": 104175
       },
       {
         "name": "exif_get_short",
-        "start": 144272,
-        "end": 144417
+        "start": 104176,
+        "end": 104222
       },
       {
         "name": "exif_set_short",
-        "start": 144432,
-        "end": 144581
+        "start": 104224,
+        "end": 104259
       },
       {
         "name": "exif_get_sshort",
-        "start": 144592,
-        "end": 144737
+        "start": 104272,
+        "end": 104318
       },
       {
         "name": "exif_set_sshort",
-        "start": 144752,
-        "end": 144901
+        "start": 104320,
+        "end": 104355
       },
       {
         "name": "exif_get_long",
-        "start": 144912,
-        "end": 145053
+        "start": 104368,
+        "end": 104450
       },
       {
         "name": "exif_set_long",
-        "start": 145056,
-        "end": 145237
+        "start": 104464,
+        "end": 104488
       },
       {
         "name": "exif_get_rational",
-        "start": 145248,
-        "end": 145552
+        "start": 104496,
+        "end": 104679
       },
       {
         "name": "exif_set_rational",
-        "start": 145552,
-        "end": 145900
+        "start": 104688,
+        "end": 104796
       },
       {
         "name": "exif_get_slong",
-        "start": 145904,
-        "end": 146045
+        "start": 104800,
+        "end": 104882
       },
       {
         "name": "exif_set_slong",
-        "start": 146048,
-        "end": 146229
+        "start": 104896,
+        "end": 104920
       },
       {
         "name": "exif_get_srational",
-        "start": 146240,
-        "end": 146544
+        "start": 104928,
+        "end": 105111
       },
       {
         "name": "exif_set_srational",
-        "start": 146544,
-        "end": 146892
+        "start": 105120,
+        "end": 105228
       },
       {
         "name": "exif_convert_utf16_to_utf8",
-        "start": 146896,
-        "end": 147462
+        "start": 105232,
+        "end": 105424
       },
       {
         "name": "exif_get_gps_tag_info",
-        "start": 147472,
-        "end": 147631
+        "start": 105424,
+        "end": 105471
       },
       {
         "name": "exif_mnote_data_apple_identify",
-        "start": 147632,
-        "end": 147757
+        "start": 105472,
+        "end": 105519
       },
       {
         "name": "exif_mnote_data_apple_new",
-        "start": 147760,
-        "end": 148022
+        "start": 105520,
+        "end": 105698
       },
       {
         "name": "exif_mnote_data_apple_free",
-        "start": 148032,
-        "end": 148361
+        "start": 105712,
+        "end": 105844
       },
       {
         "name": "exif_mnote_data_apple_load",
-        "start": 148368,
-        "end": 150180
+        "start": 105856,
+        "end": 106889
       },
       {
         "name": "exif_mnote_data_apple_set_offset",
-        "start": 150192,
-        "end": 150285
+        "start": 106896,
+        "end": 106910
       },
       {
         "name": "exif_mnote_data_apple_set_byte_order",
-        "start": 150288,
-        "end": 150683
+        "start": 106912,
+        "end": 107102
       },
       {
         "name": "exif_mnote_data_apple_count",
-        "start": 150688,
-        "end": 150785
+        "start": 107104,
+        "end": 107125
       },
       {
         "name": "exif_mnote_data_apple_get_id",
-        "start": 150800,
-        "end": 150925
+        "start": 107136,
+        "end": 107170
       },
       {
         "name": "exif_mnote_data_apple_get_name",
-        "start": 150928,
-        "end": 151057
+        "start": 107184,
+        "end": 107224
       },
       {
         "name": "exif_mnote_data_apple_get_title",
-        "start": 151072,
-        "end": 151201
+        "start": 107232,
+        "end": 107272
       },
       {
         "name": "exif_mnote_data_apple_get_description",
-        "start": 151216,
-        "end": 151345
+        "start": 107280,
+        "end": 107320
       },
       {
         "name": "exif_mnote_data_apple_get_value",
-        "start": 151360,
-        "end": 151503
+        "start": 107328,
+        "end": 107378
       },
       {
         "name": "mnote_apple_entry_get_value",
-        "start": 151504,
-        "end": 153818
+        "start": 107392,
+        "end": 108521
       },
       {
         "name": "mnote_apple_tag_get_name",
-        "start": 153824,
-        "end": 154040
+        "start": 108528,
+        "end": 108571
       },
       {
         "name": "mnote_apple_tag_get_title",
-        "start": 154048,
-        "end": 154307
+        "start": 108576,
+        "end": 108678
       },
       {
         "name": "mnote_apple_tag_get_description",
-        "start": 154320,
-        "end": 154667
+        "start": 108688,
+        "end": 108813
       },
       {
         "name": "exif_mnote_data_canon_identify",
-        "start": 154672,
-        "end": 155104
+        "start": 108816,
+        "end": 109018
       },
       {
         "name": "exif_mnote_data_canon_new",
-        "start": 155104,
-        "end": 155395
+        "start": 109024,
+        "end": 109221
       },
       {
         "name": "exif_mnote_data_canon_free",
-        "start": 155408,
-        "end": 155731
+        "start": 109232,
+        "end": 109370
       },
       {
         "name": "exif_mnote_data_canon_set_byte_order",
-        "start": 155744,
-        "end": 156144
+        "start": 109376,
+        "end": 109551
       },
       {
         "name": "exif_mnote_data_canon_set_offset",
-        "start": 156144,
-        "end": 156240
+        "start": 109552,
+        "end": 109569
       },
       {
         "name": "exif_mnote_data_canon_load",
-        "start": 156240,
-        "end": 158331
+        "start": 109584,
+        "end": 110920
       },
       {
         "name": "exif_mnote_data_canon_save",
-        "start": 158336,
-        "end": 159394
+        "start": 110928,
+        "end": 111583
       },
       {
         "name": "exif_mnote_data_canon_count",
-        "start": 159408,
-        "end": 159614
+        "start": 111584,
+        "end": 111668
       },
       {
         "name": "exif_mnote_data_canon_get_id",
-        "start": 159616,
-        "end": 159974
+        "start": 111680,
+        "end": 111805
       },
       {
         "name": "exif_mnote_data_canon_get_name",
-        "start": 159984,
-        "end": 160404
+        "start": 111808,
+        "end": 111973
       },
       {
         "name": "exif_mnote_data_canon_get_title",
-        "start": 160416,
-        "end": 160836
+        "start": 111984,
+        "end": 112149
       },
       {
         "name": "exif_mnote_data_canon_get_description",
-        "start": 160848,
-        "end": 161223
+        "start": 112160,
+        "end": 112311
       },
       {
         "name": "exif_mnote_data_canon_get_value",
-        "start": 161232,
-        "end": 161679
+        "start": 112320,
+        "end": 112499
       },
       {
         "name": "mnote_canon_entry_count_values",
-        "start": 161680,
-        "end": 161981
+        "start": 112512,
+        "end": 112621
       },
       {
         "name": "mnote_canon_entry_get_value",
-        "start": 161984,
-        "end": 167364
+        "start": 112624,
+        "end": 115626
       },
       {
         "name": "canon_search_table_value",
-        "start": 167376,
-        "end": 167940
+        "start": 115632,
+        "end": 115877
       },
       {
         "name": "canon_search_table_bitfield",
-        "start": 167952,
-        "end": 168901
+        "start": 115888,
+        "end": 116391
       },
       {
         "name": "mnote_canon_tag_get_name",
-        "start": 168912,
-        "end": 169091
+        "start": 116400,
+        "end": 116459
       },
       {
         "name": "mnote_canon_tag_get_name_sub",
-        "start": 169104,
-        "end": 169576
+        "start": 116464,
+        "end": 116593
       },
       {
         "name": "mnote_canon_tag_get_title",
-        "start": 169584,
-        "end": 169800
+        "start": 116608,
+        "end": 116710
       },
       {
         "name": "mnote_canon_tag_get_title_sub",
-        "start": 169808,
-        "end": 170325
+        "start": 116720,
+        "end": 116893
       },
       {
         "name": "mnote_canon_tag_get_description",
-        "start": 170336,
-        "end": 170610
+        "start": 116896,
+        "end": 117021
       },
       {
         "name": "exif_mnote_data_fuji_identify",
-        "start": 170624,
-        "end": 170738
+        "start": 117024,
+        "end": 117060
       },
       {
         "name": "exif_mnote_data_fuji_new",
-        "start": 170752,
-        "end": 171025
+        "start": 117072,
+        "end": 117261
       },
       {
         "name": "exif_mnote_data_fuji_free",
-        "start": 171040,
-        "end": 171363
+        "start": 117264,
+        "end": 117402
       },
       {
         "name": "exif_mnote_data_fuji_set_byte_order",
-        "start": 171376,
-        "end": 171776
+        "start": 117408,
+        "end": 117583
       },
       {
         "name": "exif_mnote_data_fuji_set_offset",
-        "start": 171776,
-        "end": 171872
+        "start": 117584,
+        "end": 117601
       },
       {
         "name": "exif_mnote_data_fuji_load",
-        "start": 171872,
-        "end": 173796
+        "start": 117616,
+        "end": 118780
       },
       {
         "name": "exif_mnote_data_fuji_save",
-        "start": 173808,
-        "end": 174702
+        "start": 118784,
+        "end": 119341
       },
       {
         "name": "exif_mnote_data_fuji_count",
-        "start": 174704,
-        "end": 174798
+        "start": 119344,
+        "end": 119362
       },
       {
         "name": "exif_mnote_data_fuji_get_id",
-        "start": 174800,
-        "end": 174922
+        "start": 119376,
+        "end": 119407
       },
       {
         "name": "exif_mnote_data_fuji_get_name",
-        "start": 174928,
-        "end": 175054
+        "start": 119408,
+        "end": 119445
       },
       {
         "name": "exif_mnote_data_fuji_get_title",
-        "start": 175056,
-        "end": 175182
+        "start": 119456,
+        "end": 119493
       },
       {
         "name": "exif_mnote_data_fuji_get_description",
-        "start": 175184,
-        "end": 175310
+        "start": 119504,
+        "end": 119541
       },
       {
         "name": "exif_mnote_data_fuji_get_value",
-        "start": 175312,
-        "end": 175459
+        "start": 119552,
+        "end": 119603
       },
       {
         "name": "mnote_fuji_entry_get_value",
-        "start": 175472,
-        "end": 178215
+        "start": 119616,
+        "end": 121056
       },
       {
         "name": "mnote_fuji_tag_get_name",
-        "start": 178224,
-        "end": 178407
+        "start": 121056,
+        "end": 121099
       },
       {
         "name": "mnote_fuji_tag_get_title",
-        "start": 178416,
-        "end": 178636
+        "start": 121104,
+        "end": 121206
       },
       {
         "name": "mnote_fuji_tag_get_description",
-        "start": 178640,
-        "end": 178921
+        "start": 121216,
+        "end": 121341
       },
       {
         "name": "exif_mnote_data_olympus_identify",
-        "start": 178928,
-        "end": 179491
+        "start": 121344,
+        "end": 121607
       },
       {
         "name": "exif_mnote_data_olympus_identify_variant",
-        "start": 179504,
-        "end": 179982
+        "start": 121616,
+        "end": 121790
       },
       {
         "name": "exif_mnote_data_olympus_new",
-        "start": 179984,
-        "end": 180257
+        "start": 121792,
+        "end": 121981
       },
       {
         "name": "exif_mnote_data_olympus_free",
-        "start": 180272,
-        "end": 180595
+        "start": 121984,
+        "end": 122122
       },
       {
         "name": "exif_mnote_data_olympus_set_byte_order",
-        "start": 180608,
-        "end": 181008
+        "start": 122128,
+        "end": 122303
       },
       {
         "name": "exif_mnote_data_olympus_set_offset",
-        "start": 181008,
-        "end": 181104
+        "start": 122304,
+        "end": 122321
       },
       {
         "name": "exif_mnote_data_olympus_load",
-        "start": 181104,
-        "end": 184744
+        "start": 122336,
+        "end": 124527
       },
       {
         "name": "exif_mnote_data_olympus_save",
-        "start": 184752,
-        "end": 186553
+        "start": 124528,
+        "end": 125600
       },
       {
         "name": "exif_mnote_data_olympus_count",
-        "start": 186560,
-        "end": 186654
+        "start": 125600,
+        "end": 125618
       },
       {
         "name": "exif_mnote_data_olympus_get_id",
-        "start": 186656,
-        "end": 186778
+        "start": 125632,
+        "end": 125663
       },
       {
         "name": "exif_mnote_data_olympus_get_name",
-        "start": 186784,
-        "end": 186910
+        "start": 125664,
+        "end": 125701
       },
       {
         "name": "exif_mnote_data_olympus_get_title",
-        "start": 186912,
-        "end": 187038
+        "start": 125712,
+        "end": 125749
       },
       {
         "name": "exif_mnote_data_olympus_get_description",
-        "start": 187040,
-        "end": 187166
+        "start": 125760,
+        "end": 125797
       },
       {
         "name": "exif_mnote_data_olympus_get_value",
-        "start": 187168,
-        "end": 187315
+        "start": 125808,
+        "end": 125859
       },
       {
         "name": "mnote_olympus_entry_get_value",
-        "start": 187328,
-        "end": 198361
+        "start": 125872,
+        "end": 131738
       },
       {
         "name": "mnote_olympus_tag_get_name",
-        "start": 198368,
-        "end": 198550
+        "start": 131744,
+        "end": 131803
       },
       {
         "name": "mnote_olympus_tag_get_title",
-        "start": 198560,
-        "end": 198778
+        "start": 131808,
+        "end": 131910
       },
       {
         "name": "mnote_olympus_tag_get_description",
-        "start": 198784,
-        "end": 199061
+        "start": 131920,
+        "end": 132041
       },
       {
         "name": "exif_mnote_data_pentax_identify",
-        "start": 199072,
-        "end": 199477
+        "start": 132048,
+        "end": 132173
       },
       {
         "name": "exif_mnote_data_pentax_new",
-        "start": 199488,
-        "end": 199761
+        "start": 132176,
+        "end": 132365
       },
       {
         "name": "exif_mnote_data_pentax_free",
-        "start": 199776,
-        "end": 200099
+        "start": 132368,
+        "end": 132506
       },
       {
         "name": "exif_mnote_data_pentax_set_byte_order",
-        "start": 200112,
-        "end": 200512
+        "start": 132512,
+        "end": 132687
       },
       {
         "name": "exif_mnote_data_pentax_set_offset",
-        "start": 200512,
-        "end": 200608
+        "start": 132688,
+        "end": 132705
       },
       {
         "name": "exif_mnote_data_pentax_load",
-        "start": 200608,
-        "end": 202966
+        "start": 132720,
+        "end": 134144
       },
       {
         "name": "exif_mnote_data_pentax_save",
-        "start": 202976,
-        "end": 204580
+        "start": 134144,
+        "end": 135114
       },
       {
         "name": "exif_mnote_data_pentax_count",
-        "start": 204592,
-        "end": 204686
+        "start": 135120,
+        "end": 135138
       },
       {
         "name": "exif_mnote_data_pentax_get_id",
-        "start": 204688,
-        "end": 204810
+        "start": 135152,
+        "end": 135183
       },
       {
         "name": "exif_mnote_data_pentax_get_name",
-        "start": 204816,
-        "end": 204942
+        "start": 135184,
+        "end": 135221
       },
       {
         "name": "exif_mnote_data_pentax_get_title",
-        "start": 204944,
-        "end": 205070
+        "start": 135232,
+        "end": 135269
       },
       {
         "name": "exif_mnote_data_pentax_get_description",
-        "start": 205072,
-        "end": 205198
+        "start": 135280,
+        "end": 135317
       },
       {
         "name": "exif_mnote_data_pentax_get_value",
-        "start": 205200,
-        "end": 205335
+        "start": 135328,
+        "end": 135370
       },
       {
         "name": "mnote_pentax_entry_get_value",
-        "start": 205344,
-        "end": 209744
+        "start": 135376,
+        "end": 137620
       },
       {
         "name": "mnote_pentax_tag_get_name",
-        "start": 209744,
-        "end": 209923
+        "start": 137632,
+        "end": 137691
       },
       {
         "name": "mnote_pentax_tag_get_title",
-        "start": 209936,
-        "end": 210152
+        "start": 137696,
+        "end": 137798
       },
       {
         "name": "mnote_pentax_tag_get_description",
-        "start": 210160,
-        "end": 210434
-      },
-      {
-        "name": "__afl_trace",
-        "start": 210448,
-        "end": 210504
-      },
-      {
-        "name": "write_error_with_location",
-        "start": 210512,
-        "end": 210711
-      },
-      {
-        "name": "__afl_persistent_loop",
-        "start": 210720,
-        "end": 210916
-      },
-      {
-        "name": "__afl_manual_init",
-        "start": 210928,
-        "end": 213608
-      },
-      {
-        "name": "__afl_auto_init",
-        "start": 213616,
-        "end": 213677
-      },
-      {
-        "name": "__early_forkserver",
-        "start": 213680,
-        "end": 213758
-      },
-      {
-        "name": "__afl_auto_early",
-        "start": 213760,
-        "end": 213824
-      },
-      {
-        "name": "__afl_map_shm",
-        "start": 213824,
-        "end": 215903
-      },
-      {
-        "name": "__afl_auto_second",
-        "start": 215904,
-        "end": 216233
-      },
-      {
-        "name": "__afl_auto_first",
-        "start": 216240,
-        "end": 216271
-      },
-      {
-        "name": "__sanitizer_cov_trace_pc_guard",
-        "start": 216272,
-        "end": 216288
-      },
-      {
-        "name": "__sanitizer_cov_trace_pc_guard_init",
-        "start": 216288,
-        "end": 217568
-      },
-      {
-        "name": "__cmplog_ins_hook1",
-        "start": 217568,
-        "end": 217569
-      },
-      {
-        "name": "__cmplog_ins_hook2",
-        "start": 217584,
-        "end": 217955
-      },
-      {
-        "name": "__cmplog_ins_hook4",
-        "start": 217968,
-        "end": 218345
-      },
-      {
-        "name": "__cmplog_ins_hook8",
-        "start": 218352,
-        "end": 218726
-      },
-      {
-        "name": "__cmplog_ins_hookN",
-        "start": 218736,
-        "end": 219185
-      },
-      {
-        "name": "__cmplog_ins_hook16",
-        "start": 219200,
-        "end": 219594
-      },
-      {
-        "name": "__sanitizer_cov_trace_cmp1",
-        "start": 219600,
-        "end": 219601
-      },
-      {
-        "name": "__sanitizer_cov_trace_const_cmp1",
-        "start": 219616,
-        "end": 219617
-      },
-      {
-        "name": "__sanitizer_cov_trace_cmp2",
-        "start": 219632,
-        "end": 219639
-      },
-      {
-        "name": "__sanitizer_cov_trace_const_cmp2",
-        "start": 219648,
-        "end": 219655
-      },
-      {
-        "name": "__sanitizer_cov_trace_cmp4",
-        "start": 219664,
-        "end": 220028
-      },
-      {
-        "name": "__sanitizer_cov_trace_const_cmp4",
-        "start": 220032,
-        "end": 220396
-      },
-      {
-        "name": "__sanitizer_cov_trace_cmp8",
-        "start": 220400,
-        "end": 220761
-      },
-      {
-        "name": "__sanitizer_cov_trace_const_cmp8",
-        "start": 220768,
-        "end": 221129
-      },
-      {
-        "name": "__sanitizer_cov_trace_cmp16",
-        "start": 221136,
-        "end": 221514
-      },
-      {
-        "name": "__sanitizer_cov_trace_const_cmp16",
-        "start": 221520,
-        "end": 221898
-      },
-      {
-        "name": "__sanitizer_cov_trace_switch",
-        "start": 221904,
-        "end": 222390
-      },
-      {
-        "name": "__asan_region_is_poisoned",
-        "start": 222400,
-        "end": 222403
-      },
-      {
-        "name": "__cmplog_rtn_hook_strn",
-        "start": 222416,
-        "end": 223201
-      },
-      {
-        "name": "__cmplog_rtn_hook_str",
-        "start": 223216,
-        "end": 223702
-      },
-      {
-        "name": "__cmplog_rtn_hook",
-        "start": 223712,
-        "end": 224385
-      },
-      {
-        "name": "__cmplog_rtn_hook_n",
-        "start": 224400,
-        "end": 224405
-      },
-      {
-        "name": "__cmplog_rtn_gcc_stdstring_cstring",
-        "start": 224416,
-        "end": 224700
-      },
-      {
-        "name": "__cmplog_rtn_gcc_stdstring_stdstring",
-        "start": 224704,
-        "end": 225003
-      },
-      {
-        "name": "__cmplog_rtn_llvm_stdstring_cstring",
-        "start": 225008,
-        "end": 225291
-      },
-      {
-        "name": "__cmplog_rtn_llvm_stdstring_stdstring",
-        "start": 225296,
-        "end": 225593
-      },
-      {
-        "name": "__afl_coverage_off",
-        "start": 225600,
-        "end": 225644
-      },
-      {
-        "name": "__afl_coverage_on",
-        "start": 225648,
-        "end": 225712
-      },
-      {
-        "name": "__afl_coverage_discard",
-        "start": 225712,
-        "end": 225772
-      },
-      {
-        "name": "__afl_coverage_skip",
-        "start": 225776,
-        "end": 225894
-      },
-      {
-        "name": "__afl_coverage_interesting",
-        "start": 225904,
-        "end": 225921
-      },
-      {
-        "name": "__afl_set_persistent_mode",
-        "start": 225936,
-        "end": 225944
-      },
-      {
-        "name": "at_exit",
-        "start": 225952,
-        "end": 226005
-      },
-      {
-        "name": "__afl_map_shm_fuzz",
-        "start": 226016,
-        "end": 226298
-      },
-      {
-        "name": "send_forkserver_error",
-        "start": 226304,
-        "end": 226342
+        "start": 137808,
+        "end": 137929
       },
       {
         "name": "__libc_csu_init",
-        "start": 226352,
-        "end": 226453
+        "start": 137936,
+        "end": 138037
       },
       {
         "name": "__libc_csu_fini",
-        "start": 226464,
-        "end": 226469
+        "start": 138048,
+        "end": 138053
       }
     ],
-    "line_map_size": 13807,
+    "line_map_size": 8506,
     "changed_path_count": 1,
     "mapped_path_count": 1,
     "covered_path_count": 1,
     "function_covered_path_count": 1,
     "compiled_files": [
-      "./include/snapshot-inl.h",
-      "./include/xxhash.h",
-      "/src/aflplusplus/utils/aflpp_driver/aflpp_driver.c",
       "/src/exif_from_data_fuzzer.cc",
       "/src/libexif/libexif/apple/exif-mnote-data-apple.c",
       "/src/libexif/libexif/apple/mnote-apple-entry.c",
@@ -1458,19 +1180,18 @@
       "/src/libexif/libexif/pentax/exif-mnote-data-pentax.c",
       "/src/libexif/libexif/pentax/mnote-pentax-entry.c",
       "/src/libexif/libexif/pentax/mnote-pentax-tag.c",
-      "/usr/include/stdlib.h",
       "/usr/include/x86_64-linux-gnu/bits/stdlib-bsearch.h",
-      "llvm_mode/instrumentation/afl-compiler-rt.o.c"
+      "/usr/local/src/vdentify_standalone_driver.c"
     ],
     "changed_ranges": [
       {
-        "start": 85126,
-        "end": 85145,
+        "start": 74292,
+        "end": 74310,
         "function": "exif_data_load_data"
       },
       {
-        "start": 85880,
-        "end": 85883,
+        "start": 74439,
+        "end": 74442,
         "function": "exif_data_load_data"
       }
     ],
@@ -1490,1429 +1211,1151 @@
   },
   "after": {
     "role": "after",
-    "unstripped_sha256": "sha256:813fb57a3fc475890873ecafddfa9189cfaa18b41a275a1d44797a2142831cff",
+    "unstripped_sha256": "sha256:288e75bb172ea633a5883b40fe64872e059b835499ffdd2dd2600157fe3ea057",
     "text": {
       "name": ".text",
-      "address": 74992,
-      "size": 151605,
-      "sha256": "sha256:748bba9f06907570274b343cca69dd81363de019be9829f9a6037035b5022f83"
+      "address": 70240,
+      "size": 67973,
+      "sha256": "sha256:559404fbfb358456862f603218705082b70dc9a5a019b131a842422e2ed92b48"
     },
     "functions": [
       {
         "name": "_start",
-        "start": 74992,
-        "end": 75039
+        "start": 70240,
+        "end": 70287
       },
       {
         "name": "LLVMFuzzerTestOneInput",
-        "start": 75232,
-        "end": 75626
+        "start": 70480,
+        "end": 70686
       },
       {
         "name": "_ZL9data_funcP12_ExifContentPv",
-        "start": 75632,
-        "end": 75681
+        "start": 70688,
+        "end": 70707
       },
       {
         "name": "_ZL10dump_valueP10_ExifEntryPv",
-        "start": 75696,
-        "end": 75763
-      },
-      {
-        "name": "sancov.module_ctor_trace_pc_guard",
-        "start": 75776,
-        "end": 75800
-      },
-      {
-        "name": "__asan_poison_memory_region",
-        "start": 75808,
-        "end": 75809
-      },
-      {
-        "name": "__asan_unpoison_memory_region",
-        "start": 75824,
-        "end": 75825
-      },
-      {
-        "name": "__decide_deferred_forkserver",
-        "start": 75840,
-        "end": 75893
-      },
-      {
-        "name": "LLVMFuzzerMutate",
-        "start": 75904,
-        "end": 75907
+        "start": 70720,
+        "end": 70757
       },
       {
         "name": "main",
-        "start": 75920,
-        "end": 76126
-      },
-      {
-        "name": "LLVMFuzzerRunDriver",
-        "start": 76128,
-        "end": 77469
-      },
-      {
-        "name": "ExecuteFilesOnyByOne",
-        "start": 77472,
-        "end": 77779
+        "start": 70768,
+        "end": 71075
       },
       {
         "name": "exif_content_new",
-        "start": 77792,
-        "end": 78024
+        "start": 71088,
+        "end": 71201
       },
       {
         "name": "exif_content_new_mem",
-        "start": 78032,
-        "end": 78248
+        "start": 71216,
+        "end": 71312
       },
       {
         "name": "exif_content_ref",
-        "start": 78256,
-        "end": 78351
+        "start": 71312,
+        "end": 71329
       },
       {
         "name": "exif_content_unref",
-        "start": 78352,
-        "end": 78465
+        "start": 71344,
+        "end": 71369
       },
       {
         "name": "exif_content_free",
-        "start": 78480,
-        "end": 78917
+        "start": 71376,
+        "end": 71533
       },
       {
         "name": "exif_content_dump",
-        "start": 78928,
-        "end": 79226
+        "start": 71536,
+        "end": 71706
       },
       {
         "name": "exif_content_add_entry",
-        "start": 79232,
-        "end": 79666
+        "start": 71712,
+        "end": 71911
       },
       {
         "name": "exif_content_get_entry",
-        "start": 79680,
-        "end": 79857
+        "start": 71920,
+        "end": 71974
       },
       {
         "name": "exif_content_remove_entry",
-        "start": 79872,
-        "end": 80395
+        "start": 71984,
+        "end": 72255
       },
       {
         "name": "exif_content_foreach_entry",
-        "start": 80400,
-        "end": 80657
+        "start": 72256,
+        "end": 72338
       },
       {
         "name": "exif_content_log",
-        "start": 80672,
-        "end": 80877
+        "start": 72352,
+        "end": 72433
       },
       {
         "name": "exif_content_get_ifd",
-        "start": 80880,
-        "end": 81143
+        "start": 72448,
+        "end": 72533
       },
       {
         "name": "exif_content_fix",
-        "start": 81152,
-        "end": 82718
+        "start": 72544,
+        "end": 73301
       },
       {
         "name": "exif_data_get_mnote_data",
-        "start": 82720,
-        "end": 82839
+        "start": 73312,
+        "end": 73339
       },
       {
         "name": "exif_data_new",
-        "start": 82848,
-        "end": 82920
+        "start": 73344,
+        "end": 73386
       },
       {
         "name": "exif_data_new_mem",
-        "start": 82928,
-        "end": 83429
+        "start": 73392,
+        "end": 73576
       },
       {
         "name": "exif_data_free",
-        "start": 83440,
-        "end": 84243
+        "start": 73584,
+        "end": 73812
       },
       {
         "name": "exif_data_set_option",
-        "start": 84256,
-        "end": 84353
+        "start": 73824,
+        "end": 73842
       },
       {
         "name": "exif_data_set_data_type",
-        "start": 84368,
-        "end": 84485
+        "start": 73856,
+        "end": 73879
       },
       {
         "name": "exif_data_new_from_data",
-        "start": 84496,
-        "end": 84594
+        "start": 73888,
+        "end": 73956
       },
       {
         "name": "exif_data_load_data",
-        "start": 84608,
-        "end": 86597
+        "start": 73968,
+        "end": 75264
       },
       {
         "name": "exif_data_load_data_content",
-        "start": 86608,
-        "end": 90121
+        "start": 75264,
+        "end": 77408
       },
       {
         "name": "interpret_maker_note",
-        "start": 90128,
-        "end": 91176
+        "start": 77408,
+        "end": 78048
       },
       {
         "name": "exif_data_fix",
-        "start": 91184,
-        "end": 91328
+        "start": 78048,
+        "end": 78283
       },
       {
         "name": "exif_data_save_data",
-        "start": 91328,
-        "end": 91897
+        "start": 78288,
+        "end": 78639
       },
       {
         "name": "exif_data_save_data_content",
-        "start": 91904,
-        "end": 95493
+        "start": 78640,
+        "end": 80885
       },
       {
         "name": "exif_data_new_from_file",
-        "start": 95504,
-        "end": 95590
+        "start": 80896,
+        "end": 80952
       },
       {
         "name": "exif_data_ref",
-        "start": 95600,
-        "end": 95696
+        "start": 80960,
+        "end": 80978
       },
       {
         "name": "exif_data_unref",
-        "start": 95696,
-        "end": 95810
+        "start": 80992,
+        "end": 81018
       },
       {
         "name": "exif_data_dump",
-        "start": 95824,
-        "end": 96656
+        "start": 81024,
+        "end": 81222
       },
       {
         "name": "exif_data_get_byte_order",
-        "start": 96656,
-        "end": 96753
+        "start": 81232,
+        "end": 81252
       },
       {
         "name": "exif_data_foreach_content",
-        "start": 96768,
-        "end": 96951
+        "start": 81264,
+        "end": 81340
       },
       {
         "name": "exif_data_set_byte_order",
-        "start": 96960,
-        "end": 97245
+        "start": 81344,
+        "end": 81471
       },
       {
         "name": "exif_data_log",
-        "start": 97248,
-        "end": 97459
+        "start": 81472,
+        "end": 81568
       },
       {
         "name": "exif_data_get_log",
-        "start": 97472,
-        "end": 97591
+        "start": 81568,
+        "end": 81595
       },
       {
         "name": "exif_data_option_get_name",
-        "start": 97600,
-        "end": 97759
+        "start": 81600,
+        "end": 81666
       },
       {
         "name": "exif_data_option_get_description",
-        "start": 97760,
-        "end": 97919
+        "start": 81680,
+        "end": 81746
       },
       {
         "name": "exif_data_unset_option",
-        "start": 97920,
-        "end": 98019
-      },
-      {
-        "name": "fix_func",
-        "start": 98032,
-        "end": 98464
+        "start": 81760,
+        "end": 81780
       },
       {
         "name": "exif_data_get_data_type",
-        "start": 98464,
-        "end": 98585
+        "start": 81792,
+        "end": 81820
       },
       {
         "name": "exif_data_load_data_thumbnail",
-        "start": 98592,
-        "end": 99178
+        "start": 81824,
+        "end": 82183
       },
       {
         "name": "cmp_func_intel",
-        "start": 99184,
-        "end": 99318
+        "start": 82192,
+        "end": 82250
       },
       {
         "name": "cmp_func_motorola",
-        "start": 99328,
-        "end": 99456
+        "start": 82256,
+        "end": 82308
       },
       {
         "name": "entry_set_byte_order",
-        "start": 99456,
-        "end": 99573
+        "start": 82320,
+        "end": 82360
       },
       {
         "name": "exif_entry_new",
-        "start": 99584,
-        "end": 99802
+        "start": 82368,
+        "end": 82476
       },
       {
         "name": "exif_entry_new_mem",
-        "start": 99808,
-        "end": 100010
+        "start": 82480,
+        "end": 82571
       },
       {
         "name": "exif_entry_ref",
-        "start": 100016,
-        "end": 100111
+        "start": 82576,
+        "end": 82593
       },
       {
         "name": "exif_entry_unref",
-        "start": 100112,
-        "end": 100308
+        "start": 82608,
+        "end": 82694
       },
       {
         "name": "exif_entry_free",
-        "start": 100320,
-        "end": 100515
+        "start": 82704,
+        "end": 82789
       },
       {
         "name": "exif_entry_fix",
-        "start": 100528,
-        "end": 104072
+        "start": 82800,
+        "end": 84749
       },
       {
         "name": "exif_entry_log",
-        "start": 104080,
-        "end": 104352
+        "start": 84752,
+        "end": 84935
       },
       {
         "name": "exif_entry_alloc",
-        "start": 104352,
-        "end": 104620
+        "start": 84944,
+        "end": 85051
       },
       {
         "name": "exif_entry_realloc",
-        "start": 104624,
-        "end": 104936
+        "start": 85056,
+        "end": 85177
       },
       {
         "name": "exif_entry_dump",
-        "start": 104944,
-        "end": 105277
+        "start": 85184,
+        "end": 85439
       },
       {
         "name": "exif_entry_get_value",
-        "start": 105280,
-        "end": 117114
+        "start": 85440,
+        "end": 92114
       },
       {
         "name": "exif_entry_format_value",
-        "start": 117120,
-        "end": 119720
+        "start": 92128,
+        "end": 93904
       },
       {
         "name": "exif_entry_initialize",
-        "start": 119728,
-        "end": 124968
+        "start": 93904,
+        "end": 96920
       },
       {
         "name": "exif_format_get_name",
-        "start": 124976,
-        "end": 125316
+        "start": 96928,
+        "end": 97029
       },
       {
         "name": "exif_format_get_size",
-        "start": 125328,
-        "end": 125625
+        "start": 97040,
+        "end": 97083
       },
       {
         "name": "exif_ifd_get_name",
-        "start": 125632,
-        "end": 125809
+        "start": 97088,
+        "end": 97138
       },
       {
         "name": "exif_loader_write_file",
-        "start": 125824,
-        "end": 126236
+        "start": 97152,
+        "end": 97362
       },
       {
         "name": "exif_loader_write",
-        "start": 126240,
-        "end": 129070
+        "start": 97376,
+        "end": 98812
       },
       {
         "name": "exif_loader_reset",
-        "start": 129072,
-        "end": 129219
+        "start": 98816,
+        "end": 98886
       },
       {
         "name": "exif_loader_new",
-        "start": 129232,
-        "end": 129421
+        "start": 98896,
+        "end": 98977
       },
       {
         "name": "exif_loader_new_mem",
-        "start": 129424,
-        "end": 129576
+        "start": 98992,
+        "end": 99060
       },
       {
         "name": "exif_loader_ref",
-        "start": 129584,
-        "end": 129676
+        "start": 99072,
+        "end": 99086
       },
       {
         "name": "exif_loader_unref",
-        "start": 129680,
-        "end": 129873
+        "start": 99088,
+        "end": 99193
       },
       {
         "name": "exif_loader_get_data",
-        "start": 129888,
-        "end": 130066
+        "start": 99200,
+        "end": 99281
       },
       {
         "name": "exif_loader_get_buf",
-        "start": 130080,
-        "end": 130401
+        "start": 99296,
+        "end": 99410
       },
       {
         "name": "exif_loader_log",
-        "start": 130416,
-        "end": 130543
+        "start": 99424,
+        "end": 99471
       },
       {
         "name": "exif_log_code_get_title",
-        "start": 130544,
-        "end": 130703
+        "start": 99472,
+        "end": 99538
       },
       {
         "name": "exif_log_code_get_message",
-        "start": 130704,
-        "end": 130863
+        "start": 99552,
+        "end": 99618
       },
       {
         "name": "exif_log_new_mem",
-        "start": 130864,
-        "end": 130998
+        "start": 99632,
+        "end": 99691
       },
       {
         "name": "exif_log_new",
-        "start": 131008,
-        "end": 131166
+        "start": 99696,
+        "end": 99771
       },
       {
         "name": "exif_log_ref",
-        "start": 131168,
-        "end": 131259
+        "start": 99776,
+        "end": 99789
       },
       {
         "name": "exif_log_unref",
-        "start": 131264,
-        "end": 131460
+        "start": 99792,
+        "end": 99848
       },
       {
         "name": "exif_log_free",
-        "start": 131472,
-        "end": 131654
+        "start": 99856,
+        "end": 99915
       },
       {
         "name": "exif_log_set_func",
-        "start": 131664,
-        "end": 131766
+        "start": 99920,
+        "end": 99939
       },
       {
         "name": "exif_log",
-        "start": 131776,
-        "end": 132019
+        "start": 99952,
+        "end": 100085
       },
       {
         "name": "exif_logv",
-        "start": 132032,
-        "end": 132167
+        "start": 100096,
+        "end": 100123
       },
       {
         "name": "exif_mem_new",
-        "start": 132176,
-        "end": 132400
+        "start": 100128,
+        "end": 100224
       },
       {
         "name": "exif_mem_ref",
-        "start": 132400,
-        "end": 132491
+        "start": 100224,
+        "end": 100237
       },
       {
         "name": "exif_mem_unref",
-        "start": 132496,
-        "end": 132623
+        "start": 100240,
+        "end": 100267
       },
       {
         "name": "exif_mem_free",
-        "start": 132624,
-        "end": 132742
+        "start": 100272,
+        "end": 100298
       },
       {
         "name": "exif_mem_alloc",
-        "start": 132752,
-        "end": 132927
+        "start": 100304,
+        "end": 100352
       },
       {
         "name": "exif_mem_realloc",
-        "start": 132928,
-        "end": 133051
+        "start": 100352,
+        "end": 100382
       },
       {
         "name": "exif_mem_new_default",
-        "start": 133056,
-        "end": 133208
+        "start": 100384,
+        "end": 100453
       },
       {
         "name": "exif_mem_alloc_func",
-        "start": 133216,
-        "end": 133263
+        "start": 100464,
+        "end": 100481
       },
       {
         "name": "exif_mem_realloc_func",
-        "start": 133264,
-        "end": 133306
+        "start": 100496,
+        "end": 100508
       },
       {
         "name": "exif_mem_free_func",
-        "start": 133312,
-        "end": 133352
+        "start": 100512,
+        "end": 100522
       },
       {
         "name": "exif_mnote_data_construct",
-        "start": 133360,
-        "end": 133549
+        "start": 100528,
+        "end": 100605
       },
       {
         "name": "exif_mnote_data_ref",
-        "start": 133552,
-        "end": 133666
+        "start": 100608,
+        "end": 100629
       },
       {
         "name": "exif_mnote_data_unref",
-        "start": 133680,
-        "end": 133968
+        "start": 100640,
+        "end": 100750
       },
       {
         "name": "exif_mnote_data_load",
-        "start": 133968,
-        "end": 134084
+        "start": 100752,
+        "end": 100775
       },
       {
         "name": "exif_mnote_data_save",
-        "start": 134096,
-        "end": 134212
+        "start": 100784,
+        "end": 100807
       },
       {
         "name": "exif_mnote_data_set_byte_order",
-        "start": 134224,
-        "end": 134340
+        "start": 100816,
+        "end": 100839
       },
       {
         "name": "exif_mnote_data_set_offset",
-        "start": 134352,
-        "end": 134468
+        "start": 100848,
+        "end": 100871
       },
       {
         "name": "exif_mnote_data_count",
-        "start": 134480,
-        "end": 134596
+        "start": 100880,
+        "end": 100905
       },
       {
         "name": "exif_mnote_data_get_id",
-        "start": 134608,
-        "end": 134726
+        "start": 100912,
+        "end": 100937
       },
       {
         "name": "exif_mnote_data_get_name",
-        "start": 134736,
-        "end": 134854
+        "start": 100944,
+        "end": 100969
       },
       {
         "name": "exif_mnote_data_get_title",
-        "start": 134864,
-        "end": 134982
+        "start": 100976,
+        "end": 101001
       },
       {
         "name": "exif_mnote_data_get_description",
-        "start": 134992,
-        "end": 135110
+        "start": 101008,
+        "end": 101033
       },
       {
         "name": "exif_mnote_data_get_value",
-        "start": 135120,
-        "end": 135239
+        "start": 101040,
+        "end": 101065
       },
       {
         "name": "exif_mnote_data_log",
-        "start": 135248,
-        "end": 135375
+        "start": 101072,
+        "end": 101119
       },
       {
         "name": "exif_tag_table_count",
-        "start": 135376,
-        "end": 135417
+        "start": 101120,
+        "end": 101131
       },
       {
         "name": "exif_tag_table_get_tag",
-        "start": 135424,
-        "end": 135534
+        "start": 101136,
+        "end": 101168
       },
       {
         "name": "exif_tag_table_get_name",
-        "start": 135536,
-        "end": 135648
+        "start": 101168,
+        "end": 101204
       },
       {
         "name": "exif_tag_get_name_in_ifd",
-        "start": 135648,
-        "end": 136514
+        "start": 101216,
+        "end": 101484
       },
       {
         "name": "exif_tag_get_title_in_ifd",
-        "start": 136528,
-        "end": 137435
+        "start": 101488,
+        "end": 101831
       },
       {
         "name": "exif_tag_get_description_in_ifd",
-        "start": 137440,
-        "end": 138474
+        "start": 101840,
+        "end": 102193
       },
       {
         "name": "exif_tag_get_name",
-        "start": 138480,
-        "end": 138813
+        "start": 102208,
+        "end": 102285
       },
       {
         "name": "exif_tag_get_title",
-        "start": 138816,
-        "end": 139149
+        "start": 102288,
+        "end": 102365
       },
       {
         "name": "exif_tag_get_description",
-        "start": 139152,
-        "end": 139485
+        "start": 102368,
+        "end": 102445
       },
       {
         "name": "exif_tag_from_name",
-        "start": 139488,
-        "end": 139739
+        "start": 102448,
+        "end": 102543
       },
       {
         "name": "exif_tag_get_support_level_in_ifd",
-        "start": 139744,
-        "end": 141570
+        "start": 102544,
+        "end": 103123
       },
       {
         "name": "exif_array_set_byte_order",
-        "start": 141584,
-        "end": 144387
+        "start": 103136,
+        "end": 104335
       },
       {
         "name": "exif_get_short",
-        "start": 144400,
-        "end": 144545
+        "start": 104336,
+        "end": 104382
       },
       {
         "name": "exif_set_short",
-        "start": 144560,
-        "end": 144709
+        "start": 104384,
+        "end": 104419
       },
       {
         "name": "exif_get_sshort",
-        "start": 144720,
-        "end": 144865
+        "start": 104432,
+        "end": 104478
       },
       {
         "name": "exif_set_sshort",
-        "start": 144880,
-        "end": 145029
+        "start": 104480,
+        "end": 104515
       },
       {
         "name": "exif_get_long",
-        "start": 145040,
-        "end": 145181
+        "start": 104528,
+        "end": 104610
       },
       {
         "name": "exif_set_long",
-        "start": 145184,
-        "end": 145365
+        "start": 104624,
+        "end": 104648
       },
       {
         "name": "exif_get_rational",
-        "start": 145376,
-        "end": 145680
+        "start": 104656,
+        "end": 104839
       },
       {
         "name": "exif_set_rational",
-        "start": 145680,
-        "end": 146028
+        "start": 104848,
+        "end": 104956
       },
       {
         "name": "exif_get_slong",
-        "start": 146032,
-        "end": 146173
+        "start": 104960,
+        "end": 105042
       },
       {
         "name": "exif_set_slong",
-        "start": 146176,
-        "end": 146357
+        "start": 105056,
+        "end": 105080
       },
       {
         "name": "exif_get_srational",
-        "start": 146368,
-        "end": 146672
+        "start": 105088,
+        "end": 105271
       },
       {
         "name": "exif_set_srational",
-        "start": 146672,
-        "end": 147020
+        "start": 105280,
+        "end": 105388
       },
       {
         "name": "exif_convert_utf16_to_utf8",
-        "start": 147024,
-        "end": 147590
+        "start": 105392,
+        "end": 105584
       },
       {
         "name": "exif_get_gps_tag_info",
-        "start": 147600,
-        "end": 147759
+        "start": 105584,
+        "end": 105631
       },
       {
         "name": "exif_mnote_data_apple_identify",
-        "start": 147760,
-        "end": 147885
+        "start": 105632,
+        "end": 105679
       },
       {
         "name": "exif_mnote_data_apple_new",
-        "start": 147888,
-        "end": 148150
+        "start": 105680,
+        "end": 105858
       },
       {
         "name": "exif_mnote_data_apple_free",
-        "start": 148160,
-        "end": 148489
+        "start": 105872,
+        "end": 106004
       },
       {
         "name": "exif_mnote_data_apple_load",
-        "start": 148496,
-        "end": 150308
+        "start": 106016,
+        "end": 107049
       },
       {
         "name": "exif_mnote_data_apple_set_offset",
-        "start": 150320,
-        "end": 150413
+        "start": 107056,
+        "end": 107070
       },
       {
         "name": "exif_mnote_data_apple_set_byte_order",
-        "start": 150416,
-        "end": 150811
+        "start": 107072,
+        "end": 107262
       },
       {
         "name": "exif_mnote_data_apple_count",
-        "start": 150816,
-        "end": 150913
+        "start": 107264,
+        "end": 107285
       },
       {
         "name": "exif_mnote_data_apple_get_id",
-        "start": 150928,
-        "end": 151053
+        "start": 107296,
+        "end": 107330
       },
       {
         "name": "exif_mnote_data_apple_get_name",
-        "start": 151056,
-        "end": 151185
+        "start": 107344,
+        "end": 107384
       },
       {
         "name": "exif_mnote_data_apple_get_title",
-        "start": 151200,
-        "end": 151329
+        "start": 107392,
+        "end": 107432
       },
       {
         "name": "exif_mnote_data_apple_get_description",
-        "start": 151344,
-        "end": 151473
+        "start": 107440,
+        "end": 107480
       },
       {
         "name": "exif_mnote_data_apple_get_value",
-        "start": 151488,
-        "end": 151631
+        "start": 107488,
+        "end": 107538
       },
       {
         "name": "mnote_apple_entry_get_value",
-        "start": 151632,
-        "end": 153946
+        "start": 107552,
+        "end": 108681
       },
       {
         "name": "mnote_apple_tag_get_name",
-        "start": 153952,
-        "end": 154168
+        "start": 108688,
+        "end": 108731
       },
       {
         "name": "mnote_apple_tag_get_title",
-        "start": 154176,
-        "end": 154435
+        "start": 108736,
+        "end": 108838
       },
       {
         "name": "mnote_apple_tag_get_description",
-        "start": 154448,
-        "end": 154795
+        "start": 108848,
+        "end": 108973
       },
       {
         "name": "exif_mnote_data_canon_identify",
-        "start": 154800,
-        "end": 155232
+        "start": 108976,
+        "end": 109178
       },
       {
         "name": "exif_mnote_data_canon_new",
-        "start": 155232,
-        "end": 155523
+        "start": 109184,
+        "end": 109381
       },
       {
         "name": "exif_mnote_data_canon_free",
-        "start": 155536,
-        "end": 155859
+        "start": 109392,
+        "end": 109530
       },
       {
         "name": "exif_mnote_data_canon_set_byte_order",
-        "start": 155872,
-        "end": 156272
+        "start": 109536,
+        "end": 109711
       },
       {
         "name": "exif_mnote_data_canon_set_offset",
-        "start": 156272,
-        "end": 156368
+        "start": 109712,
+        "end": 109729
       },
       {
         "name": "exif_mnote_data_canon_load",
-        "start": 156368,
-        "end": 158459
+        "start": 109744,
+        "end": 111080
       },
       {
         "name": "exif_mnote_data_canon_save",
-        "start": 158464,
-        "end": 159522
+        "start": 111088,
+        "end": 111743
       },
       {
         "name": "exif_mnote_data_canon_count",
-        "start": 159536,
-        "end": 159742
+        "start": 111744,
+        "end": 111828
       },
       {
         "name": "exif_mnote_data_canon_get_id",
-        "start": 159744,
-        "end": 160102
+        "start": 111840,
+        "end": 111965
       },
       {
         "name": "exif_mnote_data_canon_get_name",
-        "start": 160112,
-        "end": 160532
+        "start": 111968,
+        "end": 112133
       },
       {
         "name": "exif_mnote_data_canon_get_title",
-        "start": 160544,
-        "end": 160964
+        "start": 112144,
+        "end": 112309
       },
       {
         "name": "exif_mnote_data_canon_get_description",
-        "start": 160976,
-        "end": 161351
+        "start": 112320,
+        "end": 112471
       },
       {
         "name": "exif_mnote_data_canon_get_value",
-        "start": 161360,
-        "end": 161807
+        "start": 112480,
+        "end": 112659
       },
       {
         "name": "mnote_canon_entry_count_values",
-        "start": 161808,
-        "end": 162109
+        "start": 112672,
+        "end": 112781
       },
       {
         "name": "mnote_canon_entry_get_value",
-        "start": 162112,
-        "end": 167492
+        "start": 112784,
+        "end": 115786
       },
       {
         "name": "canon_search_table_value",
-        "start": 167504,
-        "end": 168068
+        "start": 115792,
+        "end": 116037
       },
       {
         "name": "canon_search_table_bitfield",
-        "start": 168080,
-        "end": 169029
+        "start": 116048,
+        "end": 116551
       },
       {
         "name": "mnote_canon_tag_get_name",
-        "start": 169040,
-        "end": 169219
+        "start": 116560,
+        "end": 116619
       },
       {
         "name": "mnote_canon_tag_get_name_sub",
-        "start": 169232,
-        "end": 169704
+        "start": 116624,
+        "end": 116753
       },
       {
         "name": "mnote_canon_tag_get_title",
-        "start": 169712,
-        "end": 169928
+        "start": 116768,
+        "end": 116870
       },
       {
         "name": "mnote_canon_tag_get_title_sub",
-        "start": 169936,
-        "end": 170453
+        "start": 116880,
+        "end": 117053
       },
       {
         "name": "mnote_canon_tag_get_description",
-        "start": 170464,
-        "end": 170738
+        "start": 117056,
+        "end": 117181
       },
       {
         "name": "exif_mnote_data_fuji_identify",
-        "start": 170752,
-        "end": 170866
+        "start": 117184,
+        "end": 117220
       },
       {
         "name": "exif_mnote_data_fuji_new",
-        "start": 170880,
-        "end": 171153
+        "start": 117232,
+        "end": 117421
       },
       {
         "name": "exif_mnote_data_fuji_free",
-        "start": 171168,
-        "end": 171491
+        "start": 117424,
+        "end": 117562
       },
       {
         "name": "exif_mnote_data_fuji_set_byte_order",
-        "start": 171504,
-        "end": 171904
+        "start": 117568,
+        "end": 117743
       },
       {
         "name": "exif_mnote_data_fuji_set_offset",
-        "start": 171904,
-        "end": 172000
+        "start": 117744,
+        "end": 117761
       },
       {
         "name": "exif_mnote_data_fuji_load",
-        "start": 172000,
-        "end": 173924
+        "start": 117776,
+        "end": 118940
       },
       {
         "name": "exif_mnote_data_fuji_save",
-        "start": 173936,
-        "end": 174830
+        "start": 118944,
+        "end": 119501
       },
       {
         "name": "exif_mnote_data_fuji_count",
-        "start": 174832,
-        "end": 174926
+        "start": 119504,
+        "end": 119522
       },
       {
         "name": "exif_mnote_data_fuji_get_id",
-        "start": 174928,
-        "end": 175050
+        "start": 119536,
+        "end": 119567
       },
       {
         "name": "exif_mnote_data_fuji_get_name",
-        "start": 175056,
-        "end": 175182
+        "start": 119568,
+        "end": 119605
       },
       {
         "name": "exif_mnote_data_fuji_get_title",
-        "start": 175184,
-        "end": 175310
+        "start": 119616,
+        "end": 119653
       },
       {
         "name": "exif_mnote_data_fuji_get_description",
-        "start": 175312,
-        "end": 175438
+        "start": 119664,
+        "end": 119701
       },
       {
         "name": "exif_mnote_data_fuji_get_value",
-        "start": 175440,
-        "end": 175587
+        "start": 119712,
+        "end": 119763
       },
       {
         "name": "mnote_fuji_entry_get_value",
-        "start": 175600,
-        "end": 178343
+        "start": 119776,
+        "end": 121216
       },
       {
         "name": "mnote_fuji_tag_get_name",
-        "start": 178352,
-        "end": 178535
+        "start": 121216,
+        "end": 121259
       },
       {
         "name": "mnote_fuji_tag_get_title",
-        "start": 178544,
-        "end": 178764
+        "start": 121264,
+        "end": 121366
       },
       {
         "name": "mnote_fuji_tag_get_description",
-        "start": 178768,
-        "end": 179049
+        "start": 121376,
+        "end": 121501
       },
       {
         "name": "exif_mnote_data_olympus_identify",
-        "start": 179056,
-        "end": 179619
+        "start": 121504,
+        "end": 121767
       },
       {
         "name": "exif_mnote_data_olympus_identify_variant",
-        "start": 179632,
-        "end": 180110
+        "start": 121776,
+        "end": 121950
       },
       {
         "name": "exif_mnote_data_olympus_new",
-        "start": 180112,
-        "end": 180385
+        "start": 121952,
+        "end": 122141
       },
       {
         "name": "exif_mnote_data_olympus_free",
-        "start": 180400,
-        "end": 180723
+        "start": 122144,
+        "end": 122282
       },
       {
         "name": "exif_mnote_data_olympus_set_byte_order",
-        "start": 180736,
-        "end": 181136
+        "start": 122288,
+        "end": 122463
       },
       {
         "name": "exif_mnote_data_olympus_set_offset",
-        "start": 181136,
-        "end": 181232
+        "start": 122464,
+        "end": 122481
       },
       {
         "name": "exif_mnote_data_olympus_load",
-        "start": 181232,
-        "end": 184872
+        "start": 122496,
+        "end": 124687
       },
       {
         "name": "exif_mnote_data_olympus_save",
-        "start": 184880,
-        "end": 186681
+        "start": 124688,
+        "end": 125760
       },
       {
         "name": "exif_mnote_data_olympus_count",
-        "start": 186688,
-        "end": 186782
+        "start": 125760,
+        "end": 125778
       },
       {
         "name": "exif_mnote_data_olympus_get_id",
-        "start": 186784,
-        "end": 186906
+        "start": 125792,
+        "end": 125823
       },
       {
         "name": "exif_mnote_data_olympus_get_name",
-        "start": 186912,
-        "end": 187038
+        "start": 125824,
+        "end": 125861
       },
       {
         "name": "exif_mnote_data_olympus_get_title",
-        "start": 187040,
-        "end": 187166
+        "start": 125872,
+        "end": 125909
       },
       {
         "name": "exif_mnote_data_olympus_get_description",
-        "start": 187168,
-        "end": 187294
+        "start": 125920,
+        "end": 125957
       },
       {
         "name": "exif_mnote_data_olympus_get_value",
-        "start": 187296,
-        "end": 187443
+        "start": 125968,
+        "end": 126019
       },
       {
         "name": "mnote_olympus_entry_get_value",
-        "start": 187456,
-        "end": 198489
+        "start": 126032,
+        "end": 131898
       },
       {
         "name": "mnote_olympus_tag_get_name",
-        "start": 198496,
-        "end": 198678
+        "start": 131904,
+        "end": 131963
       },
       {
         "name": "mnote_olympus_tag_get_title",
-        "start": 198688,
-        "end": 198906
+        "start": 131968,
+        "end": 132070
       },
       {
         "name": "mnote_olympus_tag_get_description",
-        "start": 198912,
-        "end": 199189
+        "start": 132080,
+        "end": 132201
       },
       {
         "name": "exif_mnote_data_pentax_identify",
-        "start": 199200,
-        "end": 199605
+        "start": 132208,
+        "end": 132333
       },
       {
         "name": "exif_mnote_data_pentax_new",
-        "start": 199616,
-        "end": 199889
+        "start": 132336,
+        "end": 132525
       },
       {
         "name": "exif_mnote_data_pentax_free",
-        "start": 199904,
-        "end": 200227
+        "start": 132528,
+        "end": 132666
       },
       {
         "name": "exif_mnote_data_pentax_set_byte_order",
-        "start": 200240,
-        "end": 200640
+        "start": 132672,
+        "end": 132847
       },
       {
         "name": "exif_mnote_data_pentax_set_offset",
-        "start": 200640,
-        "end": 200736
+        "start": 132848,
+        "end": 132865
       },
       {
         "name": "exif_mnote_data_pentax_load",
-        "start": 200736,
-        "end": 203094
+        "start": 132880,
+        "end": 134304
       },
       {
         "name": "exif_mnote_data_pentax_save",
-        "start": 203104,
-        "end": 204708
+        "start": 134304,
+        "end": 135274
       },
       {
         "name": "exif_mnote_data_pentax_count",
-        "start": 204720,
-        "end": 204814
+        "start": 135280,
+        "end": 135298
       },
       {
         "name": "exif_mnote_data_pentax_get_id",
-        "start": 204816,
-        "end": 204938
+        "start": 135312,
+        "end": 135343
       },
       {
         "name": "exif_mnote_data_pentax_get_name",
-        "start": 204944,
-        "end": 205070
+        "start": 135344,
+        "end": 135381
       },
       {
         "name": "exif_mnote_data_pentax_get_title",
-        "start": 205072,
-        "end": 205198
+        "start": 135392,
+        "end": 135429
       },
       {
         "name": "exif_mnote_data_pentax_get_description",
-        "start": 205200,
-        "end": 205326
+        "start": 135440,
+        "end": 135477
       },
       {
         "name": "exif_mnote_data_pentax_get_value",
-        "start": 205328,
-        "end": 205463
+        "start": 135488,
+        "end": 135530
       },
       {
         "name": "mnote_pentax_entry_get_value",
-        "start": 205472,
-        "end": 209872
+        "start": 135536,
+        "end": 137780
       },
       {
         "name": "mnote_pentax_tag_get_name",
-        "start": 209872,
-        "end": 210051
+        "start": 137792,
+        "end": 137851
       },
       {
         "name": "mnote_pentax_tag_get_title",
-        "start": 210064,
-        "end": 210280
+        "start": 137856,
+        "end": 137958
       },
       {
         "name": "mnote_pentax_tag_get_description",
-        "start": 210288,
-        "end": 210562
-      },
-      {
-        "name": "__afl_trace",
-        "start": 210576,
-        "end": 210632
-      },
-      {
-        "name": "write_error_with_location",
-        "start": 210640,
-        "end": 210839
-      },
-      {
-        "name": "__afl_persistent_loop",
-        "start": 210848,
-        "end": 211044
-      },
-      {
-        "name": "__afl_manual_init",
-        "start": 211056,
-        "end": 213736
-      },
-      {
-        "name": "__afl_auto_init",
-        "start": 213744,
-        "end": 213805
-      },
-      {
-        "name": "__early_forkserver",
-        "start": 213808,
-        "end": 213886
-      },
-      {
-        "name": "__afl_auto_early",
-        "start": 213888,
-        "end": 213952
-      },
-      {
-        "name": "__afl_map_shm",
-        "start": 213952,
-        "end": 216031
-      },
-      {
-        "name": "__afl_auto_second",
-        "start": 216032,
-        "end": 216361
-      },
-      {
-        "name": "__afl_auto_first",
-        "start": 216368,
-        "end": 216399
-      },
-      {
-        "name": "__sanitizer_cov_trace_pc_guard",
-        "start": 216400,
-        "end": 216416
-      },
-      {
-        "name": "__sanitizer_cov_trace_pc_guard_init",
-        "start": 216416,
-        "end": 217696
-      },
-      {
-        "name": "__cmplog_ins_hook1",
-        "start": 217696,
-        "end": 217697
-      },
-      {
-        "name": "__cmplog_ins_hook2",
-        "start": 217712,
-        "end": 218083
-      },
-      {
-        "name": "__cmplog_ins_hook4",
-        "start": 218096,
-        "end": 218473
-      },
-      {
-        "name": "__cmplog_ins_hook8",
-        "start": 218480,
-        "end": 218854
-      },
-      {
-        "name": "__cmplog_ins_hookN",
-        "start": 218864,
-        "end": 219313
-      },
-      {
-        "name": "__cmplog_ins_hook16",
-        "start": 219328,
-        "end": 219722
-      },
-      {
-        "name": "__sanitizer_cov_trace_cmp1",
-        "start": 219728,
-        "end": 219729
-      },
-      {
-        "name": "__sanitizer_cov_trace_const_cmp1",
-        "start": 219744,
-        "end": 219745
-      },
-      {
-        "name": "__sanitizer_cov_trace_cmp2",
-        "start": 219760,
-        "end": 219767
-      },
-      {
-        "name": "__sanitizer_cov_trace_const_cmp2",
-        "start": 219776,
-        "end": 219783
-      },
-      {
-        "name": "__sanitizer_cov_trace_cmp4",
-        "start": 219792,
-        "end": 220156
-      },
-      {
-        "name": "__sanitizer_cov_trace_const_cmp4",
-        "start": 220160,
-        "end": 220524
-      },
-      {
-        "name": "__sanitizer_cov_trace_cmp8",
-        "start": 220528,
-        "end": 220889
-      },
-      {
-        "name": "__sanitizer_cov_trace_const_cmp8",
-        "start": 220896,
-        "end": 221257
-      },
-      {
-        "name": "__sanitizer_cov_trace_cmp16",
-        "start": 221264,
-        "end": 221642
-      },
-      {
-        "name": "__sanitizer_cov_trace_const_cmp16",
-        "start": 221648,
-        "end": 222026
-      },
-      {
-        "name": "__sanitizer_cov_trace_switch",
-        "start": 222032,
-        "end": 222518
-      },
-      {
-        "name": "__asan_region_is_poisoned",
-        "start": 222528,
-        "end": 222531
-      },
-      {
-        "name": "__cmplog_rtn_hook_strn",
-        "start": 222544,
-        "end": 223329
-      },
-      {
-        "name": "__cmplog_rtn_hook_str",
-        "start": 223344,
-        "end": 223830
-      },
-      {
-        "name": "__cmplog_rtn_hook",
-        "start": 223840,
-        "end": 224513
-      },
-      {
-        "name": "__cmplog_rtn_hook_n",
-        "start": 224528,
-        "end": 224533
-      },
-      {
-        "name": "__cmplog_rtn_gcc_stdstring_cstring",
-        "start": 224544,
-        "end": 224828
-      },
-      {
-        "name": "__cmplog_rtn_gcc_stdstring_stdstring",
-        "start": 224832,
-        "end": 225131
-      },
-      {
-        "name": "__cmplog_rtn_llvm_stdstring_cstring",
-        "start": 225136,
-        "end": 225419
-      },
-      {
-        "name": "__cmplog_rtn_llvm_stdstring_stdstring",
-        "start": 225424,
-        "end": 225721
-      },
-      {
-        "name": "__afl_coverage_off",
-        "start": 225728,
-        "end": 225772
-      },
-      {
-        "name": "__afl_coverage_on",
-        "start": 225776,
-        "end": 225840
-      },
-      {
-        "name": "__afl_coverage_discard",
-        "start": 225840,
-        "end": 225900
-      },
-      {
-        "name": "__afl_coverage_skip",
-        "start": 225904,
-        "end": 226022
-      },
-      {
-        "name": "__afl_coverage_interesting",
-        "start": 226032,
-        "end": 226049
-      },
-      {
-        "name": "__afl_set_persistent_mode",
-        "start": 226064,
-        "end": 226072
-      },
-      {
-        "name": "at_exit",
-        "start": 226080,
-        "end": 226133
-      },
-      {
-        "name": "__afl_map_shm_fuzz",
-        "start": 226144,
-        "end": 226426
-      },
-      {
-        "name": "send_forkserver_error",
-        "start": 226432,
-        "end": 226470
+        "start": 137968,
+        "end": 138089
       },
       {
         "name": "__libc_csu_init",
-        "start": 226480,
-        "end": 226581
+        "start": 138096,
+        "end": 138197
       },
       {
         "name": "__libc_csu_fini",
-        "start": 226592,
-        "end": 226597
+        "start": 138208,
+        "end": 138213
       }
     ],
-    "line_map_size": 13825,
+    "line_map_size": 8519,
     "changed_path_count": 1,
     "mapped_path_count": 1,
     "covered_path_count": 1,
     "function_covered_path_count": 1,
     "compiled_files": [
-      "./include/snapshot-inl.h",
-      "./include/xxhash.h",
-      "/src/aflplusplus/utils/aflpp_driver/aflpp_driver.c",
       "/src/exif_from_data_fuzzer.cc",
       "/src/libexif/libexif/apple/exif-mnote-data-apple.c",
       "/src/libexif/libexif/apple/mnote-apple-entry.c",
@@ -2941,14 +2384,18 @@
       "/src/libexif/libexif/pentax/exif-mnote-data-pentax.c",
       "/src/libexif/libexif/pentax/mnote-pentax-entry.c",
       "/src/libexif/libexif/pentax/mnote-pentax-tag.c",
-      "/usr/include/stdlib.h",
       "/usr/include/x86_64-linux-gnu/bits/stdlib-bsearch.h",
-      "llvm_mode/instrumentation/afl-compiler-rt.o.c"
+      "/usr/local/src/vdentify_standalone_driver.c"
     ],
     "changed_ranges": [
       {
-        "start": 85561,
-        "end": 85711,
+        "start": 74665,
+        "end": 74747,
+        "function": "exif_data_load_data"
+      },
+      {
+        "start": 74755,
+        "end": 74800,
         "function": "exif_data_load_data"
       }
     ],

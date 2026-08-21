@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from vdentify.benchmark.build import (
+    _STANDALONE_DRIVER_ARCHIVE,
     BuildError,
     SourceMappingUnsupported,
     _binary_name,
@@ -229,6 +230,12 @@ def test_harness_build_drops_instrumentation_without_touching_compiler_flags(
     helper = tooling / "infra" / "helper.py"
     helper.parent.mkdir(parents=True)
     helper.touch()
+    dockerfile = tooling / "projects" / "example" / "Dockerfile"
+    dockerfile.parent.mkdir(parents=True)
+    dockerfile.write_text(
+        "FROM ghcr.io/aixcc-finals/base-builder:v1.3.0\nRUN true\n",
+        encoding="utf-8",
+    )
     source = tmp_path / "source"
     source.mkdir()
     destination = tmp_path / "binary"
@@ -278,22 +285,32 @@ def test_harness_build_drops_instrumentation_without_touching_compiler_flags(
     assert "--sanitizer" in build_command
     assert build_command[build_command.index("--sanitizer") + 1] == "none"
     assert "COVERAGE_FLAGS=" in build_command
-    # AFL++'s allowlist selects which functions to instrument; an allowlist
-    # with no entries matches nothing, so the pass rewrites nothing.
-    assert "AFL_LLVM_ALLOWLIST=/dev/null" in build_command
     # -pthread is the one thing the sanitizer carried that is not
     # instrumentation: -fsanitize=address and -fsanitize=fuzzer both link
     # libpthread, and a harness Makefile can be relying on that to resolve a
     # thread-using static library it links without naming -lpthread itself.
     assert "SANITIZER_FLAGS=-pthread" in build_command
-    # The engine stays AFL because compile_afl is the only engine script that
-    # leaves $LIB_FUZZING_ENGINE a plain archive path. compile_libfuzzer leaves
-    # -fsanitize=fuzzer, which instruments the whole target whenever a build.sh
-    # compiles and links in one command; compile_honggfuzz puts a
-    # -fsanitize-coverage= value back into COVERAGE_FLAGS; and --engine none
-    # populates nothing, so no harness gets a main.
+    # No engine at all. Every engine base-builder ships contributes more than an
+    # entry point: libfuzzer leaves -fsanitize=fuzzer in $LIB_FUZZING_ENGINE,
+    # honggfuzz puts -fsanitize-coverage= back into COVERAGE_FLAGS, and afl
+    # leaves an archive that is AFL++'s driver plus afl-compiler-rt.o -- measured
+    # at 34 __afl_* and 15 __sanitizer_cov_* strings in every binary built that
+    # way, in code the analysis then decompiles.
     assert "--engine" in build_command
-    assert build_command[build_command.index("--engine") + 1] == "afl"
+    assert build_command[build_command.index("--engine") + 1] == "none"
+    # With no engine script, nothing populates $LIB_FUZZING_ENGINE either, and a
+    # harness defines LLVMFuzzerTestOneInput rather than main. The standalone
+    # driver supplies exactly that entry point.
+    assert f"LIB_FUZZING_ENGINE={_STANDALONE_DRIVER_ARCHIVE}" in build_command
+    # One path, not two. A CMake-based project forwards
+    # $ENV{LIB_FUZZING_ENGINE} to the linker as a single filename, so naming a
+    # driver and a runtime object separately failed on the space between them.
+    engine_value = next(
+        argument.split("=", 1)[1]
+        for argument in build_command
+        if argument.startswith("LIB_FUZZING_ENGINE=")
+    )
+    assert " " not in engine_value
     # CFLAGS and CXXFLAGS remain the image defaults. Replacing them would drop
     # -gline-tables-only, and oracle extraction has no other way to map the
     # patch's source lines onto binary functions.
@@ -442,3 +459,133 @@ def test_failed_source_mapping_is_retried(tmp_path: Path, monkeypatch) -> None:
     assert not record.ok
     assert record.failure_stage == BuildError.__name__
     assert record.detail == "retried build"
+
+
+def test_the_standalone_driver_is_compiled_into_the_builder_image(
+    monkeypatch, tmp_path: Path,
+) -> None:
+    """The engine's whole job is an entry point, so the image has to carry one.
+
+    ``build_fuzzers`` resolves the project image by name and offers no option for
+    naming an extra linker input or mounting a file into that build, so the driver
+    is baked into the image under the same tag, after ``build_image`` replaces it.
+    """
+    from vdentify.benchmark.build import _standalone_driver_digest
+
+    workspace = BenchmarkWorkspace(tmp_path / "workspace")
+    workspace.ensure()
+    tooling = tmp_path / "tooling"
+    helper = tooling / "infra" / "helper.py"
+    helper.parent.mkdir(parents=True)
+    helper.touch()
+    dockerfile = tooling / "projects" / "example" / "Dockerfile"
+    dockerfile.parent.mkdir(parents=True)
+    dockerfile.write_text(
+        "FROM ghcr.io/aixcc-finals/base-builder:v1.3.0\nRUN true\n",
+        encoding="utf-8",
+    )
+    source = tmp_path / "source"
+    source.mkdir()
+    commands: list[list[str]] = []
+    dockerfiles: list[str] = []
+    case = BenchmarkCase(
+        case_id="a" * 16,
+        challenge_id="b" * 16,
+        kind="vulnerability",
+        project="example",
+        challenge_name="example",
+        repository_url="https://example.invalid/repo.git",
+        challenge_commit="c" * 40,
+        harness="fuzz",
+        fuzz_tooling_url="https://example.invalid/tooling.git",
+        fuzz_tooling_ref="main",
+    )
+
+    def run(command, **kwargs):
+        command_list = list(command)
+        commands.append(command_list)
+        if command_list[0] == "docker" and command_list[1] == "build":
+            context = Path(command_list[-1])
+            dockerfiles.append((context / "Dockerfile").read_text(encoding="utf-8"))
+            assert (context / "standalone_driver.c").is_file()
+        if "build_fuzzers" in command_list:
+            produced = tooling / "build" / "out" / case.project / case.harness
+            produced.parent.mkdir(parents=True)
+            produced.write_bytes(b"binary")
+        return SimpleNamespace(stdout="", stderr="", returncode=0)
+
+    monkeypatch.setattr(
+        "vdentify.benchmark.build._ensure_tooling", lambda *_args: tooling,
+    )
+    monkeypatch.setattr(
+        "vdentify.benchmark.build._helper_supports_option", lambda *_args: True,
+    )
+    monkeypatch.setattr("vdentify.benchmark.build._run", run)
+
+    _build_harness(
+        workspace,
+        case,
+        source=source,
+        source_key="source",
+        destination=tmp_path / "binary",
+        log_path=tmp_path / "build.log",
+    )
+
+    image_index = next(
+        index for index, command in enumerate(commands) if "build_image" in command
+    )
+    driver_index = next(
+        index
+        for index, command in enumerate(commands)
+        if command[0] == "docker" and command[1] == "build"
+    )
+    fuzzers_index = next(
+        index for index, command in enumerate(commands) if "build_fuzzers" in command
+    )
+    # The driver goes into the base image, and so has to precede build_image, which
+    # derives from it -- and build_fuzzers, which rebuilds the project image again
+    # with no option to skip it. A layer added to the project image is discarded
+    # before the link that needs it.
+    assert driver_index < image_index < fuzzers_index
+
+    dockerfile = dockerfiles[0]
+    built_tag = commands[driver_index][commands[driver_index].index("--tag") + 1]
+    # The base image keeps its upstream name, which is how the project rebuild
+    # inherits the driver without being told anything.
+    assert built_tag == "ghcr.io/aixcc-finals/base-builder:v1.3.0"
+    assert f"FROM {built_tag}\n" in dockerfile
+    # Without --load, buildx leaves the result in the builder cache while still
+    # logging "naming to <tag> done", and the tag keeps resolving to the old image.
+    assert "--load" in commands[driver_index]
+    assert _STANDALONE_DRIVER_ARCHIVE in dockerfile
+    # The conventional engine name, because a project need not use
+    # $LIB_FUZZING_ENGINE at all: systemd's meson.build resolves the engine with
+    # find_library('FuzzingEngine'), which searches for that library name.
+    assert _STANDALONE_DRIVER_ARCHIVE.endswith("/libFuzzingEngine.a")
+    # $CC, not a hardcoded compiler: base-builder sets it, and the archive has to
+    # be built by the same toolchain that will link it.
+    assert "$CC" in dockerfile
+
+    # The marker carries the driver digest, because the image tag cannot say
+    # whether the driver inside it is current.
+    markers = list(tooling.glob(".vdentify-driver-*"))
+    assert len(markers) == 1
+    assert markers[0].name.endswith(_standalone_driver_digest())
+
+
+def test_the_driver_supplies_main_and_nothing_else() -> None:
+    """A grep-level guard on the one file that decides what the engine contributes.
+
+    The point of replacing AFL's driver is that the entry point brings no
+    instrumentation with it. Anything that reintroduces a coverage or fork-server
+    symbol here puts it back into every analysed binary.
+    """
+    from vdentify.benchmark.build import _STANDALONE_DRIVER_SOURCE
+
+    driver = _STANDALONE_DRIVER_SOURCE.read_text(encoding="utf-8")
+
+    assert "int main(" in driver
+    assert "LLVMFuzzerTestOneInput" in driver
+    assert "__afl" not in driver
+    assert "sanitizer_cov" not in driver
+    assert "-fsanitize" not in driver

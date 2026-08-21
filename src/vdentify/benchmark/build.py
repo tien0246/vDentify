@@ -70,8 +70,6 @@ _IMAGE_LOCKS_GUARD = threading.Lock()
 #:   defines ``SANITIZER_FLAGS_address`` and friends but no
 #:   ``SANITIZER_FLAGS_none``.
 #: * ``COVERAGE_FLAGS=`` clears the image default ``-fsanitize=fuzzer-no-link``.
-#:   ``compile`` also clears it for the AFL engine, so this is belt and braces,
-#:   kept because the reason it must be empty does not depend on the engine.
 #: * ``SANITIZER_FLAGS=-pthread`` puts back the one thing the sanitizer was
 #:   carrying that is not instrumentation. ``-fsanitize=address`` and
 #:   ``-fsanitize=fuzzer`` both make clang link ``libpthread``, and a harness
@@ -79,36 +77,51 @@ _IMAGE_LOCKS_GUARD = threading.Lock()
 #:   ``-lpthread`` itself was relying on that. ``compile`` only falls back to
 #:   ``SANITIZER_FLAGS_${SANITIZER}`` when ``SANITIZER_FLAGS`` is unset, so
 #:   setting it here replaces an empty default rather than dropping any flag.
-#: * ``AFL_LLVM_ALLOWLIST`` is AFL++'s partial-instrumentation allowlist: only
-#:   functions matching an entry are instrumented. Pointing it at ``/dev/null``
-#:   gives an allowlist with no entries, so nothing matches and the pass rewrites
-#:   nothing, while ``afl-clang-fast`` still behaves as the driver expects.
 #:
-#: The remaining question is why the engine stays ``afl`` when the point is not
-#: to fuzz. ``compile`` sources ``compile_${FUZZING_ENGINE}``, and what those
-#: scripts leave in ``$LIB_FUZZING_ENGINE`` is what decides whether a project's
-#: own build instruments itself. ``compile_libfuzzer`` leaves the flag
-#: ``-fsanitize=fuzzer``, and a ``build.sh`` that compiles and links in one
-#: command -- the normal shape for a single-file harness that includes the
-#: library -- then instruments the whole target no matter what else is set.
-#: ``compile_honggfuzz`` puts a ``-fsanitize-coverage=`` value back into
-#: ``COVERAGE_FLAGS``, overriding the ``-e`` above. ``compile_afl`` leaves a
-#: plain archive path, which is a linker input wherever it lands and instruments
-#: nothing.
+#: The fourth route is the engine itself, and it is why the engine is ``none``.
+#: ``compile`` sources ``compile_${FUZZING_ENGINE}``, and every engine
+#: base-builder ships contributes more than an entry point:
+#: ``compile_libfuzzer`` leaves the flag ``-fsanitize=fuzzer`` in
+#: ``$LIB_FUZZING_ENGINE``, which instruments the whole target whenever a
+#: ``build.sh`` compiles and links in one command; ``compile_honggfuzz`` puts a
+#: ``-fsanitize-coverage=`` value back into ``COVERAGE_FLAGS``, overriding the
+#: ``-e`` above; ``compile_afl`` leaves a plain archive path that instruments
+#: nothing, but that archive is AFL++'s driver plus ``afl-compiler-rt.o``, whose
+#: code and string table then sit in the binary under analysis -- measured at 34
+#: ``__afl_*`` and 15 ``__sanitizer_cov_*`` strings in every case built that way.
 #:
-#: ``--engine none`` sources no script at all, which sounds better still, but
-#: then nothing populates ``$LIB_FUZZING_ENGINE`` and no harness has a ``main``.
-#: Naming AFL++'s driver and runtime objects by hand makes the value two
-#: whitespace-separated paths, and a CMake-based project forwards
-#: ``$ENV{LIB_FUZZING_ENGINE}`` to the linker as a single filename, so the build
-#: fails looking for a file whose name contains a space.
+#: ``--engine none`` sources no script, so nothing overwrites
+#: ``$LIB_FUZZING_ENGINE`` and nothing populates it either -- and a harness
+#: defines ``LLVMFuzzerTestOneInput``, not ``main``, so it will not link. The
+#: engine's whole remaining job is to supply that entry point, which is what
+#: ``standalone_driver.c`` is: it reads each path in ``argv`` and calls the
+#: harness once per file. It is compiled into the builder image as one archive by
+#: :func:`_add_standalone_driver`, and named here as a single path, because a
+#: CMake-based project forwards ``$ENV{LIB_FUZZING_ENGINE}`` to the linker as one
+#: filename -- naming AFL++'s driver and runtime objects separately made the value
+#: two whitespace-separated paths and the build failed looking for a file whose
+#: name contains a space.
 #:
 #: Nothing else is overridden. In particular ``CFLAGS`` keeps the image default
 #: ``-gline-tables-only``, which oracle extraction needs to map the patch's
 #: source lines onto binary functions.
+_STANDALONE_DRIVER_SOURCE = Path(__file__).with_name("standalone_driver.c")
+
+#: Where :func:`_add_standalone_driver` leaves the compiled entry point inside the
+#: builder image.
+#:
+#: The name is the conventional one an engine script would create, and both halves
+#: of it are load-bearing. ``$LIB_FUZZING_ENGINE`` names this path, which covers
+#: every project that passes that variable to its linker. But a project does not
+#: have to: systemd's ``meson.build`` calls ``find_library('FuzzingEngine')``, which
+#: searches the linker path for a library of that name and fails on anything else --
+#: a driver under a vDentify-specific name built eight of the ten cases and lost
+#: both systemd ones to ``cannot find -lFuzzingEngine``.
+_STANDALONE_DRIVER_ARCHIVE = "/usr/lib/libFuzzingEngine.a"
+
 _UNINSTRUMENTED_BUILD_ARGUMENTS: tuple[str, ...] = (
     "--engine",
-    "afl",
+    "none",
     "--sanitizer",
     "none",
     "-e",
@@ -116,8 +129,110 @@ _UNINSTRUMENTED_BUILD_ARGUMENTS: tuple[str, ...] = (
     "-e",
     "SANITIZER_FLAGS=-pthread",
     "-e",
-    "AFL_LLVM_ALLOWLIST=/dev/null",
+    f"LIB_FUZZING_ENGINE={_STANDALONE_DRIVER_ARCHIVE}",
 )
+
+
+def _standalone_driver_digest() -> str:
+    """Fingerprint the driver recipe, so a changed driver rebuilds the image.
+
+    The derived image carries the same tag as the base one, so nothing about the
+    tag says whether the driver inside it is current. This goes into the marker
+    file that decides whether the image build is skipped.
+    """
+    return hashlib.sha256(
+        _STANDALONE_DRIVER_SOURCE.read_bytes()
+        + _STANDALONE_DRIVER_ARCHIVE.encode(),
+    ).hexdigest()[:16]
+
+
+def _project_base_image(tooling: Path, project: str) -> str:
+    """Return the image a project's OSS-Fuzz Dockerfile builds ``FROM``.
+
+    The driver has to live in the base image rather than the project image.
+    ``helper.py build_fuzzers`` rebuilds the project image itself, with no option
+    to skip it, so a layer added to that image is discarded before the link that
+    needs it -- observed as a link failure against an archive whose creation had
+    just been verified. The project rebuild derives from this base, and
+    ``build_image --no-pull`` keeps the local copy, so the base is where an added
+    layer survives.
+    """
+    dockerfile = tooling / "projects" / project / "Dockerfile"
+    if not dockerfile.is_file():
+        msg = f"AIxCC tooling has no Dockerfile for {project}: {dockerfile}"
+        raise BuildError(msg)
+    for line in dockerfile.read_text(encoding="utf-8").splitlines():
+        stripped = line.strip()
+        if stripped.upper().startswith("FROM "):
+            return stripped.split()[1]
+    msg = f"{dockerfile} declares no FROM image"
+    raise BuildError(msg)
+
+
+def _add_standalone_driver(base_image: str, log_path: Path) -> None:
+    """Compile the standalone entry point into ``base_image``, keeping its tag.
+
+    Re-tagging in place is what lets ``build_image`` and ``build_fuzzers`` stay
+    plain ``helper.py`` calls: they resolve images by name, and neither offers an
+    option for naming an extra linker input or mounting a file into the build.
+
+    This rewrites a tag named after an upstream release, so the local
+    ``base-builder`` no longer matches the published one. The added layer is a
+    single archive under a vDentify-specific name, and re-pulling the tag restores
+    the published image.
+    """
+    with tempfile.TemporaryDirectory() as staging:
+        context = Path(staging)
+        shutil.copy2(_STANDALONE_DRIVER_SOURCE, context / "standalone_driver.c")
+        (context / "Dockerfile").write_text(
+            f"FROM {base_image}\n"
+            "COPY standalone_driver.c /usr/local/src/vdentify_standalone_driver.c\n"
+            "RUN cd /usr/local/src"
+            " && $CC -O1 -gline-tables-only -c vdentify_standalone_driver.c"
+            " -o vdentify_standalone_driver.o"
+            f" && ar rcs {_STANDALONE_DRIVER_ARCHIVE} vdentify_standalone_driver.o"
+            " && rm vdentify_standalone_driver.o vdentify_standalone_driver.c\n",
+            encoding="utf-8",
+        )
+        _run(
+            [
+                "docker",
+                "build",
+                "--platform",
+                "linux/amd64",
+                # Without --load, buildx leaves the result in the builder cache. It
+                # still logs "naming to <tag> done", and the tag still resolves --
+                # to the image that was there before.
+                "--load",
+                # --load takes a single image, and provenance/SBOM attestations make
+                # the result a manifest list instead.
+                "--provenance=false",
+                "--sbom=false",
+                "--tag",
+                base_image,
+                str(context),
+            ],
+            cwd=context,
+            log_path=log_path.with_suffix(".driver.log"),
+        )
+    # Fail here rather than inside the project's own link step, where a missing
+    # $LIB_FUZZING_ENGINE reads as the project's build being broken.
+    _run(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "--platform",
+            "linux/amd64",
+            "--entrypoint",
+            "test",
+            base_image,
+            "-f",
+            _STANDALONE_DRIVER_ARCHIVE,
+        ],
+        cwd=Path.cwd(),
+        log_path=log_path.with_suffix(".driver-check.log"),
+    )
 
 
 class BuildError(RuntimeError):
@@ -539,6 +654,20 @@ def _build_harness(
     )
 
     with build_lock:
+        # The marker carries the driver digest, not just the image tag, because the
+        # base image keeps its upstream name: the tag alone cannot say whether the
+        # driver inside it is the current one.
+        base_image = _project_base_image(tooling, case.project)
+        driver_marker = tooling / (
+            ".vdentify-driver-"
+            f"{base_image.replace('/', '_').replace(':', '_')}-"
+            f"{_standalone_driver_digest()}"
+        )
+        if not driver_marker.is_file():
+            # Before build_image, which derives from this base -- and before
+            # build_fuzzers, which rebuilds the project image again.
+            _add_standalone_driver(base_image, log_path)
+            driver_marker.touch()
         marker = tooling / f".vdentify-image-{case.project}-{image_tag}"
         if not marker.is_file():
             _run(

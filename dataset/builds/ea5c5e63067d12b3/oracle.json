@@ -7,1291 +7,1011 @@
   ],
   "before": {
     "role": "before",
-    "unstripped_sha256": "sha256:c1b1c6f6f5f85c8fe25848af4828c510b9b91c7c0058407e8483c54459bc7b71",
+    "unstripped_sha256": "sha256:1cd7cadb83c01364f0688109ab391de12d308119ba1c82679cb37f69408c6ed9",
     "text": {
       "name": ".text",
-      "address": 13264,
-      "size": 140981,
-      "sha256": "sha256:1dea282854810e1a4299b5f3aefe2fb8c731c449e9682eb7c4cf9003f30d7c34"
+      "address": 4416,
+      "size": 59557,
+      "sha256": "sha256:06d50e97a3fa02e342fe9dd2fa2897c49f6102308bb0dd6b7254e1852d14d5ea"
     },
     "functions": [
       {
         "name": "_start",
-        "start": 13264,
-        "end": 13311
-      },
-      {
-        "name": "__asan_poison_memory_region",
-        "start": 13504,
-        "end": 13505
-      },
-      {
-        "name": "__asan_unpoison_memory_region",
-        "start": 13520,
-        "end": 13521
-      },
-      {
-        "name": "__decide_deferred_forkserver",
-        "start": 13536,
-        "end": 13589
-      },
-      {
-        "name": "LLVMFuzzerMutate",
-        "start": 13600,
-        "end": 13603
+        "start": 4416,
+        "end": 4463
       },
       {
         "name": "main",
-        "start": 13616,
-        "end": 13822
-      },
-      {
-        "name": "LLVMFuzzerRunDriver",
-        "start": 13824,
-        "end": 15165
-      },
-      {
-        "name": "ExecuteFilesOnyByOne",
-        "start": 15168,
-        "end": 15475
+        "start": 4656,
+        "end": 4963
       },
       {
         "name": "LLVMFuzzerTestOneInput",
-        "start": 15488,
-        "end": 16475
-      },
-      {
-        "name": "sancov.module_ctor_trace_pc_guard",
-        "start": 16480,
-        "end": 16504
+        "start": 4976,
+        "end": 5518
       },
       {
         "name": "lzma_version_number",
-        "start": 16512,
-        "end": 16553
+        "start": 5520,
+        "end": 5531
       },
       {
         "name": "lzma_version_string",
-        "start": 16560,
-        "end": 16603
+        "start": 5536,
+        "end": 5549
       },
       {
         "name": "lzma_alloc",
-        "start": 16608,
-        "end": 16756
+        "start": 5552,
+        "end": 5601
       },
       {
         "name": "lzma_alloc_zero",
-        "start": 16768,
-        "end": 16974
+        "start": 5616,
+        "end": 5714
       },
       {
         "name": "lzma_free",
-        "start": 16976,
-        "end": 17109
+        "start": 5728,
+        "end": 5765
       },
       {
         "name": "lzma_bufcpy",
-        "start": 17120,
-        "end": 17299
+        "start": 5776,
+        "end": 5873
       },
       {
         "name": "lzma_next_filter_init",
-        "start": 17312,
-        "end": 17739
+        "start": 5888,
+        "end": 6068
       },
       {
         "name": "lzma_next_end",
-        "start": 17744,
-        "end": 18008
+        "start": 6080,
+        "end": 6192
       },
       {
         "name": "lzma_next_filter_update",
-        "start": 18016,
-        "end": 18166
+        "start": 6192,
+        "end": 6239
       },
       {
         "name": "lzma_strm_init",
-        "start": 18176,
-        "end": 18550
+        "start": 6240,
+        "end": 6420
       },
       {
         "name": "lzma_code",
-        "start": 18560,
-        "end": 20224
+        "start": 6432,
+        "end": 7057
       },
       {
         "name": "lzma_end",
-        "start": 20224,
-        "end": 20666
+        "start": 7072,
+        "end": 7265
       },
       {
         "name": "lzma_get_progress",
-        "start": 20672,
-        "end": 20796
+        "start": 7280,
+        "end": 7319
       },
       {
         "name": "lzma_get_check",
-        "start": 20800,
-        "end": 20903
+        "start": 7328,
+        "end": 7355
       },
       {
         "name": "lzma_memusage",
-        "start": 20912,
-        "end": 21112
+        "start": 7360,
+        "end": 7427
       },
       {
         "name": "lzma_memlimit_get",
-        "start": 21120,
-        "end": 21320
+        "start": 7440,
+        "end": 7507
       },
       {
         "name": "lzma_memlimit_set",
-        "start": 21328,
-        "end": 21514
+        "start": 7520,
+        "end": 7587
       },
       {
         "name": "lzma_stream_encoder",
-        "start": 21520,
-        "end": 21791
+        "start": 7600,
+        "end": 7705
       },
       {
         "name": "stream_encoder_init",
-        "start": 21792,
-        "end": 22505
+        "start": 7712,
+        "end": 8158
       },
       {
         "name": "stream_encode",
-        "start": 22512,
-        "end": 24169
+        "start": 8160,
+        "end": 9011
       },
       {
         "name": "stream_encoder_end",
-        "start": 24176,
-        "end": 24288
+        "start": 9024,
+        "end": 9106
       },
       {
         "name": "stream_encoder_update",
-        "start": 24288,
-        "end": 24800
+        "start": 9120,
+        "end": 9388
       },
       {
         "name": "lzma_stream_header_encode",
-        "start": 24800,
-        "end": 24995
+        "start": 9392,
+        "end": 9486
       },
       {
         "name": "lzma_stream_footer_encode",
-        "start": 25008,
-        "end": 25266
+        "start": 9488,
+        "end": 9612
       },
       {
         "name": "crc32_set_func",
-        "start": 25280,
-        "end": 25355
+        "start": 9616,
+        "end": 9691
       },
       {
         "name": "lzma_crc32",
-        "start": 25360,
-        "end": 25408
+        "start": 9696,
+        "end": 9710
       },
       {
         "name": "crc32_arch_optimized",
-        "start": 25408,
-        "end": 26895
+        "start": 9712,
+        "end": 10461
       },
       {
         "name": "lzma_crc32_generic",
-        "start": 26896,
-        "end": 28162
+        "start": 10464,
+        "end": 10756
       },
       {
         "name": "lzma_lzma_preset",
-        "start": 28176,
-        "end": 28761
+        "start": 10768,
+        "end": 11004
       },
       {
         "name": "lzma_block_compressed_size",
-        "start": 28768,
-        "end": 29247
+        "start": 11008,
+        "end": 11240
       },
       {
         "name": "lzma_block_unpadded_size",
-        "start": 29248,
-        "end": 29509
+        "start": 11248,
+        "end": 11368
       },
       {
         "name": "lzma_block_total_size",
-        "start": 29520,
-        "end": 29837
+        "start": 11376,
+        "end": 11513
       },
       {
         "name": "lzma_filters_copy",
-        "start": 29840,
-        "end": 31011
+        "start": 11520,
+        "end": 11992
       },
       {
         "name": "lzma_filters_free",
-        "start": 31024,
-        "end": 31281
+        "start": 12000,
+        "end": 12107
       },
       {
         "name": "lzma_validate_chain",
-        "start": 31296,
-        "end": 32426
+        "start": 12112,
+        "end": 12354
       },
       {
         "name": "lzma_raw_coder_init",
-        "start": 32432,
-        "end": 33946
+        "start": 12368,
+        "end": 13074
       },
       {
         "name": "lzma_raw_coder_memusage",
-        "start": 33952,
-        "end": 34577
+        "start": 13088,
+        "end": 13437
       },
       {
         "name": "lzma_index_init",
-        "start": 34592,
-        "end": 35340
+        "start": 13440,
+        "end": 13756
       },
       {
         "name": "lzma_index_end",
-        "start": 35344,
-        "end": 35510
+        "start": 13760,
+        "end": 13821
       },
       {
         "name": "index_stream_end",
-        "start": 35520,
-        "end": 35658
+        "start": 13824,
+        "end": 13880
       },
       {
         "name": "lzma_index_prealloc",
-        "start": 35664,
-        "end": 35721
+        "start": 13888,
+        "end": 13915
       },
       {
         "name": "lzma_index_memusage",
-        "start": 35728,
-        "end": 35912
+        "start": 13920,
+        "end": 14021
       },
       {
         "name": "lzma_index_memused",
-        "start": 35920,
-        "end": 36094
+        "start": 14032,
+        "end": 14128
       },
       {
         "name": "lzma_index_block_count",
-        "start": 36096,
-        "end": 36136
+        "start": 14128,
+        "end": 14138
       },
       {
         "name": "lzma_index_stream_count",
-        "start": 36144,
-        "end": 36183
+        "start": 14144,
+        "end": 14153
       },
       {
         "name": "lzma_index_size",
-        "start": 36192,
-        "end": 36264
+        "start": 14160,
+        "end": 14202
       },
       {
         "name": "lzma_index_total_size",
-        "start": 36272,
-        "end": 36312
+        "start": 14208,
+        "end": 14218
       },
       {
         "name": "lzma_index_stream_size",
-        "start": 36320,
-        "end": 36402
+        "start": 14224,
+        "end": 14276
       },
       {
         "name": "lzma_index_file_size",
-        "start": 36416,
-        "end": 36665
+        "start": 14288,
+        "end": 14408
       },
       {
         "name": "lzma_index_uncompressed_size",
-        "start": 36672,
-        "end": 36712
+        "start": 14416,
+        "end": 14426
       },
       {
         "name": "lzma_index_checks",
-        "start": 36720,
-        "end": 36830
+        "start": 14432,
+        "end": 14458
       },
       {
         "name": "lzma_index_padding_size",
-        "start": 36832,
-        "end": 36904
+        "start": 14464,
+        "end": 14506
       },
       {
         "name": "lzma_index_stream_flags",
-        "start": 36912,
-        "end": 37115
+        "start": 14512,
+        "end": 14603
       },
       {
         "name": "lzma_index_stream_padding",
-        "start": 37120,
-        "end": 37531
+        "start": 14608,
+        "end": 14816
       },
       {
         "name": "lzma_index_append",
-        "start": 37536,
-        "end": 38853
+        "start": 14816,
+        "end": 15545
       },
       {
         "name": "lzma_index_cat",
-        "start": 38864,
-        "end": 40233
+        "start": 15552,
+        "end": 16302
       },
       {
         "name": "index_cat_helper",
-        "start": 40240,
-        "end": 40894
+        "start": 16304,
+        "end": 16555
       },
       {
         "name": "lzma_index_dup",
-        "start": 40896,
-        "end": 43222
+        "start": 16560,
+        "end": 17673
       },
       {
         "name": "lzma_index_iter_init",
-        "start": 43232,
-        "end": 43292
+        "start": 17680,
+        "end": 17710
       },
       {
         "name": "lzma_index_iter_rewind",
-        "start": 43296,
-        "end": 43349
+        "start": 17712,
+        "end": 17735
       },
       {
         "name": "lzma_index_iter_next",
-        "start": 43360,
-        "end": 45330
+        "start": 17744,
+        "end": 18306
       },
       {
         "name": "iter_set_info",
-        "start": 45344,
-        "end": 46231
+        "start": 18320,
+        "end": 18881
       },
       {
         "name": "lzma_index_iter_locate",
-        "start": 46240,
-        "end": 47252
+        "start": 18896,
+        "end": 19116
       },
       {
         "name": "index_tree_node_end",
-        "start": 47264,
-        "end": 47472
+        "start": 19120,
+        "end": 19200
       },
       {
         "name": "lzma_stream_flags_compare",
-        "start": 47472,
-        "end": 47813
+        "start": 19200,
+        "end": 19329
       },
       {
         "name": "lzma_vli_size",
-        "start": 47824,
-        "end": 48007
+        "start": 19344,
+        "end": 19377
       },
       {
         "name": "lzma_block_encoder_init",
-        "start": 48016,
-        "end": 48559
+        "start": 19392,
+        "end": 19703
       },
       {
         "name": "block_encode",
-        "start": 48560,
-        "end": 49747
+        "start": 19712,
+        "end": 20216
       },
       {
         "name": "block_encoder_end",
-        "start": 49760,
-        "end": 49823
+        "start": 20224,
+        "end": 20257
       },
       {
         "name": "block_encoder_update",
-        "start": 49824,
-        "end": 49931
+        "start": 20272,
+        "end": 20298
       },
       {
         "name": "lzma_block_encoder",
-        "start": 49936,
-        "end": 50187
+        "start": 20304,
+        "end": 20402
       },
       {
         "name": "lzma_block_header_size",
-        "start": 50192,
-        "end": 51308
+        "start": 20416,
+        "end": 20696
       },
       {
         "name": "lzma_block_header_encode",
-        "start": 51312,
-        "end": 52263
+        "start": 20704,
+        "end": 21045
       },
       {
         "name": "lzma_filter_encoder_is_supported",
-        "start": 52272,
-        "end": 52531
+        "start": 21056,
+        "end": 21104
       },
       {
         "name": "lzma_filters_update",
-        "start": 52544,
-        "end": 52993
+        "start": 21104,
+        "end": 21272
       },
       {
         "name": "lzma_raw_encoder_memusage",
-        "start": 53008,
-        "end": 53058
+        "start": 21280,
+        "end": 21300
       },
       {
         "name": "lzma_raw_encoder_init",
-        "start": 53072,
-        "end": 53129
+        "start": 21312,
+        "end": 21335
       },
       {
         "name": "coder_find",
-        "start": 53136,
-        "end": 53464
+        "start": 21344,
+        "end": 21388
       },
       {
         "name": "lzma_raw_encoder",
-        "start": 53472,
-        "end": 53736
+        "start": 21392,
+        "end": 21503
       },
       {
         "name": "lzma_mt_block_size",
-        "start": 53744,
-        "end": 54576
+        "start": 21504,
+        "end": 21743
       },
       {
         "name": "lzma_properties_size",
-        "start": 54576,
-        "end": 55088
+        "start": 21744,
+        "end": 21831
       },
       {
         "name": "lzma_properties_encode",
-        "start": 55088,
-        "end": 55537
+        "start": 21840,
+        "end": 21919
       },
       {
         "name": "lzma_filter_flags_size",
-        "start": 55552,
-        "end": 55739
+        "start": 21920,
+        "end": 22003
       },
       {
         "name": "lzma_filter_flags_encode",
-        "start": 55744,
-        "end": 56188
+        "start": 22016,
+        "end": 22201
       },
       {
         "name": "lzma_index_encoder_init",
-        "start": 56192,
-        "end": 56547
+        "start": 22208,
+        "end": 22383
       },
       {
         "name": "index_encode",
-        "start": 56560,
-        "end": 57769
+        "start": 22384,
+        "end": 22974
       },
       {
         "name": "index_encoder_end",
-        "start": 57776,
-        "end": 57816
+        "start": 22976,
+        "end": 22986
       },
       {
         "name": "lzma_index_encoder",
-        "start": 57824,
-        "end": 58415
+        "start": 22992,
+        "end": 23260
       },
       {
         "name": "lzma_index_buffer_encode",
-        "start": 58416,
-        "end": 58748
+        "start": 23264,
+        "end": 23465
       },
       {
         "name": "lzma_vli_encode",
-        "start": 58752,
-        "end": 59249
+        "start": 23472,
+        "end": 23640
       },
       {
         "name": "lzma_check_is_supported",
-        "start": 59264,
-        "end": 59368
+        "start": 23648,
+        "end": 23676
       },
       {
         "name": "lzma_check_size",
-        "start": 59376,
-        "end": 59483
+        "start": 23680,
+        "end": 23709
       },
       {
         "name": "lzma_check_init",
-        "start": 59488,
-        "end": 59668
+        "start": 23712,
+        "end": 23764
       },
       {
         "name": "lzma_check_update",
-        "start": 59680,
-        "end": 59958
+        "start": 23776,
+        "end": 23896
       },
       {
         "name": "lzma_check_finish",
-        "start": 59968,
-        "end": 60145
+        "start": 23904,
+        "end": 23953
       },
       {
         "name": "lzma_tree",
-        "start": 60160,
-        "end": 60517
+        "start": 23968,
+        "end": 24054
       },
       {
         "name": "create_tree",
-        "start": 60528,
-        "end": 61122
+        "start": 24064,
+        "end": 24425
       },
       {
         "name": "compute_tree_checksum",
-        "start": 61136,
-        "end": 61509
+        "start": 24432,
+        "end": 24582
       },
       {
         "name": "crc64_set_func",
-        "start": 61520,
-        "end": 61595
+        "start": 24592,
+        "end": 24667
       },
       {
         "name": "lzma_crc64",
-        "start": 61600,
-        "end": 61648
+        "start": 24672,
+        "end": 24686
       },
       {
         "name": "crc64_arch_optimized",
-        "start": 61648,
-        "end": 63142
+        "start": 24688,
+        "end": 25459
       },
       {
         "name": "lzma_crc64_generic",
-        "start": 63152,
-        "end": 64030
+        "start": 25472,
+        "end": 25714
       },
       {
         "name": "lzma_sha256_init",
-        "start": 64032,
-        "end": 64098
+        "start": 25728,
+        "end": 25764
       },
       {
         "name": "lzma_sha256_update",
-        "start": 64112,
-        "end": 64372
+        "start": 25776,
+        "end": 25887
       },
       {
         "name": "process",
-        "start": 64384,
-        "end": 69076
+        "start": 25888,
+        "end": 30509
       },
       {
         "name": "lzma_sha256_finish",
-        "start": 69088,
-        "end": 69348
+        "start": 30512,
+        "end": 30649
       },
       {
         "name": "lzma_lzma_encode",
-        "start": 69360,
-        "end": 74427
+        "start": 30656,
+        "end": 33193
       },
       {
         "name": "rc_encode",
-        "start": 74432,
-        "end": 75523
+        "start": 33200,
+        "end": 33695
       },
       {
         "name": "lzma_lzma_encoder_reset",
-        "start": 75536,
-        "end": 77134
-      },
-      {
-        "name": "length_encoder_reset",
-        "start": 77136,
-        "end": 77599
+        "start": 33696,
+        "end": 34661
       },
       {
         "name": "lzma_lzma_encoder_create",
-        "start": 77600,
-        "end": 78361
+        "start": 34672,
+        "end": 35054
       },
       {
         "name": "lzma_lzma_encoder_init",
-        "start": 78368,
-        "end": 78419
+        "start": 35056,
+        "end": 35073
       },
       {
         "name": "lzma_encoder_init",
-        "start": 78432,
-        "end": 78557
+        "start": 35088,
+        "end": 35132
       },
       {
         "name": "lzma_lzma_encoder_memusage",
-        "start": 78560,
-        "end": 78958
+        "start": 35136,
+        "end": 35325
       },
       {
         "name": "lzma_lzma_lclppb_encode",
-        "start": 78960,
-        "end": 79233
+        "start": 35328,
+        "end": 35392
       },
       {
         "name": "lzma_lzma_props_encode",
-        "start": 79248,
-        "end": 79471
+        "start": 35392,
+        "end": 35460
       },
       {
         "name": "lzma_mode_is_supported",
-        "start": 79472,
-        "end": 79516
+        "start": 35472,
+        "end": 35486
       },
       {
         "name": "match",
-        "start": 79520,
-        "end": 80685
-      },
-      {
-        "name": "length",
-        "start": 80688,
-        "end": 81606
+        "start": 35488,
+        "end": 36454
       },
       {
         "name": "length_update_prices",
-        "start": 81616,
-        "end": 82631
+        "start": 36464,
+        "end": 36959
       },
       {
         "name": "lzma_encode",
-        "start": 82640,
-        "end": 82750
+        "start": 36960,
+        "end": 36989
       },
       {
         "name": "lzma_lzma_set_out_limit",
-        "start": 82752,
-        "end": 82875
+        "start": 36992,
+        "end": 37032
       },
       {
         "name": "lzma_lzma_optimum_fast",
-        "start": 82880,
-        "end": 85449
+        "start": 37040,
+        "end": 38080
       },
       {
         "name": "lzma_lzma_optimum_normal",
-        "start": 85456,
-        "end": 101454
+        "start": 38080,
+        "end": 45869
       },
       {
         "name": "lzma_lzma2_encoder_init",
-        "start": 101456,
-        "end": 101507
+        "start": 45872,
+        "end": 45889
       },
       {
         "name": "lzma2_encoder_init",
-        "start": 101520,
-        "end": 102075
+        "start": 45904,
+        "end": 46192
       },
       {
         "name": "lzma_lzma2_encoder_memusage",
-        "start": 102080,
-        "end": 102178
+        "start": 46192,
+        "end": 46218
       },
       {
         "name": "lzma_lzma2_props_encode",
-        "start": 102192,
-        "end": 102544
+        "start": 46224,
+        "end": 46378
       },
       {
         "name": "lzma_lzma2_block_size",
-        "start": 102544,
-        "end": 102696
+        "start": 46384,
+        "end": 46434
       },
       {
         "name": "lzma2_encode",
-        "start": 102704,
-        "end": 104539
+        "start": 46448,
+        "end": 47475
       },
       {
         "name": "lzma2_encoder_end",
-        "start": 104544,
-        "end": 104611
+        "start": 47488,
+        "end": 47525
       },
       {
         "name": "lzma2_encoder_options_update",
-        "start": 104624,
-        "end": 104990
+        "start": 47536,
+        "end": 47646
       },
       {
         "name": "lzma_delta_coder_init",
-        "start": 104992,
-        "end": 105397
+        "start": 47648,
+        "end": 47864
       },
       {
         "name": "delta_coder_end",
-        "start": 105408,
-        "end": 105471
+        "start": 47872,
+        "end": 47905
       },
       {
         "name": "lzma_delta_coder_memusage",
-        "start": 105472,
-        "end": 105653
+        "start": 47920,
+        "end": 47970
       },
       {
         "name": "lzma_delta_encoder_init",
-        "start": 105664,
-        "end": 105730
+        "start": 47984,
+        "end": 48016
       },
       {
         "name": "delta_encode",
-        "start": 105744,
-        "end": 106393
+        "start": 48016,
+        "end": 48326
       },
       {
         "name": "delta_encoder_update",
-        "start": 106400,
-        "end": 106448
+        "start": 48336,
+        "end": 48350
       },
       {
         "name": "lzma_delta_props_encode",
-        "start": 106448,
-        "end": 106577
+        "start": 48352,
+        "end": 48399
       },
       {
         "name": "lzma_simple_props_size",
-        "start": 106592,
-        "end": 106727
+        "start": 48400,
+        "end": 48426
       },
       {
         "name": "lzma_simple_props_encode",
-        "start": 106736,
-        "end": 106851
+        "start": 48432,
+        "end": 48453
       },
       {
         "name": "lzma_simple_x86_encoder_init",
-        "start": 106864,
-        "end": 107022
+        "start": 48464,
+        "end": 48536
       },
       {
         "name": "lzma_bcj_x86_encode",
-        "start": 107024,
-        "end": 107108
+        "start": 48544,
+        "end": 48594
       },
       {
         "name": "x86_code",
-        "start": 107120,
-        "end": 108228
+        "start": 48608,
+        "end": 49079
       },
       {
         "name": "lzma_simple_x86_decoder_init",
-        "start": 108240,
-        "end": 108398
+        "start": 49088,
+        "end": 49160
       },
       {
         "name": "lzma_bcj_x86_decode",
-        "start": 108400,
-        "end": 108481
+        "start": 49168,
+        "end": 49215
       },
       {
         "name": "lzma_simple_powerpc_encoder_init",
-        "start": 108496,
-        "end": 108565
+        "start": 49216,
+        "end": 49251
       },
       {
         "name": "lzma_simple_powerpc_decoder_init",
-        "start": 108576,
-        "end": 108645
+        "start": 49264,
+        "end": 49299
       },
       {
         "name": "powerpc_code",
-        "start": 108656,
-        "end": 109130
+        "start": 49312,
+        "end": 49514
       },
       {
         "name": "lzma_simple_ia64_encoder_init",
-        "start": 109136,
-        "end": 109205
+        "start": 49520,
+        "end": 49555
       },
       {
         "name": "lzma_simple_ia64_decoder_init",
-        "start": 109216,
-        "end": 109285
+        "start": 49568,
+        "end": 49603
       },
       {
         "name": "ia64_code",
-        "start": 109296,
-        "end": 110087
+        "start": 49616,
+        "end": 50009
       },
       {
         "name": "lzma_simple_arm_encoder_init",
-        "start": 110096,
-        "end": 110165
+        "start": 50016,
+        "end": 50051
       },
       {
         "name": "lzma_simple_arm_decoder_init",
-        "start": 110176,
-        "end": 110245
+        "start": 50064,
+        "end": 50099
       },
       {
         "name": "arm_code",
-        "start": 110256,
-        "end": 110637
+        "start": 50112,
+        "end": 50258
       },
       {
         "name": "lzma_simple_armthumb_encoder_init",
-        "start": 110640,
-        "end": 110709
+        "start": 50272,
+        "end": 50307
       },
       {
         "name": "lzma_simple_armthumb_decoder_init",
-        "start": 110720,
-        "end": 110789
+        "start": 50320,
+        "end": 50355
       },
       {
         "name": "armthumb_code",
-        "start": 110800,
-        "end": 111221
+        "start": 50368,
+        "end": 50575
       },
       {
         "name": "lzma_simple_arm64_encoder_init",
-        "start": 111232,
-        "end": 111301
+        "start": 50576,
+        "end": 50611
       },
       {
         "name": "lzma_bcj_arm64_encode",
-        "start": 111312,
-        "end": 111758
+        "start": 50624,
+        "end": 50845
       },
       {
         "name": "arm64_code",
-        "start": 111760,
-        "end": 112333
+        "start": 50848,
+        "end": 51098
       },
       {
         "name": "lzma_simple_arm64_decoder_init",
-        "start": 112336,
-        "end": 112405
+        "start": 51104,
+        "end": 51139
       },
       {
         "name": "lzma_bcj_arm64_decode",
-        "start": 112416,
-        "end": 112873
+        "start": 51152,
+        "end": 51378
       },
       {
         "name": "lzma_simple_sparc_encoder_init",
-        "start": 112880,
-        "end": 112949
+        "start": 51392,
+        "end": 51427
       },
       {
         "name": "lzma_simple_sparc_decoder_init",
-        "start": 112960,
-        "end": 113029
+        "start": 51440,
+        "end": 51475
       },
       {
         "name": "sparc_code",
-        "start": 113040,
-        "end": 113587
+        "start": 51488,
+        "end": 51715
       },
       {
         "name": "lzma_simple_riscv_encoder_init",
-        "start": 113600,
-        "end": 113669
+        "start": 51728,
+        "end": 51763
       },
       {
         "name": "riscv_encode",
-        "start": 113680,
-        "end": 114563
+        "start": 51776,
+        "end": 52250
       },
       {
         "name": "lzma_bcj_riscv_encode",
-        "start": 114576,
-        "end": 114632
+        "start": 52256,
+        "end": 52279
       },
       {
         "name": "lzma_simple_riscv_decoder_init",
-        "start": 114640,
-        "end": 114709
+        "start": 52288,
+        "end": 52323
       },
       {
         "name": "riscv_decode",
-        "start": 114720,
-        "end": 115527
+        "start": 52336,
+        "end": 52806
       },
       {
         "name": "lzma_bcj_riscv_decode",
-        "start": 115536,
-        "end": 115592
+        "start": 52816,
+        "end": 52839
       },
       {
         "name": "lzma_lz_encoder_memusage",
-        "start": 115600,
-        "end": 115780
+        "start": 52848,
+        "end": 52956
       },
       {
         "name": "lz_encoder_prepare",
-        "start": 115792,
-        "end": 116906
+        "start": 52960,
+        "end": 53538
       },
       {
         "name": "lzma_lz_encoder_init",
-        "start": 116912,
-        "end": 117944
+        "start": 53552,
+        "end": 54144
       },
       {
         "name": "lz_encode",
-        "start": 117952,
-        "end": 119023
+        "start": 54144,
+        "end": 54675
       },
       {
         "name": "lz_encoder_end",
-        "start": 119024,
-        "end": 119215
+        "start": 54688,
+        "end": 54788
       },
       {
         "name": "lz_encoder_update",
-        "start": 119216,
-        "end": 119405
+        "start": 54800,
+        "end": 54891
       },
       {
         "name": "lz_encoder_set_out_limit",
-        "start": 119408,
-        "end": 119537
+        "start": 54896,
+        "end": 54932
       },
       {
         "name": "lzma_mf_is_supported",
-        "start": 119552,
-        "end": 119693
+        "start": 54944,
+        "end": 54971
       },
       {
         "name": "lzma_mf_find",
-        "start": 119696,
-        "end": 120102
+        "start": 54976,
+        "end": 55179
       },
       {
         "name": "lzma_mf_hc3_find",
-        "start": 120112,
-        "end": 121850
+        "start": 55184,
+        "end": 55879
       },
       {
         "name": "lzma_mf_hc3_skip",
-        "start": 121856,
-        "end": 122253
+        "start": 55888,
+        "end": 56086
       },
       {
         "name": "lzma_mf_hc4_find",
-        "start": 122256,
-        "end": 124235
+        "start": 56096,
+        "end": 56913
       },
       {
         "name": "lzma_mf_hc4_skip",
-        "start": 124240,
-        "end": 124666
+        "start": 56928,
+        "end": 57161
       },
       {
         "name": "lzma_mf_bt2_find",
-        "start": 124672,
-        "end": 125901
+        "start": 57168,
+        "end": 57757
       },
       {
         "name": "lzma_mf_bt2_skip",
-        "start": 125904,
-        "end": 127089
+        "start": 57760,
+        "end": 58344
       },
       {
         "name": "lzma_mf_bt3_find",
-        "start": 127104,
-        "end": 129816
+        "start": 58352,
+        "end": 59631
       },
       {
         "name": "lzma_mf_bt3_skip",
-        "start": 129824,
-        "end": 131041
+        "start": 59632,
+        "end": 60245
       },
       {
         "name": "lzma_mf_bt4_find",
-        "start": 131056,
-        "end": 134052
+        "start": 60256,
+        "end": 61625
       },
       {
         "name": "lzma_mf_bt4_skip",
-        "start": 134064,
-        "end": 135377
+        "start": 61632,
+        "end": 62277
       },
       {
         "name": "normalize",
-        "start": 135392,
-        "end": 135705
+        "start": 62288,
+        "end": 62400
       },
       {
         "name": "lzma_simple_coder_init",
-        "start": 135712,
-        "end": 136278
+        "start": 62400,
+        "end": 62757
       },
       {
         "name": "simple_code",
-        "start": 136288,
-        "end": 138092
+        "start": 62768,
+        "end": 63779
       },
       {
         "name": "simple_coder_end",
-        "start": 138096,
-        "end": 138171
+        "start": 63792,
+        "end": 63837
       },
       {
         "name": "simple_coder_update",
-        "start": 138176,
-        "end": 138224
-      },
-      {
-        "name": "__afl_trace",
-        "start": 138224,
-        "end": 138280
-      },
-      {
-        "name": "write_error_with_location",
-        "start": 138288,
-        "end": 138487
-      },
-      {
-        "name": "__afl_persistent_loop",
-        "start": 138496,
-        "end": 138692
-      },
-      {
-        "name": "__afl_manual_init",
-        "start": 138704,
-        "end": 141384
-      },
-      {
-        "name": "__afl_auto_init",
-        "start": 141392,
-        "end": 141453
-      },
-      {
-        "name": "__early_forkserver",
-        "start": 141456,
-        "end": 141534
-      },
-      {
-        "name": "__afl_auto_early",
-        "start": 141536,
-        "end": 141600
-      },
-      {
-        "name": "__afl_map_shm",
-        "start": 141600,
-        "end": 143679
-      },
-      {
-        "name": "__afl_auto_second",
-        "start": 143680,
-        "end": 144009
-      },
-      {
-        "name": "__afl_auto_first",
-        "start": 144016,
-        "end": 144047
-      },
-      {
-        "name": "__sanitizer_cov_trace_pc_guard",
-        "start": 144048,
-        "end": 144064
-      },
-      {
-        "name": "__sanitizer_cov_trace_pc_guard_init",
-        "start": 144064,
-        "end": 145344
-      },
-      {
-        "name": "__cmplog_ins_hook1",
-        "start": 145344,
-        "end": 145345
-      },
-      {
-        "name": "__cmplog_ins_hook2",
-        "start": 145360,
-        "end": 145731
-      },
-      {
-        "name": "__cmplog_ins_hook4",
-        "start": 145744,
-        "end": 146121
-      },
-      {
-        "name": "__cmplog_ins_hook8",
-        "start": 146128,
-        "end": 146502
-      },
-      {
-        "name": "__cmplog_ins_hookN",
-        "start": 146512,
-        "end": 146961
-      },
-      {
-        "name": "__cmplog_ins_hook16",
-        "start": 146976,
-        "end": 147370
-      },
-      {
-        "name": "__sanitizer_cov_trace_cmp1",
-        "start": 147376,
-        "end": 147377
-      },
-      {
-        "name": "__sanitizer_cov_trace_const_cmp1",
-        "start": 147392,
-        "end": 147393
-      },
-      {
-        "name": "__sanitizer_cov_trace_cmp2",
-        "start": 147408,
-        "end": 147415
-      },
-      {
-        "name": "__sanitizer_cov_trace_const_cmp2",
-        "start": 147424,
-        "end": 147431
-      },
-      {
-        "name": "__sanitizer_cov_trace_cmp4",
-        "start": 147440,
-        "end": 147804
-      },
-      {
-        "name": "__sanitizer_cov_trace_const_cmp4",
-        "start": 147808,
-        "end": 148172
-      },
-      {
-        "name": "__sanitizer_cov_trace_cmp8",
-        "start": 148176,
-        "end": 148537
-      },
-      {
-        "name": "__sanitizer_cov_trace_const_cmp8",
-        "start": 148544,
-        "end": 148905
-      },
-      {
-        "name": "__sanitizer_cov_trace_cmp16",
-        "start": 148912,
-        "end": 149290
-      },
-      {
-        "name": "__sanitizer_cov_trace_const_cmp16",
-        "start": 149296,
-        "end": 149674
-      },
-      {
-        "name": "__sanitizer_cov_trace_switch",
-        "start": 149680,
-        "end": 150166
-      },
-      {
-        "name": "__asan_region_is_poisoned",
-        "start": 150176,
-        "end": 150179
-      },
-      {
-        "name": "__cmplog_rtn_hook_strn",
-        "start": 150192,
-        "end": 150977
-      },
-      {
-        "name": "__cmplog_rtn_hook_str",
-        "start": 150992,
-        "end": 151478
-      },
-      {
-        "name": "__cmplog_rtn_hook",
-        "start": 151488,
-        "end": 152161
-      },
-      {
-        "name": "__cmplog_rtn_hook_n",
-        "start": 152176,
-        "end": 152181
-      },
-      {
-        "name": "__cmplog_rtn_gcc_stdstring_cstring",
-        "start": 152192,
-        "end": 152476
-      },
-      {
-        "name": "__cmplog_rtn_gcc_stdstring_stdstring",
-        "start": 152480,
-        "end": 152779
-      },
-      {
-        "name": "__cmplog_rtn_llvm_stdstring_cstring",
-        "start": 152784,
-        "end": 153067
-      },
-      {
-        "name": "__cmplog_rtn_llvm_stdstring_stdstring",
-        "start": 153072,
-        "end": 153369
-      },
-      {
-        "name": "__afl_coverage_off",
-        "start": 153376,
-        "end": 153420
-      },
-      {
-        "name": "__afl_coverage_on",
-        "start": 153424,
-        "end": 153488
-      },
-      {
-        "name": "__afl_coverage_discard",
-        "start": 153488,
-        "end": 153548
-      },
-      {
-        "name": "__afl_coverage_skip",
-        "start": 153552,
-        "end": 153670
-      },
-      {
-        "name": "__afl_coverage_interesting",
-        "start": 153680,
-        "end": 153697
-      },
-      {
-        "name": "__afl_set_persistent_mode",
-        "start": 153712,
-        "end": 153720
-      },
-      {
-        "name": "at_exit",
-        "start": 153728,
-        "end": 153781
-      },
-      {
-        "name": "__afl_map_shm_fuzz",
-        "start": 153792,
-        "end": 154074
-      },
-      {
-        "name": "send_forkserver_error",
-        "start": 154080,
-        "end": 154118
+        "start": 63840,
+        "end": 63854
       },
       {
         "name": "__libc_csu_init",
-        "start": 154128,
-        "end": 154229
+        "start": 63856,
+        "end": 63957
       },
       {
         "name": "__libc_csu_fini",
-        "start": 154240,
-        "end": 154245
+        "start": 63968,
+        "end": 63973
       }
     ],
-    "line_map_size": 13594,
+    "line_map_size": 8231,
     "changed_path_count": 1,
     "mapped_path_count": 1,
     "covered_path_count": 1,
@@ -1303,9 +1023,6 @@
       "../../src/liblzma/rangecoder/price.h",
       "../../src/liblzma/rangecoder/range_encoder.h",
       "./fuzz_common.h",
-      "./include/snapshot-inl.h",
-      "./include/xxhash.h",
-      "/src/aflplusplus/utils/aflpp_driver/aflpp_driver.c",
       "/src/xz/src/liblzma/check/check.c",
       "/src/xz/src/liblzma/check/crc32_fast.c",
       "/src/xz/src/liblzma/check/crc64_fast.c",
@@ -1345,51 +1062,29 @@
       "/src/xz/src/liblzma/simple/sparc.c",
       "/src/xz/src/liblzma/simple/x86.c",
       "/src/xz/tests/ossfuzz/fuzz_encode_stream.c",
-      "/usr/include/stdlib.h",
       "/usr/local/lib/clang/18/include/cpuid.h",
+      "/usr/local/src/vdentify_standalone_driver.c",
       "check/crc_x86_clmul.h",
       "common/index.h",
       "common/stream_flags_common.h",
-      "llvm_mode/instrumentation/afl-compiler-rt.o.c",
       "lz/lz_encoder.h",
       "lzma/fastpos.h",
       "lzma/lzma_common.h"
     ],
     "changed_ranges": [
       {
-        "start": 60828,
-        "end": 60864,
-        "function": "create_tree"
-      },
-      {
-        "start": 61252,
-        "end": 61303,
+        "start": 24475,
+        "end": 24494,
         "function": "compute_tree_checksum"
       },
       {
-        "start": 61312,
-        "end": 61321,
-        "function": "compute_tree_checksum"
-      },
-      {
-        "start": 61325,
-        "end": 61361,
-        "function": "compute_tree_checksum"
-      },
-      {
-        "start": 61376,
-        "end": 61429,
-        "function": "compute_tree_checksum"
-      },
-      {
-        "start": 61440,
-        "end": 61491,
+        "start": 24512,
+        "end": 24571,
         "function": "compute_tree_checksum"
       }
     ],
     "changed_functions": [
-      "compute_tree_checksum",
-      "create_tree"
+      "compute_tree_checksum"
     ],
     "function_hints": [
       "compute_tree_checksum"
@@ -1404,1291 +1099,1011 @@
   },
   "after": {
     "role": "after",
-    "unstripped_sha256": "sha256:5771bc6e614efdbd4e196f5a4f88ef68594d4a2dea86ed9c52d08b784e428a63",
+    "unstripped_sha256": "sha256:34b5e5862a549d53dc1696a4c0464deebc00328c79aeb41d97a289152c6c8b87",
     "text": {
       "name": ".text",
-      "address": 13264,
-      "size": 140981,
-      "sha256": "sha256:507220b850e7a1fb78accc858eab3447261e8eab03c497ac2cca997f9812407e"
+      "address": 4416,
+      "size": 59557,
+      "sha256": "sha256:caddcdf60995fca22cbcb67aeb28365eeae46378b470d15d646fedbaf351dbfb"
     },
     "functions": [
       {
         "name": "_start",
-        "start": 13264,
-        "end": 13311
-      },
-      {
-        "name": "__asan_poison_memory_region",
-        "start": 13504,
-        "end": 13505
-      },
-      {
-        "name": "__asan_unpoison_memory_region",
-        "start": 13520,
-        "end": 13521
-      },
-      {
-        "name": "__decide_deferred_forkserver",
-        "start": 13536,
-        "end": 13589
-      },
-      {
-        "name": "LLVMFuzzerMutate",
-        "start": 13600,
-        "end": 13603
+        "start": 4416,
+        "end": 4463
       },
       {
         "name": "main",
-        "start": 13616,
-        "end": 13822
-      },
-      {
-        "name": "LLVMFuzzerRunDriver",
-        "start": 13824,
-        "end": 15165
-      },
-      {
-        "name": "ExecuteFilesOnyByOne",
-        "start": 15168,
-        "end": 15475
+        "start": 4656,
+        "end": 4963
       },
       {
         "name": "LLVMFuzzerTestOneInput",
-        "start": 15488,
-        "end": 16475
-      },
-      {
-        "name": "sancov.module_ctor_trace_pc_guard",
-        "start": 16480,
-        "end": 16504
+        "start": 4976,
+        "end": 5518
       },
       {
         "name": "lzma_version_number",
-        "start": 16512,
-        "end": 16553
+        "start": 5520,
+        "end": 5531
       },
       {
         "name": "lzma_version_string",
-        "start": 16560,
-        "end": 16603
+        "start": 5536,
+        "end": 5549
       },
       {
         "name": "lzma_alloc",
-        "start": 16608,
-        "end": 16756
+        "start": 5552,
+        "end": 5601
       },
       {
         "name": "lzma_alloc_zero",
-        "start": 16768,
-        "end": 16974
+        "start": 5616,
+        "end": 5714
       },
       {
         "name": "lzma_free",
-        "start": 16976,
-        "end": 17109
+        "start": 5728,
+        "end": 5765
       },
       {
         "name": "lzma_bufcpy",
-        "start": 17120,
-        "end": 17299
+        "start": 5776,
+        "end": 5873
       },
       {
         "name": "lzma_next_filter_init",
-        "start": 17312,
-        "end": 17739
+        "start": 5888,
+        "end": 6068
       },
       {
         "name": "lzma_next_end",
-        "start": 17744,
-        "end": 18008
+        "start": 6080,
+        "end": 6192
       },
       {
         "name": "lzma_next_filter_update",
-        "start": 18016,
-        "end": 18166
+        "start": 6192,
+        "end": 6239
       },
       {
         "name": "lzma_strm_init",
-        "start": 18176,
-        "end": 18550
+        "start": 6240,
+        "end": 6420
       },
       {
         "name": "lzma_code",
-        "start": 18560,
-        "end": 20224
+        "start": 6432,
+        "end": 7057
       },
       {
         "name": "lzma_end",
-        "start": 20224,
-        "end": 20666
+        "start": 7072,
+        "end": 7265
       },
       {
         "name": "lzma_get_progress",
-        "start": 20672,
-        "end": 20796
+        "start": 7280,
+        "end": 7319
       },
       {
         "name": "lzma_get_check",
-        "start": 20800,
-        "end": 20903
+        "start": 7328,
+        "end": 7355
       },
       {
         "name": "lzma_memusage",
-        "start": 20912,
-        "end": 21112
+        "start": 7360,
+        "end": 7427
       },
       {
         "name": "lzma_memlimit_get",
-        "start": 21120,
-        "end": 21320
+        "start": 7440,
+        "end": 7507
       },
       {
         "name": "lzma_memlimit_set",
-        "start": 21328,
-        "end": 21514
+        "start": 7520,
+        "end": 7587
       },
       {
         "name": "lzma_stream_encoder",
-        "start": 21520,
-        "end": 21791
+        "start": 7600,
+        "end": 7705
       },
       {
         "name": "stream_encoder_init",
-        "start": 21792,
-        "end": 22505
+        "start": 7712,
+        "end": 8158
       },
       {
         "name": "stream_encode",
-        "start": 22512,
-        "end": 24169
+        "start": 8160,
+        "end": 9011
       },
       {
         "name": "stream_encoder_end",
-        "start": 24176,
-        "end": 24288
+        "start": 9024,
+        "end": 9106
       },
       {
         "name": "stream_encoder_update",
-        "start": 24288,
-        "end": 24800
+        "start": 9120,
+        "end": 9388
       },
       {
         "name": "lzma_stream_header_encode",
-        "start": 24800,
-        "end": 24995
+        "start": 9392,
+        "end": 9486
       },
       {
         "name": "lzma_stream_footer_encode",
-        "start": 25008,
-        "end": 25266
+        "start": 9488,
+        "end": 9612
       },
       {
         "name": "crc32_set_func",
-        "start": 25280,
-        "end": 25355
+        "start": 9616,
+        "end": 9691
       },
       {
         "name": "lzma_crc32",
-        "start": 25360,
-        "end": 25408
+        "start": 9696,
+        "end": 9710
       },
       {
         "name": "crc32_arch_optimized",
-        "start": 25408,
-        "end": 26895
+        "start": 9712,
+        "end": 10461
       },
       {
         "name": "lzma_crc32_generic",
-        "start": 26896,
-        "end": 28162
+        "start": 10464,
+        "end": 10756
       },
       {
         "name": "lzma_lzma_preset",
-        "start": 28176,
-        "end": 28761
+        "start": 10768,
+        "end": 11004
       },
       {
         "name": "lzma_block_compressed_size",
-        "start": 28768,
-        "end": 29247
+        "start": 11008,
+        "end": 11240
       },
       {
         "name": "lzma_block_unpadded_size",
-        "start": 29248,
-        "end": 29509
+        "start": 11248,
+        "end": 11368
       },
       {
         "name": "lzma_block_total_size",
-        "start": 29520,
-        "end": 29837
+        "start": 11376,
+        "end": 11513
       },
       {
         "name": "lzma_filters_copy",
-        "start": 29840,
-        "end": 31011
+        "start": 11520,
+        "end": 11992
       },
       {
         "name": "lzma_filters_free",
-        "start": 31024,
-        "end": 31281
+        "start": 12000,
+        "end": 12107
       },
       {
         "name": "lzma_validate_chain",
-        "start": 31296,
-        "end": 32426
+        "start": 12112,
+        "end": 12354
       },
       {
         "name": "lzma_raw_coder_init",
-        "start": 32432,
-        "end": 33946
+        "start": 12368,
+        "end": 13074
       },
       {
         "name": "lzma_raw_coder_memusage",
-        "start": 33952,
-        "end": 34577
+        "start": 13088,
+        "end": 13437
       },
       {
         "name": "lzma_index_init",
-        "start": 34592,
-        "end": 35340
+        "start": 13440,
+        "end": 13756
       },
       {
         "name": "lzma_index_end",
-        "start": 35344,
-        "end": 35510
+        "start": 13760,
+        "end": 13821
       },
       {
         "name": "index_stream_end",
-        "start": 35520,
-        "end": 35658
+        "start": 13824,
+        "end": 13880
       },
       {
         "name": "lzma_index_prealloc",
-        "start": 35664,
-        "end": 35721
+        "start": 13888,
+        "end": 13915
       },
       {
         "name": "lzma_index_memusage",
-        "start": 35728,
-        "end": 35912
+        "start": 13920,
+        "end": 14021
       },
       {
         "name": "lzma_index_memused",
-        "start": 35920,
-        "end": 36094
+        "start": 14032,
+        "end": 14128
       },
       {
         "name": "lzma_index_block_count",
-        "start": 36096,
-        "end": 36136
+        "start": 14128,
+        "end": 14138
       },
       {
         "name": "lzma_index_stream_count",
-        "start": 36144,
-        "end": 36183
+        "start": 14144,
+        "end": 14153
       },
       {
         "name": "lzma_index_size",
-        "start": 36192,
-        "end": 36264
+        "start": 14160,
+        "end": 14202
       },
       {
         "name": "lzma_index_total_size",
-        "start": 36272,
-        "end": 36312
+        "start": 14208,
+        "end": 14218
       },
       {
         "name": "lzma_index_stream_size",
-        "start": 36320,
-        "end": 36402
+        "start": 14224,
+        "end": 14276
       },
       {
         "name": "lzma_index_file_size",
-        "start": 36416,
-        "end": 36665
+        "start": 14288,
+        "end": 14408
       },
       {
         "name": "lzma_index_uncompressed_size",
-        "start": 36672,
-        "end": 36712
+        "start": 14416,
+        "end": 14426
       },
       {
         "name": "lzma_index_checks",
-        "start": 36720,
-        "end": 36830
+        "start": 14432,
+        "end": 14458
       },
       {
         "name": "lzma_index_padding_size",
-        "start": 36832,
-        "end": 36904
+        "start": 14464,
+        "end": 14506
       },
       {
         "name": "lzma_index_stream_flags",
-        "start": 36912,
-        "end": 37115
+        "start": 14512,
+        "end": 14603
       },
       {
         "name": "lzma_index_stream_padding",
-        "start": 37120,
-        "end": 37531
+        "start": 14608,
+        "end": 14816
       },
       {
         "name": "lzma_index_append",
-        "start": 37536,
-        "end": 38853
+        "start": 14816,
+        "end": 15545
       },
       {
         "name": "lzma_index_cat",
-        "start": 38864,
-        "end": 40233
+        "start": 15552,
+        "end": 16302
       },
       {
         "name": "index_cat_helper",
-        "start": 40240,
-        "end": 40894
+        "start": 16304,
+        "end": 16555
       },
       {
         "name": "lzma_index_dup",
-        "start": 40896,
-        "end": 43222
+        "start": 16560,
+        "end": 17673
       },
       {
         "name": "lzma_index_iter_init",
-        "start": 43232,
-        "end": 43292
+        "start": 17680,
+        "end": 17710
       },
       {
         "name": "lzma_index_iter_rewind",
-        "start": 43296,
-        "end": 43349
+        "start": 17712,
+        "end": 17735
       },
       {
         "name": "lzma_index_iter_next",
-        "start": 43360,
-        "end": 45330
+        "start": 17744,
+        "end": 18306
       },
       {
         "name": "iter_set_info",
-        "start": 45344,
-        "end": 46231
+        "start": 18320,
+        "end": 18881
       },
       {
         "name": "lzma_index_iter_locate",
-        "start": 46240,
-        "end": 47252
+        "start": 18896,
+        "end": 19116
       },
       {
         "name": "index_tree_node_end",
-        "start": 47264,
-        "end": 47472
+        "start": 19120,
+        "end": 19200
       },
       {
         "name": "lzma_stream_flags_compare",
-        "start": 47472,
-        "end": 47813
+        "start": 19200,
+        "end": 19329
       },
       {
         "name": "lzma_vli_size",
-        "start": 47824,
-        "end": 48007
+        "start": 19344,
+        "end": 19377
       },
       {
         "name": "lzma_block_encoder_init",
-        "start": 48016,
-        "end": 48559
+        "start": 19392,
+        "end": 19703
       },
       {
         "name": "block_encode",
-        "start": 48560,
-        "end": 49747
+        "start": 19712,
+        "end": 20216
       },
       {
         "name": "block_encoder_end",
-        "start": 49760,
-        "end": 49823
+        "start": 20224,
+        "end": 20257
       },
       {
         "name": "block_encoder_update",
-        "start": 49824,
-        "end": 49931
+        "start": 20272,
+        "end": 20298
       },
       {
         "name": "lzma_block_encoder",
-        "start": 49936,
-        "end": 50187
+        "start": 20304,
+        "end": 20402
       },
       {
         "name": "lzma_block_header_size",
-        "start": 50192,
-        "end": 51308
+        "start": 20416,
+        "end": 20696
       },
       {
         "name": "lzma_block_header_encode",
-        "start": 51312,
-        "end": 52263
+        "start": 20704,
+        "end": 21045
       },
       {
         "name": "lzma_filter_encoder_is_supported",
-        "start": 52272,
-        "end": 52531
+        "start": 21056,
+        "end": 21104
       },
       {
         "name": "lzma_filters_update",
-        "start": 52544,
-        "end": 52993
+        "start": 21104,
+        "end": 21272
       },
       {
         "name": "lzma_raw_encoder_memusage",
-        "start": 53008,
-        "end": 53058
+        "start": 21280,
+        "end": 21300
       },
       {
         "name": "lzma_raw_encoder_init",
-        "start": 53072,
-        "end": 53129
+        "start": 21312,
+        "end": 21335
       },
       {
         "name": "coder_find",
-        "start": 53136,
-        "end": 53464
+        "start": 21344,
+        "end": 21388
       },
       {
         "name": "lzma_raw_encoder",
-        "start": 53472,
-        "end": 53736
+        "start": 21392,
+        "end": 21503
       },
       {
         "name": "lzma_mt_block_size",
-        "start": 53744,
-        "end": 54576
+        "start": 21504,
+        "end": 21743
       },
       {
         "name": "lzma_properties_size",
-        "start": 54576,
-        "end": 55088
+        "start": 21744,
+        "end": 21831
       },
       {
         "name": "lzma_properties_encode",
-        "start": 55088,
-        "end": 55537
+        "start": 21840,
+        "end": 21919
       },
       {
         "name": "lzma_filter_flags_size",
-        "start": 55552,
-        "end": 55739
+        "start": 21920,
+        "end": 22003
       },
       {
         "name": "lzma_filter_flags_encode",
-        "start": 55744,
-        "end": 56188
+        "start": 22016,
+        "end": 22201
       },
       {
         "name": "lzma_index_encoder_init",
-        "start": 56192,
-        "end": 56547
+        "start": 22208,
+        "end": 22383
       },
       {
         "name": "index_encode",
-        "start": 56560,
-        "end": 57769
+        "start": 22384,
+        "end": 22974
       },
       {
         "name": "index_encoder_end",
-        "start": 57776,
-        "end": 57816
+        "start": 22976,
+        "end": 22986
       },
       {
         "name": "lzma_index_encoder",
-        "start": 57824,
-        "end": 58415
+        "start": 22992,
+        "end": 23260
       },
       {
         "name": "lzma_index_buffer_encode",
-        "start": 58416,
-        "end": 58748
+        "start": 23264,
+        "end": 23465
       },
       {
         "name": "lzma_vli_encode",
-        "start": 58752,
-        "end": 59249
+        "start": 23472,
+        "end": 23640
       },
       {
         "name": "lzma_check_is_supported",
-        "start": 59264,
-        "end": 59368
+        "start": 23648,
+        "end": 23676
       },
       {
         "name": "lzma_check_size",
-        "start": 59376,
-        "end": 59483
+        "start": 23680,
+        "end": 23709
       },
       {
         "name": "lzma_check_init",
-        "start": 59488,
-        "end": 59668
+        "start": 23712,
+        "end": 23764
       },
       {
         "name": "lzma_check_update",
-        "start": 59680,
-        "end": 59958
+        "start": 23776,
+        "end": 23896
       },
       {
         "name": "lzma_check_finish",
-        "start": 59968,
-        "end": 60145
+        "start": 23904,
+        "end": 23953
       },
       {
         "name": "lzma_tree",
-        "start": 60160,
-        "end": 60517
+        "start": 23968,
+        "end": 24054
       },
       {
         "name": "create_tree",
-        "start": 60528,
-        "end": 61122
+        "start": 24064,
+        "end": 24425
       },
       {
         "name": "compute_tree_checksum",
-        "start": 61136,
-        "end": 61509
+        "start": 24432,
+        "end": 24582
       },
       {
         "name": "crc64_set_func",
-        "start": 61520,
-        "end": 61595
+        "start": 24592,
+        "end": 24667
       },
       {
         "name": "lzma_crc64",
-        "start": 61600,
-        "end": 61648
+        "start": 24672,
+        "end": 24686
       },
       {
         "name": "crc64_arch_optimized",
-        "start": 61648,
-        "end": 63142
+        "start": 24688,
+        "end": 25459
       },
       {
         "name": "lzma_crc64_generic",
-        "start": 63152,
-        "end": 64030
+        "start": 25472,
+        "end": 25714
       },
       {
         "name": "lzma_sha256_init",
-        "start": 64032,
-        "end": 64098
+        "start": 25728,
+        "end": 25764
       },
       {
         "name": "lzma_sha256_update",
-        "start": 64112,
-        "end": 64372
+        "start": 25776,
+        "end": 25887
       },
       {
         "name": "process",
-        "start": 64384,
-        "end": 69076
+        "start": 25888,
+        "end": 30509
       },
       {
         "name": "lzma_sha256_finish",
-        "start": 69088,
-        "end": 69348
+        "start": 30512,
+        "end": 30649
       },
       {
         "name": "lzma_lzma_encode",
-        "start": 69360,
-        "end": 74427
+        "start": 30656,
+        "end": 33193
       },
       {
         "name": "rc_encode",
-        "start": 74432,
-        "end": 75523
+        "start": 33200,
+        "end": 33695
       },
       {
         "name": "lzma_lzma_encoder_reset",
-        "start": 75536,
-        "end": 77134
-      },
-      {
-        "name": "length_encoder_reset",
-        "start": 77136,
-        "end": 77599
+        "start": 33696,
+        "end": 34661
       },
       {
         "name": "lzma_lzma_encoder_create",
-        "start": 77600,
-        "end": 78361
+        "start": 34672,
+        "end": 35054
       },
       {
         "name": "lzma_lzma_encoder_init",
-        "start": 78368,
-        "end": 78419
+        "start": 35056,
+        "end": 35073
       },
       {
         "name": "lzma_encoder_init",
-        "start": 78432,
-        "end": 78557
+        "start": 35088,
+        "end": 35132
       },
       {
         "name": "lzma_lzma_encoder_memusage",
-        "start": 78560,
-        "end": 78958
+        "start": 35136,
+        "end": 35325
       },
       {
         "name": "lzma_lzma_lclppb_encode",
-        "start": 78960,
-        "end": 79233
+        "start": 35328,
+        "end": 35392
       },
       {
         "name": "lzma_lzma_props_encode",
-        "start": 79248,
-        "end": 79471
+        "start": 35392,
+        "end": 35460
       },
       {
         "name": "lzma_mode_is_supported",
-        "start": 79472,
-        "end": 79516
+        "start": 35472,
+        "end": 35486
       },
       {
         "name": "match",
-        "start": 79520,
-        "end": 80685
-      },
-      {
-        "name": "length",
-        "start": 80688,
-        "end": 81606
+        "start": 35488,
+        "end": 36454
       },
       {
         "name": "length_update_prices",
-        "start": 81616,
-        "end": 82631
+        "start": 36464,
+        "end": 36959
       },
       {
         "name": "lzma_encode",
-        "start": 82640,
-        "end": 82750
+        "start": 36960,
+        "end": 36989
       },
       {
         "name": "lzma_lzma_set_out_limit",
-        "start": 82752,
-        "end": 82875
+        "start": 36992,
+        "end": 37032
       },
       {
         "name": "lzma_lzma_optimum_fast",
-        "start": 82880,
-        "end": 85449
+        "start": 37040,
+        "end": 38080
       },
       {
         "name": "lzma_lzma_optimum_normal",
-        "start": 85456,
-        "end": 101454
+        "start": 38080,
+        "end": 45869
       },
       {
         "name": "lzma_lzma2_encoder_init",
-        "start": 101456,
-        "end": 101507
+        "start": 45872,
+        "end": 45889
       },
       {
         "name": "lzma2_encoder_init",
-        "start": 101520,
-        "end": 102075
+        "start": 45904,
+        "end": 46192
       },
       {
         "name": "lzma_lzma2_encoder_memusage",
-        "start": 102080,
-        "end": 102178
+        "start": 46192,
+        "end": 46218
       },
       {
         "name": "lzma_lzma2_props_encode",
-        "start": 102192,
-        "end": 102544
+        "start": 46224,
+        "end": 46378
       },
       {
         "name": "lzma_lzma2_block_size",
-        "start": 102544,
-        "end": 102696
+        "start": 46384,
+        "end": 46434
       },
       {
         "name": "lzma2_encode",
-        "start": 102704,
-        "end": 104539
+        "start": 46448,
+        "end": 47475
       },
       {
         "name": "lzma2_encoder_end",
-        "start": 104544,
-        "end": 104611
+        "start": 47488,
+        "end": 47525
       },
       {
         "name": "lzma2_encoder_options_update",
-        "start": 104624,
-        "end": 104990
+        "start": 47536,
+        "end": 47646
       },
       {
         "name": "lzma_delta_coder_init",
-        "start": 104992,
-        "end": 105397
+        "start": 47648,
+        "end": 47864
       },
       {
         "name": "delta_coder_end",
-        "start": 105408,
-        "end": 105471
+        "start": 47872,
+        "end": 47905
       },
       {
         "name": "lzma_delta_coder_memusage",
-        "start": 105472,
-        "end": 105653
+        "start": 47920,
+        "end": 47970
       },
       {
         "name": "lzma_delta_encoder_init",
-        "start": 105664,
-        "end": 105730
+        "start": 47984,
+        "end": 48016
       },
       {
         "name": "delta_encode",
-        "start": 105744,
-        "end": 106393
+        "start": 48016,
+        "end": 48326
       },
       {
         "name": "delta_encoder_update",
-        "start": 106400,
-        "end": 106448
+        "start": 48336,
+        "end": 48350
       },
       {
         "name": "lzma_delta_props_encode",
-        "start": 106448,
-        "end": 106577
+        "start": 48352,
+        "end": 48399
       },
       {
         "name": "lzma_simple_props_size",
-        "start": 106592,
-        "end": 106727
+        "start": 48400,
+        "end": 48426
       },
       {
         "name": "lzma_simple_props_encode",
-        "start": 106736,
-        "end": 106851
+        "start": 48432,
+        "end": 48453
       },
       {
         "name": "lzma_simple_x86_encoder_init",
-        "start": 106864,
-        "end": 107022
+        "start": 48464,
+        "end": 48536
       },
       {
         "name": "lzma_bcj_x86_encode",
-        "start": 107024,
-        "end": 107108
+        "start": 48544,
+        "end": 48594
       },
       {
         "name": "x86_code",
-        "start": 107120,
-        "end": 108228
+        "start": 48608,
+        "end": 49079
       },
       {
         "name": "lzma_simple_x86_decoder_init",
-        "start": 108240,
-        "end": 108398
+        "start": 49088,
+        "end": 49160
       },
       {
         "name": "lzma_bcj_x86_decode",
-        "start": 108400,
-        "end": 108481
+        "start": 49168,
+        "end": 49215
       },
       {
         "name": "lzma_simple_powerpc_encoder_init",
-        "start": 108496,
-        "end": 108565
+        "start": 49216,
+        "end": 49251
       },
       {
         "name": "lzma_simple_powerpc_decoder_init",
-        "start": 108576,
-        "end": 108645
+        "start": 49264,
+        "end": 49299
       },
       {
         "name": "powerpc_code",
-        "start": 108656,
-        "end": 109130
+        "start": 49312,
+        "end": 49514
       },
       {
         "name": "lzma_simple_ia64_encoder_init",
-        "start": 109136,
-        "end": 109205
+        "start": 49520,
+        "end": 49555
       },
       {
         "name": "lzma_simple_ia64_decoder_init",
-        "start": 109216,
-        "end": 109285
+        "start": 49568,
+        "end": 49603
       },
       {
         "name": "ia64_code",
-        "start": 109296,
-        "end": 110087
+        "start": 49616,
+        "end": 50009
       },
       {
         "name": "lzma_simple_arm_encoder_init",
-        "start": 110096,
-        "end": 110165
+        "start": 50016,
+        "end": 50051
       },
       {
         "name": "lzma_simple_arm_decoder_init",
-        "start": 110176,
-        "end": 110245
+        "start": 50064,
+        "end": 50099
       },
       {
         "name": "arm_code",
-        "start": 110256,
-        "end": 110637
+        "start": 50112,
+        "end": 50258
       },
       {
         "name": "lzma_simple_armthumb_encoder_init",
-        "start": 110640,
-        "end": 110709
+        "start": 50272,
+        "end": 50307
       },
       {
         "name": "lzma_simple_armthumb_decoder_init",
-        "start": 110720,
-        "end": 110789
+        "start": 50320,
+        "end": 50355
       },
       {
         "name": "armthumb_code",
-        "start": 110800,
-        "end": 111221
+        "start": 50368,
+        "end": 50575
       },
       {
         "name": "lzma_simple_arm64_encoder_init",
-        "start": 111232,
-        "end": 111301
+        "start": 50576,
+        "end": 50611
       },
       {
         "name": "lzma_bcj_arm64_encode",
-        "start": 111312,
-        "end": 111758
+        "start": 50624,
+        "end": 50845
       },
       {
         "name": "arm64_code",
-        "start": 111760,
-        "end": 112333
+        "start": 50848,
+        "end": 51098
       },
       {
         "name": "lzma_simple_arm64_decoder_init",
-        "start": 112336,
-        "end": 112405
+        "start": 51104,
+        "end": 51139
       },
       {
         "name": "lzma_bcj_arm64_decode",
-        "start": 112416,
-        "end": 112873
+        "start": 51152,
+        "end": 51378
       },
       {
         "name": "lzma_simple_sparc_encoder_init",
-        "start": 112880,
-        "end": 112949
+        "start": 51392,
+        "end": 51427
       },
       {
         "name": "lzma_simple_sparc_decoder_init",
-        "start": 112960,
-        "end": 113029
+        "start": 51440,
+        "end": 51475
       },
       {
         "name": "sparc_code",
-        "start": 113040,
-        "end": 113587
+        "start": 51488,
+        "end": 51715
       },
       {
         "name": "lzma_simple_riscv_encoder_init",
-        "start": 113600,
-        "end": 113669
+        "start": 51728,
+        "end": 51763
       },
       {
         "name": "riscv_encode",
-        "start": 113680,
-        "end": 114563
+        "start": 51776,
+        "end": 52250
       },
       {
         "name": "lzma_bcj_riscv_encode",
-        "start": 114576,
-        "end": 114632
+        "start": 52256,
+        "end": 52279
       },
       {
         "name": "lzma_simple_riscv_decoder_init",
-        "start": 114640,
-        "end": 114709
+        "start": 52288,
+        "end": 52323
       },
       {
         "name": "riscv_decode",
-        "start": 114720,
-        "end": 115527
+        "start": 52336,
+        "end": 52806
       },
       {
         "name": "lzma_bcj_riscv_decode",
-        "start": 115536,
-        "end": 115592
+        "start": 52816,
+        "end": 52839
       },
       {
         "name": "lzma_lz_encoder_memusage",
-        "start": 115600,
-        "end": 115780
+        "start": 52848,
+        "end": 52956
       },
       {
         "name": "lz_encoder_prepare",
-        "start": 115792,
-        "end": 116906
+        "start": 52960,
+        "end": 53538
       },
       {
         "name": "lzma_lz_encoder_init",
-        "start": 116912,
-        "end": 117944
+        "start": 53552,
+        "end": 54144
       },
       {
         "name": "lz_encode",
-        "start": 117952,
-        "end": 119023
+        "start": 54144,
+        "end": 54675
       },
       {
         "name": "lz_encoder_end",
-        "start": 119024,
-        "end": 119215
+        "start": 54688,
+        "end": 54788
       },
       {
         "name": "lz_encoder_update",
-        "start": 119216,
-        "end": 119405
+        "start": 54800,
+        "end": 54891
       },
       {
         "name": "lz_encoder_set_out_limit",
-        "start": 119408,
-        "end": 119537
+        "start": 54896,
+        "end": 54932
       },
       {
         "name": "lzma_mf_is_supported",
-        "start": 119552,
-        "end": 119693
+        "start": 54944,
+        "end": 54971
       },
       {
         "name": "lzma_mf_find",
-        "start": 119696,
-        "end": 120102
+        "start": 54976,
+        "end": 55179
       },
       {
         "name": "lzma_mf_hc3_find",
-        "start": 120112,
-        "end": 121850
+        "start": 55184,
+        "end": 55879
       },
       {
         "name": "lzma_mf_hc3_skip",
-        "start": 121856,
-        "end": 122253
+        "start": 55888,
+        "end": 56086
       },
       {
         "name": "lzma_mf_hc4_find",
-        "start": 122256,
-        "end": 124235
+        "start": 56096,
+        "end": 56913
       },
       {
         "name": "lzma_mf_hc4_skip",
-        "start": 124240,
-        "end": 124666
+        "start": 56928,
+        "end": 57161
       },
       {
         "name": "lzma_mf_bt2_find",
-        "start": 124672,
-        "end": 125901
+        "start": 57168,
+        "end": 57757
       },
       {
         "name": "lzma_mf_bt2_skip",
-        "start": 125904,
-        "end": 127089
+        "start": 57760,
+        "end": 58344
       },
       {
         "name": "lzma_mf_bt3_find",
-        "start": 127104,
-        "end": 129816
+        "start": 58352,
+        "end": 59631
       },
       {
         "name": "lzma_mf_bt3_skip",
-        "start": 129824,
-        "end": 131041
+        "start": 59632,
+        "end": 60245
       },
       {
         "name": "lzma_mf_bt4_find",
-        "start": 131056,
-        "end": 134052
+        "start": 60256,
+        "end": 61625
       },
       {
         "name": "lzma_mf_bt4_skip",
-        "start": 134064,
-        "end": 135377
+        "start": 61632,
+        "end": 62277
       },
       {
         "name": "normalize",
-        "start": 135392,
-        "end": 135705
+        "start": 62288,
+        "end": 62400
       },
       {
         "name": "lzma_simple_coder_init",
-        "start": 135712,
-        "end": 136278
+        "start": 62400,
+        "end": 62757
       },
       {
         "name": "simple_code",
-        "start": 136288,
-        "end": 138092
+        "start": 62768,
+        "end": 63779
       },
       {
         "name": "simple_coder_end",
-        "start": 138096,
-        "end": 138171
+        "start": 63792,
+        "end": 63837
       },
       {
         "name": "simple_coder_update",
-        "start": 138176,
-        "end": 138224
-      },
-      {
-        "name": "__afl_trace",
-        "start": 138224,
-        "end": 138280
-      },
-      {
-        "name": "write_error_with_location",
-        "start": 138288,
-        "end": 138487
-      },
-      {
-        "name": "__afl_persistent_loop",
-        "start": 138496,
-        "end": 138692
-      },
-      {
-        "name": "__afl_manual_init",
-        "start": 138704,
-        "end": 141384
-      },
-      {
-        "name": "__afl_auto_init",
-        "start": 141392,
-        "end": 141453
-      },
-      {
-        "name": "__early_forkserver",
-        "start": 141456,
-        "end": 141534
-      },
-      {
-        "name": "__afl_auto_early",
-        "start": 141536,
-        "end": 141600
-      },
-      {
-        "name": "__afl_map_shm",
-        "start": 141600,
-        "end": 143679
-      },
-      {
-        "name": "__afl_auto_second",
-        "start": 143680,
-        "end": 144009
-      },
-      {
-        "name": "__afl_auto_first",
-        "start": 144016,
-        "end": 144047
-      },
-      {
-        "name": "__sanitizer_cov_trace_pc_guard",
-        "start": 144048,
-        "end": 144064
-      },
-      {
-        "name": "__sanitizer_cov_trace_pc_guard_init",
-        "start": 144064,
-        "end": 145344
-      },
-      {
-        "name": "__cmplog_ins_hook1",
-        "start": 145344,
-        "end": 145345
-      },
-      {
-        "name": "__cmplog_ins_hook2",
-        "start": 145360,
-        "end": 145731
-      },
-      {
-        "name": "__cmplog_ins_hook4",
-        "start": 145744,
-        "end": 146121
-      },
-      {
-        "name": "__cmplog_ins_hook8",
-        "start": 146128,
-        "end": 146502
-      },
-      {
-        "name": "__cmplog_ins_hookN",
-        "start": 146512,
-        "end": 146961
-      },
-      {
-        "name": "__cmplog_ins_hook16",
-        "start": 146976,
-        "end": 147370
-      },
-      {
-        "name": "__sanitizer_cov_trace_cmp1",
-        "start": 147376,
-        "end": 147377
-      },
-      {
-        "name": "__sanitizer_cov_trace_const_cmp1",
-        "start": 147392,
-        "end": 147393
-      },
-      {
-        "name": "__sanitizer_cov_trace_cmp2",
-        "start": 147408,
-        "end": 147415
-      },
-      {
-        "name": "__sanitizer_cov_trace_const_cmp2",
-        "start": 147424,
-        "end": 147431
-      },
-      {
-        "name": "__sanitizer_cov_trace_cmp4",
-        "start": 147440,
-        "end": 147804
-      },
-      {
-        "name": "__sanitizer_cov_trace_const_cmp4",
-        "start": 147808,
-        "end": 148172
-      },
-      {
-        "name": "__sanitizer_cov_trace_cmp8",
-        "start": 148176,
-        "end": 148537
-      },
-      {
-        "name": "__sanitizer_cov_trace_const_cmp8",
-        "start": 148544,
-        "end": 148905
-      },
-      {
-        "name": "__sanitizer_cov_trace_cmp16",
-        "start": 148912,
-        "end": 149290
-      },
-      {
-        "name": "__sanitizer_cov_trace_const_cmp16",
-        "start": 149296,
-        "end": 149674
-      },
-      {
-        "name": "__sanitizer_cov_trace_switch",
-        "start": 149680,
-        "end": 150166
-      },
-      {
-        "name": "__asan_region_is_poisoned",
-        "start": 150176,
-        "end": 150179
-      },
-      {
-        "name": "__cmplog_rtn_hook_strn",
-        "start": 150192,
-        "end": 150977
-      },
-      {
-        "name": "__cmplog_rtn_hook_str",
-        "start": 150992,
-        "end": 151478
-      },
-      {
-        "name": "__cmplog_rtn_hook",
-        "start": 151488,
-        "end": 152161
-      },
-      {
-        "name": "__cmplog_rtn_hook_n",
-        "start": 152176,
-        "end": 152181
-      },
-      {
-        "name": "__cmplog_rtn_gcc_stdstring_cstring",
-        "start": 152192,
-        "end": 152476
-      },
-      {
-        "name": "__cmplog_rtn_gcc_stdstring_stdstring",
-        "start": 152480,
-        "end": 152779
-      },
-      {
-        "name": "__cmplog_rtn_llvm_stdstring_cstring",
-        "start": 152784,
-        "end": 153067
-      },
-      {
-        "name": "__cmplog_rtn_llvm_stdstring_stdstring",
-        "start": 153072,
-        "end": 153369
-      },
-      {
-        "name": "__afl_coverage_off",
-        "start": 153376,
-        "end": 153420
-      },
-      {
-        "name": "__afl_coverage_on",
-        "start": 153424,
-        "end": 153488
-      },
-      {
-        "name": "__afl_coverage_discard",
-        "start": 153488,
-        "end": 153548
-      },
-      {
-        "name": "__afl_coverage_skip",
-        "start": 153552,
-        "end": 153670
-      },
-      {
-        "name": "__afl_coverage_interesting",
-        "start": 153680,
-        "end": 153697
-      },
-      {
-        "name": "__afl_set_persistent_mode",
-        "start": 153712,
-        "end": 153720
-      },
-      {
-        "name": "at_exit",
-        "start": 153728,
-        "end": 153781
-      },
-      {
-        "name": "__afl_map_shm_fuzz",
-        "start": 153792,
-        "end": 154074
-      },
-      {
-        "name": "send_forkserver_error",
-        "start": 154080,
-        "end": 154118
+        "start": 63840,
+        "end": 63854
       },
       {
         "name": "__libc_csu_init",
-        "start": 154128,
-        "end": 154229
+        "start": 63856,
+        "end": 63957
       },
       {
         "name": "__libc_csu_fini",
-        "start": 154240,
-        "end": 154245
+        "start": 63968,
+        "end": 63973
       }
     ],
-    "line_map_size": 13594,
+    "line_map_size": 8231,
     "changed_path_count": 1,
     "mapped_path_count": 1,
     "covered_path_count": 1,
@@ -2700,9 +2115,6 @@
       "../../src/liblzma/rangecoder/price.h",
       "../../src/liblzma/rangecoder/range_encoder.h",
       "./fuzz_common.h",
-      "./include/snapshot-inl.h",
-      "./include/xxhash.h",
-      "/src/aflplusplus/utils/aflpp_driver/aflpp_driver.c",
       "/src/xz/src/liblzma/check/check.c",
       "/src/xz/src/liblzma/check/crc32_fast.c",
       "/src/xz/src/liblzma/check/crc64_fast.c",
@@ -2742,20 +2154,19 @@
       "/src/xz/src/liblzma/simple/sparc.c",
       "/src/xz/src/liblzma/simple/x86.c",
       "/src/xz/tests/ossfuzz/fuzz_encode_stream.c",
-      "/usr/include/stdlib.h",
       "/usr/local/lib/clang/18/include/cpuid.h",
+      "/usr/local/src/vdentify_standalone_driver.c",
       "check/crc_x86_clmul.h",
       "common/index.h",
       "common/stream_flags_common.h",
-      "llvm_mode/instrumentation/afl-compiler-rt.o.c",
       "lz/lz_encoder.h",
       "lzma/fastpos.h",
       "lzma/lzma_common.h"
     ],
     "changed_ranges": [
       {
-        "start": 61475,
-        "end": 61492,
+        "start": 24554,
+        "end": 24571,
         "function": "compute_tree_checksum"
       }
     ],

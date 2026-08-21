@@ -37,15 +37,16 @@ console command and reads the model and endpoint from `.env`.
 
 Binary pairs are built through the pinned AIxCC tooling revision's own
 OSS-Fuzz contract, with fuzzing instrumentation removed. `build_fuzzers` runs
-with `--sanitizer none`, `COVERAGE_FLAGS=`, `SANITIZER_FLAGS=-pthread` and
-`AFL_LLVM_ALLOWLIST=/dev/null`.
+with `--engine none --sanitizer none`, `COVERAGE_FLAGS=`,
+`SANITIZER_FLAGS=-pthread`, and
+`LIB_FUZZING_ENGINE=/usr/lib/libVDentifyStandalone.a`.
+
 The pipeline's primary input is decompiled pseudocode, and SanitizerCoverage's
 per-basic-block `__sanitizer_cov_trace_pc_guard` call, its per-comparison
 `__sanitizer_cov_trace_cmp` call, and AFL++'s per-edge counter update all
 decompile into every changed function, where they outnumber the statements the
-patch changed. On the mongoose case this drops instrumentation call sites in the
-target from 2605 to 11, all of them inside the fuzzing driver's own code, which
-no analysis stage reads.
+patch changed. On the mongoose case, removing them drops instrumentation call
+sites in the target from 2605 to 0 inside every function the oracle names.
 
 `-pthread` puts back the one thing the sanitizer carried that is not
 instrumentation: `-fsanitize=address` and `-fsanitize=fuzzer` both make clang
@@ -54,20 +55,53 @@ library without naming `-lpthread` itself was relying on that. `compile` only
 falls back to `SANITIZER_FLAGS_${SANITIZER}` when `SANITIZER_FLAGS` is unset, so
 setting it replaces an empty default rather than dropping a flag.
 
-`AFL_LLVM_ALLOWLIST` is AFL++'s partial-instrumentation allowlist: only
-functions matching an entry are instrumented, so an allowlist with no entries
-instruments nothing while `afl-clang-fast` still behaves as the driver expects.
-The engine stays `afl` for a reason that is about `$LIB_FUZZING_ENGINE` rather
-than about fuzzing: `compile_libfuzzer` leaves the flag `-fsanitize=fuzzer`
-there, which instruments the whole target whenever a project compiles and links
-in one command -- the normal shape for a single-file harness that includes the
-library. `compile_honggfuzz` puts a `-fsanitize-coverage=` value back into
-`COVERAGE_FLAGS`. `compile_afl` leaves a plain archive path, which is a linker
-input wherever it lands and instruments nothing. `--engine none` sources no
-script, but then nothing populates `$LIB_FUZZING_ENGINE` and no harness has a
-`main`; naming AFL++'s driver and runtime by hand makes the value two paths, and
-a CMake project forwards `$ENV{LIB_FUZZING_ENGINE}` to the linker as one
-filename.
+### Why there is no fuzzing engine
+
+`compile` sources `compile_${FUZZING_ENGINE}`, and every engine base-builder
+ships contributes more than an entry point. `compile_libfuzzer` leaves the flag
+`-fsanitize=fuzzer` in `$LIB_FUZZING_ENGINE`, which instruments the whole target
+whenever a project compiles and links in one command -- the normal shape for a
+single-file harness that includes the library. `compile_honggfuzz` puts a
+`-fsanitize-coverage=` value back into `COVERAGE_FLAGS`, overriding the `-e`.
+`compile_afl` leaves a plain archive path that instruments nothing, but that
+archive is AFL++'s driver plus `afl-compiler-rt.o`: measured at 34 `__afl_*` and
+15 `__sanitizer_cov_*` strings in every binary built that way, in code the
+analysis then decompiles. An earlier revision used `--engine afl` with
+`AFL_LLVM_ALLOWLIST=/dev/null` to disable the instrumentation pass, which
+removed the per-edge counters but kept that driver.
+
+`--engine none` sources no script, so nothing overwrites `$LIB_FUZZING_ENGINE`
+and nothing populates it either -- and a harness defines
+`LLVMFuzzerTestOneInput`, not `main`, so it will not link. Supplying that entry
+point is the engine's whole remaining job, and
+`src/vdentify/benchmark/standalone_driver.c` is exactly that: it reads each path
+in `argv` and calls the harness once per file. `_add_standalone_driver` compiles
+it with the image's own `$CC` into one archive, because `helper.py` offers no
+option for naming an extra linker input or mounting a file into a build.
+
+It goes into the **base** image -- the one each project's OSS-Fuzz Dockerfile
+declares `FROM`, read by `_project_base_image` -- and not into the project image.
+`build_fuzzers` rebuilds the project image itself and has no flag to skip it, so a
+layer added there is discarded before the link that needs it: the first attempt
+failed on a missing archive whose creation had just been verified in that same
+image. The project rebuild derives from the base and `build_image --no-pull` keeps
+the local copy, so the base is where the layer survives. The marker that decides
+whether the driver is rebuilt carries a digest of the driver, since the base image
+keeps its upstream tag and that tag cannot say whether the driver inside it is
+current.
+
+Two consequences worth knowing. The build re-tags an image named after an upstream
+release, so the local `base-builder` no longer matches the published one; the added
+layer is a single archive under a vDentify-specific name, and re-pulling the tag
+restores the published image. And the `docker build` passes `--load`: without it
+buildx leaves the result in the builder cache while still logging
+`naming to <tag> done`, and the tag keeps resolving to the image that was there
+before.
+
+It is named as a single path deliberately: a CMake-based project forwards
+`$ENV{LIB_FUZZING_ENGINE}` to the linker as one filename, so naming AFL++'s
+driver and runtime objects separately made the value two whitespace-separated
+paths and the build failed looking for a file whose name contains a space.
 
 Nothing else is overridden, in particular not `CFLAGS`: the image default keeps
 `-gline-tables-only`, which oracle extraction needs to map the patch's source

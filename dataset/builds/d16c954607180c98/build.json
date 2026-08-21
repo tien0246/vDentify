@@ -1,15 +1,15 @@
 {
   "case_id": "d16c954607180c98",
   "ok": true,
-  "case_digest": "ac231eba8d40a7c28cc605f88a55fabbc09cae126f89657a13b0143d92baa25a",
-  "before_sha256": "sha256:128c70bd8c95e423db8d505b656894b9732243f89c64cb5331100595b3642e53",
-  "after_sha256": "sha256:542be83cd8b7131a8a1a92dd17182be7cc64028b3df4766b732b0b94b697544a",
-  "before_unstripped_sha256": "sha256:9c9f9dabd1143e77208afbc103c22e17bacd80f1bf5207b079e57555316dcaf5",
-  "after_unstripped_sha256": "sha256:813fb57a3fc475890873ecafddfa9189cfaa18b41a275a1d44797a2142831cff",
+  "case_digest": "280351ff739c1dd7b62678088077f6ec4a362e6e7edf0c0edf737b4b29aeb67e",
+  "before_sha256": "sha256:78553913f48bad6b2c9119a63113542c2474245801e8e065275c4cf6ab0388ec",
+  "after_sha256": "sha256:a31abca9e98468e9d6ad71dae058e8a8bb68bdfd3dd434f79c59493b71f6ff1f",
+  "before_unstripped_sha256": "sha256:9b1dca5264bd4d35f6c074622bd92df4e5697fb17f5746523ed4b91266566094",
+  "after_unstripped_sha256": "sha256:288e75bb172ea633a5883b40fe64872e059b835499ffdd2dd2600157fe3ea057",
   "affected_functions": [
     "exif_data_load_data"
   ],
-  "duration_seconds": 92.72322519589216,
+  "duration_seconds": 165.41112135304138,
   "failure_stage": "",
   "detail": ""
 }

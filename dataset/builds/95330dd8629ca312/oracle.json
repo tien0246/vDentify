@@ -7,1081 +7,811 @@
   ],
   "before": {
     "role": "before",
-    "unstripped_sha256": "sha256:2936b6e5fdba5e1c6b8388afb566973914845617fb4b75d8537c0721c3a58003",
+    "unstripped_sha256": "sha256:d773a79ce756b3c8c91ec7e6c17864ca231b47476b10a0baa87794d6a23134d8",
     "text": {
       "name": ".text",
-      "address": 55664,
-      "size": 312757,
-      "sha256": "sha256:acebace532d2f30fb49c21d831262b086c41c44702219755ce49aceb8ad6cbfe"
+      "address": 51024,
+      "size": 153301,
+      "sha256": "sha256:a15557980b3ab88ddcd7d853f5e56d4d03575c397400c373a817cbfd9199bd57"
     },
     "functions": [
       {
         "name": "_start",
-        "start": 55664,
-        "end": 55711
+        "start": 51024,
+        "end": 51071
       },
       {
         "name": "LLVMFuzzerTestOneInput",
-        "start": 55904,
-        "end": 57844
+        "start": 51264,
+        "end": 52346
       },
       {
         "name": "snprintf_ok",
-        "start": 57856,
-        "end": 58122
-      },
-      {
-        "name": "sancov.module_ctor_trace_pc_guard",
-        "start": 58128,
-        "end": 58152
+        "start": 52352,
+        "end": 52541
       },
       {
         "name": "verb_add_dependency",
-        "start": 58160,
-        "end": 60356
+        "start": 52544,
+        "end": 53826
       },
       {
         "name": "verb_cancel",
-        "start": 60368,
-        "end": 61379
+        "start": 53840,
+        "end": 54486
       },
       {
         "name": "verb_clean_or_freeze",
-        "start": 61392,
-        "end": 64735
+        "start": 54496,
+        "end": 56260
       },
       {
         "name": "halt_parse_argv",
-        "start": 64736,
-        "end": 66928
+        "start": 56272,
+        "end": 57261
       },
       {
         "name": "halt_main",
-        "start": 66928,
-        "end": 67845
+        "start": 57264,
+        "end": 57723
       },
       {
         "name": "runlevel_parse_argv",
-        "start": 67856,
-        "end": 68688
+        "start": 57728,
+        "end": 58196
       },
       {
         "name": "runlevel_main",
-        "start": 68688,
-        "end": 68952
+        "start": 58208,
+        "end": 58329
       },
       {
         "name": "shutdown_parse_argv",
-        "start": 68960,
-        "end": 71116
+        "start": 58336,
+        "end": 59328
       },
       {
         "name": "telinit_parse_argv",
-        "start": 71120,
-        "end": 73023
+        "start": 59328,
+        "end": 60212
       },
       {
         "name": "start_with_fallback",
-        "start": 73024,
-        "end": 73297
+        "start": 60224,
+        "end": 60354
       },
       {
         "name": "reload_with_fallback",
-        "start": 73312,
-        "end": 73716
+        "start": 60368,
+        "end": 60576
       },
       {
         "name": "daemon_reload",
-        "start": 73728,
-        "end": 74784
+        "start": 60576,
+        "end": 61223
       },
       {
         "name": "verb_daemon_reload",
-        "start": 74784,
-        "end": 75031
+        "start": 61232,
+        "end": 61369
       },
       {
         "name": "verb_cat",
-        "start": 75040,
-        "end": 77593
+        "start": 61376,
+        "end": 62655
       },
       {
         "name": "verb_edit",
-        "start": 77600,
-        "end": 79408
+        "start": 62656,
+        "end": 63544
       },
       {
         "name": "find_paths_to_edit",
-        "start": 79408,
-        "end": 83132
+        "start": 63552,
+        "end": 65731
       },
       {
         "name": "unit_file_create_new",
-        "start": 83136,
-        "end": 83636
+        "start": 65744,
+        "end": 66055
       },
       {
         "name": "get_file_to_edit",
-        "start": 83648,
-        "end": 84388
+        "start": 66064,
+        "end": 66505
       },
       {
         "name": "verb_enable",
-        "start": 84400,
-        "end": 95982
+        "start": 66512,
+        "end": 72885
       },
       {
         "name": "verb_is_active",
-        "start": 95984,
-        "end": 96057
+        "start": 72896,
+        "end": 72936
       },
       {
         "name": "check_unit_generic",
-        "start": 96064,
-        "end": 97291
+        "start": 72944,
+        "end": 73519
       },
       {
         "name": "verb_is_failed",
-        "start": 97296,
-        "end": 97951
+        "start": 73520,
+        "end": 73960
       },
       {
         "name": "verb_is_enabled",
-        "start": 97952,
-        "end": 102745
+        "start": 73968,
+        "end": 76438
       },
       {
         "name": "verb_is_system_running",
-        "start": 102752,
-        "end": 104337
+        "start": 76448,
+        "end": 77279
       },
       {
         "name": "match_startup_finished",
-        "start": 104352,
-        "end": 104547
+        "start": 77280,
+        "end": 77399
       },
       {
         "name": "verb_kill",
-        "start": 104560,
-        "end": 106768
+        "start": 77408,
+        "end": 78652
       },
       {
         "name": "verb_list_dependencies",
-        "start": 106768,
-        "end": 107818
+        "start": 78656,
+        "end": 79158
       },
       {
         "name": "list_dependencies_one",
-        "start": 107824,
-        "end": 109832
+        "start": 79168,
+        "end": 80242
       },
       {
         "name": "list_dependencies_compare",
-        "start": 109840,
-        "end": 110107
+        "start": 80256,
+        "end": 80366
       },
       {
         "name": "list_dependencies_print",
-        "start": 110112,
-        "end": 111697
+        "start": 80368,
+        "end": 81075
       },
       {
         "name": "verb_list_jobs",
-        "start": 111712,
-        "end": 115596
+        "start": 81088,
+        "end": 83134
       },
       {
         "name": "output_waiting_jobs",
-        "start": 115600,
-        "end": 117082
+        "start": 83136,
+        "end": 83888
       },
       {
         "name": "machine_info_clear",
-        "start": 117088,
-        "end": 117287
+        "start": 83888,
+        "end": 84011
       },
       {
         "name": "verb_list_machines",
-        "start": 117296,
-        "end": 122199
+        "start": 84016,
+        "end": 86492
       },
       {
         "name": "compare_machine_info",
-        "start": 122208,
-        "end": 122372
+        "start": 86496,
+        "end": 86538
       },
       {
         "name": "free_machines_list",
-        "start": 122384,
-        "end": 122685
+        "start": 86544,
+        "end": 86705
       },
       {
         "name": "verb_list_unit_files",
-        "start": 122688,
-        "end": 131003
+        "start": 86720,
+        "end": 90733
       },
       {
         "name": "output_show_unit_file",
-        "start": 131008,
-        "end": 131586
+        "start": 90736,
+        "end": 90995
       },
       {
         "name": "compare_unit_file_list",
-        "start": 131600,
-        "end": 131867
+        "start": 91008,
+        "end": 91129
       },
       {
         "name": "verb_list_units",
-        "start": 131872,
-        "end": 137666
+        "start": 91136,
+        "end": 94016
       },
       {
         "name": "get_unit_list_recursive",
-        "start": 137680,
-        "end": 139364
+        "start": 94016,
+        "end": 94917
       },
       {
         "name": "verb_list_sockets",
-        "start": 139376,
-        "end": 144922
+        "start": 94928,
+        "end": 97738
       },
       {
         "name": "socket_info_compare",
-        "start": 144928,
-        "end": 145632
+        "start": 97744,
+        "end": 98005
       },
       {
         "name": "calc_next_elapse",
-        "start": 145632,
-        "end": 145958
+        "start": 98016,
+        "end": 98143
       },
       {
         "name": "verb_list_timers",
-        "start": 145968,
-        "end": 151590
+        "start": 98144,
+        "end": 101258
       },
       {
         "name": "timer_info_compare",
-        "start": 151600,
-        "end": 152086
+        "start": 101264,
+        "end": 101447
       },
       {
         "name": "verb_list_automounts",
-        "start": 152096,
-        "end": 158016
+        "start": 101456,
+        "end": 104638
       },
       {
         "name": "automount_info_compare",
-        "start": 158016,
-        "end": 158395
+        "start": 104640,
+        "end": 104792
       },
       {
         "name": "verb_list_paths",
-        "start": 158400,
-        "end": 163820
+        "start": 104800,
+        "end": 107514
       },
       {
         "name": "path_info_compare",
-        "start": 163824,
-        "end": 164352
+        "start": 107520,
+        "end": 107742
       },
       {
         "name": "get_triggered_units",
-        "start": 164352,
-        "end": 164944
+        "start": 107744,
+        "end": 108133
       },
       {
         "name": "table_add_triggered",
-        "start": 164944,
-        "end": 165240
+        "start": 108144,
+        "end": 108300
       },
       {
         "name": "verb_log_setting",
-        "start": 165248,
-        "end": 165487
+        "start": 108304,
+        "end": 108438
       },
       {
         "name": "verb_service_log_setting",
-        "start": 165488,
-        "end": 167178
+        "start": 108448,
+        "end": 109524
       },
       {
         "name": "logind_reboot",
-        "start": 167184,
-        "end": 169531
+        "start": 109536,
+        "end": 110975
       },
       {
         "name": "logind_set_wall_message",
-        "start": 169536,
-        "end": 170321
+        "start": 110976,
+        "end": 111474
       },
       {
         "name": "logind_check_inhibitors",
-        "start": 170336,
-        "end": 174362
+        "start": 111488,
+        "end": 113678
       },
       {
         "name": "prepare_firmware_setup",
-        "start": 174368,
-        "end": 174851
+        "start": 113680,
+        "end": 114013
       },
       {
         "name": "prepare_boot_loader_menu",
-        "start": 174864,
-        "end": 175348
+        "start": 114016,
+        "end": 114350
       },
       {
         "name": "prepare_boot_loader_entry",
-        "start": 175360,
-        "end": 175865
+        "start": 114352,
+        "end": 114704
       },
       {
         "name": "logind_schedule_shutdown",
-        "start": 175872,
-        "end": 176906
+        "start": 114704,
+        "end": 115426
       },
       {
         "name": "logind_show_shutdown",
-        "start": 176912,
-        "end": 178343
+        "start": 115440,
+        "end": 116350
       },
       {
         "name": "logind_cancel_shutdown",
-        "start": 178352,
-        "end": 178794
+        "start": 116352,
+        "end": 116666
       },
       {
         "name": "help_boot_loader_entry",
-        "start": 178800,
-        "end": 179695
+        "start": 116672,
+        "end": 117159
       },
       {
         "name": "verb_bind",
-        "start": 179696,
-        "end": 180457
+        "start": 117168,
+        "end": 117675
       },
       {
         "name": "verb_mount_image",
-        "start": 180464,
-        "end": 182821
+        "start": 117680,
+        "end": 119023
       },
       {
         "name": "verb_preset_all",
-        "start": 182832,
-        "end": 183805
+        "start": 119024,
+        "end": 119688
       },
       {
         "name": "verb_reset_failed",
-        "start": 183808,
-        "end": 184727
+        "start": 119696,
+        "end": 120281
       },
       {
         "name": "verb_service_watchdogs",
-        "start": 184736,
-        "end": 185880
+        "start": 120288,
+        "end": 120969
       },
       {
         "name": "verb_get_default",
-        "start": 185888,
-        "end": 186066
+        "start": 120976,
+        "end": 121077
       },
       {
         "name": "determine_default",
-        "start": 186080,
-        "end": 187283
+        "start": 121088,
+        "end": 121780
       },
       {
         "name": "emit_cmdline_warning",
-        "start": 187296,
-        "end": 187745
+        "start": 121792,
+        "end": 122028
       },
       {
         "name": "verb_set_default",
-        "start": 187760,
-        "end": 189398
+        "start": 122032,
+        "end": 123040
       },
       {
         "name": "parse_proc_cmdline_item",
-        "start": 189408,
-        "end": 189993
+        "start": 123040,
+        "end": 123331
       },
       {
         "name": "verb_show_environment",
-        "start": 190000,
-        "end": 192882
+        "start": 123344,
+        "end": 124939
       },
       {
         "name": "verb_set_environment",
-        "start": 192896,
-        "end": 193966
+        "start": 124944,
+        "end": 125575
       },
       {
         "name": "verb_import_environment",
-        "start": 193968,
-        "end": 196914
+        "start": 125584,
+        "end": 127245
       },
       {
         "name": "invalid_callback",
-        "start": 196928,
-        "end": 197142
+        "start": 127248,
+        "end": 127344
       },
       {
         "name": "verb_set_property",
-        "start": 197152,
-        "end": 199285
+        "start": 127344,
+        "end": 128601
       },
       {
         "name": "verb_show",
-        "start": 199296,
-        "end": 206231
+        "start": 128608,
+        "end": 132236
       },
       {
         "name": "show_one",
-        "start": 206240,
-        "end": 228168
+        "start": 132240,
+        "end": 143771
       },
       {
         "name": "map_load_error",
-        "start": 228176,
-        "end": 228409
+        "start": 143776,
+        "end": 143884
       },
       {
         "name": "map_main_pid",
-        "start": 228416,
-        "end": 228606
+        "start": 143888,
+        "end": 143997
       },
       {
         "name": "map_conditions",
-        "start": 228608,
-        "end": 229410
+        "start": 144000,
+        "end": 144418
       },
       {
         "name": "map_asserts",
-        "start": 229424,
-        "end": 229984
+        "start": 144432,
+        "end": 144725
       },
       {
         "name": "map_listen",
-        "start": 229984,
-        "end": 230356
+        "start": 144736,
+        "end": 144922
       },
       {
         "name": "map_exec",
-        "start": 230368,
-        "end": 231198
+        "start": 144928,
+        "end": 145334
       },
       {
         "name": "print_property",
-        "start": 231200,
-        "end": 266369
+        "start": 145344,
+        "end": 162848
       },
       {
         "name": "exec_status_info_deserialize",
-        "start": 266384,
-        "end": 268380
+        "start": 162848,
+        "end": 163822
       },
       {
         "name": "format_active_state",
-        "start": 268384,
-        "end": 269002
+        "start": 163824,
+        "end": 164072
       },
       {
         "name": "format_enable_state",
-        "start": 269008,
-        "end": 269822
+        "start": 164080,
+        "end": 164403
       },
       {
         "name": "FAMILY_ADDRESS_SIZE",
-        "start": 269824,
-        "end": 270005
+        "start": 164416,
+        "end": 164479
       },
       {
         "name": "_in_addr_prefix_to_string",
-        "start": 270016,
-        "end": 270160
+        "start": 164480,
+        "end": 164545
       },
       {
         "name": "cpu_set_reset",
-        "start": 270160,
-        "end": 270345
+        "start": 164560,
+        "end": 164644
       },
       {
         "name": "verb_start_special",
-        "start": 270352,
-        "end": 275588
+        "start": 164656,
+        "end": 167359
       },
       {
         "name": "verb_start_system_special",
-        "start": 275600,
-        "end": 275869
+        "start": 167360,
+        "end": 167480
       },
       {
         "name": "verb_to_action",
-        "start": 275872,
-        "end": 276299
+        "start": 167488,
+        "end": 167650
       },
       {
         "name": "verb_start",
-        "start": 276304,
-        "end": 288380
+        "start": 167664,
+        "end": 173397
       },
       {
         "name": "verb_switch_root",
-        "start": 288384,
-        "end": 291248
+        "start": 173408,
+        "end": 174903
       },
       {
         "name": "same_file_in_root",
-        "start": 291248,
-        "end": 291507
+        "start": 174912,
+        "end": 175061
       },
       {
         "name": "talk_initctl",
-        "start": 291520,
-        "end": 292402
+        "start": 175072,
+        "end": 175563
       },
       {
         "name": "parse_shutdown_time_spec",
-        "start": 292416,
-        "end": 293531
+        "start": 175568,
+        "end": 176119
       },
       {
         "name": "enable_sysv_units",
-        "start": 293536,
-        "end": 296839
+        "start": 176128,
+        "end": 178108
       },
       {
         "name": "action_to_runlevel",
-        "start": 296848,
-        "end": 296989
+        "start": 178112,
+        "end": 178174
       },
       {
         "name": "verb_trivial_method",
-        "start": 296992,
-        "end": 297939
+        "start": 178176,
+        "end": 178763
       },
       {
         "name": "acquire_bus_full",
-        "start": 297952,
-        "end": 298784
+        "start": 178768,
+        "end": 179187
       },
       {
         "name": "release_busses",
-        "start": 298784,
-        "end": 298858
+        "start": 179200,
+        "end": 179244
       },
       {
         "name": "ask_password_agent_open_maybe",
-        "start": 298864,
-        "end": 299039
+        "start": 179248,
+        "end": 179303
       },
       {
         "name": "polkit_agent_open_maybe",
-        "start": 299040,
-        "end": 299159
+        "start": 179312,
+        "end": 179355
       },
       {
         "name": "translate_bus_error_to_exit_status",
-        "start": 299168,
-        "end": 299594
+        "start": 179360,
+        "end": 179582
       },
       {
         "name": "get_state_one_unit",
-        "start": 299600,
-        "end": 300543
+        "start": 179584,
+        "end": 180189
       },
       {
         "name": "get_sub_state_one_unit",
-        "start": 300544,
-        "end": 301301
+        "start": 180192,
+        "end": 180712
       },
       {
         "name": "get_unit_list",
-        "start": 301312,
-        "end": 304509
+        "start": 180720,
+        "end": 182477
       },
       {
         "name": "output_show_unit",
-        "start": 304512,
-        "end": 305217
+        "start": 182480,
+        "end": 182761
       },
       {
         "name": "expand_unit_names",
-        "start": 305232,
-        "end": 307055
+        "start": 182768,
+        "end": 183601
       },
       {
         "name": "get_active_triggering_units",
-        "start": 307056,
-        "end": 308738
+        "start": 183616,
+        "end": 184566
       },
       {
         "name": "unit_is_masked",
-        "start": 308752,
-        "end": 309800
+        "start": 184576,
+        "end": 185253
       },
       {
         "name": "warn_triggering_units",
-        "start": 309808,
-        "end": 310596
+        "start": 185264,
+        "end": 185731
       },
       {
         "name": "need_daemon_reload",
-        "start": 310608,
-        "end": 310988
+        "start": 185744,
+        "end": 185956
       },
       {
         "name": "warn_unit_file_changed",
-        "start": 310992,
-        "end": 311297
+        "start": 185968,
+        "end": 186119
       },
       {
         "name": "unit_file_find_path",
-        "start": 311312,
-        "end": 312290
+        "start": 186128,
+        "end": 186705
       },
       {
         "name": "unit_find_paths",
-        "start": 312304,
-        "end": 315509
+        "start": 186720,
+        "end": 188551
       },
       {
         "name": "install_client_side",
-        "start": 315520,
-        "end": 315801
+        "start": 188560,
+        "end": 188657
       },
       {
         "name": "unit_exists",
-        "start": 315808,
-        "end": 317178
+        "start": 188672,
+        "end": 189474
       },
       {
         "name": "append_unit_dependencies",
-        "start": 317184,
-        "end": 317908
+        "start": 189488,
+        "end": 189873
       },
       {
         "name": "unit_get_dependencies",
-        "start": 317920,
-        "end": 318786
+        "start": 189888,
+        "end": 190467
       },
       {
         "name": "maybe_extend_with_unit_dependencies",
-        "start": 318800,
-        "end": 319345
+        "start": 190480,
+        "end": 190777
       },
       {
         "name": "unit_type_suffix",
-        "start": 319360,
-        "end": 319466
+        "start": 190784,
+        "end": 190818
       },
       {
         "name": "output_table",
-        "start": 319472,
-        "end": 319858
+        "start": 190832,
+        "end": 191024
       },
       {
         "name": "show_preset_for_state",
-        "start": 319872,
-        "end": 320002
+        "start": 191024,
+        "end": 191049
       },
       {
         "name": "unit_file_flags_from_args",
-        "start": 320016,
-        "end": 320115
+        "start": 191056,
+        "end": 191090
       },
       {
         "name": "mangle_names",
-        "start": 320128,
-        "end": 321120
+        "start": 191104,
+        "end": 191617
       },
       {
         "name": "halt_now",
-        "start": 321120,
-        "end": 321905
+        "start": 191632,
+        "end": 191937
       },
       {
         "name": "get_unit_by_pid",
-        "start": 321920,
-        "end": 323545
+        "start": 191952,
+        "end": 192847
       },
       {
         "name": "lookup_unit_by_pidref",
-        "start": 323552,
-        "end": 326301
+        "start": 192848,
+        "end": 194428
       },
       {
         "name": "verb_whoami",
-        "start": 326304,
-        "end": 327301
+        "start": 194432,
+        "end": 194925
       },
       {
         "name": "__unique_prefix_static_destructor_wrapper13",
-        "start": 327312,
-        "end": 327422
+        "start": 194928,
+        "end": 194960
       },
       {
         "name": "__unique_prefix_static_destructor_wrapper14",
-        "start": 327424,
-        "end": 327534
+        "start": 194960,
+        "end": 194992
       },
       {
         "name": "__unique_prefix_static_destructor_wrapper15",
-        "start": 327536,
-        "end": 327646
+        "start": 194992,
+        "end": 195024
       },
       {
         "name": "__unique_prefix_static_destructor_wrapper16",
-        "start": 327648,
-        "end": 327691
+        "start": 195024,
+        "end": 195037
       },
       {
         "name": "__unique_prefix_static_destructor_wrapper17",
-        "start": 327696,
-        "end": 327806
+        "start": 195040,
+        "end": 195072
       },
       {
         "name": "__unique_prefix_static_destructor_wrapper18",
-        "start": 327808,
-        "end": 327851
+        "start": 195072,
+        "end": 195085
       },
       {
         "name": "__unique_prefix_static_destructor_wrapper19",
-        "start": 327856,
-        "end": 327899
+        "start": 195088,
+        "end": 195101
       },
       {
         "name": "__unique_prefix_static_destructor_wrapper20",
-        "start": 327904,
-        "end": 327947
+        "start": 195104,
+        "end": 195117
       },
       {
         "name": "__unique_prefix_static_destructor_wrapper21",
-        "start": 327952,
-        "end": 327995
+        "start": 195120,
+        "end": 195133
       },
       {
         "name": "__unique_prefix_static_destructor_wrapper22",
-        "start": 328000,
-        "end": 328043
+        "start": 195136,
+        "end": 195149
       },
       {
         "name": "__unique_prefix_static_destructor_wrapper23",
-        "start": 328048,
-        "end": 328091
+        "start": 195152,
+        "end": 195165
       },
       {
         "name": "__unique_prefix_static_destructor_wrapper24",
-        "start": 328096,
-        "end": 328206
+        "start": 195168,
+        "end": 195200
       },
       {
         "name": "__unique_prefix_static_destructor_wrapper25",
-        "start": 328208,
-        "end": 328251
+        "start": 195200,
+        "end": 195213
       },
       {
         "name": "__unique_prefix_static_destructor_wrapper26",
-        "start": 328256,
-        "end": 328370
+        "start": 195216,
+        "end": 195252
       },
       {
         "name": "systemctl_dispatch_parse_argv",
-        "start": 328384,
-        "end": 329006
+        "start": 195264,
+        "end": 195616
       },
       {
         "name": "systemctl_parse_argv",
-        "start": 329008,
-        "end": 349880
+        "start": 195616,
+        "end": 203569
       },
       {
         "name": "systemctl_help",
-        "start": 349888,
-        "end": 350405
-      },
-      {
-        "name": "__asan_poison_memory_region",
-        "start": 350416,
-        "end": 350417
-      },
-      {
-        "name": "__asan_unpoison_memory_region",
-        "start": 350432,
-        "end": 350433
-      },
-      {
-        "name": "__decide_deferred_forkserver",
-        "start": 350448,
-        "end": 350501
-      },
-      {
-        "name": "LLVMFuzzerMutate",
-        "start": 350512,
-        "end": 350515
+        "start": 203584,
+        "end": 203880
       },
       {
         "name": "main",
-        "start": 350528,
-        "end": 350734
-      },
-      {
-        "name": "LLVMFuzzerRunDriver",
-        "start": 350736,
-        "end": 352077
-      },
-      {
-        "name": "ExecuteFilesOnyByOne",
-        "start": 352080,
-        "end": 352387
-      },
-      {
-        "name": "__afl_trace",
-        "start": 352400,
-        "end": 352456
-      },
-      {
-        "name": "write_error_with_location",
-        "start": 352464,
-        "end": 352663
-      },
-      {
-        "name": "__afl_persistent_loop",
-        "start": 352672,
-        "end": 352868
-      },
-      {
-        "name": "__afl_manual_init",
-        "start": 352880,
-        "end": 355560
-      },
-      {
-        "name": "__afl_auto_init",
-        "start": 355568,
-        "end": 355629
-      },
-      {
-        "name": "__early_forkserver",
-        "start": 355632,
-        "end": 355710
-      },
-      {
-        "name": "__afl_auto_early",
-        "start": 355712,
-        "end": 355776
-      },
-      {
-        "name": "__afl_map_shm",
-        "start": 355776,
-        "end": 357855
-      },
-      {
-        "name": "__afl_auto_second",
-        "start": 357856,
-        "end": 358185
-      },
-      {
-        "name": "__afl_auto_first",
-        "start": 358192,
-        "end": 358223
-      },
-      {
-        "name": "__sanitizer_cov_trace_pc_guard",
-        "start": 358224,
-        "end": 358240
-      },
-      {
-        "name": "__sanitizer_cov_trace_pc_guard_init",
-        "start": 358240,
-        "end": 359520
-      },
-      {
-        "name": "__cmplog_ins_hook1",
-        "start": 359520,
-        "end": 359521
-      },
-      {
-        "name": "__cmplog_ins_hook2",
-        "start": 359536,
-        "end": 359907
-      },
-      {
-        "name": "__cmplog_ins_hook4",
-        "start": 359920,
-        "end": 360297
-      },
-      {
-        "name": "__cmplog_ins_hook8",
-        "start": 360304,
-        "end": 360678
-      },
-      {
-        "name": "__cmplog_ins_hookN",
-        "start": 360688,
-        "end": 361137
-      },
-      {
-        "name": "__cmplog_ins_hook16",
-        "start": 361152,
-        "end": 361546
-      },
-      {
-        "name": "__sanitizer_cov_trace_cmp1",
-        "start": 361552,
-        "end": 361553
-      },
-      {
-        "name": "__sanitizer_cov_trace_const_cmp1",
-        "start": 361568,
-        "end": 361569
-      },
-      {
-        "name": "__sanitizer_cov_trace_cmp2",
-        "start": 361584,
-        "end": 361591
-      },
-      {
-        "name": "__sanitizer_cov_trace_const_cmp2",
-        "start": 361600,
-        "end": 361607
-      },
-      {
-        "name": "__sanitizer_cov_trace_cmp4",
-        "start": 361616,
-        "end": 361980
-      },
-      {
-        "name": "__sanitizer_cov_trace_const_cmp4",
-        "start": 361984,
-        "end": 362348
-      },
-      {
-        "name": "__sanitizer_cov_trace_cmp8",
-        "start": 362352,
-        "end": 362713
-      },
-      {
-        "name": "__sanitizer_cov_trace_const_cmp8",
-        "start": 362720,
-        "end": 363081
-      },
-      {
-        "name": "__sanitizer_cov_trace_cmp16",
-        "start": 363088,
-        "end": 363466
-      },
-      {
-        "name": "__sanitizer_cov_trace_const_cmp16",
-        "start": 363472,
-        "end": 363850
-      },
-      {
-        "name": "__sanitizer_cov_trace_switch",
-        "start": 363856,
-        "end": 364342
-      },
-      {
-        "name": "__asan_region_is_poisoned",
-        "start": 364352,
-        "end": 364355
-      },
-      {
-        "name": "__cmplog_rtn_hook_strn",
-        "start": 364368,
-        "end": 365153
-      },
-      {
-        "name": "__cmplog_rtn_hook_str",
-        "start": 365168,
-        "end": 365654
-      },
-      {
-        "name": "__cmplog_rtn_hook",
-        "start": 365664,
-        "end": 366337
-      },
-      {
-        "name": "__cmplog_rtn_hook_n",
-        "start": 366352,
-        "end": 366357
-      },
-      {
-        "name": "__cmplog_rtn_gcc_stdstring_cstring",
-        "start": 366368,
-        "end": 366652
-      },
-      {
-        "name": "__cmplog_rtn_gcc_stdstring_stdstring",
-        "start": 366656,
-        "end": 366955
-      },
-      {
-        "name": "__cmplog_rtn_llvm_stdstring_cstring",
-        "start": 366960,
-        "end": 367243
-      },
-      {
-        "name": "__cmplog_rtn_llvm_stdstring_stdstring",
-        "start": 367248,
-        "end": 367545
-      },
-      {
-        "name": "__afl_coverage_off",
-        "start": 367552,
-        "end": 367596
-      },
-      {
-        "name": "__afl_coverage_on",
-        "start": 367600,
-        "end": 367664
-      },
-      {
-        "name": "__afl_coverage_discard",
-        "start": 367664,
-        "end": 367724
-      },
-      {
-        "name": "__afl_coverage_skip",
-        "start": 367728,
-        "end": 367846
-      },
-      {
-        "name": "__afl_coverage_interesting",
-        "start": 367856,
-        "end": 367873
-      },
-      {
-        "name": "__afl_set_persistent_mode",
-        "start": 367888,
-        "end": 367896
-      },
-      {
-        "name": "at_exit",
-        "start": 367904,
-        "end": 367957
-      },
-      {
-        "name": "__afl_map_shm_fuzz",
-        "start": 367968,
-        "end": 368250
-      },
-      {
-        "name": "send_forkserver_error",
-        "start": 368256,
-        "end": 368294
+        "start": 203888,
+        "end": 204195
       },
       {
         "name": "__libc_csu_init",
-        "start": 368304,
-        "end": 368405
+        "start": 204208,
+        "end": 204309
       },
       {
         "name": "__libc_csu_fini",
-        "start": 368416,
-        "end": 368421
+        "start": 204320,
+        "end": 204325
       }
     ],
-    "line_map_size": 19236,
+    "line_map_size": 11544,
     "changed_path_count": 1,
     "mapped_path_count": 1,
     "covered_path_count": 1,
@@ -1131,13 +861,9 @@
       "../../src/systemd/src/systemctl/systemctl.h",
       "../../src/systemd/src/systemd/sd-bus.h",
       "../../src/systemd/src/systemd/sd-event.h",
-      "../../src/systemd/src/systemd/sd-id128.h",
       "../../src/systemd/src/systemd/sd-json.h",
-      "./include/snapshot-inl.h",
-      "./include/xxhash.h",
-      "/src/aflplusplus/utils/aflpp_driver/aflpp_driver.c",
-      "/usr/include/stdlib.h",
       "/usr/include/x86_64-linux-gnu/bits/stdio.h",
+      "/usr/local/src/vdentify_standalone_driver.c",
       "/work/build/../../src/systemd/src/systemctl/fuzz-systemctl-parse-argv.c",
       "/work/build/../../src/systemd/src/systemctl/systemctl-add-dependency.c",
       "/work/build/../../src/systemd/src/systemctl/systemctl-cancel-job.c",
@@ -1175,583 +901,592 @@
       "/work/build/../../src/systemd/src/systemctl/systemctl-trivial-method.c",
       "/work/build/../../src/systemd/src/systemctl/systemctl-util.c",
       "/work/build/../../src/systemd/src/systemctl/systemctl-whoami.c",
-      "/work/build/../../src/systemd/src/systemctl/systemctl.c",
-      "llvm_mode/instrumentation/afl-compiler-rt.o.c"
+      "/work/build/../../src/systemd/src/systemctl/systemctl.c"
     ],
     "changed_ranges": [
       {
-        "start": 60138,
-        "end": 60150,
+        "start": 53054,
+        "end": 53066,
         "function": "verb_add_dependency"
       },
       {
-        "start": 66751,
-        "end": 66760,
+        "start": 57154,
+        "end": 57163,
         "function": "halt_parse_argv"
       },
       {
-        "start": 68410,
-        "end": 68419,
+        "start": 58068,
+        "end": 58077,
         "function": "runlevel_parse_argv"
       },
       {
-        "start": 70911,
-        "end": 70920,
+        "start": 59220,
+        "end": 59229,
         "function": "shutdown_parse_argv"
       },
       {
-        "start": 72161,
-        "end": 72170,
+        "start": 59941,
+        "end": 59950,
         "function": "telinit_parse_argv"
       },
       {
-        "start": 76155,
-        "end": 76167,
+        "start": 62046,
+        "end": 62058,
         "function": "verb_cat"
       },
       {
-        "start": 81296,
-        "end": 81317,
+        "start": 64697,
+        "end": 64718,
         "function": "find_paths_to_edit"
       },
       {
-        "start": 82042,
-        "end": 82051,
+        "start": 65156,
+        "end": 65165,
         "function": "find_paths_to_edit"
       },
       {
-        "start": 82054,
-        "end": 82066,
+        "start": 65168,
+        "end": 65180,
         "function": "find_paths_to_edit"
       },
       {
-        "start": 82244,
-        "end": 82256,
+        "start": 65232,
+        "end": 65244,
         "function": "find_paths_to_edit"
       },
       {
-        "start": 82594,
-        "end": 82607,
+        "start": 65390,
+        "end": 65403,
         "function": "find_paths_to_edit"
       },
       {
-        "start": 83412,
-        "end": 83429,
+        "start": 65909,
+        "end": 65926,
         "function": "unit_file_create_new"
       },
       {
-        "start": 84189,
-        "end": 84205,
+        "start": 66384,
+        "end": 66400,
         "function": "get_file_to_edit"
       },
       {
-        "start": 93517,
-        "end": 93540,
+        "start": 71391,
+        "end": 71402,
         "function": "verb_enable"
       },
       {
-        "start": 95147,
-        "end": 95159,
+        "start": 71409,
+        "end": 71421,
         "function": "verb_enable"
       },
       {
-        "start": 96746,
-        "end": 96755,
+        "start": 72356,
+        "end": 72368,
+        "function": "verb_enable"
+      },
+      {
+        "start": 73315,
+        "end": 73324,
         "function": "check_unit_generic"
       },
       {
-        "start": 97891,
-        "end": 97903,
+        "start": 73902,
+        "end": 73914,
         "function": "verb_is_failed"
       },
       {
-        "start": 103045,
-        "end": 103057,
+        "start": 76587,
+        "end": 76599,
         "function": "verb_is_system_running"
       },
       {
-        "start": 108393,
-        "end": 108411,
+        "start": 79872,
+        "end": 79890,
         "function": "list_dependencies_one"
       },
       {
-        "start": 111547,
-        "end": 111552,
+        "start": 80997,
+        "end": 81002,
         "function": "list_dependencies_print"
       },
       {
-        "start": 114038,
-        "end": 114050,
+        "start": 82527,
+        "end": 82539,
         "function": "verb_list_jobs"
       },
       {
-        "start": 116201,
-        "end": 116210,
+        "start": 83455,
+        "end": 83464,
         "function": "output_waiting_jobs"
       },
       {
-        "start": 118864,
-        "end": 118873,
+        "start": 83738,
+        "end": 83747,
+        "function": "output_waiting_jobs"
+      },
+      {
+        "start": 84532,
+        "end": 84541,
         "function": "verb_list_machines"
       },
       {
-        "start": 119333,
-        "end": 119341,
+        "start": 85125,
+        "end": 85133,
         "function": "verb_list_machines"
       },
       {
-        "start": 121305,
-        "end": 121310,
+        "start": 85981,
+        "end": 85989,
         "function": "verb_list_machines"
       },
       {
-        "start": 130511,
-        "end": 130523,
+        "start": 90491,
+        "end": 90503,
         "function": "verb_list_unit_files"
       },
       {
-        "start": 135052,
-        "end": 135057,
+        "start": 91770,
+        "end": 91775,
         "function": "verb_list_units"
       },
       {
-        "start": 136983,
-        "end": 136995,
+        "start": 93694,
+        "end": 93706,
         "function": "verb_list_units"
       },
       {
-        "start": 139151,
-        "end": 139160,
+        "start": 94777,
+        "end": 94786,
         "function": "get_unit_list_recursive"
       },
       {
-        "start": 140651,
-        "end": 140667,
+        "start": 95488,
+        "end": 95504,
         "function": "verb_list_sockets"
       },
       {
-        "start": 143208,
-        "end": 143216,
+        "start": 96904,
+        "end": 96912,
         "function": "verb_list_sockets"
       },
       {
-        "start": 144050,
-        "end": 144058,
+        "start": 97165,
+        "end": 97173,
         "function": "verb_list_sockets"
       },
       {
-        "start": 144557,
-        "end": 144569,
+        "start": 97474,
+        "end": 97486,
         "function": "verb_list_sockets"
       },
       {
-        "start": 149797,
-        "end": 149805,
+        "start": 100430,
+        "end": 100438,
         "function": "verb_list_timers"
       },
       {
-        "start": 150551,
-        "end": 150559,
+        "start": 100634,
+        "end": 100642,
         "function": "verb_list_timers"
       },
       {
-        "start": 151064,
-        "end": 151076,
+        "start": 100932,
+        "end": 100944,
         "function": "verb_list_timers"
       },
       {
-        "start": 154064,
-        "end": 154120,
+        "start": 102781,
+        "end": 102837,
         "function": "verb_list_automounts"
       },
       {
-        "start": 156174,
-        "end": 156182,
+        "start": 103819,
+        "end": 103827,
         "function": "verb_list_automounts"
       },
       {
-        "start": 157057,
-        "end": 157065,
+        "start": 104087,
+        "end": 104092,
         "function": "verb_list_automounts"
       },
       {
-        "start": 157587,
-        "end": 157599,
+        "start": 104374,
+        "end": 104386,
         "function": "verb_list_automounts"
       },
       {
-        "start": 159842,
-        "end": 159858,
+        "start": 105360,
+        "end": 105376,
         "function": "verb_list_paths"
       },
       {
-        "start": 162175,
-        "end": 162183,
+        "start": 106744,
+        "end": 106752,
         "function": "verb_list_paths"
       },
       {
-        "start": 162933,
-        "end": 162941,
+        "start": 106944,
+        "end": 106952,
         "function": "verb_list_paths"
       },
       {
-        "start": 163453,
-        "end": 163465,
+        "start": 107250,
+        "end": 107262,
         "function": "verb_list_paths"
       },
       {
-        "start": 166701,
-        "end": 166713,
+        "start": 109066,
+        "end": 109078,
         "function": "verb_service_log_setting"
       },
       {
-        "start": 166722,
-        "end": 166742,
+        "start": 109226,
+        "end": 109246,
         "function": "verb_service_log_setting"
       },
       {
-        "start": 167050,
-        "end": 167082,
+        "start": 109420,
+        "end": 109452,
         "function": "verb_service_log_setting"
       },
       {
-        "start": 170210,
-        "end": 170218,
+        "start": 111389,
+        "end": 111397,
         "function": "logind_set_wall_message"
       },
       {
-        "start": 172372,
-        "end": 172392,
+        "start": 112403,
+        "end": 112423,
         "function": "logind_check_inhibitors"
       },
       {
-        "start": 173264,
-        "end": 173332,
+        "start": 112911,
+        "end": 112979,
         "function": "logind_check_inhibitors"
       },
       {
-        "start": 180395,
-        "end": 180407,
+        "start": 117615,
+        "end": 117627,
         "function": "verb_bind"
       },
       {
-        "start": 182195,
-        "end": 182219,
+        "start": 118657,
+        "end": 118681,
         "function": "verb_mount_image"
       },
       {
-        "start": 182694,
-        "end": 182706,
+        "start": 118931,
+        "end": 118943,
         "function": "verb_mount_image"
       },
       {
-        "start": 186026,
-        "end": 186035,
+        "start": 121039,
+        "end": 121048,
         "function": "verb_get_default"
       },
       {
-        "start": 187707,
-        "end": 187716,
+        "start": 121992,
+        "end": 122001,
         "function": "emit_cmdline_warning"
       },
       {
-        "start": 189174,
-        "end": 189186,
+        "start": 122911,
+        "end": 122923,
         "function": "verb_set_default"
       },
       {
-        "start": 189232,
-        "end": 189244,
+        "start": 122930,
+        "end": 122942,
         "function": "verb_set_default"
       },
       {
-        "start": 190851,
-        "end": 190859,
+        "start": 123632,
+        "end": 123640,
         "function": "verb_show_environment"
       },
       {
-        "start": 191629,
-        "end": 191637,
+        "start": 124205,
+        "end": 124213,
         "function": "verb_show_environment"
       },
       {
-        "start": 197126,
-        "end": 197142,
+        "start": 127330,
+        "end": 127344,
         "function": "invalid_callback"
       },
       {
-        "start": 200690,
-        "end": 200714,
+        "start": 129502,
+        "end": 129526,
         "function": "verb_show"
       },
       {
-        "start": 201622,
-        "end": 201627,
+        "start": 129833,
+        "end": 129841,
         "function": "verb_show"
       },
       {
-        "start": 204700,
-        "end": 204712,
+        "start": 130396,
+        "end": 130408,
         "function": "verb_show"
       },
       {
-        "start": 204971,
-        "end": 204976,
+        "start": 131665,
+        "end": 131670,
         "function": "verb_show"
       },
       {
-        "start": 205757,
-        "end": 205765,
+        "start": 132045,
+        "end": 132053,
         "function": "verb_show"
       },
       {
-        "start": 205893,
-        "end": 205905,
+        "start": 132099,
+        "end": 132111,
         "function": "verb_show"
       },
       {
-        "start": 208068,
-        "end": 208080,
+        "start": 133390,
+        "end": 133402,
         "function": "show_one"
       },
       {
-        "start": 210999,
-        "end": 211011,
+        "start": 134497,
+        "end": 134509,
         "function": "show_one"
       },
       {
-        "start": 211303,
-        "end": 211315,
+        "start": 134609,
+        "end": 134621,
         "function": "show_one"
       },
       {
-        "start": 216151,
-        "end": 216163,
+        "start": 137362,
+        "end": 137374,
         "function": "show_one"
       },
       {
-        "start": 218053,
-        "end": 218061,
+        "start": 137666,
+        "end": 137674,
         "function": "show_one"
       },
       {
-        "start": 219356,
-        "end": 219368,
+        "start": 138234,
+        "end": 138246,
         "function": "show_one"
       },
       {
-        "start": 226442,
-        "end": 226454,
+        "start": 139635,
+        "end": 139647,
         "function": "show_one"
       },
       {
-        "start": 227494,
-        "end": 227506,
+        "start": 143156,
+        "end": 143168,
         "function": "show_one"
       },
       {
-        "start": 231172,
-        "end": 231180,
+        "start": 145308,
+        "end": 145316,
         "function": "map_exec"
       },
       {
-        "start": 233505,
-        "end": 233521,
+        "start": 150156,
+        "end": 150172,
         "function": "print_property"
       },
       {
-        "start": 245766,
-        "end": 245778,
+        "start": 154023,
+        "end": 154035,
         "function": "print_property"
       },
       {
-        "start": 247719,
-        "end": 247731,
+        "start": 155062,
+        "end": 155074,
         "function": "print_property"
       },
       {
-        "start": 248328,
-        "end": 248340,
+        "start": 155508,
+        "end": 155520,
         "function": "print_property"
       },
       {
-        "start": 248513,
-        "end": 248521,
+        "start": 156124,
+        "end": 156132,
         "function": "print_property"
       },
       {
-        "start": 253571,
-        "end": 253583,
+        "start": 157772,
+        "end": 157784,
         "function": "print_property"
       },
       {
-        "start": 255300,
-        "end": 255312,
+        "start": 157866,
+        "end": 157878,
         "function": "print_property"
       },
       {
-        "start": 258991,
-        "end": 258999,
+        "start": 158785,
+        "end": 158793,
         "function": "print_property"
       },
       {
-        "start": 262434,
-        "end": 262446,
+        "start": 158854,
+        "end": 158866,
         "function": "print_property"
       },
       {
-        "start": 263026,
-        "end": 263038,
+        "start": 161764,
+        "end": 161776,
         "function": "print_property"
       },
       {
-        "start": 264480,
-        "end": 264492,
+        "start": 162066,
+        "end": 162078,
         "function": "print_property"
       },
       {
-        "start": 265754,
-        "end": 265762,
+        "start": 162720,
+        "end": 162728,
         "function": "print_property"
       },
       {
-        "start": 272213,
-        "end": 272234,
+        "start": 165729,
+        "end": 165750,
         "function": "verb_start_special"
       },
       {
-        "start": 285649,
-        "end": 285661,
+        "start": 172745,
+        "end": 172757,
         "function": "verb_start"
       },
       {
-        "start": 291071,
-        "end": 291083,
+        "start": 174760,
+        "end": 174772,
         "function": "verb_switch_root"
       },
       {
-        "start": 294055,
-        "end": 294084,
+        "start": 176533,
+        "end": 176562,
         "function": "enable_sysv_units"
       },
       {
-        "start": 300301,
-        "end": 300321,
+        "start": 180025,
+        "end": 180045,
         "function": "get_state_one_unit"
       },
       {
-        "start": 301061,
-        "end": 301081,
+        "start": 180550,
+        "end": 180570,
         "function": "get_sub_state_one_unit"
       },
       {
-        "start": 306576,
-        "end": 306585,
+        "start": 183401,
+        "end": 183410,
         "function": "expand_unit_names"
       },
       {
-        "start": 307337,
-        "end": 307354,
+        "start": 183816,
+        "end": 183836,
         "function": "get_active_triggering_units"
       },
       {
-        "start": 309636,
-        "end": 309648,
+        "start": 185143,
+        "end": 185155,
         "function": "unit_is_masked"
       },
       {
-        "start": 310227,
-        "end": 310235,
+        "start": 185546,
+        "end": 185554,
         "function": "warn_triggering_units"
       },
       {
-        "start": 311659,
-        "end": 311676,
+        "start": 186387,
+        "end": 186404,
         "function": "unit_file_find_path"
       },
       {
-        "start": 313930,
-        "end": 313942,
+        "start": 187505,
+        "end": 187517,
         "function": "unit_find_paths"
       },
       {
-        "start": 314730,
-        "end": 314750,
+        "start": 188495,
+        "end": 188515,
         "function": "unit_find_paths"
       },
       {
-        "start": 316408,
-        "end": 316432,
+        "start": 189340,
+        "end": 189364,
         "function": "unit_exists"
       },
       {
-        "start": 316808,
-        "end": 316816,
+        "start": 189366,
+        "end": 189374,
         "function": "unit_exists"
       },
       {
-        "start": 318486,
-        "end": 318494,
+        "start": 190291,
+        "end": 190299,
         "function": "unit_get_dependencies"
       },
       {
-        "start": 323134,
-        "end": 323151,
+        "start": 192703,
+        "end": 192720,
         "function": "get_unit_by_pid"
       },
       {
-        "start": 325026,
-        "end": 325039,
+        "start": 193759,
+        "end": 193783,
         "function": "lookup_unit_by_pidref"
       },
       {
-        "start": 325760,
-        "end": 325784,
+        "start": 194023,
+        "end": 194036,
         "function": "lookup_unit_by_pidref"
       },
       {
-        "start": 326954,
-        "end": 326963,
+        "start": 194807,
+        "end": 194816,
         "function": "verb_whoami"
       },
       {
-        "start": 327174,
-        "end": 327183,
+        "start": 194879,
+        "end": 194888,
         "function": "verb_whoami"
       },
       {
-        "start": 327890,
-        "end": 327899,
+        "start": 195092,
+        "end": 195104,
         "function": "__unique_prefix_static_destructor_wrapper19"
       },
       {
-        "start": 327938,
-        "end": 327947,
+        "start": 195108,
+        "end": 195120,
         "function": "__unique_prefix_static_destructor_wrapper20"
       },
       {
-        "start": 330219,
-        "end": 330228,
+        "start": 196182,
+        "end": 196191,
         "function": "systemctl_parse_argv"
       },
       {
-        "start": 336998,
-        "end": 337007,
+        "start": 196534,
+        "end": 196543,
         "function": "systemctl_parse_argv"
       },
       {
-        "start": 339792,
-        "end": 339801,
+        "start": 198982,
+        "end": 198991,
         "function": "systemctl_parse_argv"
       },
       {
-        "start": 342475,
-        "end": 342484,
+        "start": 200630,
+        "end": 200639,
         "function": "systemctl_parse_argv"
       },
       {
-        "start": 350359,
-        "end": 350368,
+        "start": 203833,
+        "end": 203842,
         "function": "systemctl_help"
       }
     ],
@@ -1830,1081 +1565,811 @@
   },
   "after": {
     "role": "after",
-    "unstripped_sha256": "sha256:be690d9b02a82c924c0983743c949259bfe71f32b9eaed3935889ac5beeb8666",
+    "unstripped_sha256": "sha256:39e3f23f2d97795e2c960b37937a67186612fa366f4cf3b1ea14c27dfc7d2795",
     "text": {
       "name": ".text",
-      "address": 55664,
-      "size": 312789,
-      "sha256": "sha256:e729c5196aa10f287e212f635753d9f4367c7cfe010ceabb2e1aea6bbc045eec"
+      "address": 51024,
+      "size": 153333,
+      "sha256": "sha256:73557898db94f2603c4d334f6080f0d239312b34c3fbc235ddd7a31ab30908b3"
     },
     "functions": [
       {
         "name": "_start",
-        "start": 55664,
-        "end": 55711
+        "start": 51024,
+        "end": 51071
       },
       {
         "name": "LLVMFuzzerTestOneInput",
-        "start": 55904,
-        "end": 57844
+        "start": 51264,
+        "end": 52346
       },
       {
         "name": "snprintf_ok",
-        "start": 57856,
-        "end": 58122
-      },
-      {
-        "name": "sancov.module_ctor_trace_pc_guard",
-        "start": 58128,
-        "end": 58152
+        "start": 52352,
+        "end": 52541
       },
       {
         "name": "verb_add_dependency",
-        "start": 58160,
-        "end": 60356
+        "start": 52544,
+        "end": 53826
       },
       {
         "name": "verb_cancel",
-        "start": 60368,
-        "end": 61379
+        "start": 53840,
+        "end": 54486
       },
       {
         "name": "verb_clean_or_freeze",
-        "start": 61392,
-        "end": 64735
+        "start": 54496,
+        "end": 56260
       },
       {
         "name": "halt_parse_argv",
-        "start": 64736,
-        "end": 66928
+        "start": 56272,
+        "end": 57261
       },
       {
         "name": "halt_main",
-        "start": 66928,
-        "end": 67845
+        "start": 57264,
+        "end": 57723
       },
       {
         "name": "runlevel_parse_argv",
-        "start": 67856,
-        "end": 68688
+        "start": 57728,
+        "end": 58196
       },
       {
         "name": "runlevel_main",
-        "start": 68688,
-        "end": 68952
+        "start": 58208,
+        "end": 58329
       },
       {
         "name": "shutdown_parse_argv",
-        "start": 68960,
-        "end": 71116
+        "start": 58336,
+        "end": 59328
       },
       {
         "name": "telinit_parse_argv",
-        "start": 71120,
-        "end": 73023
+        "start": 59328,
+        "end": 60212
       },
       {
         "name": "start_with_fallback",
-        "start": 73024,
-        "end": 73297
+        "start": 60224,
+        "end": 60354
       },
       {
         "name": "reload_with_fallback",
-        "start": 73312,
-        "end": 73716
+        "start": 60368,
+        "end": 60576
       },
       {
         "name": "daemon_reload",
-        "start": 73728,
-        "end": 74784
+        "start": 60576,
+        "end": 61223
       },
       {
         "name": "verb_daemon_reload",
-        "start": 74784,
-        "end": 75031
+        "start": 61232,
+        "end": 61369
       },
       {
         "name": "verb_cat",
-        "start": 75040,
-        "end": 77593
+        "start": 61376,
+        "end": 62655
       },
       {
         "name": "verb_edit",
-        "start": 77600,
-        "end": 79408
+        "start": 62656,
+        "end": 63544
       },
       {
         "name": "find_paths_to_edit",
-        "start": 79408,
-        "end": 83132
+        "start": 63552,
+        "end": 65731
       },
       {
         "name": "unit_file_create_new",
-        "start": 83136,
-        "end": 83636
+        "start": 65744,
+        "end": 66055
       },
       {
         "name": "get_file_to_edit",
-        "start": 83648,
-        "end": 84388
+        "start": 66064,
+        "end": 66505
       },
       {
         "name": "verb_enable",
-        "start": 84400,
-        "end": 95982
+        "start": 66512,
+        "end": 72885
       },
       {
         "name": "verb_is_active",
-        "start": 95984,
-        "end": 96057
+        "start": 72896,
+        "end": 72936
       },
       {
         "name": "check_unit_generic",
-        "start": 96064,
-        "end": 97291
+        "start": 72944,
+        "end": 73519
       },
       {
         "name": "verb_is_failed",
-        "start": 97296,
-        "end": 97951
+        "start": 73520,
+        "end": 73960
       },
       {
         "name": "verb_is_enabled",
-        "start": 97952,
-        "end": 102745
+        "start": 73968,
+        "end": 76438
       },
       {
         "name": "verb_is_system_running",
-        "start": 102752,
-        "end": 104337
+        "start": 76448,
+        "end": 77279
       },
       {
         "name": "match_startup_finished",
-        "start": 104352,
-        "end": 104547
+        "start": 77280,
+        "end": 77399
       },
       {
         "name": "verb_kill",
-        "start": 104560,
-        "end": 106768
+        "start": 77408,
+        "end": 78652
       },
       {
         "name": "verb_list_dependencies",
-        "start": 106768,
-        "end": 107818
+        "start": 78656,
+        "end": 79158
       },
       {
         "name": "list_dependencies_one",
-        "start": 107824,
-        "end": 109832
+        "start": 79168,
+        "end": 80242
       },
       {
         "name": "list_dependencies_compare",
-        "start": 109840,
-        "end": 110107
+        "start": 80256,
+        "end": 80366
       },
       {
         "name": "list_dependencies_print",
-        "start": 110112,
-        "end": 111697
+        "start": 80368,
+        "end": 81075
       },
       {
         "name": "verb_list_jobs",
-        "start": 111712,
-        "end": 115596
+        "start": 81088,
+        "end": 83134
       },
       {
         "name": "output_waiting_jobs",
-        "start": 115600,
-        "end": 117082
+        "start": 83136,
+        "end": 83888
       },
       {
         "name": "machine_info_clear",
-        "start": 117088,
-        "end": 117287
+        "start": 83888,
+        "end": 84011
       },
       {
         "name": "verb_list_machines",
-        "start": 117296,
-        "end": 122199
+        "start": 84016,
+        "end": 86492
       },
       {
         "name": "compare_machine_info",
-        "start": 122208,
-        "end": 122372
+        "start": 86496,
+        "end": 86538
       },
       {
         "name": "free_machines_list",
-        "start": 122384,
-        "end": 122685
+        "start": 86544,
+        "end": 86705
       },
       {
         "name": "verb_list_unit_files",
-        "start": 122688,
-        "end": 131003
+        "start": 86720,
+        "end": 90733
       },
       {
         "name": "output_show_unit_file",
-        "start": 131008,
-        "end": 131586
+        "start": 90736,
+        "end": 90995
       },
       {
         "name": "compare_unit_file_list",
-        "start": 131600,
-        "end": 131867
+        "start": 91008,
+        "end": 91129
       },
       {
         "name": "verb_list_units",
-        "start": 131872,
-        "end": 137666
+        "start": 91136,
+        "end": 94016
       },
       {
         "name": "get_unit_list_recursive",
-        "start": 137680,
-        "end": 139364
+        "start": 94016,
+        "end": 94917
       },
       {
         "name": "verb_list_sockets",
-        "start": 139376,
-        "end": 144922
+        "start": 94928,
+        "end": 97738
       },
       {
         "name": "socket_info_compare",
-        "start": 144928,
-        "end": 145632
+        "start": 97744,
+        "end": 98005
       },
       {
         "name": "calc_next_elapse",
-        "start": 145632,
-        "end": 145958
+        "start": 98016,
+        "end": 98143
       },
       {
         "name": "verb_list_timers",
-        "start": 145968,
-        "end": 151590
+        "start": 98144,
+        "end": 101258
       },
       {
         "name": "timer_info_compare",
-        "start": 151600,
-        "end": 152086
+        "start": 101264,
+        "end": 101447
       },
       {
         "name": "verb_list_automounts",
-        "start": 152096,
-        "end": 158016
+        "start": 101456,
+        "end": 104638
       },
       {
         "name": "automount_info_compare",
-        "start": 158016,
-        "end": 158395
+        "start": 104640,
+        "end": 104792
       },
       {
         "name": "verb_list_paths",
-        "start": 158400,
-        "end": 163820
+        "start": 104800,
+        "end": 107514
       },
       {
         "name": "path_info_compare",
-        "start": 163824,
-        "end": 164352
+        "start": 107520,
+        "end": 107742
       },
       {
         "name": "get_triggered_units",
-        "start": 164352,
-        "end": 164944
+        "start": 107744,
+        "end": 108133
       },
       {
         "name": "table_add_triggered",
-        "start": 164944,
-        "end": 165240
+        "start": 108144,
+        "end": 108300
       },
       {
         "name": "verb_log_setting",
-        "start": 165248,
-        "end": 165487
+        "start": 108304,
+        "end": 108438
       },
       {
         "name": "verb_service_log_setting",
-        "start": 165488,
-        "end": 167178
+        "start": 108448,
+        "end": 109524
       },
       {
         "name": "logind_reboot",
-        "start": 167184,
-        "end": 169531
+        "start": 109536,
+        "end": 110975
       },
       {
         "name": "logind_set_wall_message",
-        "start": 169536,
-        "end": 170321
+        "start": 110976,
+        "end": 111474
       },
       {
         "name": "logind_check_inhibitors",
-        "start": 170336,
-        "end": 174362
+        "start": 111488,
+        "end": 113678
       },
       {
         "name": "prepare_firmware_setup",
-        "start": 174368,
-        "end": 174851
+        "start": 113680,
+        "end": 114013
       },
       {
         "name": "prepare_boot_loader_menu",
-        "start": 174864,
-        "end": 175348
+        "start": 114016,
+        "end": 114350
       },
       {
         "name": "prepare_boot_loader_entry",
-        "start": 175360,
-        "end": 175865
+        "start": 114352,
+        "end": 114704
       },
       {
         "name": "logind_schedule_shutdown",
-        "start": 175872,
-        "end": 176906
+        "start": 114704,
+        "end": 115426
       },
       {
         "name": "logind_show_shutdown",
-        "start": 176912,
-        "end": 178343
+        "start": 115440,
+        "end": 116350
       },
       {
         "name": "logind_cancel_shutdown",
-        "start": 178352,
-        "end": 178794
+        "start": 116352,
+        "end": 116666
       },
       {
         "name": "help_boot_loader_entry",
-        "start": 178800,
-        "end": 179695
+        "start": 116672,
+        "end": 117159
       },
       {
         "name": "verb_bind",
-        "start": 179696,
-        "end": 180457
+        "start": 117168,
+        "end": 117675
       },
       {
         "name": "verb_mount_image",
-        "start": 180464,
-        "end": 182821
+        "start": 117680,
+        "end": 119023
       },
       {
         "name": "verb_preset_all",
-        "start": 182832,
-        "end": 183805
+        "start": 119024,
+        "end": 119688
       },
       {
         "name": "verb_reset_failed",
-        "start": 183808,
-        "end": 184727
+        "start": 119696,
+        "end": 120281
       },
       {
         "name": "verb_service_watchdogs",
-        "start": 184736,
-        "end": 185880
+        "start": 120288,
+        "end": 120969
       },
       {
         "name": "verb_get_default",
-        "start": 185888,
-        "end": 186066
+        "start": 120976,
+        "end": 121077
       },
       {
         "name": "determine_default",
-        "start": 186080,
-        "end": 187283
+        "start": 121088,
+        "end": 121780
       },
       {
         "name": "emit_cmdline_warning",
-        "start": 187296,
-        "end": 187745
+        "start": 121792,
+        "end": 122028
       },
       {
         "name": "verb_set_default",
-        "start": 187760,
-        "end": 189398
+        "start": 122032,
+        "end": 123040
       },
       {
         "name": "parse_proc_cmdline_item",
-        "start": 189408,
-        "end": 189993
+        "start": 123040,
+        "end": 123331
       },
       {
         "name": "verb_show_environment",
-        "start": 190000,
-        "end": 192882
+        "start": 123344,
+        "end": 124939
       },
       {
         "name": "verb_set_environment",
-        "start": 192896,
-        "end": 193966
+        "start": 124944,
+        "end": 125575
       },
       {
         "name": "verb_import_environment",
-        "start": 193968,
-        "end": 196914
+        "start": 125584,
+        "end": 127245
       },
       {
         "name": "invalid_callback",
-        "start": 196928,
-        "end": 197142
+        "start": 127248,
+        "end": 127344
       },
       {
         "name": "verb_set_property",
-        "start": 197152,
-        "end": 199285
+        "start": 127344,
+        "end": 128601
       },
       {
         "name": "verb_show",
-        "start": 199296,
-        "end": 206231
+        "start": 128608,
+        "end": 132236
       },
       {
         "name": "show_one",
-        "start": 206240,
-        "end": 228168
+        "start": 132240,
+        "end": 143771
       },
       {
         "name": "map_load_error",
-        "start": 228176,
-        "end": 228409
+        "start": 143776,
+        "end": 143884
       },
       {
         "name": "map_main_pid",
-        "start": 228416,
-        "end": 228606
+        "start": 143888,
+        "end": 143997
       },
       {
         "name": "map_conditions",
-        "start": 228608,
-        "end": 229410
+        "start": 144000,
+        "end": 144418
       },
       {
         "name": "map_asserts",
-        "start": 229424,
-        "end": 229984
+        "start": 144432,
+        "end": 144725
       },
       {
         "name": "map_listen",
-        "start": 229984,
-        "end": 230356
+        "start": 144736,
+        "end": 144922
       },
       {
         "name": "map_exec",
-        "start": 230368,
-        "end": 231198
+        "start": 144928,
+        "end": 145334
       },
       {
         "name": "print_property",
-        "start": 231200,
-        "end": 266369
+        "start": 145344,
+        "end": 162848
       },
       {
         "name": "exec_status_info_deserialize",
-        "start": 266384,
-        "end": 268380
+        "start": 162848,
+        "end": 163822
       },
       {
         "name": "format_active_state",
-        "start": 268384,
-        "end": 269002
+        "start": 163824,
+        "end": 164072
       },
       {
         "name": "format_enable_state",
-        "start": 269008,
-        "end": 269822
+        "start": 164080,
+        "end": 164403
       },
       {
         "name": "FAMILY_ADDRESS_SIZE",
-        "start": 269824,
-        "end": 270005
+        "start": 164416,
+        "end": 164479
       },
       {
         "name": "_in_addr_prefix_to_string",
-        "start": 270016,
-        "end": 270160
+        "start": 164480,
+        "end": 164545
       },
       {
         "name": "cpu_set_reset",
-        "start": 270160,
-        "end": 270345
+        "start": 164560,
+        "end": 164644
       },
       {
         "name": "verb_start_special",
-        "start": 270352,
-        "end": 275588
+        "start": 164656,
+        "end": 167359
       },
       {
         "name": "verb_start_system_special",
-        "start": 275600,
-        "end": 275869
+        "start": 167360,
+        "end": 167480
       },
       {
         "name": "verb_to_action",
-        "start": 275872,
-        "end": 276299
+        "start": 167488,
+        "end": 167650
       },
       {
         "name": "verb_start",
-        "start": 276304,
-        "end": 288380
+        "start": 167664,
+        "end": 173397
       },
       {
         "name": "verb_switch_root",
-        "start": 288384,
-        "end": 291248
+        "start": 173408,
+        "end": 174903
       },
       {
         "name": "same_file_in_root",
-        "start": 291248,
-        "end": 291507
+        "start": 174912,
+        "end": 175061
       },
       {
         "name": "talk_initctl",
-        "start": 291520,
-        "end": 292402
+        "start": 175072,
+        "end": 175563
       },
       {
         "name": "parse_shutdown_time_spec",
-        "start": 292416,
-        "end": 293531
+        "start": 175568,
+        "end": 176119
       },
       {
         "name": "enable_sysv_units",
-        "start": 293536,
-        "end": 296839
+        "start": 176128,
+        "end": 178108
       },
       {
         "name": "action_to_runlevel",
-        "start": 296848,
-        "end": 296989
+        "start": 178112,
+        "end": 178174
       },
       {
         "name": "verb_trivial_method",
-        "start": 296992,
-        "end": 297939
+        "start": 178176,
+        "end": 178763
       },
       {
         "name": "acquire_bus_full",
-        "start": 297952,
-        "end": 298784
+        "start": 178768,
+        "end": 179187
       },
       {
         "name": "release_busses",
-        "start": 298784,
-        "end": 298858
+        "start": 179200,
+        "end": 179244
       },
       {
         "name": "ask_password_agent_open_maybe",
-        "start": 298864,
-        "end": 299039
+        "start": 179248,
+        "end": 179303
       },
       {
         "name": "polkit_agent_open_maybe",
-        "start": 299040,
-        "end": 299159
+        "start": 179312,
+        "end": 179355
       },
       {
         "name": "translate_bus_error_to_exit_status",
-        "start": 299168,
-        "end": 299594
+        "start": 179360,
+        "end": 179582
       },
       {
         "name": "get_state_one_unit",
-        "start": 299600,
-        "end": 300543
+        "start": 179584,
+        "end": 180189
       },
       {
         "name": "get_sub_state_one_unit",
-        "start": 300544,
-        "end": 301301
+        "start": 180192,
+        "end": 180712
       },
       {
         "name": "get_unit_list",
-        "start": 301312,
-        "end": 304509
+        "start": 180720,
+        "end": 182477
       },
       {
         "name": "output_show_unit",
-        "start": 304512,
-        "end": 305217
+        "start": 182480,
+        "end": 182761
       },
       {
         "name": "expand_unit_names",
-        "start": 305232,
-        "end": 307055
+        "start": 182768,
+        "end": 183601
       },
       {
         "name": "get_active_triggering_units",
-        "start": 307056,
-        "end": 308738
+        "start": 183616,
+        "end": 184566
       },
       {
         "name": "unit_is_masked",
-        "start": 308752,
-        "end": 309800
+        "start": 184576,
+        "end": 185253
       },
       {
         "name": "warn_triggering_units",
-        "start": 309808,
-        "end": 310596
+        "start": 185264,
+        "end": 185731
       },
       {
         "name": "need_daemon_reload",
-        "start": 310608,
-        "end": 310988
+        "start": 185744,
+        "end": 185956
       },
       {
         "name": "warn_unit_file_changed",
-        "start": 310992,
-        "end": 311297
+        "start": 185968,
+        "end": 186119
       },
       {
         "name": "unit_file_find_path",
-        "start": 311312,
-        "end": 312290
+        "start": 186128,
+        "end": 186705
       },
       {
         "name": "unit_find_paths",
-        "start": 312304,
-        "end": 315509
+        "start": 186720,
+        "end": 188551
       },
       {
         "name": "install_client_side",
-        "start": 315520,
-        "end": 315801
+        "start": 188560,
+        "end": 188657
       },
       {
         "name": "unit_exists",
-        "start": 315808,
-        "end": 317178
+        "start": 188672,
+        "end": 189474
       },
       {
         "name": "append_unit_dependencies",
-        "start": 317184,
-        "end": 317908
+        "start": 189488,
+        "end": 189873
       },
       {
         "name": "unit_get_dependencies",
-        "start": 317920,
-        "end": 318786
+        "start": 189888,
+        "end": 190467
       },
       {
         "name": "maybe_extend_with_unit_dependencies",
-        "start": 318800,
-        "end": 319345
+        "start": 190480,
+        "end": 190777
       },
       {
         "name": "unit_type_suffix",
-        "start": 319360,
-        "end": 319466
+        "start": 190784,
+        "end": 190818
       },
       {
         "name": "output_table",
-        "start": 319472,
-        "end": 319858
+        "start": 190832,
+        "end": 191024
       },
       {
         "name": "show_preset_for_state",
-        "start": 319872,
-        "end": 320002
+        "start": 191024,
+        "end": 191049
       },
       {
         "name": "unit_file_flags_from_args",
-        "start": 320016,
-        "end": 320115
+        "start": 191056,
+        "end": 191090
       },
       {
         "name": "mangle_names",
-        "start": 320128,
-        "end": 321120
+        "start": 191104,
+        "end": 191617
       },
       {
         "name": "halt_now",
-        "start": 321120,
-        "end": 321905
+        "start": 191632,
+        "end": 191937
       },
       {
         "name": "get_unit_by_pid",
-        "start": 321920,
-        "end": 323545
+        "start": 191952,
+        "end": 192847
       },
       {
         "name": "lookup_unit_by_pidref",
-        "start": 323552,
-        "end": 326301
+        "start": 192848,
+        "end": 194428
       },
       {
         "name": "verb_whoami",
-        "start": 326304,
-        "end": 327301
+        "start": 194432,
+        "end": 194925
       },
       {
         "name": "__unique_prefix_static_destructor_wrapper13",
-        "start": 327312,
-        "end": 327422
+        "start": 194928,
+        "end": 194960
       },
       {
         "name": "__unique_prefix_static_destructor_wrapper14",
-        "start": 327424,
-        "end": 327534
+        "start": 194960,
+        "end": 194992
       },
       {
         "name": "__unique_prefix_static_destructor_wrapper15",
-        "start": 327536,
-        "end": 327646
+        "start": 194992,
+        "end": 195024
       },
       {
         "name": "__unique_prefix_static_destructor_wrapper16",
-        "start": 327648,
-        "end": 327691
+        "start": 195024,
+        "end": 195037
       },
       {
         "name": "__unique_prefix_static_destructor_wrapper17",
-        "start": 327696,
-        "end": 327806
+        "start": 195040,
+        "end": 195072
       },
       {
         "name": "__unique_prefix_static_destructor_wrapper18",
-        "start": 327808,
-        "end": 327851
+        "start": 195072,
+        "end": 195085
       },
       {
         "name": "__unique_prefix_static_destructor_wrapper19",
-        "start": 327856,
-        "end": 327917
+        "start": 195088,
+        "end": 195119
       },
       {
         "name": "__unique_prefix_static_destructor_wrapper20",
-        "start": 327920,
-        "end": 327981
+        "start": 195120,
+        "end": 195151
       },
       {
         "name": "__unique_prefix_static_destructor_wrapper21",
-        "start": 327984,
-        "end": 328027
+        "start": 195152,
+        "end": 195165
       },
       {
         "name": "__unique_prefix_static_destructor_wrapper22",
-        "start": 328032,
-        "end": 328075
+        "start": 195168,
+        "end": 195181
       },
       {
         "name": "__unique_prefix_static_destructor_wrapper23",
-        "start": 328080,
-        "end": 328123
+        "start": 195184,
+        "end": 195197
       },
       {
         "name": "__unique_prefix_static_destructor_wrapper24",
-        "start": 328128,
-        "end": 328238
+        "start": 195200,
+        "end": 195232
       },
       {
         "name": "__unique_prefix_static_destructor_wrapper25",
-        "start": 328240,
-        "end": 328283
+        "start": 195232,
+        "end": 195245
       },
       {
         "name": "__unique_prefix_static_destructor_wrapper26",
-        "start": 328288,
-        "end": 328402
+        "start": 195248,
+        "end": 195284
       },
       {
         "name": "systemctl_dispatch_parse_argv",
-        "start": 328416,
-        "end": 329038
+        "start": 195296,
+        "end": 195648
       },
       {
         "name": "systemctl_parse_argv",
-        "start": 329040,
-        "end": 349912
+        "start": 195648,
+        "end": 203601
       },
       {
         "name": "systemctl_help",
-        "start": 349920,
-        "end": 350437
-      },
-      {
-        "name": "__asan_poison_memory_region",
-        "start": 350448,
-        "end": 350449
-      },
-      {
-        "name": "__asan_unpoison_memory_region",
-        "start": 350464,
-        "end": 350465
-      },
-      {
-        "name": "__decide_deferred_forkserver",
-        "start": 350480,
-        "end": 350533
-      },
-      {
-        "name": "LLVMFuzzerMutate",
-        "start": 350544,
-        "end": 350547
+        "start": 203616,
+        "end": 203912
       },
       {
         "name": "main",
-        "start": 350560,
-        "end": 350766
-      },
-      {
-        "name": "LLVMFuzzerRunDriver",
-        "start": 350768,
-        "end": 352109
-      },
-      {
-        "name": "ExecuteFilesOnyByOne",
-        "start": 352112,
-        "end": 352419
-      },
-      {
-        "name": "__afl_trace",
-        "start": 352432,
-        "end": 352488
-      },
-      {
-        "name": "write_error_with_location",
-        "start": 352496,
-        "end": 352695
-      },
-      {
-        "name": "__afl_persistent_loop",
-        "start": 352704,
-        "end": 352900
-      },
-      {
-        "name": "__afl_manual_init",
-        "start": 352912,
-        "end": 355592
-      },
-      {
-        "name": "__afl_auto_init",
-        "start": 355600,
-        "end": 355661
-      },
-      {
-        "name": "__early_forkserver",
-        "start": 355664,
-        "end": 355742
-      },
-      {
-        "name": "__afl_auto_early",
-        "start": 355744,
-        "end": 355808
-      },
-      {
-        "name": "__afl_map_shm",
-        "start": 355808,
-        "end": 357887
-      },
-      {
-        "name": "__afl_auto_second",
-        "start": 357888,
-        "end": 358217
-      },
-      {
-        "name": "__afl_auto_first",
-        "start": 358224,
-        "end": 358255
-      },
-      {
-        "name": "__sanitizer_cov_trace_pc_guard",
-        "start": 358256,
-        "end": 358272
-      },
-      {
-        "name": "__sanitizer_cov_trace_pc_guard_init",
-        "start": 358272,
-        "end": 359552
-      },
-      {
-        "name": "__cmplog_ins_hook1",
-        "start": 359552,
-        "end": 359553
-      },
-      {
-        "name": "__cmplog_ins_hook2",
-        "start": 359568,
-        "end": 359939
-      },
-      {
-        "name": "__cmplog_ins_hook4",
-        "start": 359952,
-        "end": 360329
-      },
-      {
-        "name": "__cmplog_ins_hook8",
-        "start": 360336,
-        "end": 360710
-      },
-      {
-        "name": "__cmplog_ins_hookN",
-        "start": 360720,
-        "end": 361169
-      },
-      {
-        "name": "__cmplog_ins_hook16",
-        "start": 361184,
-        "end": 361578
-      },
-      {
-        "name": "__sanitizer_cov_trace_cmp1",
-        "start": 361584,
-        "end": 361585
-      },
-      {
-        "name": "__sanitizer_cov_trace_const_cmp1",
-        "start": 361600,
-        "end": 361601
-      },
-      {
-        "name": "__sanitizer_cov_trace_cmp2",
-        "start": 361616,
-        "end": 361623
-      },
-      {
-        "name": "__sanitizer_cov_trace_const_cmp2",
-        "start": 361632,
-        "end": 361639
-      },
-      {
-        "name": "__sanitizer_cov_trace_cmp4",
-        "start": 361648,
-        "end": 362012
-      },
-      {
-        "name": "__sanitizer_cov_trace_const_cmp4",
-        "start": 362016,
-        "end": 362380
-      },
-      {
-        "name": "__sanitizer_cov_trace_cmp8",
-        "start": 362384,
-        "end": 362745
-      },
-      {
-        "name": "__sanitizer_cov_trace_const_cmp8",
-        "start": 362752,
-        "end": 363113
-      },
-      {
-        "name": "__sanitizer_cov_trace_cmp16",
-        "start": 363120,
-        "end": 363498
-      },
-      {
-        "name": "__sanitizer_cov_trace_const_cmp16",
-        "start": 363504,
-        "end": 363882
-      },
-      {
-        "name": "__sanitizer_cov_trace_switch",
-        "start": 363888,
-        "end": 364374
-      },
-      {
-        "name": "__asan_region_is_poisoned",
-        "start": 364384,
-        "end": 364387
-      },
-      {
-        "name": "__cmplog_rtn_hook_strn",
-        "start": 364400,
-        "end": 365185
-      },
-      {
-        "name": "__cmplog_rtn_hook_str",
-        "start": 365200,
-        "end": 365686
-      },
-      {
-        "name": "__cmplog_rtn_hook",
-        "start": 365696,
-        "end": 366369
-      },
-      {
-        "name": "__cmplog_rtn_hook_n",
-        "start": 366384,
-        "end": 366389
-      },
-      {
-        "name": "__cmplog_rtn_gcc_stdstring_cstring",
-        "start": 366400,
-        "end": 366684
-      },
-      {
-        "name": "__cmplog_rtn_gcc_stdstring_stdstring",
-        "start": 366688,
-        "end": 366987
-      },
-      {
-        "name": "__cmplog_rtn_llvm_stdstring_cstring",
-        "start": 366992,
-        "end": 367275
-      },
-      {
-        "name": "__cmplog_rtn_llvm_stdstring_stdstring",
-        "start": 367280,
-        "end": 367577
-      },
-      {
-        "name": "__afl_coverage_off",
-        "start": 367584,
-        "end": 367628
-      },
-      {
-        "name": "__afl_coverage_on",
-        "start": 367632,
-        "end": 367696
-      },
-      {
-        "name": "__afl_coverage_discard",
-        "start": 367696,
-        "end": 367756
-      },
-      {
-        "name": "__afl_coverage_skip",
-        "start": 367760,
-        "end": 367878
-      },
-      {
-        "name": "__afl_coverage_interesting",
-        "start": 367888,
-        "end": 367905
-      },
-      {
-        "name": "__afl_set_persistent_mode",
-        "start": 367920,
-        "end": 367928
-      },
-      {
-        "name": "at_exit",
-        "start": 367936,
-        "end": 367989
-      },
-      {
-        "name": "__afl_map_shm_fuzz",
-        "start": 368000,
-        "end": 368282
-      },
-      {
-        "name": "send_forkserver_error",
-        "start": 368288,
-        "end": 368326
+        "start": 203920,
+        "end": 204227
       },
       {
         "name": "__libc_csu_init",
-        "start": 368336,
-        "end": 368437
+        "start": 204240,
+        "end": 204341
       },
       {
         "name": "__libc_csu_fini",
-        "start": 368448,
-        "end": 368453
+        "start": 204352,
+        "end": 204357
       }
     ],
-    "line_map_size": 19146,
+    "line_map_size": 11453,
     "changed_path_count": 1,
     "mapped_path_count": 1,
     "covered_path_count": 1,
@@ -2954,13 +2419,9 @@
       "../../src/systemd/src/systemctl/systemctl.h",
       "../../src/systemd/src/systemd/sd-bus.h",
       "../../src/systemd/src/systemd/sd-event.h",
-      "../../src/systemd/src/systemd/sd-id128.h",
       "../../src/systemd/src/systemd/sd-json.h",
-      "./include/snapshot-inl.h",
-      "./include/xxhash.h",
-      "/src/aflplusplus/utils/aflpp_driver/aflpp_driver.c",
-      "/usr/include/stdlib.h",
       "/usr/include/x86_64-linux-gnu/bits/stdio.h",
+      "/usr/local/src/vdentify_standalone_driver.c",
       "/work/build/../../src/systemd/src/systemctl/fuzz-systemctl-parse-argv.c",
       "/work/build/../../src/systemd/src/systemctl/systemctl-add-dependency.c",
       "/work/build/../../src/systemd/src/systemctl/systemctl-cancel-job.c",
@@ -2998,583 +2459,592 @@
       "/work/build/../../src/systemd/src/systemctl/systemctl-trivial-method.c",
       "/work/build/../../src/systemd/src/systemctl/systemctl-util.c",
       "/work/build/../../src/systemd/src/systemctl/systemctl-whoami.c",
-      "/work/build/../../src/systemd/src/systemctl/systemctl.c",
-      "llvm_mode/instrumentation/afl-compiler-rt.o.c"
+      "/work/build/../../src/systemd/src/systemctl/systemctl.c"
     ],
     "changed_ranges": [
       {
-        "start": 60138,
-        "end": 60150,
+        "start": 53054,
+        "end": 53066,
         "function": "verb_add_dependency"
       },
       {
-        "start": 66751,
-        "end": 66760,
+        "start": 57154,
+        "end": 57163,
         "function": "halt_parse_argv"
       },
       {
-        "start": 68410,
-        "end": 68419,
+        "start": 58068,
+        "end": 58077,
         "function": "runlevel_parse_argv"
       },
       {
-        "start": 70911,
-        "end": 70920,
+        "start": 59220,
+        "end": 59229,
         "function": "shutdown_parse_argv"
       },
       {
-        "start": 72161,
-        "end": 72170,
+        "start": 59941,
+        "end": 59950,
         "function": "telinit_parse_argv"
       },
       {
-        "start": 76155,
-        "end": 76167,
+        "start": 62046,
+        "end": 62058,
         "function": "verb_cat"
       },
       {
-        "start": 81296,
-        "end": 81317,
+        "start": 64697,
+        "end": 64718,
         "function": "find_paths_to_edit"
       },
       {
-        "start": 82042,
-        "end": 82051,
+        "start": 65156,
+        "end": 65165,
         "function": "find_paths_to_edit"
       },
       {
-        "start": 82054,
-        "end": 82066,
+        "start": 65168,
+        "end": 65180,
         "function": "find_paths_to_edit"
       },
       {
-        "start": 82244,
-        "end": 82256,
+        "start": 65232,
+        "end": 65244,
         "function": "find_paths_to_edit"
       },
       {
-        "start": 82594,
-        "end": 82607,
+        "start": 65390,
+        "end": 65403,
         "function": "find_paths_to_edit"
       },
       {
-        "start": 83412,
-        "end": 83429,
+        "start": 65909,
+        "end": 65926,
         "function": "unit_file_create_new"
       },
       {
-        "start": 84189,
-        "end": 84205,
+        "start": 66384,
+        "end": 66400,
         "function": "get_file_to_edit"
       },
       {
-        "start": 93517,
-        "end": 93540,
+        "start": 71391,
+        "end": 71402,
         "function": "verb_enable"
       },
       {
-        "start": 95147,
-        "end": 95159,
+        "start": 71409,
+        "end": 71421,
         "function": "verb_enable"
       },
       {
-        "start": 96746,
-        "end": 96755,
+        "start": 72356,
+        "end": 72368,
+        "function": "verb_enable"
+      },
+      {
+        "start": 73315,
+        "end": 73324,
         "function": "check_unit_generic"
       },
       {
-        "start": 97891,
-        "end": 97903,
+        "start": 73902,
+        "end": 73914,
         "function": "verb_is_failed"
       },
       {
-        "start": 103045,
-        "end": 103057,
+        "start": 76587,
+        "end": 76599,
         "function": "verb_is_system_running"
       },
       {
-        "start": 108393,
-        "end": 108411,
+        "start": 79872,
+        "end": 79890,
         "function": "list_dependencies_one"
       },
       {
-        "start": 111547,
-        "end": 111552,
+        "start": 80997,
+        "end": 81002,
         "function": "list_dependencies_print"
       },
       {
-        "start": 114038,
-        "end": 114050,
+        "start": 82527,
+        "end": 82539,
         "function": "verb_list_jobs"
       },
       {
-        "start": 116201,
-        "end": 116210,
+        "start": 83455,
+        "end": 83464,
         "function": "output_waiting_jobs"
       },
       {
-        "start": 118864,
-        "end": 118873,
+        "start": 83738,
+        "end": 83747,
+        "function": "output_waiting_jobs"
+      },
+      {
+        "start": 84532,
+        "end": 84541,
         "function": "verb_list_machines"
       },
       {
-        "start": 119333,
-        "end": 119341,
+        "start": 85125,
+        "end": 85133,
         "function": "verb_list_machines"
       },
       {
-        "start": 121305,
-        "end": 121310,
+        "start": 85981,
+        "end": 85989,
         "function": "verb_list_machines"
       },
       {
-        "start": 130511,
-        "end": 130523,
+        "start": 90491,
+        "end": 90503,
         "function": "verb_list_unit_files"
       },
       {
-        "start": 135052,
-        "end": 135057,
+        "start": 91770,
+        "end": 91775,
         "function": "verb_list_units"
       },
       {
-        "start": 136983,
-        "end": 136995,
+        "start": 93694,
+        "end": 93706,
         "function": "verb_list_units"
       },
       {
-        "start": 139151,
-        "end": 139160,
+        "start": 94777,
+        "end": 94786,
         "function": "get_unit_list_recursive"
       },
       {
-        "start": 140651,
-        "end": 140667,
+        "start": 95488,
+        "end": 95504,
         "function": "verb_list_sockets"
       },
       {
-        "start": 143208,
-        "end": 143216,
+        "start": 96904,
+        "end": 96912,
         "function": "verb_list_sockets"
       },
       {
-        "start": 144050,
-        "end": 144058,
+        "start": 97165,
+        "end": 97173,
         "function": "verb_list_sockets"
       },
       {
-        "start": 144557,
-        "end": 144569,
+        "start": 97474,
+        "end": 97486,
         "function": "verb_list_sockets"
       },
       {
-        "start": 149797,
-        "end": 149805,
+        "start": 100430,
+        "end": 100438,
         "function": "verb_list_timers"
       },
       {
-        "start": 150551,
-        "end": 150559,
+        "start": 100634,
+        "end": 100642,
         "function": "verb_list_timers"
       },
       {
-        "start": 151064,
-        "end": 151076,
+        "start": 100932,
+        "end": 100944,
         "function": "verb_list_timers"
       },
       {
-        "start": 154064,
-        "end": 154120,
+        "start": 102781,
+        "end": 102837,
         "function": "verb_list_automounts"
       },
       {
-        "start": 156174,
-        "end": 156182,
+        "start": 103819,
+        "end": 103827,
         "function": "verb_list_automounts"
       },
       {
-        "start": 157057,
-        "end": 157065,
+        "start": 104087,
+        "end": 104092,
         "function": "verb_list_automounts"
       },
       {
-        "start": 157587,
-        "end": 157599,
+        "start": 104374,
+        "end": 104386,
         "function": "verb_list_automounts"
       },
       {
-        "start": 159842,
-        "end": 159858,
+        "start": 105360,
+        "end": 105376,
         "function": "verb_list_paths"
       },
       {
-        "start": 162175,
-        "end": 162183,
+        "start": 106744,
+        "end": 106752,
         "function": "verb_list_paths"
       },
       {
-        "start": 162933,
-        "end": 162941,
+        "start": 106944,
+        "end": 106952,
         "function": "verb_list_paths"
       },
       {
-        "start": 163453,
-        "end": 163465,
+        "start": 107250,
+        "end": 107262,
         "function": "verb_list_paths"
       },
       {
-        "start": 166701,
-        "end": 166713,
+        "start": 109066,
+        "end": 109078,
         "function": "verb_service_log_setting"
       },
       {
-        "start": 166722,
-        "end": 166742,
+        "start": 109226,
+        "end": 109246,
         "function": "verb_service_log_setting"
       },
       {
-        "start": 167050,
-        "end": 167082,
+        "start": 109420,
+        "end": 109452,
         "function": "verb_service_log_setting"
       },
       {
-        "start": 170210,
-        "end": 170218,
+        "start": 111389,
+        "end": 111397,
         "function": "logind_set_wall_message"
       },
       {
-        "start": 172372,
-        "end": 172392,
+        "start": 112403,
+        "end": 112423,
         "function": "logind_check_inhibitors"
       },
       {
-        "start": 173264,
-        "end": 173332,
+        "start": 112911,
+        "end": 112979,
         "function": "logind_check_inhibitors"
       },
       {
-        "start": 180395,
-        "end": 180407,
+        "start": 117615,
+        "end": 117627,
         "function": "verb_bind"
       },
       {
-        "start": 182195,
-        "end": 182219,
+        "start": 118657,
+        "end": 118681,
         "function": "verb_mount_image"
       },
       {
-        "start": 182694,
-        "end": 182706,
+        "start": 118931,
+        "end": 118943,
         "function": "verb_mount_image"
       },
       {
-        "start": 186026,
-        "end": 186035,
+        "start": 121039,
+        "end": 121048,
         "function": "verb_get_default"
       },
       {
-        "start": 187707,
-        "end": 187716,
+        "start": 121992,
+        "end": 122001,
         "function": "emit_cmdline_warning"
       },
       {
-        "start": 189174,
-        "end": 189186,
+        "start": 122911,
+        "end": 122923,
         "function": "verb_set_default"
       },
       {
-        "start": 189232,
-        "end": 189244,
+        "start": 122930,
+        "end": 122942,
         "function": "verb_set_default"
       },
       {
-        "start": 190851,
-        "end": 190859,
+        "start": 123632,
+        "end": 123640,
         "function": "verb_show_environment"
       },
       {
-        "start": 191629,
-        "end": 191637,
+        "start": 124205,
+        "end": 124213,
         "function": "verb_show_environment"
       },
       {
-        "start": 197126,
-        "end": 197142,
+        "start": 127330,
+        "end": 127344,
         "function": "invalid_callback"
       },
       {
-        "start": 200690,
-        "end": 200714,
+        "start": 129502,
+        "end": 129526,
         "function": "verb_show"
       },
       {
-        "start": 201622,
-        "end": 201627,
+        "start": 129833,
+        "end": 129841,
         "function": "verb_show"
       },
       {
-        "start": 204700,
-        "end": 204712,
+        "start": 130396,
+        "end": 130408,
         "function": "verb_show"
       },
       {
-        "start": 204971,
-        "end": 204976,
+        "start": 131665,
+        "end": 131670,
         "function": "verb_show"
       },
       {
-        "start": 205757,
-        "end": 205765,
+        "start": 132045,
+        "end": 132053,
         "function": "verb_show"
       },
       {
-        "start": 205893,
-        "end": 205905,
+        "start": 132099,
+        "end": 132111,
         "function": "verb_show"
       },
       {
-        "start": 208068,
-        "end": 208080,
+        "start": 133390,
+        "end": 133402,
         "function": "show_one"
       },
       {
-        "start": 210999,
-        "end": 211011,
+        "start": 134497,
+        "end": 134509,
         "function": "show_one"
       },
       {
-        "start": 211303,
-        "end": 211315,
+        "start": 134609,
+        "end": 134621,
         "function": "show_one"
       },
       {
-        "start": 216151,
-        "end": 216163,
+        "start": 137362,
+        "end": 137374,
         "function": "show_one"
       },
       {
-        "start": 218053,
-        "end": 218061,
+        "start": 137666,
+        "end": 137674,
         "function": "show_one"
       },
       {
-        "start": 219356,
-        "end": 219368,
+        "start": 138234,
+        "end": 138246,
         "function": "show_one"
       },
       {
-        "start": 226442,
-        "end": 226454,
+        "start": 139635,
+        "end": 139647,
         "function": "show_one"
       },
       {
-        "start": 227494,
-        "end": 227506,
+        "start": 143156,
+        "end": 143168,
         "function": "show_one"
       },
       {
-        "start": 231172,
-        "end": 231180,
+        "start": 145308,
+        "end": 145316,
         "function": "map_exec"
       },
       {
-        "start": 233505,
-        "end": 233521,
+        "start": 150156,
+        "end": 150172,
         "function": "print_property"
       },
       {
-        "start": 245766,
-        "end": 245778,
+        "start": 154023,
+        "end": 154035,
         "function": "print_property"
       },
       {
-        "start": 247719,
-        "end": 247731,
+        "start": 155062,
+        "end": 155074,
         "function": "print_property"
       },
       {
-        "start": 248328,
-        "end": 248340,
+        "start": 155508,
+        "end": 155520,
         "function": "print_property"
       },
       {
-        "start": 248513,
-        "end": 248521,
+        "start": 156124,
+        "end": 156132,
         "function": "print_property"
       },
       {
-        "start": 253571,
-        "end": 253583,
+        "start": 157772,
+        "end": 157784,
         "function": "print_property"
       },
       {
-        "start": 255300,
-        "end": 255312,
+        "start": 157866,
+        "end": 157878,
         "function": "print_property"
       },
       {
-        "start": 258991,
-        "end": 258999,
+        "start": 158785,
+        "end": 158793,
         "function": "print_property"
       },
       {
-        "start": 262434,
-        "end": 262446,
+        "start": 158854,
+        "end": 158866,
         "function": "print_property"
       },
       {
-        "start": 263026,
-        "end": 263038,
+        "start": 161764,
+        "end": 161776,
         "function": "print_property"
       },
       {
-        "start": 264480,
-        "end": 264492,
+        "start": 162066,
+        "end": 162078,
         "function": "print_property"
       },
       {
-        "start": 265754,
-        "end": 265762,
+        "start": 162720,
+        "end": 162728,
         "function": "print_property"
       },
       {
-        "start": 272213,
-        "end": 272234,
+        "start": 165729,
+        "end": 165750,
         "function": "verb_start_special"
       },
       {
-        "start": 285649,
-        "end": 285661,
+        "start": 172745,
+        "end": 172757,
         "function": "verb_start"
       },
       {
-        "start": 291071,
-        "end": 291083,
+        "start": 174760,
+        "end": 174772,
         "function": "verb_switch_root"
       },
       {
-        "start": 294055,
-        "end": 294084,
+        "start": 176533,
+        "end": 176562,
         "function": "enable_sysv_units"
       },
       {
-        "start": 300301,
-        "end": 300321,
+        "start": 180025,
+        "end": 180045,
         "function": "get_state_one_unit"
       },
       {
-        "start": 301061,
-        "end": 301081,
+        "start": 180550,
+        "end": 180570,
         "function": "get_sub_state_one_unit"
       },
       {
-        "start": 306576,
-        "end": 306585,
+        "start": 183401,
+        "end": 183410,
         "function": "expand_unit_names"
       },
       {
-        "start": 307337,
-        "end": 307354,
+        "start": 183816,
+        "end": 183836,
         "function": "get_active_triggering_units"
       },
       {
-        "start": 309636,
-        "end": 309648,
+        "start": 185143,
+        "end": 185155,
         "function": "unit_is_masked"
       },
       {
-        "start": 310227,
-        "end": 310235,
+        "start": 185546,
+        "end": 185554,
         "function": "warn_triggering_units"
       },
       {
-        "start": 311659,
-        "end": 311676,
+        "start": 186387,
+        "end": 186404,
         "function": "unit_file_find_path"
       },
       {
-        "start": 313930,
-        "end": 313942,
+        "start": 187505,
+        "end": 187517,
         "function": "unit_find_paths"
       },
       {
-        "start": 314730,
-        "end": 314750,
+        "start": 188495,
+        "end": 188515,
         "function": "unit_find_paths"
       },
       {
-        "start": 316408,
-        "end": 316432,
+        "start": 189340,
+        "end": 189364,
         "function": "unit_exists"
       },
       {
-        "start": 316808,
-        "end": 316816,
+        "start": 189366,
+        "end": 189374,
         "function": "unit_exists"
       },
       {
-        "start": 318486,
-        "end": 318494,
+        "start": 190291,
+        "end": 190299,
         "function": "unit_get_dependencies"
       },
       {
-        "start": 323134,
-        "end": 323151,
+        "start": 192703,
+        "end": 192720,
         "function": "get_unit_by_pid"
       },
       {
-        "start": 325026,
-        "end": 325039,
+        "start": 193759,
+        "end": 193783,
         "function": "lookup_unit_by_pidref"
       },
       {
-        "start": 325760,
-        "end": 325784,
+        "start": 194023,
+        "end": 194036,
         "function": "lookup_unit_by_pidref"
       },
       {
-        "start": 326954,
-        "end": 326963,
+        "start": 194807,
+        "end": 194816,
         "function": "verb_whoami"
       },
       {
-        "start": 327174,
-        "end": 327183,
+        "start": 194879,
+        "end": 194888,
         "function": "verb_whoami"
       },
       {
-        "start": 327895,
-        "end": 327910,
+        "start": 195097,
+        "end": 195112,
         "function": "__unique_prefix_static_destructor_wrapper19"
       },
       {
-        "start": 327959,
-        "end": 327974,
+        "start": 195129,
+        "end": 195144,
         "function": "__unique_prefix_static_destructor_wrapper20"
       },
       {
-        "start": 330251,
-        "end": 330260,
+        "start": 196214,
+        "end": 196223,
         "function": "systemctl_parse_argv"
       },
       {
-        "start": 337030,
-        "end": 337039,
+        "start": 196566,
+        "end": 196575,
         "function": "systemctl_parse_argv"
       },
       {
-        "start": 339824,
-        "end": 339833,
+        "start": 199014,
+        "end": 199023,
         "function": "systemctl_parse_argv"
       },
       {
-        "start": 342507,
-        "end": 342516,
+        "start": 200662,
+        "end": 200671,
         "function": "systemctl_parse_argv"
       },
       {
-        "start": 350391,
-        "end": 350400,
+        "start": 203865,
+        "end": 203874,
         "function": "systemctl_help"
       }
     ],

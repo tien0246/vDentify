@@ -8,1574 +8,1296 @@
   ],
   "before": {
     "role": "before",
-    "unstripped_sha256": "sha256:11be120266711378d556d758e26e3f7e005d7494f9cd46568cf9a995b73b4853",
+    "unstripped_sha256": "sha256:f86794492f9b5255760b0f1b4f2319d5aa4af255dca2ed47f25a406d9b2343c0",
     "text": {
       "name": ".text",
-      "address": 13600,
-      "size": 239685,
-      "sha256": "sha256:6a95f7d227c25d369b6a60ce51ad291ad7c76d76aa75d8567bb3770b132c3241"
+      "address": 8880,
+      "size": 101285,
+      "sha256": "sha256:33f9168d67a0bd6d370bcd02f86f9b964de170478606d7918e4ac6c7e39998c1"
     },
     "functions": [
       {
         "name": "_start",
-        "start": 13600,
-        "end": 13647
-      },
-      {
-        "name": "__asan_poison_memory_region",
-        "start": 13840,
-        "end": 13841
-      },
-      {
-        "name": "__asan_unpoison_memory_region",
-        "start": 13856,
-        "end": 13857
-      },
-      {
-        "name": "__decide_deferred_forkserver",
-        "start": 13872,
-        "end": 13925
-      },
-      {
-        "name": "LLVMFuzzerMutate",
-        "start": 13936,
-        "end": 13939
+        "start": 8880,
+        "end": 8927
       },
       {
         "name": "main",
-        "start": 13952,
-        "end": 14158
-      },
-      {
-        "name": "LLVMFuzzerRunDriver",
-        "start": 14160,
-        "end": 15501
-      },
-      {
-        "name": "ExecuteFilesOnyByOne",
-        "start": 15504,
-        "end": 15811
+        "start": 9120,
+        "end": 9427
       },
       {
         "name": "mg_base64_update",
-        "start": 15824,
-        "end": 16755
+        "start": 9440,
+        "end": 9759
       },
       {
         "name": "mg_base64_final",
-        "start": 16768,
-        "end": 17459
+        "start": 9760,
+        "end": 10025
       },
       {
         "name": "mg_base64_encode",
-        "start": 17472,
-        "end": 17854
+        "start": 10032,
+        "end": 10182
       },
       {
         "name": "mg_base64_decode",
-        "start": 17856,
-        "end": 19810
+        "start": 10192,
+        "end": 10982
       },
       {
         "name": "mg_resolve_cancel",
-        "start": 19824,
-        "end": 20117
+        "start": 10992,
+        "end": 11088
       },
       {
         "name": "mg_dns_parse_rr",
-        "start": 20128,
-        "end": 20520
+        "start": 11088,
+        "end": 11329
       },
       {
         "name": "mg_dns_parse",
-        "start": 20528,
-        "end": 21946
+        "start": 11344,
+        "end": 12121
       },
       {
         "name": "mg_ntohs",
-        "start": 21952,
-        "end": 21997
+        "start": 12128,
+        "end": 12140
       },
       {
         "name": "mg_resolve",
-        "start": 22000,
-        "end": 24235
+        "start": 12144,
+        "end": 13022
       },
       {
         "name": "mg_url_host",
-        "start": 24240,
-        "end": 25260
+        "start": 13024,
+        "end": 13251
       },
       {
         "name": "mg_url_port",
-        "start": 25264,
-        "end": 26605
+        "start": 13264,
+        "end": 13653
       },
       {
         "name": "mg_aton",
-        "start": 26608,
-        "end": 30697
+        "start": 13664,
+        "end": 14988
       },
       {
         "name": "mg_connect_resolved",
-        "start": 30704,
-        "end": 32177
+        "start": 14992,
+        "end": 15686
       },
       {
         "name": "mg_call",
-        "start": 32192,
-        "end": 32402
+        "start": 15696,
+        "end": 15782
       },
       {
         "name": "mg_error",
-        "start": 32416,
-        "end": 32769
+        "start": 15792,
+        "end": 16009
       },
       {
         "name": "mg_vsnprintf",
-        "start": 32784,
-        "end": 41848
+        "start": 16016,
+        "end": 19785
       },
       {
         "name": "mg_xprintf",
-        "start": 41856,
-        "end": 42015
+        "start": 19792,
+        "end": 19917
       },
       {
         "name": "mg_vxprintf",
-        "start": 42016,
-        "end": 49492
+        "start": 19920,
+        "end": 22922
       },
       {
         "name": "_ZL7mg_dtoaPcmdib",
-        "start": 49504,
-        "end": 53250
+        "start": 22928,
+        "end": 24311
       },
       {
         "name": "mg_fs_open",
-        "start": 53264,
-        "end": 53462
+        "start": 24320,
+        "end": 24410
       },
       {
         "name": "mg_fs_close",
-        "start": 53472,
-        "end": 53590
+        "start": 24416,
+        "end": 24458
       },
       {
         "name": "mg_file_read",
-        "start": 53600,
-        "end": 53928
+        "start": 24464,
+        "end": 24620
       },
       {
         "name": "mg_file_write",
-        "start": 53936,
-        "end": 54356
+        "start": 24624,
+        "end": 24862
       },
       {
         "name": "mg_snprintf",
-        "start": 54368,
-        "end": 54527
+        "start": 24864,
+        "end": 24989
       },
       {
         "name": "mg_file_printf",
-        "start": 54528,
-        "end": 54784
+        "start": 24992,
+        "end": 25215
       },
       {
         "name": "mg_vmprintf",
-        "start": 54784,
-        "end": 54872
+        "start": 25216,
+        "end": 25271
       },
       {
         "name": "mg_fs_ls",
-        "start": 54880,
-        "end": 54970
+        "start": 25280,
+        "end": 25336
       },
       {
         "name": "_ZL11mg_fs_ls_fnPKcPv",
-        "start": 54976,
-        "end": 55146
+        "start": 25344,
+        "end": 25413
       },
       {
         "name": "mg_unpack",
-        "start": 55152,
-        "end": 55318
+        "start": 25424,
+        "end": 25456
       },
       {
         "name": "mg_unlist",
-        "start": 55328,
-        "end": 55366
+        "start": 25456,
+        "end": 25464
       },
       {
         "name": "mg_unpacked",
-        "start": 55376,
-        "end": 55416
+        "start": 25472,
+        "end": 25482
       },
       {
         "name": "mg_str_n",
-        "start": 55424,
-        "end": 55470
+        "start": 25488,
+        "end": 25500
       },
       {
         "name": "_ZL11packed_statPKcPmPl",
-        "start": 55472,
-        "end": 55638
+        "start": 25504,
+        "end": 25536
       },
       {
         "name": "_ZL11packed_listPKcPFvS0_PvES1_",
-        "start": 55648,
-        "end": 55684
+        "start": 25536,
+        "end": 25542
       },
       {
         "name": "_ZL11packed_openPKci",
-        "start": 55696,
-        "end": 55734
+        "start": 25552,
+        "end": 25560
       },
       {
         "name": "_ZL12packed_closePv",
-        "start": 55744,
-        "end": 55837
+        "start": 25568,
+        "end": 25585
       },
       {
         "name": "_ZL11packed_readPvS_m",
-        "start": 55840,
-        "end": 55977
+        "start": 25600,
+        "end": 25664
       },
       {
         "name": "_ZL12packed_writePvPKvm",
-        "start": 55984,
-        "end": 56022
+        "start": 25664,
+        "end": 25672
       },
       {
         "name": "_ZL11packed_seekPvm",
-        "start": 56032,
-        "end": 56083
+        "start": 25680,
+        "end": 25701
       },
       {
         "name": "_ZL13packed_renamePKcS0_",
-        "start": 56096,
-        "end": 56134
+        "start": 25712,
+        "end": 25720
       },
       {
         "name": "_ZL13packed_removePKc",
-        "start": 56144,
-        "end": 56182
+        "start": 25728,
+        "end": 25736
       },
       {
         "name": "_ZL12packed_mkdirPKc",
-        "start": 56192,
-        "end": 56230
+        "start": 25744,
+        "end": 25752
       },
       {
         "name": "_ZL6p_statPKcPmPl",
-        "start": 56240,
-        "end": 56526
+        "start": 25760,
+        "end": 25872
       },
       {
         "name": "_ZL6p_listPKcPFvS0_PvES1_",
-        "start": 56528,
-        "end": 56879
+        "start": 25872,
+        "end": 26038
       },
       {
         "name": "_ZL6p_openPKci",
-        "start": 56880,
-        "end": 56978
+        "start": 26048,
+        "end": 26079
       },
       {
         "name": "_ZL7p_closePv",
-        "start": 56992,
-        "end": 57032
+        "start": 26080,
+        "end": 26090
       },
       {
         "name": "_ZL6p_readPvS_m",
-        "start": 57040,
-        "end": 57098
+        "start": 26096,
+        "end": 26120
       },
       {
         "name": "_ZL7p_writePvPKvm",
-        "start": 57104,
-        "end": 57162
+        "start": 26128,
+        "end": 26152
       },
       {
         "name": "_ZL6p_seekPvm",
-        "start": 57168,
-        "end": 57228
+        "start": 26160,
+        "end": 26190
       },
       {
         "name": "_ZL8p_renamePKcS0_",
-        "start": 57232,
-        "end": 57278
+        "start": 26192,
+        "end": 26208
       },
       {
         "name": "_ZL8p_removePKc",
-        "start": 57280,
-        "end": 57326
+        "start": 26208,
+        "end": 26224
       },
       {
         "name": "_ZL7p_mkdirPKc",
-        "start": 57328,
-        "end": 57379
+        "start": 26224,
+        "end": 26245
       },
       {
         "name": "_Z12mg_to_size_t6mg_strPm",
-        "start": 57392,
-        "end": 58165
+        "start": 26256,
+        "end": 26462
       },
       {
         "name": "mg_http_next_multipart",
-        "start": 58176,
-        "end": 59643
+        "start": 26464,
+        "end": 27629
       },
       {
         "name": "mg_http_get_header_var",
-        "start": 59648,
-        "end": 60558
+        "start": 27632,
+        "end": 27901
       },
       {
         "name": "mg_http_bauth",
-        "start": 60560,
-        "end": 61815
+        "start": 27904,
+        "end": 28437
       },
       {
         "name": "mg_str_s",
-        "start": 61824,
-        "end": 61939
+        "start": 28448,
+        "end": 28487
       },
       {
         "name": "mg_iobuf_resize",
-        "start": 61952,
-        "end": 62770
+        "start": 28496,
+        "end": 28740
       },
       {
         "name": "mg_http_var",
-        "start": 62784,
-        "end": 63970
+        "start": 28752,
+        "end": 29221
       },
       {
         "name": "mg_span",
-        "start": 63984,
-        "end": 64394
+        "start": 29232,
+        "end": 29363
       },
       {
         "name": "mg_http_get_var",
-        "start": 64400,
-        "end": 64800
+        "start": 29376,
+        "end": 29549
       },
       {
         "name": "mg_url_decode",
-        "start": 64800,
-        "end": 66521
+        "start": 29552,
+        "end": 30118
       },
       {
         "name": "mg_str_to_num",
-        "start": 66528,
-        "end": 68415
+        "start": 30128,
+        "end": 30790
       },
       {
         "name": "mg_http_get_request_len",
-        "start": 68416,
-        "end": 69490
+        "start": 30800,
+        "end": 30916
       },
       {
         "name": "mg_http_get_header",
-        "start": 69504,
-        "end": 70099
+        "start": 30928,
+        "end": 31164
       },
       {
         "name": "mg_http_parse",
-        "start": 70112,
-        "end": 77166
+        "start": 31168,
+        "end": 34253
       },
       {
         "name": "mg_strcasecmp",
-        "start": 77168,
-        "end": 77716
+        "start": 34256,
+        "end": 34386
       },
       {
         "name": "mg_http_printf_chunk",
-        "start": 77728,
-        "end": 78113
+        "start": 34400,
+        "end": 34679
       },
       {
         "name": "mg_http_write_chunk",
-        "start": 78128,
-        "end": 78297
+        "start": 34688,
+        "end": 34778
       },
       {
         "name": "mg_printf",
-        "start": 78304,
-        "end": 78493
+        "start": 34784,
+        "end": 34943
       },
       {
         "name": "mg_send",
-        "start": 78496,
-        "end": 79379
+        "start": 34944,
+        "end": 35321
       },
       {
         "name": "mg_http_reply",
-        "start": 79392,
-        "end": 79779
+        "start": 35328,
+        "end": 35594
       },
       {
         "name": "_ZL23mg_http_status_code_stri",
-        "start": 79792,
-        "end": 81071
+        "start": 35600,
+        "end": 36211
       },
       {
         "name": "mg_pfn_iobuf",
-        "start": 81072,
-        "end": 81332
+        "start": 36224,
+        "end": 36324
       },
       {
         "name": "_Z12mg_http_etagPcmml",
-        "start": 81344,
-        "end": 81416
+        "start": 36336,
+        "end": 36372
       },
       {
         "name": "mg_http_serve_file",
-        "start": 81424,
-        "end": 88970
+        "start": 36384,
+        "end": 39533
       },
       {
         "name": "_ZL18guess_content_type6mg_strPKc",
-        "start": 88976,
-        "end": 91629
+        "start": 39536,
+        "end": 40391
       },
       {
         "name": "mg_mprintf",
-        "start": 91632,
-        "end": 91840
+        "start": 40400,
+        "end": 40581
       },
       {
         "name": "_ZL9static_cbP13mg_connectioniPv",
-        "start": 91840,
-        "end": 92271
+        "start": 40592,
+        "end": 40776
       },
       {
         "name": "mg_http_serve_dir",
-        "start": 92272,
-        "end": 96961
+        "start": 40784,
+        "end": 42665
       },
       {
         "name": "mg_match",
-        "start": 96976,
-        "end": 98419
+        "start": 42672,
+        "end": 43132
       },
       {
         "name": "mg_http_serve_ssi",
-        "start": 98432,
-        "end": 98488
+        "start": 43136,
+        "end": 43162
       },
       {
         "name": "mg_url_encode",
-        "start": 98496,
-        "end": 99158
+        "start": 43168,
+        "end": 43430
       },
       {
         "name": "mg_print_hex",
-        "start": 99168,
-        "end": 99614
+        "start": 43440,
+        "end": 43647
       },
       {
         "name": "mg_http_creds",
-        "start": 99616,
-        "end": 101475
+        "start": 43648,
+        "end": 44775
       },
       {
         "name": "mg_http_upload",
-        "start": 101488,
-        "end": 103399
+        "start": 44784,
+        "end": 45783
       },
       {
         "name": "mg_path_is_sane",
-        "start": 103408,
-        "end": 103956
+        "start": 45792,
+        "end": 45907
       },
       {
         "name": "mg_http_status",
-        "start": 103968,
-        "end": 104019
+        "start": 45920,
+        "end": 45941
       },
       {
         "name": "mg_hello",
-        "start": 104032,
-        "end": 104735
+        "start": 45952,
+        "end": 46296
       },
       {
         "name": "mg_mgr_init",
-        "start": 104736,
-        "end": 104894
+        "start": 46304,
+        "end": 46432
       },
       {
         "name": "mg_http_listen",
-        "start": 104896,
-        "end": 105018
+        "start": 46432,
+        "end": 46462
       },
       {
         "name": "_ZL6mg_hfnP13mg_connectioniPv",
-        "start": 105024,
-        "end": 105634
+        "start": 46464,
+        "end": 46808
       },
       {
         "name": "mg_mgr_poll",
-        "start": 105648,
-        "end": 110733
+        "start": 46816,
+        "end": 49039
       },
       {
         "name": "mg_mgr_free",
-        "start": 110736,
-        "end": 111078
+        "start": 49040,
+        "end": 49167
       },
       {
         "name": "mg_http_connect",
-        "start": 111088,
-        "end": 111210
+        "start": 49168,
+        "end": 49198
       },
       {
         "name": "mg_connect",
-        "start": 111216,
-        "end": 111726
+        "start": 49200,
+        "end": 49492
       },
       {
         "name": "_ZL7http_cbP13mg_connectioniPv",
-        "start": 111728,
-        "end": 118056
+        "start": 49504,
+        "end": 51999
       },
       {
         "name": "mg_listen",
-        "start": 118064,
-        "end": 118617
+        "start": 52000,
+        "end": 52309
       },
       {
         "name": "mg_bzero",
-        "start": 118624,
-        "end": 118862
+        "start": 52320,
+        "end": 52350
       },
       {
         "name": "mg_iobuf_init",
-        "start": 118864,
-        "end": 118926
+        "start": 52352,
+        "end": 52380
       },
       {
         "name": "mg_iobuf_add",
-        "start": 118928,
-        "end": 119345
+        "start": 52384,
+        "end": 52545
       },
       {
         "name": "mg_iobuf_del",
-        "start": 119360,
-        "end": 119820
+        "start": 52560,
+        "end": 52677
       },
       {
         "name": "mg_iobuf_free",
-        "start": 119824,
-        "end": 119866
+        "start": 52688,
+        "end": 52700
       },
       {
         "name": "mg_json_next",
-        "start": 119872,
-        "end": 121523
+        "start": 52704,
+        "end": 53328
       },
       {
         "name": "mg_json_get",
-        "start": 121536,
-        "end": 126931
+        "start": 53328,
+        "end": 55706
       },
       {
         "name": "_ZL7mg_atodPKciPi",
-        "start": 126944,
-        "end": 128778
+        "start": 55712,
+        "end": 56259
       },
       {
         "name": "_ZL14mg_pass_stringPKci",
-        "start": 128784,
-        "end": 129377
+        "start": 56272,
+        "end": 56440
       },
       {
         "name": "mg_json_get_tok",
-        "start": 129392,
-        "end": 129531
+        "start": 56448,
+        "end": 56506
       },
       {
         "name": "mg_json_get_num",
-        "start": 129536,
-        "end": 129755
+        "start": 56512,
+        "end": 56608
       },
       {
         "name": "mg_json_get_bool",
-        "start": 129760,
-        "end": 129985
+        "start": 56608,
+        "end": 56687
       },
       {
         "name": "mg_json_unescape",
-        "start": 130000,
-        "end": 131464
+        "start": 56688,
+        "end": 57189
       },
       {
         "name": "mg_json_get_str",
-        "start": 131472,
-        "end": 131768
+        "start": 57200,
+        "end": 57335
       },
       {
         "name": "mg_json_get_b64",
-        "start": 131776,
-        "end": 132086
+        "start": 57344,
+        "end": 57482
       },
       {
         "name": "mg_json_get_hex",
-        "start": 132096,
-        "end": 133191
+        "start": 57488,
+        "end": 57945
       },
       {
         "name": "mg_json_get_long",
-        "start": 133200,
-        "end": 133390
+        "start": 57952,
+        "end": 58035
       },
       {
         "name": "mg_log_set_fn",
-        "start": 133392,
-        "end": 133442
+        "start": 58048,
+        "end": 58068
       },
       {
         "name": "mg_log_prefix",
-        "start": 133456,
-        "end": 133897
+        "start": 58080,
+        "end": 58331
       },
       {
         "name": "mg_millis",
-        "start": 133904,
-        "end": 134001
+        "start": 58336,
+        "end": 58403
       },
       {
         "name": "mg_log",
-        "start": 134016,
-        "end": 134241
+        "start": 58416,
+        "end": 58631
       },
       {
         "name": "mg_hexdump",
-        "start": 134256,
-        "end": 135823
+        "start": 58640,
+        "end": 59326
       },
       {
         "name": "mg_md5_init",
-        "start": 135824,
-        "end": 135878
+        "start": 59328,
+        "end": 59352
       },
       {
         "name": "mg_md5_update",
-        "start": 135888,
-        "end": 136491
+        "start": 59360,
+        "end": 59635
       },
       {
         "name": "_ZL16mg_md5_transformPjPKj",
-        "start": 136496,
-        "end": 138397
+        "start": 59648,
+        "end": 61517
       },
       {
         "name": "mg_md5_final",
-        "start": 138400,
-        "end": 138667
+        "start": 61520,
+        "end": 61699
       },
       {
         "name": "mg_mqtt_send_header",
-        "start": 138672,
-        "end": 139139
+        "start": 61712,
+        "end": 61807
       },
       {
         "name": "mg_mqtt_next_prop",
-        "start": 139152,
-        "end": 140471
+        "start": 61808,
+        "end": 62211
       },
       {
         "name": "mg_mqtt_login",
-        "start": 140480,
-        "end": 142445
+        "start": 62224,
+        "end": 63043
       },
       {
         "name": "mg_random_str",
-        "start": 142448,
-        "end": 143057
+        "start": 63056,
+        "end": 63291
       },
       {
         "name": "_ZL23mg_send_mqtt_propertiesP13mg_connectionP12mg_mqtt_propm",
-        "start": 143072,
-        "end": 144510
+        "start": 63296,
+        "end": 63797
       },
       {
         "name": "mg_mqtt_pub",
-        "start": 144512,
-        "end": 145659
+        "start": 63808,
+        "end": 64237
       },
       {
         "name": "mg_mqtt_sub",
-        "start": 145664,
-        "end": 146488
+        "start": 64240,
+        "end": 64540
       },
       {
         "name": "mg_mqtt_parse",
-        "start": 146496,
-        "end": 147958
+        "start": 64544,
+        "end": 65117
       },
       {
         "name": "mg_mqtt_ping",
-        "start": 147968,
-        "end": 148032
+        "start": 65120,
+        "end": 65154
       },
       {
         "name": "mg_mqtt_pong",
-        "start": 148032,
-        "end": 148096
+        "start": 65168,
+        "end": 65202
       },
       {
         "name": "mg_mqtt_disconnect",
-        "start": 148096,
-        "end": 148784
+        "start": 65216,
+        "end": 65411
       },
       {
         "name": "mg_mqtt_connect",
-        "start": 148784,
-        "end": 149038
+        "start": 65424,
+        "end": 65537
       },
       {
         "name": "_ZL7mqtt_cbP13mg_connectioniPv",
-        "start": 149040,
-        "end": 150633
+        "start": 65552,
+        "end": 66153
       },
       {
         "name": "mg_mqtt_listen",
-        "start": 150640,
-        "end": 150774
+        "start": 66160,
+        "end": 66207
       },
       {
         "name": "mg_vprintf",
-        "start": 150784,
-        "end": 150853
+        "start": 66208,
+        "end": 66243
       },
       {
         "name": "mg_alloc_conn",
-        "start": 150864,
-        "end": 151033
+        "start": 66256,
+        "end": 66345
       },
       {
         "name": "mg_close_conn",
-        "start": 151040,
-        "end": 151832
+        "start": 66352,
+        "end": 66654
       },
       {
         "name": "mg_tls_free",
-        "start": 151840,
-        "end": 151876
+        "start": 66656,
+        "end": 66662
       },
       {
         "name": "mg_open_listener",
-        "start": 151888,
-        "end": 151952
+        "start": 66672,
+        "end": 66706
       },
       {
         "name": "mg_url_is_ssl",
-        "start": 151952,
-        "end": 152240
+        "start": 66720,
+        "end": 66886
       },
       {
         "name": "mg_wrapfd",
-        "start": 152240,
-        "end": 152642
+        "start": 66896,
+        "end": 67133
       },
       {
         "name": "mg_timer_add",
-        "start": 152656,
-        "end": 152864
+        "start": 67136,
+        "end": 67258
       },
       {
         "name": "mg_timer_init",
-        "start": 152864,
-        "end": 152944
+        "start": 67264,
+        "end": 67310
       },
       {
         "name": "mg_io_recv",
-        "start": 152944,
-        "end": 153439
+        "start": 67312,
+        "end": 67479
       },
       {
         "name": "mg_tls_ctx_free",
-        "start": 153440,
-        "end": 153476
+        "start": 67488,
+        "end": 67494
       },
       {
         "name": "mg_tls_ctx_init",
-        "start": 153488,
-        "end": 153524
+        "start": 67504,
+        "end": 67510
       },
       {
         "name": "mg_tcpip_arp_request",
-        "start": 153536,
-        "end": 153809
+        "start": 67520,
+        "end": 67667
       },
       {
         "name": "mg_io_send",
-        "start": 153824,
-        "end": 154610
+        "start": 67680,
+        "end": 68031
       },
       {
         "name": "_ZL6tx_udpP11mg_tcpip_ifPhjtjtPKvm",
-        "start": 154624,
-        "end": 155567
+        "start": 68032,
+        "end": 68524
       },
       {
         "name": "_ZL6tx_tcpP11mg_tcpip_ifPhjhttjjPKvm",
-        "start": 155568,
-        "end": 156660
+        "start": 68528,
+        "end": 69125
       },
       {
         "name": "mg_ntohl",
-        "start": 156672,
-        "end": 156715
+        "start": 69136,
+        "end": 69146
       },
       {
         "name": "mg_tcpip_qwrite",
-        "start": 156720,
-        "end": 157211
+        "start": 69152,
+        "end": 69363
       },
       {
         "name": "mg_queue_book",
-        "start": 157216,
-        "end": 157653
+        "start": 69376,
+        "end": 69520
       },
       {
         "name": "mg_queue_add",
-        "start": 157664,
-        "end": 157726
+        "start": 69520,
+        "end": 69552
       },
       {
         "name": "mg_tcpip_init",
-        "start": 157728,
-        "end": 158525
+        "start": 69552,
+        "end": 69953
       },
       {
         "name": "mg_random",
-        "start": 158528,
-        "end": 158836
+        "start": 69968,
+        "end": 70109
       },
       {
         "name": "mg_tcpip_free",
-        "start": 158848,
-        "end": 158911
+        "start": 70112,
+        "end": 70145
       },
       {
         "name": "mg_timer_poll",
-        "start": 158912,
-        "end": 159607
+        "start": 70160,
+        "end": 70342
       },
       {
         "name": "mg_tls_pending",
-        "start": 159616,
-        "end": 159654
+        "start": 70352,
+        "end": 70360
       },
       {
         "name": "mg_ota_begin",
-        "start": 159664,
-        "end": 159702
+        "start": 70368,
+        "end": 70376
       },
       {
         "name": "mg_ota_write",
-        "start": 159712,
-        "end": 159750
+        "start": 70384,
+        "end": 70392
       },
       {
         "name": "mg_ota_end",
-        "start": 159760,
-        "end": 159798
+        "start": 70400,
+        "end": 70408
       },
       {
         "name": "mg_queue_vprintf",
-        "start": 159808,
-        "end": 160357
+        "start": 70416,
+        "end": 70667
       },
       {
         "name": "mg_queue_printf",
-        "start": 160368,
-        "end": 160530
+        "start": 70672,
+        "end": 70804
       },
       {
         "name": "_ZL23mg_putchar_iobuf_staticcPv",
-        "start": 160544,
-        "end": 160721
+        "start": 70816,
+        "end": 70882
       },
       {
         "name": "mg_pfn_stdout",
-        "start": 160736,
-        "end": 160786
+        "start": 70896,
+        "end": 70916
       },
       {
         "name": "mg_print_ip4",
-        "start": 160800,
-        "end": 160970
+        "start": 70928,
+        "end": 71013
       },
       {
         "name": "mg_print_ip6",
-        "start": 160976,
-        "end": 161239
+        "start": 71024,
+        "end": 71202
       },
       {
         "name": "mg_print_ip",
-        "start": 161248,
-        "end": 161619
+        "start": 71216,
+        "end": 71444
       },
       {
         "name": "mg_print_ip_port",
-        "start": 161632,
-        "end": 161793
+        "start": 71456,
+        "end": 71532
       },
       {
         "name": "mg_print_mac",
-        "start": 161808,
-        "end": 161993
+        "start": 71536,
+        "end": 71636
       },
       {
         "name": "mg_print_base64",
-        "start": 162000,
-        "end": 163080
+        "start": 71648,
+        "end": 72063
       },
       {
         "name": "mg_print_esc",
-        "start": 163088,
-        "end": 163976
+        "start": 72064,
+        "end": 72386
       },
       {
         "name": "mg_queue_init",
-        "start": 163984,
-        "end": 164047
+        "start": 72400,
+        "end": 72429
       },
       {
         "name": "mg_queue_next",
-        "start": 164048,
-        "end": 164338
+        "start": 72432,
+        "end": 72527
       },
       {
         "name": "mg_queue_del",
-        "start": 164352,
-        "end": 164403
+        "start": 72528,
+        "end": 72547
       },
       {
         "name": "mg_rpc_add",
-        "start": 164416,
-        "end": 164758
+        "start": 72560,
+        "end": 72740
       },
       {
         "name": "mg_strdup",
-        "start": 164768,
-        "end": 164985
+        "start": 72752,
+        "end": 72839
       },
       {
         "name": "mg_rpc_del",
-        "start": 164992,
-        "end": 165240
+        "start": 72848,
+        "end": 72938
       },
       {
         "name": "mg_rpc_process",
-        "start": 165248,
-        "end": 166110
+        "start": 72944,
+        "end": 73361
       },
       {
         "name": "mg_rpc_err",
-        "start": 166112,
-        "end": 166271
+        "start": 73376,
+        "end": 73501
       },
       {
         "name": "mg_rpc_vok",
-        "start": 166272,
-        "end": 166587
+        "start": 73504,
+        "end": 73696
       },
       {
         "name": "mg_rpc_ok",
-        "start": 166592,
-        "end": 166754
+        "start": 73696,
+        "end": 73828
       },
       {
         "name": "mg_rpc_verr",
-        "start": 166768,
-        "end": 167163
+        "start": 73840,
+        "end": 74118
       },
       {
         "name": "mg_rpc_list",
-        "start": 167168,
-        "end": 167227
+        "start": 74128,
+        "end": 74157
       },
       {
         "name": "_ZL13print_methodsPFvcPvES_PA1_13__va_list_tag",
-        "start": 167232,
-        "end": 167666
+        "start": 74160,
+        "end": 74338
       },
       {
         "name": "mg_sha1_init",
-        "start": 167680,
-        "end": 167742
+        "start": 74352,
+        "end": 74384
       },
       {
         "name": "mg_sha1_update",
-        "start": 167744,
-        "end": 168189
+        "start": 74384,
+        "end": 74603
       },
       {
         "name": "_ZL17mg_sha1_transformPjPKh",
-        "start": 168192,
-        "end": 172674
+        "start": 74608,
+        "end": 79068
       },
       {
         "name": "mg_sha1_final",
-        "start": 172688,
-        "end": 173613
+        "start": 79072,
+        "end": 79554
       },
       {
         "name": "mg_sha256_init",
-        "start": 173616,
-        "end": 173688
+        "start": 79568,
+        "end": 79610
       },
       {
         "name": "mg_sha256_update",
-        "start": 173696,
-        "end": 173964
+        "start": 79616,
+        "end": 79717
       },
       {
         "name": "_ZL15mg_sha256_chunkP13mg_sha256_ctx",
-        "start": 173968,
-        "end": 174569
+        "start": 79728,
+        "end": 80199
       },
       {
         "name": "mg_sha256_final",
-        "start": 174576,
-        "end": 175193
+        "start": 80208,
+        "end": 80546
       },
       {
         "name": "mg_hmac_sha256",
-        "start": 175200,
-        "end": 176590
+        "start": 80560,
+        "end": 81370
       },
       {
         "name": "mg_now",
-        "start": 176592,
-        "end": 176693
+        "start": 81376,
+        "end": 81447
       },
       {
         "name": "mg_sntp_parse",
-        "start": 176704,
-        "end": 177482
+        "start": 81456,
+        "end": 81836
       },
       {
         "name": "mg_sntp_request",
-        "start": 177488,
-        "end": 177771
+        "start": 81840,
+        "end": 82046
       },
       {
         "name": "mg_sntp_connect",
-        "start": 177776,
-        "end": 178024
+        "start": 82048,
+        "end": 82172
       },
       {
         "name": "_ZL7sntp_cbP13mg_connectioniPv",
-        "start": 178032,
-        "end": 178835
+        "start": 82176,
+        "end": 82705
       },
       {
         "name": "mg_casecmp",
-        "start": 178848,
-        "end": 179206
+        "start": 82720,
+        "end": 82793
       },
       {
         "name": "mg_strcmp",
-        "start": 179216,
-        "end": 179650
+        "start": 82800,
+        "end": 82897
       },
       {
         "name": "mg_timer_free",
-        "start": 179664,
-        "end": 179837
+        "start": 82912,
+        "end": 82962
       },
       {
         "name": "mg_timer_expired",
-        "start": 179840,
-        "end": 180138
+        "start": 82976,
+        "end": 83038
       },
       {
         "name": "mg_tls_init",
-        "start": 180144,
-        "end": 180193
+        "start": 83040,
+        "end": 83059
       },
       {
         "name": "mg_tls_handshake",
-        "start": 180208,
-        "end": 180244
+        "start": 83072,
+        "end": 83078
       },
       {
         "name": "mg_tls_recv",
-        "start": 180256,
-        "end": 180324
+        "start": 83088,
+        "end": 83122
       },
       {
         "name": "mg_tls_send",
-        "start": 180336,
-        "end": 180404
+        "start": 83136,
+        "end": 83170
       },
       {
         "name": "mg_tls_x25519",
-        "start": 180416,
-        "end": 185088
-      },
-      {
-        "name": "_ZL3mulPjPKjS1_j",
-        "start": 185088,
-        "end": 185715
+        "start": 83184,
+        "end": 88121
       },
       {
         "name": "mg_url_uri",
-        "start": 185728,
-        "end": 186699
+        "start": 88128,
+        "end": 88329
       },
       {
         "name": "mg_url_user",
-        "start": 186704,
-        "end": 187798
+        "start": 88336,
+        "end": 88571
       },
       {
         "name": "mg_url_pass",
-        "start": 187808,
-        "end": 188844
+        "start": 88576,
+        "end": 88804
       },
       {
         "name": "mg_crc32",
-        "start": 188848,
-        "end": 189049
+        "start": 88816,
+        "end": 88903
       },
       {
         "name": "mg_check_ip_acl",
-        "start": 189056,
-        "end": 190531
+        "start": 88912,
+        "end": 89484
       },
       {
         "name": "mg_ws_vprintf",
-        "start": 190544,
-        "end": 190645
+        "start": 89488,
+        "end": 89555
       },
       {
         "name": "mg_ws_wrap",
-        "start": 190656,
-        "end": 191307
+        "start": 89568,
+        "end": 89864
       },
       {
         "name": "mg_ws_printf",
-        "start": 191312,
-        "end": 191532
+        "start": 89872,
+        "end": 90059
       },
       {
         "name": "mg_ws_send",
-        "start": 191536,
-        "end": 191917
+        "start": 90064,
+        "end": 90239
       },
       {
         "name": "_ZL5mkhdrmibPh",
-        "start": 191920,
-        "end": 192355
+        "start": 90240,
+        "end": 90466
       },
       {
         "name": "mg_ws_connect",
-        "start": 192368,
-        "end": 195231
+        "start": 90480,
+        "end": 91348
       },
       {
         "name": "_ZL8mg_ws_cbP13mg_connectioniPv",
-        "start": 195232,
-        "end": 200018
+        "start": 91360,
+        "end": 93279
       },
       {
         "name": "mg_ws_upgrade",
-        "start": 200032,
-        "end": 202868
+        "start": 93280,
+        "end": 94546
       },
       {
         "name": "mg_phy_init",
-        "start": 202880,
-        "end": 203557
+        "start": 94560,
+        "end": 94895
       },
       {
         "name": "mg_phy_up",
-        "start": 203568,
-        "end": 204239
+        "start": 94896,
+        "end": 95263
       },
       {
         "name": "_ZL9mock_initP11mg_tcpip_if",
-        "start": 204240,
-        "end": 204278
+        "start": 95264,
+        "end": 95272
       },
       {
         "name": "_ZL7mock_txPKvmP11mg_tcpip_if",
-        "start": 204288,
-        "end": 204330
+        "start": 95280,
+        "end": 95289
       },
       {
         "name": "_ZL7mock_rxPvmP11mg_tcpip_if",
-        "start": 204336,
-        "end": 204374
+        "start": 95296,
+        "end": 95304
       },
       {
         "name": "_ZL7mock_upP11mg_tcpip_if",
-        "start": 204384,
-        "end": 204422
+        "start": 95312,
+        "end": 95320
       },
       {
         "name": "LLVMFuzzerTestOneInput",
-        "start": 204432,
-        "end": 206505
+        "start": 95328,
+        "end": 96611
       },
       {
         "name": "_ZL11mg_tcpip_rxP11mg_tcpip_ifPvm",
-        "start": 206512,
-        "end": 208807
+        "start": 96624,
+        "end": 97789
       },
       {
         "name": "_ZL2fnP13mg_connectioniPv",
-        "start": 208816,
-        "end": 208965
+        "start": 97792,
+        "end": 97859
       },
       {
         "name": "_ZL23mg_dns_parse_name_depthPKhmmPcmmi",
-        "start": 208976,
-        "end": 209976
+        "start": 97872,
+        "end": 98254
       },
       {
         "name": "_ZL6dns_cbP13mg_connectioniPv",
-        "start": 209984,
-        "end": 210992
+        "start": 98256,
+        "end": 98714
       },
       {
         "name": "_ZL6addexpPcii",
-        "start": 210992,
-        "end": 211337
+        "start": 98720,
+        "end": 98860
       },
       {
         "name": "_ZL13printdirentryPKcPv",
-        "start": 211344,
-        "end": 212505
+        "start": 98864,
+        "end": 99455
       },
       {
         "name": "_ZL10skip_chunkPKciPiS1_",
-        "start": 212512,
-        "end": 213801
+        "start": 99456,
+        "end": 99910
       },
       {
         "name": "_ZL21get_properties_lengthP12mg_mqtt_propm",
-        "start": 213808,
-        "end": 214917
+        "start": 99920,
+        "end": 100168
       },
       {
         "name": "_ZL13onstatechangeP11mg_tcpip_if",
-        "start": 214928,
-        "end": 215328
+        "start": 100176,
+        "end": 100410
       },
       {
         "name": "_ZL18tx_dhcp_request_reP11mg_tcpip_ifPhjj",
-        "start": 215328,
-        "end": 215523
+        "start": 100416,
+        "end": 100581
       },
       {
         "name": "_ZL6rx_ip6P11mg_tcpip_ifP3pkt",
-        "start": 215536,
-        "end": 215822
+        "start": 100592,
+        "end": 100701
       },
       {
         "name": "_ZL5rx_ipP11mg_tcpip_ifP3pkt",
-        "start": 215824,
-        "end": 221914
+        "start": 100704,
+        "end": 103731
       },
       {
         "name": "_ZL7rx_icmpP11mg_tcpip_ifP3pkt",
-        "start": 221920,
-        "end": 222836
+        "start": 103744,
+        "end": 104149
       },
       {
         "name": "_ZL14rx_dhcp_clientP11mg_tcpip_ifP3pkt",
-        "start": 222848,
-        "end": 225936
+        "start": 104160,
+        "end": 105393
       },
       {
         "name": "_ZL14rx_dhcp_serverP11mg_tcpip_ifP3pkt",
-        "start": 225936,
-        "end": 226797
+        "start": 105408,
+        "end": 105860
       },
       {
         "name": "_ZL10tx_tcp_pktP11mg_tcpip_ifP3pkthjPKvm",
-        "start": 226800,
-        "end": 226927
+        "start": 105872,
+        "end": 105965
       },
       {
         "name": "mg_vxprintf.specialized.1",
-        "start": 226928,
-        "end": 237217
-      },
-      {
-        "name": "sancov.module_ctor_trace_pc_guard",
-        "start": 237232,
-        "end": 237256
-      },
-      {
-        "name": "__afl_trace",
-        "start": 237264,
-        "end": 237320
-      },
-      {
-        "name": "write_error_with_location",
-        "start": 237328,
-        "end": 237527
-      },
-      {
-        "name": "__afl_persistent_loop",
-        "start": 237536,
-        "end": 237732
-      },
-      {
-        "name": "__afl_manual_init",
-        "start": 237744,
-        "end": 240424
-      },
-      {
-        "name": "__afl_auto_init",
-        "start": 240432,
-        "end": 240493
-      },
-      {
-        "name": "__early_forkserver",
-        "start": 240496,
-        "end": 240574
-      },
-      {
-        "name": "__afl_auto_early",
-        "start": 240576,
-        "end": 240640
-      },
-      {
-        "name": "__afl_map_shm",
-        "start": 240640,
-        "end": 242719
-      },
-      {
-        "name": "__afl_auto_second",
-        "start": 242720,
-        "end": 243049
-      },
-      {
-        "name": "__afl_auto_first",
-        "start": 243056,
-        "end": 243087
-      },
-      {
-        "name": "__sanitizer_cov_trace_pc_guard",
-        "start": 243088,
-        "end": 243104
-      },
-      {
-        "name": "__sanitizer_cov_trace_pc_guard_init",
-        "start": 243104,
-        "end": 244384
-      },
-      {
-        "name": "__cmplog_ins_hook1",
-        "start": 244384,
-        "end": 244385
-      },
-      {
-        "name": "__cmplog_ins_hook2",
-        "start": 244400,
-        "end": 244771
-      },
-      {
-        "name": "__cmplog_ins_hook4",
-        "start": 244784,
-        "end": 245161
-      },
-      {
-        "name": "__cmplog_ins_hook8",
-        "start": 245168,
-        "end": 245542
-      },
-      {
-        "name": "__cmplog_ins_hookN",
-        "start": 245552,
-        "end": 246001
-      },
-      {
-        "name": "__cmplog_ins_hook16",
-        "start": 246016,
-        "end": 246410
-      },
-      {
-        "name": "__sanitizer_cov_trace_cmp1",
-        "start": 246416,
-        "end": 246417
-      },
-      {
-        "name": "__sanitizer_cov_trace_const_cmp1",
-        "start": 246432,
-        "end": 246433
-      },
-      {
-        "name": "__sanitizer_cov_trace_cmp2",
-        "start": 246448,
-        "end": 246455
-      },
-      {
-        "name": "__sanitizer_cov_trace_const_cmp2",
-        "start": 246464,
-        "end": 246471
-      },
-      {
-        "name": "__sanitizer_cov_trace_cmp4",
-        "start": 246480,
-        "end": 246844
-      },
-      {
-        "name": "__sanitizer_cov_trace_const_cmp4",
-        "start": 246848,
-        "end": 247212
-      },
-      {
-        "name": "__sanitizer_cov_trace_cmp8",
-        "start": 247216,
-        "end": 247577
-      },
-      {
-        "name": "__sanitizer_cov_trace_const_cmp8",
-        "start": 247584,
-        "end": 247945
-      },
-      {
-        "name": "__sanitizer_cov_trace_cmp16",
-        "start": 247952,
-        "end": 248330
-      },
-      {
-        "name": "__sanitizer_cov_trace_const_cmp16",
-        "start": 248336,
-        "end": 248714
-      },
-      {
-        "name": "__sanitizer_cov_trace_switch",
-        "start": 248720,
-        "end": 249206
-      },
-      {
-        "name": "__asan_region_is_poisoned",
-        "start": 249216,
-        "end": 249219
-      },
-      {
-        "name": "__cmplog_rtn_hook_strn",
-        "start": 249232,
-        "end": 250017
-      },
-      {
-        "name": "__cmplog_rtn_hook_str",
-        "start": 250032,
-        "end": 250518
-      },
-      {
-        "name": "__cmplog_rtn_hook",
-        "start": 250528,
-        "end": 251201
-      },
-      {
-        "name": "__cmplog_rtn_hook_n",
-        "start": 251216,
-        "end": 251221
-      },
-      {
-        "name": "__cmplog_rtn_gcc_stdstring_cstring",
-        "start": 251232,
-        "end": 251516
-      },
-      {
-        "name": "__cmplog_rtn_gcc_stdstring_stdstring",
-        "start": 251520,
-        "end": 251819
-      },
-      {
-        "name": "__cmplog_rtn_llvm_stdstring_cstring",
-        "start": 251824,
-        "end": 252107
-      },
-      {
-        "name": "__cmplog_rtn_llvm_stdstring_stdstring",
-        "start": 252112,
-        "end": 252409
-      },
-      {
-        "name": "__afl_coverage_off",
-        "start": 252416,
-        "end": 252460
-      },
-      {
-        "name": "__afl_coverage_on",
-        "start": 252464,
-        "end": 252528
-      },
-      {
-        "name": "__afl_coverage_discard",
-        "start": 252528,
-        "end": 252588
-      },
-      {
-        "name": "__afl_coverage_skip",
-        "start": 252592,
-        "end": 252710
-      },
-      {
-        "name": "__afl_coverage_interesting",
-        "start": 252720,
-        "end": 252737
-      },
-      {
-        "name": "__afl_set_persistent_mode",
-        "start": 252752,
-        "end": 252760
-      },
-      {
-        "name": "at_exit",
-        "start": 252768,
-        "end": 252821
-      },
-      {
-        "name": "__afl_map_shm_fuzz",
-        "start": 252832,
-        "end": 253114
-      },
-      {
-        "name": "send_forkserver_error",
-        "start": 253120,
-        "end": 253158
+        "start": 105968,
+        "end": 110047
       },
       {
         "name": "__libc_csu_init",
-        "start": 253168,
-        "end": 253269
+        "start": 110048,
+        "end": 110149
       },
       {
         "name": "__libc_csu_fini",
-        "start": 253280,
-        "end": 253285
+        "start": 110160,
+        "end": 110165
       }
     ],
-    "line_map_size": 20410,
+    "line_map_size": 13080,
     "changed_path_count": 2,
     "mapped_path_count": 1,
     "covered_path_count": 1,
     "function_covered_path_count": 1,
     "compiled_files": [
-      "./include/snapshot-inl.h",
-      "./include/xxhash.h",
-      "/src/aflplusplus/utils/aflpp_driver/aflpp_driver.c",
       "/src/mongoose/test/fuzz.c",
       "/usr/include/stdlib.h",
       "/usr/include/x86_64-linux-gnu/bits/stdio.h",
       "/usr/include/x86_64-linux-gnu/sys/stat.h",
-      "llvm_mode/instrumentation/afl-compiler-rt.o.c",
+      "/usr/local/src/vdentify_standalone_driver.c",
       "src/base64.c",
       "src/dns.c",
       "src/drivers/phy.c",
@@ -1611,43 +1333,23 @@
     ],
     "changed_ranges": [
       {
-        "start": 122014,
-        "end": 122083,
+        "start": 53551,
+        "end": 53580,
         "function": "mg_json_get"
       },
       {
-        "start": 123368,
-        "end": 123405,
+        "start": 53582,
+        "end": 53588,
         "function": "mg_json_get"
       },
       {
-        "start": 123593,
-        "end": 123641,
+        "start": 53591,
+        "end": 53642,
         "function": "mg_json_get"
       },
       {
-        "start": 123644,
-        "end": 123653,
-        "function": "mg_json_get"
-      },
-      {
-        "start": 123656,
-        "end": 123688,
-        "function": "mg_json_get"
-      },
-      {
-        "start": 123692,
-        "end": 123694,
-        "function": "mg_json_get"
-      },
-      {
-        "start": 124348,
-        "end": 124374,
-        "function": "mg_json_get"
-      },
-      {
-        "start": 124378,
-        "end": 124395,
+        "start": 55384,
+        "end": 55408,
         "function": "mg_json_get"
       }
     ],
@@ -1669,1574 +1371,1296 @@
   },
   "after": {
     "role": "after",
-    "unstripped_sha256": "sha256:ad69ff0285999cf89ced4dc3b95d605942f4b6e0b81862803b0e0d8b70e7e68f",
+    "unstripped_sha256": "sha256:a718d956f9c31cfe0d3b100e146265bc826b1a9ae2ebe147fa0717b88ed81835",
     "text": {
       "name": ".text",
-      "address": 13600,
-      "size": 239701,
-      "sha256": "sha256:96f1d15cf2be522beb0e022ef74a42bf98c3ec9a4b608619f582bddf4ef9274d"
+      "address": 8880,
+      "size": 101285,
+      "sha256": "sha256:e0f31ca36be1ff18632b70e54a2aa401207b8898a45aa342ddc95aff48a218c4"
     },
     "functions": [
       {
         "name": "_start",
-        "start": 13600,
-        "end": 13647
-      },
-      {
-        "name": "__asan_poison_memory_region",
-        "start": 13840,
-        "end": 13841
-      },
-      {
-        "name": "__asan_unpoison_memory_region",
-        "start": 13856,
-        "end": 13857
-      },
-      {
-        "name": "__decide_deferred_forkserver",
-        "start": 13872,
-        "end": 13925
-      },
-      {
-        "name": "LLVMFuzzerMutate",
-        "start": 13936,
-        "end": 13939
+        "start": 8880,
+        "end": 8927
       },
       {
         "name": "main",
-        "start": 13952,
-        "end": 14158
-      },
-      {
-        "name": "LLVMFuzzerRunDriver",
-        "start": 14160,
-        "end": 15501
-      },
-      {
-        "name": "ExecuteFilesOnyByOne",
-        "start": 15504,
-        "end": 15811
+        "start": 9120,
+        "end": 9427
       },
       {
         "name": "mg_base64_update",
-        "start": 15824,
-        "end": 16755
+        "start": 9440,
+        "end": 9759
       },
       {
         "name": "mg_base64_final",
-        "start": 16768,
-        "end": 17459
+        "start": 9760,
+        "end": 10025
       },
       {
         "name": "mg_base64_encode",
-        "start": 17472,
-        "end": 17854
+        "start": 10032,
+        "end": 10182
       },
       {
         "name": "mg_base64_decode",
-        "start": 17856,
-        "end": 19810
+        "start": 10192,
+        "end": 10982
       },
       {
         "name": "mg_resolve_cancel",
-        "start": 19824,
-        "end": 20117
+        "start": 10992,
+        "end": 11088
       },
       {
         "name": "mg_dns_parse_rr",
-        "start": 20128,
-        "end": 20520
+        "start": 11088,
+        "end": 11329
       },
       {
         "name": "mg_dns_parse",
-        "start": 20528,
-        "end": 21946
+        "start": 11344,
+        "end": 12121
       },
       {
         "name": "mg_ntohs",
-        "start": 21952,
-        "end": 21997
+        "start": 12128,
+        "end": 12140
       },
       {
         "name": "mg_resolve",
-        "start": 22000,
-        "end": 24235
+        "start": 12144,
+        "end": 13022
       },
       {
         "name": "mg_url_host",
-        "start": 24240,
-        "end": 25260
+        "start": 13024,
+        "end": 13251
       },
       {
         "name": "mg_url_port",
-        "start": 25264,
-        "end": 26605
+        "start": 13264,
+        "end": 13653
       },
       {
         "name": "mg_aton",
-        "start": 26608,
-        "end": 30697
+        "start": 13664,
+        "end": 14988
       },
       {
         "name": "mg_connect_resolved",
-        "start": 30704,
-        "end": 32177
+        "start": 14992,
+        "end": 15686
       },
       {
         "name": "mg_call",
-        "start": 32192,
-        "end": 32402
+        "start": 15696,
+        "end": 15782
       },
       {
         "name": "mg_error",
-        "start": 32416,
-        "end": 32769
+        "start": 15792,
+        "end": 16009
       },
       {
         "name": "mg_vsnprintf",
-        "start": 32784,
-        "end": 41848
+        "start": 16016,
+        "end": 19785
       },
       {
         "name": "mg_xprintf",
-        "start": 41856,
-        "end": 42015
+        "start": 19792,
+        "end": 19917
       },
       {
         "name": "mg_vxprintf",
-        "start": 42016,
-        "end": 49492
+        "start": 19920,
+        "end": 22922
       },
       {
         "name": "_ZL7mg_dtoaPcmdib",
-        "start": 49504,
-        "end": 53250
+        "start": 22928,
+        "end": 24311
       },
       {
         "name": "mg_fs_open",
-        "start": 53264,
-        "end": 53462
+        "start": 24320,
+        "end": 24410
       },
       {
         "name": "mg_fs_close",
-        "start": 53472,
-        "end": 53590
+        "start": 24416,
+        "end": 24458
       },
       {
         "name": "mg_file_read",
-        "start": 53600,
-        "end": 53928
+        "start": 24464,
+        "end": 24620
       },
       {
         "name": "mg_file_write",
-        "start": 53936,
-        "end": 54356
+        "start": 24624,
+        "end": 24862
       },
       {
         "name": "mg_snprintf",
-        "start": 54368,
-        "end": 54527
+        "start": 24864,
+        "end": 24989
       },
       {
         "name": "mg_file_printf",
-        "start": 54528,
-        "end": 54784
+        "start": 24992,
+        "end": 25215
       },
       {
         "name": "mg_vmprintf",
-        "start": 54784,
-        "end": 54872
+        "start": 25216,
+        "end": 25271
       },
       {
         "name": "mg_fs_ls",
-        "start": 54880,
-        "end": 54970
+        "start": 25280,
+        "end": 25336
       },
       {
         "name": "_ZL11mg_fs_ls_fnPKcPv",
-        "start": 54976,
-        "end": 55146
+        "start": 25344,
+        "end": 25413
       },
       {
         "name": "mg_unpack",
-        "start": 55152,
-        "end": 55318
+        "start": 25424,
+        "end": 25456
       },
       {
         "name": "mg_unlist",
-        "start": 55328,
-        "end": 55366
+        "start": 25456,
+        "end": 25464
       },
       {
         "name": "mg_unpacked",
-        "start": 55376,
-        "end": 55416
+        "start": 25472,
+        "end": 25482
       },
       {
         "name": "mg_str_n",
-        "start": 55424,
-        "end": 55470
+        "start": 25488,
+        "end": 25500
       },
       {
         "name": "_ZL11packed_statPKcPmPl",
-        "start": 55472,
-        "end": 55638
+        "start": 25504,
+        "end": 25536
       },
       {
         "name": "_ZL11packed_listPKcPFvS0_PvES1_",
-        "start": 55648,
-        "end": 55684
+        "start": 25536,
+        "end": 25542
       },
       {
         "name": "_ZL11packed_openPKci",
-        "start": 55696,
-        "end": 55734
+        "start": 25552,
+        "end": 25560
       },
       {
         "name": "_ZL12packed_closePv",
-        "start": 55744,
-        "end": 55837
+        "start": 25568,
+        "end": 25585
       },
       {
         "name": "_ZL11packed_readPvS_m",
-        "start": 55840,
-        "end": 55977
+        "start": 25600,
+        "end": 25664
       },
       {
         "name": "_ZL12packed_writePvPKvm",
-        "start": 55984,
-        "end": 56022
+        "start": 25664,
+        "end": 25672
       },
       {
         "name": "_ZL11packed_seekPvm",
-        "start": 56032,
-        "end": 56083
+        "start": 25680,
+        "end": 25701
       },
       {
         "name": "_ZL13packed_renamePKcS0_",
-        "start": 56096,
-        "end": 56134
+        "start": 25712,
+        "end": 25720
       },
       {
         "name": "_ZL13packed_removePKc",
-        "start": 56144,
-        "end": 56182
+        "start": 25728,
+        "end": 25736
       },
       {
         "name": "_ZL12packed_mkdirPKc",
-        "start": 56192,
-        "end": 56230
+        "start": 25744,
+        "end": 25752
       },
       {
         "name": "_ZL6p_statPKcPmPl",
-        "start": 56240,
-        "end": 56526
+        "start": 25760,
+        "end": 25872
       },
       {
         "name": "_ZL6p_listPKcPFvS0_PvES1_",
-        "start": 56528,
-        "end": 56879
+        "start": 25872,
+        "end": 26038
       },
       {
         "name": "_ZL6p_openPKci",
-        "start": 56880,
-        "end": 56978
+        "start": 26048,
+        "end": 26079
       },
       {
         "name": "_ZL7p_closePv",
-        "start": 56992,
-        "end": 57032
+        "start": 26080,
+        "end": 26090
       },
       {
         "name": "_ZL6p_readPvS_m",
-        "start": 57040,
-        "end": 57098
+        "start": 26096,
+        "end": 26120
       },
       {
         "name": "_ZL7p_writePvPKvm",
-        "start": 57104,
-        "end": 57162
+        "start": 26128,
+        "end": 26152
       },
       {
         "name": "_ZL6p_seekPvm",
-        "start": 57168,
-        "end": 57228
+        "start": 26160,
+        "end": 26190
       },
       {
         "name": "_ZL8p_renamePKcS0_",
-        "start": 57232,
-        "end": 57278
+        "start": 26192,
+        "end": 26208
       },
       {
         "name": "_ZL8p_removePKc",
-        "start": 57280,
-        "end": 57326
+        "start": 26208,
+        "end": 26224
       },
       {
         "name": "_ZL7p_mkdirPKc",
-        "start": 57328,
-        "end": 57379
+        "start": 26224,
+        "end": 26245
       },
       {
         "name": "_Z12mg_to_size_t6mg_strPm",
-        "start": 57392,
-        "end": 58165
+        "start": 26256,
+        "end": 26462
       },
       {
         "name": "mg_http_next_multipart",
-        "start": 58176,
-        "end": 59643
+        "start": 26464,
+        "end": 27629
       },
       {
         "name": "mg_http_get_header_var",
-        "start": 59648,
-        "end": 60558
+        "start": 27632,
+        "end": 27901
       },
       {
         "name": "mg_http_bauth",
-        "start": 60560,
-        "end": 61815
+        "start": 27904,
+        "end": 28437
       },
       {
         "name": "mg_str_s",
-        "start": 61824,
-        "end": 61939
+        "start": 28448,
+        "end": 28487
       },
       {
         "name": "mg_iobuf_resize",
-        "start": 61952,
-        "end": 62770
+        "start": 28496,
+        "end": 28740
       },
       {
         "name": "mg_http_var",
-        "start": 62784,
-        "end": 63970
+        "start": 28752,
+        "end": 29221
       },
       {
         "name": "mg_span",
-        "start": 63984,
-        "end": 64394
+        "start": 29232,
+        "end": 29363
       },
       {
         "name": "mg_http_get_var",
-        "start": 64400,
-        "end": 64800
+        "start": 29376,
+        "end": 29549
       },
       {
         "name": "mg_url_decode",
-        "start": 64800,
-        "end": 66521
+        "start": 29552,
+        "end": 30118
       },
       {
         "name": "mg_str_to_num",
-        "start": 66528,
-        "end": 68415
+        "start": 30128,
+        "end": 30790
       },
       {
         "name": "mg_http_get_request_len",
-        "start": 68416,
-        "end": 69490
+        "start": 30800,
+        "end": 30916
       },
       {
         "name": "mg_http_get_header",
-        "start": 69504,
-        "end": 70099
+        "start": 30928,
+        "end": 31164
       },
       {
         "name": "mg_http_parse",
-        "start": 70112,
-        "end": 77166
+        "start": 31168,
+        "end": 34253
       },
       {
         "name": "mg_strcasecmp",
-        "start": 77168,
-        "end": 77716
+        "start": 34256,
+        "end": 34386
       },
       {
         "name": "mg_http_printf_chunk",
-        "start": 77728,
-        "end": 78113
+        "start": 34400,
+        "end": 34679
       },
       {
         "name": "mg_http_write_chunk",
-        "start": 78128,
-        "end": 78297
+        "start": 34688,
+        "end": 34778
       },
       {
         "name": "mg_printf",
-        "start": 78304,
-        "end": 78493
+        "start": 34784,
+        "end": 34943
       },
       {
         "name": "mg_send",
-        "start": 78496,
-        "end": 79379
+        "start": 34944,
+        "end": 35321
       },
       {
         "name": "mg_http_reply",
-        "start": 79392,
-        "end": 79779
+        "start": 35328,
+        "end": 35594
       },
       {
         "name": "_ZL23mg_http_status_code_stri",
-        "start": 79792,
-        "end": 81071
+        "start": 35600,
+        "end": 36211
       },
       {
         "name": "mg_pfn_iobuf",
-        "start": 81072,
-        "end": 81332
+        "start": 36224,
+        "end": 36324
       },
       {
         "name": "_Z12mg_http_etagPcmml",
-        "start": 81344,
-        "end": 81416
+        "start": 36336,
+        "end": 36372
       },
       {
         "name": "mg_http_serve_file",
-        "start": 81424,
-        "end": 88970
+        "start": 36384,
+        "end": 39533
       },
       {
         "name": "_ZL18guess_content_type6mg_strPKc",
-        "start": 88976,
-        "end": 91629
+        "start": 39536,
+        "end": 40391
       },
       {
         "name": "mg_mprintf",
-        "start": 91632,
-        "end": 91840
+        "start": 40400,
+        "end": 40581
       },
       {
         "name": "_ZL9static_cbP13mg_connectioniPv",
-        "start": 91840,
-        "end": 92271
+        "start": 40592,
+        "end": 40776
       },
       {
         "name": "mg_http_serve_dir",
-        "start": 92272,
-        "end": 96961
+        "start": 40784,
+        "end": 42665
       },
       {
         "name": "mg_match",
-        "start": 96976,
-        "end": 98419
+        "start": 42672,
+        "end": 43132
       },
       {
         "name": "mg_http_serve_ssi",
-        "start": 98432,
-        "end": 98488
+        "start": 43136,
+        "end": 43162
       },
       {
         "name": "mg_url_encode",
-        "start": 98496,
-        "end": 99158
+        "start": 43168,
+        "end": 43430
       },
       {
         "name": "mg_print_hex",
-        "start": 99168,
-        "end": 99614
+        "start": 43440,
+        "end": 43647
       },
       {
         "name": "mg_http_creds",
-        "start": 99616,
-        "end": 101475
+        "start": 43648,
+        "end": 44775
       },
       {
         "name": "mg_http_upload",
-        "start": 101488,
-        "end": 103399
+        "start": 44784,
+        "end": 45783
       },
       {
         "name": "mg_path_is_sane",
-        "start": 103408,
-        "end": 103956
+        "start": 45792,
+        "end": 45907
       },
       {
         "name": "mg_http_status",
-        "start": 103968,
-        "end": 104019
+        "start": 45920,
+        "end": 45941
       },
       {
         "name": "mg_hello",
-        "start": 104032,
-        "end": 104735
+        "start": 45952,
+        "end": 46296
       },
       {
         "name": "mg_mgr_init",
-        "start": 104736,
-        "end": 104894
+        "start": 46304,
+        "end": 46432
       },
       {
         "name": "mg_http_listen",
-        "start": 104896,
-        "end": 105018
+        "start": 46432,
+        "end": 46462
       },
       {
         "name": "_ZL6mg_hfnP13mg_connectioniPv",
-        "start": 105024,
-        "end": 105634
+        "start": 46464,
+        "end": 46808
       },
       {
         "name": "mg_mgr_poll",
-        "start": 105648,
-        "end": 110733
+        "start": 46816,
+        "end": 49039
       },
       {
         "name": "mg_mgr_free",
-        "start": 110736,
-        "end": 111078
+        "start": 49040,
+        "end": 49167
       },
       {
         "name": "mg_http_connect",
-        "start": 111088,
-        "end": 111210
+        "start": 49168,
+        "end": 49198
       },
       {
         "name": "mg_connect",
-        "start": 111216,
-        "end": 111726
+        "start": 49200,
+        "end": 49492
       },
       {
         "name": "_ZL7http_cbP13mg_connectioniPv",
-        "start": 111728,
-        "end": 118056
+        "start": 49504,
+        "end": 51999
       },
       {
         "name": "mg_listen",
-        "start": 118064,
-        "end": 118617
+        "start": 52000,
+        "end": 52309
       },
       {
         "name": "mg_bzero",
-        "start": 118624,
-        "end": 118862
+        "start": 52320,
+        "end": 52350
       },
       {
         "name": "mg_iobuf_init",
-        "start": 118864,
-        "end": 118926
+        "start": 52352,
+        "end": 52380
       },
       {
         "name": "mg_iobuf_add",
-        "start": 118928,
-        "end": 119345
+        "start": 52384,
+        "end": 52545
       },
       {
         "name": "mg_iobuf_del",
-        "start": 119360,
-        "end": 119820
+        "start": 52560,
+        "end": 52677
       },
       {
         "name": "mg_iobuf_free",
-        "start": 119824,
-        "end": 119866
+        "start": 52688,
+        "end": 52700
       },
       {
         "name": "mg_json_next",
-        "start": 119872,
-        "end": 121523
+        "start": 52704,
+        "end": 53328
       },
       {
         "name": "mg_json_get",
-        "start": 121536,
-        "end": 126950
+        "start": 53328,
+        "end": 55709
       },
       {
         "name": "_ZL7mg_atodPKciPi",
-        "start": 126960,
-        "end": 128794
+        "start": 55712,
+        "end": 56259
       },
       {
         "name": "_ZL14mg_pass_stringPKci",
-        "start": 128800,
-        "end": 129393
+        "start": 56272,
+        "end": 56440
       },
       {
         "name": "mg_json_get_tok",
-        "start": 129408,
-        "end": 129547
+        "start": 56448,
+        "end": 56506
       },
       {
         "name": "mg_json_get_num",
-        "start": 129552,
-        "end": 129771
+        "start": 56512,
+        "end": 56608
       },
       {
         "name": "mg_json_get_bool",
-        "start": 129776,
-        "end": 130001
+        "start": 56608,
+        "end": 56687
       },
       {
         "name": "mg_json_unescape",
-        "start": 130016,
-        "end": 131480
+        "start": 56688,
+        "end": 57189
       },
       {
         "name": "mg_json_get_str",
-        "start": 131488,
-        "end": 131784
+        "start": 57200,
+        "end": 57335
       },
       {
         "name": "mg_json_get_b64",
-        "start": 131792,
-        "end": 132102
+        "start": 57344,
+        "end": 57482
       },
       {
         "name": "mg_json_get_hex",
-        "start": 132112,
-        "end": 133207
+        "start": 57488,
+        "end": 57945
       },
       {
         "name": "mg_json_get_long",
-        "start": 133216,
-        "end": 133406
+        "start": 57952,
+        "end": 58035
       },
       {
         "name": "mg_log_set_fn",
-        "start": 133408,
-        "end": 133458
+        "start": 58048,
+        "end": 58068
       },
       {
         "name": "mg_log_prefix",
-        "start": 133472,
-        "end": 133913
+        "start": 58080,
+        "end": 58331
       },
       {
         "name": "mg_millis",
-        "start": 133920,
-        "end": 134017
+        "start": 58336,
+        "end": 58403
       },
       {
         "name": "mg_log",
-        "start": 134032,
-        "end": 134257
+        "start": 58416,
+        "end": 58631
       },
       {
         "name": "mg_hexdump",
-        "start": 134272,
-        "end": 135839
+        "start": 58640,
+        "end": 59326
       },
       {
         "name": "mg_md5_init",
-        "start": 135840,
-        "end": 135894
+        "start": 59328,
+        "end": 59352
       },
       {
         "name": "mg_md5_update",
-        "start": 135904,
-        "end": 136507
+        "start": 59360,
+        "end": 59635
       },
       {
         "name": "_ZL16mg_md5_transformPjPKj",
-        "start": 136512,
-        "end": 138413
+        "start": 59648,
+        "end": 61517
       },
       {
         "name": "mg_md5_final",
-        "start": 138416,
-        "end": 138683
+        "start": 61520,
+        "end": 61699
       },
       {
         "name": "mg_mqtt_send_header",
-        "start": 138688,
-        "end": 139155
+        "start": 61712,
+        "end": 61807
       },
       {
         "name": "mg_mqtt_next_prop",
-        "start": 139168,
-        "end": 140487
+        "start": 61808,
+        "end": 62211
       },
       {
         "name": "mg_mqtt_login",
-        "start": 140496,
-        "end": 142461
+        "start": 62224,
+        "end": 63043
       },
       {
         "name": "mg_random_str",
-        "start": 142464,
-        "end": 143073
+        "start": 63056,
+        "end": 63291
       },
       {
         "name": "_ZL23mg_send_mqtt_propertiesP13mg_connectionP12mg_mqtt_propm",
-        "start": 143088,
-        "end": 144526
+        "start": 63296,
+        "end": 63797
       },
       {
         "name": "mg_mqtt_pub",
-        "start": 144528,
-        "end": 145675
+        "start": 63808,
+        "end": 64237
       },
       {
         "name": "mg_mqtt_sub",
-        "start": 145680,
-        "end": 146504
+        "start": 64240,
+        "end": 64540
       },
       {
         "name": "mg_mqtt_parse",
-        "start": 146512,
-        "end": 147974
+        "start": 64544,
+        "end": 65117
       },
       {
         "name": "mg_mqtt_ping",
-        "start": 147984,
-        "end": 148048
+        "start": 65120,
+        "end": 65154
       },
       {
         "name": "mg_mqtt_pong",
-        "start": 148048,
-        "end": 148112
+        "start": 65168,
+        "end": 65202
       },
       {
         "name": "mg_mqtt_disconnect",
-        "start": 148112,
-        "end": 148800
+        "start": 65216,
+        "end": 65411
       },
       {
         "name": "mg_mqtt_connect",
-        "start": 148800,
-        "end": 149054
+        "start": 65424,
+        "end": 65537
       },
       {
         "name": "_ZL7mqtt_cbP13mg_connectioniPv",
-        "start": 149056,
-        "end": 150649
+        "start": 65552,
+        "end": 66153
       },
       {
         "name": "mg_mqtt_listen",
-        "start": 150656,
-        "end": 150790
+        "start": 66160,
+        "end": 66207
       },
       {
         "name": "mg_vprintf",
-        "start": 150800,
-        "end": 150869
+        "start": 66208,
+        "end": 66243
       },
       {
         "name": "mg_alloc_conn",
-        "start": 150880,
-        "end": 151049
+        "start": 66256,
+        "end": 66345
       },
       {
         "name": "mg_close_conn",
-        "start": 151056,
-        "end": 151848
+        "start": 66352,
+        "end": 66654
       },
       {
         "name": "mg_tls_free",
-        "start": 151856,
-        "end": 151892
+        "start": 66656,
+        "end": 66662
       },
       {
         "name": "mg_open_listener",
-        "start": 151904,
-        "end": 151968
+        "start": 66672,
+        "end": 66706
       },
       {
         "name": "mg_url_is_ssl",
-        "start": 151968,
-        "end": 152256
+        "start": 66720,
+        "end": 66886
       },
       {
         "name": "mg_wrapfd",
-        "start": 152256,
-        "end": 152658
+        "start": 66896,
+        "end": 67133
       },
       {
         "name": "mg_timer_add",
-        "start": 152672,
-        "end": 152880
+        "start": 67136,
+        "end": 67258
       },
       {
         "name": "mg_timer_init",
-        "start": 152880,
-        "end": 152960
+        "start": 67264,
+        "end": 67310
       },
       {
         "name": "mg_io_recv",
-        "start": 152960,
-        "end": 153455
+        "start": 67312,
+        "end": 67479
       },
       {
         "name": "mg_tls_ctx_free",
-        "start": 153456,
-        "end": 153492
+        "start": 67488,
+        "end": 67494
       },
       {
         "name": "mg_tls_ctx_init",
-        "start": 153504,
-        "end": 153540
+        "start": 67504,
+        "end": 67510
       },
       {
         "name": "mg_tcpip_arp_request",
-        "start": 153552,
-        "end": 153825
+        "start": 67520,
+        "end": 67667
       },
       {
         "name": "mg_io_send",
-        "start": 153840,
-        "end": 154626
+        "start": 67680,
+        "end": 68031
       },
       {
         "name": "_ZL6tx_udpP11mg_tcpip_ifPhjtjtPKvm",
-        "start": 154640,
-        "end": 155583
+        "start": 68032,
+        "end": 68524
       },
       {
         "name": "_ZL6tx_tcpP11mg_tcpip_ifPhjhttjjPKvm",
-        "start": 155584,
-        "end": 156676
+        "start": 68528,
+        "end": 69125
       },
       {
         "name": "mg_ntohl",
-        "start": 156688,
-        "end": 156731
+        "start": 69136,
+        "end": 69146
       },
       {
         "name": "mg_tcpip_qwrite",
-        "start": 156736,
-        "end": 157227
+        "start": 69152,
+        "end": 69363
       },
       {
         "name": "mg_queue_book",
-        "start": 157232,
-        "end": 157669
+        "start": 69376,
+        "end": 69520
       },
       {
         "name": "mg_queue_add",
-        "start": 157680,
-        "end": 157742
+        "start": 69520,
+        "end": 69552
       },
       {
         "name": "mg_tcpip_init",
-        "start": 157744,
-        "end": 158541
+        "start": 69552,
+        "end": 69953
       },
       {
         "name": "mg_random",
-        "start": 158544,
-        "end": 158852
+        "start": 69968,
+        "end": 70109
       },
       {
         "name": "mg_tcpip_free",
-        "start": 158864,
-        "end": 158927
+        "start": 70112,
+        "end": 70145
       },
       {
         "name": "mg_timer_poll",
-        "start": 158928,
-        "end": 159623
+        "start": 70160,
+        "end": 70342
       },
       {
         "name": "mg_tls_pending",
-        "start": 159632,
-        "end": 159670
+        "start": 70352,
+        "end": 70360
       },
       {
         "name": "mg_ota_begin",
-        "start": 159680,
-        "end": 159718
+        "start": 70368,
+        "end": 70376
       },
       {
         "name": "mg_ota_write",
-        "start": 159728,
-        "end": 159766
+        "start": 70384,
+        "end": 70392
       },
       {
         "name": "mg_ota_end",
-        "start": 159776,
-        "end": 159814
+        "start": 70400,
+        "end": 70408
       },
       {
         "name": "mg_queue_vprintf",
-        "start": 159824,
-        "end": 160373
+        "start": 70416,
+        "end": 70667
       },
       {
         "name": "mg_queue_printf",
-        "start": 160384,
-        "end": 160546
+        "start": 70672,
+        "end": 70804
       },
       {
         "name": "_ZL23mg_putchar_iobuf_staticcPv",
-        "start": 160560,
-        "end": 160737
+        "start": 70816,
+        "end": 70882
       },
       {
         "name": "mg_pfn_stdout",
-        "start": 160752,
-        "end": 160802
+        "start": 70896,
+        "end": 70916
       },
       {
         "name": "mg_print_ip4",
-        "start": 160816,
-        "end": 160986
+        "start": 70928,
+        "end": 71013
       },
       {
         "name": "mg_print_ip6",
-        "start": 160992,
-        "end": 161255
+        "start": 71024,
+        "end": 71202
       },
       {
         "name": "mg_print_ip",
-        "start": 161264,
-        "end": 161635
+        "start": 71216,
+        "end": 71444
       },
       {
         "name": "mg_print_ip_port",
-        "start": 161648,
-        "end": 161809
+        "start": 71456,
+        "end": 71532
       },
       {
         "name": "mg_print_mac",
-        "start": 161824,
-        "end": 162009
+        "start": 71536,
+        "end": 71636
       },
       {
         "name": "mg_print_base64",
-        "start": 162016,
-        "end": 163096
+        "start": 71648,
+        "end": 72063
       },
       {
         "name": "mg_print_esc",
-        "start": 163104,
-        "end": 163992
+        "start": 72064,
+        "end": 72386
       },
       {
         "name": "mg_queue_init",
-        "start": 164000,
-        "end": 164063
+        "start": 72400,
+        "end": 72429
       },
       {
         "name": "mg_queue_next",
-        "start": 164064,
-        "end": 164354
+        "start": 72432,
+        "end": 72527
       },
       {
         "name": "mg_queue_del",
-        "start": 164368,
-        "end": 164419
+        "start": 72528,
+        "end": 72547
       },
       {
         "name": "mg_rpc_add",
-        "start": 164432,
-        "end": 164774
+        "start": 72560,
+        "end": 72740
       },
       {
         "name": "mg_strdup",
-        "start": 164784,
-        "end": 165001
+        "start": 72752,
+        "end": 72839
       },
       {
         "name": "mg_rpc_del",
-        "start": 165008,
-        "end": 165256
+        "start": 72848,
+        "end": 72938
       },
       {
         "name": "mg_rpc_process",
-        "start": 165264,
-        "end": 166126
+        "start": 72944,
+        "end": 73361
       },
       {
         "name": "mg_rpc_err",
-        "start": 166128,
-        "end": 166287
+        "start": 73376,
+        "end": 73501
       },
       {
         "name": "mg_rpc_vok",
-        "start": 166288,
-        "end": 166603
+        "start": 73504,
+        "end": 73696
       },
       {
         "name": "mg_rpc_ok",
-        "start": 166608,
-        "end": 166770
+        "start": 73696,
+        "end": 73828
       },
       {
         "name": "mg_rpc_verr",
-        "start": 166784,
-        "end": 167179
+        "start": 73840,
+        "end": 74118
       },
       {
         "name": "mg_rpc_list",
-        "start": 167184,
-        "end": 167243
+        "start": 74128,
+        "end": 74157
       },
       {
         "name": "_ZL13print_methodsPFvcPvES_PA1_13__va_list_tag",
-        "start": 167248,
-        "end": 167682
+        "start": 74160,
+        "end": 74338
       },
       {
         "name": "mg_sha1_init",
-        "start": 167696,
-        "end": 167758
+        "start": 74352,
+        "end": 74384
       },
       {
         "name": "mg_sha1_update",
-        "start": 167760,
-        "end": 168205
+        "start": 74384,
+        "end": 74603
       },
       {
         "name": "_ZL17mg_sha1_transformPjPKh",
-        "start": 168208,
-        "end": 172690
+        "start": 74608,
+        "end": 79068
       },
       {
         "name": "mg_sha1_final",
-        "start": 172704,
-        "end": 173629
+        "start": 79072,
+        "end": 79554
       },
       {
         "name": "mg_sha256_init",
-        "start": 173632,
-        "end": 173704
+        "start": 79568,
+        "end": 79610
       },
       {
         "name": "mg_sha256_update",
-        "start": 173712,
-        "end": 173980
+        "start": 79616,
+        "end": 79717
       },
       {
         "name": "_ZL15mg_sha256_chunkP13mg_sha256_ctx",
-        "start": 173984,
-        "end": 174585
+        "start": 79728,
+        "end": 80199
       },
       {
         "name": "mg_sha256_final",
-        "start": 174592,
-        "end": 175209
+        "start": 80208,
+        "end": 80546
       },
       {
         "name": "mg_hmac_sha256",
-        "start": 175216,
-        "end": 176606
+        "start": 80560,
+        "end": 81370
       },
       {
         "name": "mg_now",
-        "start": 176608,
-        "end": 176709
+        "start": 81376,
+        "end": 81447
       },
       {
         "name": "mg_sntp_parse",
-        "start": 176720,
-        "end": 177498
+        "start": 81456,
+        "end": 81836
       },
       {
         "name": "mg_sntp_request",
-        "start": 177504,
-        "end": 177787
+        "start": 81840,
+        "end": 82046
       },
       {
         "name": "mg_sntp_connect",
-        "start": 177792,
-        "end": 178040
+        "start": 82048,
+        "end": 82172
       },
       {
         "name": "_ZL7sntp_cbP13mg_connectioniPv",
-        "start": 178048,
-        "end": 178851
+        "start": 82176,
+        "end": 82705
       },
       {
         "name": "mg_casecmp",
-        "start": 178864,
-        "end": 179222
+        "start": 82720,
+        "end": 82793
       },
       {
         "name": "mg_strcmp",
-        "start": 179232,
-        "end": 179666
+        "start": 82800,
+        "end": 82897
       },
       {
         "name": "mg_timer_free",
-        "start": 179680,
-        "end": 179853
+        "start": 82912,
+        "end": 82962
       },
       {
         "name": "mg_timer_expired",
-        "start": 179856,
-        "end": 180154
+        "start": 82976,
+        "end": 83038
       },
       {
         "name": "mg_tls_init",
-        "start": 180160,
-        "end": 180209
+        "start": 83040,
+        "end": 83059
       },
       {
         "name": "mg_tls_handshake",
-        "start": 180224,
-        "end": 180260
+        "start": 83072,
+        "end": 83078
       },
       {
         "name": "mg_tls_recv",
-        "start": 180272,
-        "end": 180340
+        "start": 83088,
+        "end": 83122
       },
       {
         "name": "mg_tls_send",
-        "start": 180352,
-        "end": 180420
+        "start": 83136,
+        "end": 83170
       },
       {
         "name": "mg_tls_x25519",
-        "start": 180432,
-        "end": 185104
-      },
-      {
-        "name": "_ZL3mulPjPKjS1_j",
-        "start": 185104,
-        "end": 185731
+        "start": 83184,
+        "end": 88121
       },
       {
         "name": "mg_url_uri",
-        "start": 185744,
-        "end": 186715
+        "start": 88128,
+        "end": 88329
       },
       {
         "name": "mg_url_user",
-        "start": 186720,
-        "end": 187814
+        "start": 88336,
+        "end": 88571
       },
       {
         "name": "mg_url_pass",
-        "start": 187824,
-        "end": 188860
+        "start": 88576,
+        "end": 88804
       },
       {
         "name": "mg_crc32",
-        "start": 188864,
-        "end": 189065
+        "start": 88816,
+        "end": 88903
       },
       {
         "name": "mg_check_ip_acl",
-        "start": 189072,
-        "end": 190547
+        "start": 88912,
+        "end": 89484
       },
       {
         "name": "mg_ws_vprintf",
-        "start": 190560,
-        "end": 190661
+        "start": 89488,
+        "end": 89555
       },
       {
         "name": "mg_ws_wrap",
-        "start": 190672,
-        "end": 191323
+        "start": 89568,
+        "end": 89864
       },
       {
         "name": "mg_ws_printf",
-        "start": 191328,
-        "end": 191548
+        "start": 89872,
+        "end": 90059
       },
       {
         "name": "mg_ws_send",
-        "start": 191552,
-        "end": 191933
+        "start": 90064,
+        "end": 90239
       },
       {
         "name": "_ZL5mkhdrmibPh",
-        "start": 191936,
-        "end": 192371
+        "start": 90240,
+        "end": 90466
       },
       {
         "name": "mg_ws_connect",
-        "start": 192384,
-        "end": 195247
+        "start": 90480,
+        "end": 91348
       },
       {
         "name": "_ZL8mg_ws_cbP13mg_connectioniPv",
-        "start": 195248,
-        "end": 200034
+        "start": 91360,
+        "end": 93279
       },
       {
         "name": "mg_ws_upgrade",
-        "start": 200048,
-        "end": 202884
+        "start": 93280,
+        "end": 94546
       },
       {
         "name": "mg_phy_init",
-        "start": 202896,
-        "end": 203573
+        "start": 94560,
+        "end": 94895
       },
       {
         "name": "mg_phy_up",
-        "start": 203584,
-        "end": 204255
+        "start": 94896,
+        "end": 95263
       },
       {
         "name": "_ZL9mock_initP11mg_tcpip_if",
-        "start": 204256,
-        "end": 204294
+        "start": 95264,
+        "end": 95272
       },
       {
         "name": "_ZL7mock_txPKvmP11mg_tcpip_if",
-        "start": 204304,
-        "end": 204346
+        "start": 95280,
+        "end": 95289
       },
       {
         "name": "_ZL7mock_rxPvmP11mg_tcpip_if",
-        "start": 204352,
-        "end": 204390
+        "start": 95296,
+        "end": 95304
       },
       {
         "name": "_ZL7mock_upP11mg_tcpip_if",
-        "start": 204400,
-        "end": 204438
+        "start": 95312,
+        "end": 95320
       },
       {
         "name": "LLVMFuzzerTestOneInput",
-        "start": 204448,
-        "end": 206521
+        "start": 95328,
+        "end": 96611
       },
       {
         "name": "_ZL11mg_tcpip_rxP11mg_tcpip_ifPvm",
-        "start": 206528,
-        "end": 208823
+        "start": 96624,
+        "end": 97789
       },
       {
         "name": "_ZL2fnP13mg_connectioniPv",
-        "start": 208832,
-        "end": 208981
+        "start": 97792,
+        "end": 97859
       },
       {
         "name": "_ZL23mg_dns_parse_name_depthPKhmmPcmmi",
-        "start": 208992,
-        "end": 209992
+        "start": 97872,
+        "end": 98254
       },
       {
         "name": "_ZL6dns_cbP13mg_connectioniPv",
-        "start": 210000,
-        "end": 211008
+        "start": 98256,
+        "end": 98714
       },
       {
         "name": "_ZL6addexpPcii",
-        "start": 211008,
-        "end": 211353
+        "start": 98720,
+        "end": 98860
       },
       {
         "name": "_ZL13printdirentryPKcPv",
-        "start": 211360,
-        "end": 212521
+        "start": 98864,
+        "end": 99455
       },
       {
         "name": "_ZL10skip_chunkPKciPiS1_",
-        "start": 212528,
-        "end": 213817
+        "start": 99456,
+        "end": 99910
       },
       {
         "name": "_ZL21get_properties_lengthP12mg_mqtt_propm",
-        "start": 213824,
-        "end": 214933
+        "start": 99920,
+        "end": 100168
       },
       {
         "name": "_ZL13onstatechangeP11mg_tcpip_if",
-        "start": 214944,
-        "end": 215344
+        "start": 100176,
+        "end": 100410
       },
       {
         "name": "_ZL18tx_dhcp_request_reP11mg_tcpip_ifPhjj",
-        "start": 215344,
-        "end": 215539
+        "start": 100416,
+        "end": 100581
       },
       {
         "name": "_ZL6rx_ip6P11mg_tcpip_ifP3pkt",
-        "start": 215552,
-        "end": 215838
+        "start": 100592,
+        "end": 100701
       },
       {
         "name": "_ZL5rx_ipP11mg_tcpip_ifP3pkt",
-        "start": 215840,
-        "end": 221930
+        "start": 100704,
+        "end": 103731
       },
       {
         "name": "_ZL7rx_icmpP11mg_tcpip_ifP3pkt",
-        "start": 221936,
-        "end": 222852
+        "start": 103744,
+        "end": 104149
       },
       {
         "name": "_ZL14rx_dhcp_clientP11mg_tcpip_ifP3pkt",
-        "start": 222864,
-        "end": 225952
+        "start": 104160,
+        "end": 105393
       },
       {
         "name": "_ZL14rx_dhcp_serverP11mg_tcpip_ifP3pkt",
-        "start": 225952,
-        "end": 226813
+        "start": 105408,
+        "end": 105860
       },
       {
         "name": "_ZL10tx_tcp_pktP11mg_tcpip_ifP3pkthjPKvm",
-        "start": 226816,
-        "end": 226943
+        "start": 105872,
+        "end": 105965
       },
       {
         "name": "mg_vxprintf.specialized.1",
-        "start": 226944,
-        "end": 237233
-      },
-      {
-        "name": "sancov.module_ctor_trace_pc_guard",
-        "start": 237248,
-        "end": 237272
-      },
-      {
-        "name": "__afl_trace",
-        "start": 237280,
-        "end": 237336
-      },
-      {
-        "name": "write_error_with_location",
-        "start": 237344,
-        "end": 237543
-      },
-      {
-        "name": "__afl_persistent_loop",
-        "start": 237552,
-        "end": 237748
-      },
-      {
-        "name": "__afl_manual_init",
-        "start": 237760,
-        "end": 240440
-      },
-      {
-        "name": "__afl_auto_init",
-        "start": 240448,
-        "end": 240509
-      },
-      {
-        "name": "__early_forkserver",
-        "start": 240512,
-        "end": 240590
-      },
-      {
-        "name": "__afl_auto_early",
-        "start": 240592,
-        "end": 240656
-      },
-      {
-        "name": "__afl_map_shm",
-        "start": 240656,
-        "end": 242735
-      },
-      {
-        "name": "__afl_auto_second",
-        "start": 242736,
-        "end": 243065
-      },
-      {
-        "name": "__afl_auto_first",
-        "start": 243072,
-        "end": 243103
-      },
-      {
-        "name": "__sanitizer_cov_trace_pc_guard",
-        "start": 243104,
-        "end": 243120
-      },
-      {
-        "name": "__sanitizer_cov_trace_pc_guard_init",
-        "start": 243120,
-        "end": 244400
-      },
-      {
-        "name": "__cmplog_ins_hook1",
-        "start": 244400,
-        "end": 244401
-      },
-      {
-        "name": "__cmplog_ins_hook2",
-        "start": 244416,
-        "end": 244787
-      },
-      {
-        "name": "__cmplog_ins_hook4",
-        "start": 244800,
-        "end": 245177
-      },
-      {
-        "name": "__cmplog_ins_hook8",
-        "start": 245184,
-        "end": 245558
-      },
-      {
-        "name": "__cmplog_ins_hookN",
-        "start": 245568,
-        "end": 246017
-      },
-      {
-        "name": "__cmplog_ins_hook16",
-        "start": 246032,
-        "end": 246426
-      },
-      {
-        "name": "__sanitizer_cov_trace_cmp1",
-        "start": 246432,
-        "end": 246433
-      },
-      {
-        "name": "__sanitizer_cov_trace_const_cmp1",
-        "start": 246448,
-        "end": 246449
-      },
-      {
-        "name": "__sanitizer_cov_trace_cmp2",
-        "start": 246464,
-        "end": 246471
-      },
-      {
-        "name": "__sanitizer_cov_trace_const_cmp2",
-        "start": 246480,
-        "end": 246487
-      },
-      {
-        "name": "__sanitizer_cov_trace_cmp4",
-        "start": 246496,
-        "end": 246860
-      },
-      {
-        "name": "__sanitizer_cov_trace_const_cmp4",
-        "start": 246864,
-        "end": 247228
-      },
-      {
-        "name": "__sanitizer_cov_trace_cmp8",
-        "start": 247232,
-        "end": 247593
-      },
-      {
-        "name": "__sanitizer_cov_trace_const_cmp8",
-        "start": 247600,
-        "end": 247961
-      },
-      {
-        "name": "__sanitizer_cov_trace_cmp16",
-        "start": 247968,
-        "end": 248346
-      },
-      {
-        "name": "__sanitizer_cov_trace_const_cmp16",
-        "start": 248352,
-        "end": 248730
-      },
-      {
-        "name": "__sanitizer_cov_trace_switch",
-        "start": 248736,
-        "end": 249222
-      },
-      {
-        "name": "__asan_region_is_poisoned",
-        "start": 249232,
-        "end": 249235
-      },
-      {
-        "name": "__cmplog_rtn_hook_strn",
-        "start": 249248,
-        "end": 250033
-      },
-      {
-        "name": "__cmplog_rtn_hook_str",
-        "start": 250048,
-        "end": 250534
-      },
-      {
-        "name": "__cmplog_rtn_hook",
-        "start": 250544,
-        "end": 251217
-      },
-      {
-        "name": "__cmplog_rtn_hook_n",
-        "start": 251232,
-        "end": 251237
-      },
-      {
-        "name": "__cmplog_rtn_gcc_stdstring_cstring",
-        "start": 251248,
-        "end": 251532
-      },
-      {
-        "name": "__cmplog_rtn_gcc_stdstring_stdstring",
-        "start": 251536,
-        "end": 251835
-      },
-      {
-        "name": "__cmplog_rtn_llvm_stdstring_cstring",
-        "start": 251840,
-        "end": 252123
-      },
-      {
-        "name": "__cmplog_rtn_llvm_stdstring_stdstring",
-        "start": 252128,
-        "end": 252425
-      },
-      {
-        "name": "__afl_coverage_off",
-        "start": 252432,
-        "end": 252476
-      },
-      {
-        "name": "__afl_coverage_on",
-        "start": 252480,
-        "end": 252544
-      },
-      {
-        "name": "__afl_coverage_discard",
-        "start": 252544,
-        "end": 252604
-      },
-      {
-        "name": "__afl_coverage_skip",
-        "start": 252608,
-        "end": 252726
-      },
-      {
-        "name": "__afl_coverage_interesting",
-        "start": 252736,
-        "end": 252753
-      },
-      {
-        "name": "__afl_set_persistent_mode",
-        "start": 252768,
-        "end": 252776
-      },
-      {
-        "name": "at_exit",
-        "start": 252784,
-        "end": 252837
-      },
-      {
-        "name": "__afl_map_shm_fuzz",
-        "start": 252848,
-        "end": 253130
-      },
-      {
-        "name": "send_forkserver_error",
-        "start": 253136,
-        "end": 253174
+        "start": 105968,
+        "end": 110047
       },
       {
         "name": "__libc_csu_init",
-        "start": 253184,
-        "end": 253285
+        "start": 110048,
+        "end": 110149
       },
       {
         "name": "__libc_csu_fini",
-        "start": 253296,
-        "end": 253301
+        "start": 110160,
+        "end": 110165
       }
     ],
-    "line_map_size": 20410,
+    "line_map_size": 13080,
     "changed_path_count": 2,
     "mapped_path_count": 1,
     "covered_path_count": 1,
     "function_covered_path_count": 1,
     "compiled_files": [
-      "./include/snapshot-inl.h",
-      "./include/xxhash.h",
-      "/src/aflplusplus/utils/aflpp_driver/aflpp_driver.c",
       "/src/mongoose/test/fuzz.c",
       "/usr/include/stdlib.h",
       "/usr/include/x86_64-linux-gnu/bits/stdio.h",
       "/usr/include/x86_64-linux-gnu/sys/stat.h",
-      "llvm_mode/instrumentation/afl-compiler-rt.o.c",
+      "/usr/local/src/vdentify_standalone_driver.c",
       "src/base64.c",
       "src/dns.c",
       "src/drivers/phy.c",
@@ -3272,8 +2696,8 @@
     ],
     "changed_ranges": [
       {
-        "start": 122030,
-        "end": 122077,
+        "start": 53551,
+        "end": 53571,
         "function": "mg_json_get"
       }
     ],
