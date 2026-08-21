@@ -85,6 +85,24 @@ def test_tool_provenance_is_isolated_per_concurrent_candidate():
     }
 
 
+def test_unknown_finalization_tool_is_diagnostic_not_evidence():
+    from vdentify.agents import llm_hooks
+
+    llm_hooks.reset_tool_call_counter()
+    with llm_hooks.capture_tool_trace() as trace:
+        llm_hooks._record_tool_evidence(
+            "invoke_tool",
+            {"candidate_id": "candidate-1", "conclusion": "rejected"},
+            "Tool not found",
+        )
+
+    assert trace.records == []
+    assert any(
+        code == "unknown_tool_call" and "invoke_tool" in message
+        for _kind, code, message in trace.diagnostics
+    )
+
+
 def test_llm_usage_includes_every_completed_call():
     from vdentify.agents import llm_hooks
 
@@ -141,6 +159,9 @@ def test_active_security_prompts_do_not_embed_cwe_decision_tables():
     ):
         analyst = create_candidate_analyst(max_iter=10, verbose=False)
         classifier = create_candidate_classifier(max_iter=10, verbose=False)
+
+    assert analyst.respect_context_window is False
+    assert classifier.respect_context_window is False
 
     prompts = (
         f"{analyst.backstory}\n{classifier.backstory}\n"
@@ -216,6 +237,14 @@ class TestAnalystToolSurface:
             "get_pseudocode",
             "verify_call_chain",
         ]
+
+    def test_analysis_procedure_loads_in_the_same_agent_session(self):
+        from vdentify.agents.candidate_analyst import _analysis_procedure_tool
+
+        tool = _analysis_procedure_tool()
+        result = tool.run(procedure_id="bounds-capacity-guard")
+
+        assert result.startswith("Proof obligations for bounds-capacity-guard:")
 
     def test_the_two_adjudicating_tools_are_offered(self):
         """These are the only source of the provenance the finding gate reads.

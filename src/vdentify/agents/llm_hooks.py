@@ -525,6 +525,9 @@ def _record_tool_evidence(
     trace = _tool_trace_context.get()
     if trace is None:
         return
+    if tool_name in {"invoke_function", "load_analysis_procedure"}:
+        # Structured task output and methodology are not binary evidence.
+        return
     from vdentify.schemas.models import ToolEvidence
 
     match tool_args:
@@ -556,6 +559,20 @@ def _record_tool_evidence(
             "error": "tool output was not a JSON payload",
             "raw": _format_tool_result(output, max_len=2000),
         }
+
+    rendered_output = _format_tool_result(output, max_len=2000)
+    if re.search(r"\btool\b.{0,100}\bnot found\b", rendered_output, re.IGNORECASE):
+        _record_diagnostic(
+            (
+                "agent_error",
+                "unknown_tool_call",
+                (
+                    f"The agent attempted unavailable tool {tool_name!r}; the call "
+                    "is retained in the audit log but is not static binary evidence."
+                ),
+            ),
+        )
+        return
 
     record = ToolEvidence(
         tool_name=tool_name,

@@ -179,12 +179,12 @@ String enum: `pending`, `context_ready`, `investigating`, `verified`, `supported
 Everything the pipeline needs to resume one candidate: `candidate_id`, `state`, the
 accumulated `targeted_evidence` transcript, `failure_reason` and `failure_category`,
 `metrics`, verified direct call edges and value-flow paths collected from tool results,
-`value_flow_absences`, the append-only `hypothesis_ledger`, and `evidence_ids`.
+`value_flow_absences`, and `evidence_ids`.
 
 ### `CandidateRunMetrics`
 
-Non-negative counters for one candidate: rounds, elapsed seconds, `tool_calls`,
-prompt / completion / total tokens, evidence records, and hypothesis revisions.
+Non-negative counters for one candidate: sessions, elapsed seconds, `tool_calls`,
+prompt / completion / total tokens, evidence records, and hypothesis count.
 Aggregated by the CLI into `analysis-metrics.json`. There used to be a second counter,
 `evidence_queries`, for the queries a deterministic executor ran on the analyst's behalf;
 there is no such executor, so every query a run issues is one of the analyst's own tool
@@ -192,10 +192,10 @@ calls.
 
 ### `HypothesisRevision`
 
-The append-only ledger entry: `hypothesis_id`, `action` (`propose`, `support`,
-`refute`), `evidence_status`, `claim`, `candidate_cwe_ids`, `evidence`, `missing`,
+The shared hypothesis record: `hypothesis_id`, `evidence_status`, `claim`,
+`candidate_cwe_ids`, `evidence`, `missing`,
 `procedure_ids`, `identity_established`. `WeaknessHypothesis` subclasses it to add
-`refines`, descriptions, defaults, and validators for LLM output.
+descriptions, defaults, and validators for LLM output.
 
 The separate `invariant`, `causal_operation`, `exploitation_primitive`,
 `demonstrated_effect`, and `causal_chain` fields were collapsed into one `claim`, and the
@@ -203,20 +203,8 @@ per-hypothesis `diff_hunk_labels`, `evidence_refs`, `evidence_ids`, and `uncerta
 fields were removed. What `uncertainty` held — the semantic edges a claim has not closed
 — is now `missing`.
 
-`action` is assigned by the pipeline, never by the model. A round's hypotheses are all
-claims it stands behind (`support`), and **withdrawal is by omission**: the latest round
-is authoritative, so `_merge_round_artifacts` records a `refute` revision for every
-standing claim the newest round stopped carrying.
-
-There is no authored-refutation field. `CandidateInvestigation.hypothesis_refutations`
-never existed — the prompt instructed the analyst to withdraw a claim "only through
-hypothesis_refutations", the assessment's copy of that field was excluded from the JSON
-schema, and so nothing could ever populate it. No claim was ever withdrawn, and a round
-that read the evidence and abandoned one of two hypotheses left the abandoned one
-standing for the taxonomy stage to classify.
-
-`_latest_hypothesis_actions` treats the last revision per ID as the one in force, and
-`_merge_assessments` drops every finding whose hypothesis stands refuted.
+In the one-session flow every emitted hypothesis is a current supported or unresolved
+claim; there is no cross-round revision or refutation ledger.
 
 ### Labels — `vdentify.schemas.labels`
 
@@ -225,10 +213,10 @@ pseudocode changes already carry deterministic candidate-local labels:
 
 | Label | Space | Named in | Pattern |
 |-------|-------|----------|---------|
-| `H<n>` | distinct hypotheses, first-appearance order | `WeaknessHypothesis.refines`, `VulnerabilityFinding.hypothesis_label`, `CweAdjudication.hypothesis_label` | `^H[1-9][0-9]*$` |
+| `H<n>` | investigation hypotheses, list order | `VulnerabilityFinding.hypothesis_label`, `CweAdjudication.hypothesis_label` | `^H[1-9][0-9]*$` |
 | `D<n>` | the candidate's `pseudocode_diff_hunks` | prompt-side hunk labels only | `^D[1-9][0-9]*$` |
 
-Revisions of one claim share an `H<n>` label. `D<n>` labels are stable only inside one
+`H<n>` exists only between investigation and classification. `D<n>` is stable only inside one
 candidate and label the pseudocode hunks the prompt enumerates. A label outside
 the enumerated set is rejected by the task guardrail before the round is accepted.
 
@@ -247,22 +235,13 @@ The stage's `output_pydantic`.
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `candidate_id` | `str` | `""` (stamped) | `SkipJsonSchema`; set in code from the scheduled candidate |
-| `analyses` | `list[DeepAnalysisEntry]` | required | Per-function change analysis |
 | `weakness_hypotheses` | `list[WeaknessHypothesis]` | `[]` | Code-supported security concerns; the complete set that still stands, since omission is withdrawal |
-| `conclusion` | `Literal["supported","rejected","unresolved"]` | `"unresolved"` | Round outcome |
+| `conclusion` | `Literal["supported","rejected","unresolved"]` | `"unresolved"` | Session outcome |
 | `conclusion_reason` | `str` | `""` | Rationale; `min_length=20` when `rejected` |
 
 `validate_conclusion` aggregates `WeaknessHypothesis.evidence_status`: any supported
-hypothesis makes the conclusion supported; otherwise hypotheses, requests, or an
-`absence_of_evidence` procedure record make it unresolved, and none of those makes it
-rejected. A procedure recorded with `absence_of_evidence` is a gap the round left open, so it can
-never dismiss a candidate. The analyst should emit a concrete evidence request when the
-gap is closable; only positively contradicted evidence (`contradictory_evidence` with a
-named `contradicts_fact`) closes the procedure. The validator also rejects a round that
-both refutes a label and continues it through `refines`. The
-comparison runs in label space because that is the only space both sides share at parse
-time — comparing derived `hypothesis_id` values could not detect it at all, since
-refining a claim's text changes its content digest.
+hypothesis makes the conclusion supported; otherwise retained hypotheses keep it
+unresolved. Only an empty hypothesis set can remain rejected.
 
 `candidate_id` is not echoed by the analyst. The digest of two addresses carries
 nothing the analyst has, and cannot detect a mis-scoped answer: an analyst can copy it
@@ -276,9 +255,7 @@ A candidate weakness awaiting taxonomy comparison. Subclass of `HypothesisRevisi
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `hypothesis_id` | `str` | `""` (derived) | `SkipJsonSchema`; filled by `assign_hypothesis_id`, or taken from `refines` |
-| `refines` | `str` | `""` | Label of the earlier claim this continues; empty for a new claim |
-| `action` | `Literal["propose","support","refute"]` | `"support"` | Ledger action; pipeline-assigned, hidden from the model |
+| `hypothesis_id` | `str` | `""` (derived) | `SkipJsonSchema`; filled by `assign_hypothesis_id` |
 | `evidence_status` | `Literal["supported","unresolved"]` | required | Whether every required semantic edge is established |
 | `claim` | `str` | required, `min_length=10` | What the weakness is, its effect, and the causal chain, as one statement |
 | `candidate_cwe_ids` | `list[str]` | `[]` | Retrieval keys, not classifications |
@@ -295,11 +272,8 @@ Validators:
 - `supported_status_requires_a_complete_claim` downgrades `supported` to `unresolved`
   whenever `missing` is non-empty: a claim cannot be complete and have an open edge.
 - `assign_hypothesis_id` (model validator) sets `hypothesis_id` to the first 24 hex
-  characters of the sha256 of the canonical JSON of `{claim}`, so an unchanged claim keeps
-  one identity across rounds. That digest changes the moment the claim is reworded, which
-  is what `refines` covers: `_resolve_investigation_labels` overwrites the derived digest
-  with the identity of the claim the label names, so a refinement continues one hypothesis
-  instead of forking a competing one.
+  characters of the sha256 of the canonical JSON of `{claim}`. The digest is internal;
+  the classifier receives positional `H<n>` labels.
 
 Classification eligibility is `vdentify.schemas.labels.finding_shape_ready`: a claim of
 real length, at least one `candidate_cwe_ids` entry, at least one `evidence` entry, and
@@ -308,19 +282,6 @@ claim with no evidence consume a classification call whose only available answer
 `insufficient_evidence`. `evidence_status == "supported"` is deliberately not required —
 an established mechanism with open runtime questions still has a CWE identity, and the
 incompleteness travels in the finding's `analysis_status`.
-
-### `DeepAnalysisEntry`
-
-One function's change analysis: `function_name`, `function_address`,
-`change_description`, `reasoning`, `interesting_patterns`, and `summary`. It deliberately
-carries no CWE or severity — classification is a separate stage.
-
-### `DeepAnalysisResult`
-
-`analyses` plus `total_functions_explored`. Retained as the aggregate analysis container
-used by deterministic report assembly and output formatting.
-
----
 
 ## Stage ② — Classification Output
 
@@ -352,7 +313,6 @@ plus the classification above. Not an LLM output: every field except `findings` 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `candidate_id` | `str` | required | Candidate assessed |
-| `analyses` | `list[DeepAnalysisEntry]` | required | Carried forward from investigation |
 | `findings` | `list[VulnerabilityFinding]` | required | From the classification |
 | `weakness_hypotheses` | `list[WeaknessHypothesis]` | `[]` | Carried forward; the latest round's set is authoritative |
 | `cwe_adjudications` | `list[CweAdjudication]` | `[]` | Taxonomy decisions per hypothesis |
@@ -372,7 +332,7 @@ A classified finding.
 | `root_cause` | `str` | required, `min_length=10` | Specific coding error |
 | `severity` | `SeverityLevel` | required | Severity classification |
 | `exploitability` | `str` | required, `min_length=5` | Effect, primitive, remaining uncertainty |
-| `attack_vectors` | `list[str]` | required, `min_length=1` | Attack vectors |
+| `attack_vectors` | `list[str]` | `[]` | Evidence-supported vectors; empty when static evidence does not establish one |
 | `confidence` | `float` | required, `0.0 ≤ x ≤ 1.0` | Agent confidence |
 | `analysis_status` | `Literal["supported","unresolved"]` | `"unresolved"` | `SkipJsonSchema`; copied from the classified hypothesis in Python |
 | `source_function` | `str \| None` | `None` | External influence entry point |

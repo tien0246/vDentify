@@ -60,7 +60,7 @@ def _uses_anthropic_adapter(model: str, api_flavor: str = "auto") -> bool:
 
 
 class ModelProbeStatus(StrEnum):
-    """Whether the configured endpoint served a trivial completion."""
+    """Whether the configured endpoint served the required model capability."""
 
     REACHABLE = "reachable"
     UNAVAILABLE = "unavailable"
@@ -69,19 +69,12 @@ class ModelProbeStatus(StrEnum):
 def probe_model_endpoint(
     model_name: str | None = None,
 ) -> ModelProbeStatus:
-    """Probe the selected native or compatible API for a usable completion.
+    """Probe the selected API for the native tool calling required by analysis.
 
-    Sends a trivial completion via the selected client so an expensive run fails
-    before its first candidate rather than part-way through, when the configured
-    endpoint, model name, or credentials are wrong.
-
-    This used to send a dummy tool definition and require the endpoint to accept
-    it. Nothing in the run needs that: no agent in the pipeline is given tools.
-    The candidate analyst, the classifier, and the report writer are all built
-    with ``tools=[]``, and every MCP query is issued by the deterministic evidence
-    executor rather than by a model. The probe therefore refused endpoints that
-    would have served the whole run correctly, purely for a capability it never
-    exercised.
+    The candidate analyst receives BinQL tools directly. A plain completion can
+    therefore succeed even though the first candidate would fail as soon as it needs
+    evidence. Request one harmless tool call and verify that the endpoint emits it so
+    an expensive run fails before candidate processing starts.
 
     An exception does not establish anything about the endpoint's capabilities:
     API gateways commonly use the same error shape for transient failures and
@@ -91,6 +84,7 @@ def probe_model_endpoint(
     cfg = get_config().llm
     model = model_name or cfg.resolve_model()
     api_key = cfg.api_key
+    probe_tool_name = "vdentify_capability_probe"
 
     if _uses_anthropic_adapter(model, cfg.api_flavor):
         from anthropic import Anthropic
@@ -101,11 +95,37 @@ def probe_model_endpoint(
             timeout=cfg.resolve_timeout(),
         )
         try:
-            anthropic_client.messages.create(
+            anthropic_response = anthropic_client.messages.create(
                 model=model,
-                messages=[{"role": "user", "content": "Reply with ok."}],
-                max_tokens=32,
+                messages=[
+                    {
+                        "role": "user",
+                        "content": (
+                            "Immediately call the supplied capability probe tool once. "
+                            "Do not answer with text."
+                        ),
+                    }
+                ],
+                tools=[
+                    {
+                        "name": probe_tool_name,
+                        "description": "Harmlessly confirms native tool-call support.",
+                        "input_schema": {"type": "object", "properties": {}},
+                    }
+                ],
+                # Thinking models spend part of this budget before emitting the call.
+                max_tokens=256,
             )
+            if not any(
+                getattr(block, "type", None) == "tool_use"
+                and getattr(block, "name", None) == probe_tool_name
+                for block in anthropic_response.content
+            ):
+                logger.warning(
+                    "Endpoint probe: Claude model '%s' did not emit the required tool call",
+                    model,
+                )
+                return ModelProbeStatus.UNAVAILABLE
             logger.info("Endpoint probe: Claude model '%s' is reachable", model)
             return ModelProbeStatus.REACHABLE
         except Exception as exc:
@@ -126,15 +146,42 @@ def probe_model_endpoint(
     )
 
     messages: list[ChatCompletionMessageParam] = [
-        {"role": "user", "content": "Reply with ok."},
+        {
+            "role": "user",
+            "content": (
+                "Immediately call the supplied capability probe tool once. "
+                "Do not answer with text."
+            ),
+        },
     ]
     for attempt in range(_MODEL_PROBE_ATTEMPTS):
         try:
-            openai_client.chat.completions.create(
+            openai_response = openai_client.chat.completions.create(
                 model=model,
                 messages=messages,
-                max_tokens=32,
+                tools=[
+                    {
+                        "type": "function",
+                        "function": {
+                            "name": probe_tool_name,
+                            "description": "Harmlessly confirms native tool-call support.",
+                            "parameters": {"type": "object", "properties": {}},
+                        },
+                    }
+                ],
+                # A 32-token budget can end during hidden reasoning before tool_calls.
+                max_tokens=256,
             )
+            tool_calls = openai_response.choices[0].message.tool_calls
+            if not tool_calls or not any(
+                call.type == "function" and call.function.name == probe_tool_name
+                for call in tool_calls
+            ):
+                logger.warning(
+                    "Endpoint probe: model '%s' did not emit the required tool call",
+                    model,
+                )
+                return ModelProbeStatus.UNAVAILABLE
             logger.info("Endpoint probe: model '%s' is reachable", model)
             return ModelProbeStatus.REACHABLE
         except Exception as exc:
@@ -271,12 +318,6 @@ class LLMConfig(BaseModel):
         return compatible_llm
 
 
-_APP_FIELD_ALIASES = {
-    "VDENTIFY_MAX_REFINEMENT_ITERATIONS": "max_evidence_rounds",
-}
-"""Retired environment variable names, still honored so existing .env files work."""
-
-
 class AppConfig(BaseModel):
     """Full application configuration."""
 
@@ -294,7 +335,6 @@ class AppConfig(BaseModel):
     candidate_function_count: int = Field(default=10, gt=0)
     candidate_concurrency: int = Field(default=1, gt=0)
     deterministic_seed_min_confidence: float = Field(default=0.2, ge=0.0, le=1.0)
-    max_evidence_rounds: int = Field(default=2, ge=1, le=2)
     expand_frontier_depth: int = Field(default=0, ge=0)
     expand_max_new_functions: int = Field(default=15, gt=0)
     diff_hunk_line_limit: int = Field(default=600, ge=40, le=4000)
@@ -346,7 +386,6 @@ class AppConfig(BaseModel):
             "VDENTIFY_CANDIDATE_FUNCTION_COUNT": "candidate_function_count",
             "VDENTIFY_CANDIDATE_CONCURRENCY": "candidate_concurrency",
             "VDENTIFY_DETERMINISTIC_SEED_MIN_CONFIDENCE": "deterministic_seed_min_confidence",
-            "VDENTIFY_MAX_EVIDENCE_ROUNDS": "max_evidence_rounds",
             "VDENTIFY_EXPAND_FRONTIER_DEPTH": "expand_frontier_depth",
             "VDENTIFY_EXPAND_MAX_NEW_FUNCTIONS": "expand_max_new_functions",
             "VDENTIFY_DIFF_HUNK_LINE_LIMIT": "diff_hunk_line_limit",
@@ -358,11 +397,6 @@ class AppConfig(BaseModel):
         for env_key, field_name in optional_app_fields.items():
             if value := raw.get(env_key):
                 app_fields[field_name] = value
-        # Deprecated names still work; the current name wins when both are set.
-        for env_key, field_name in _APP_FIELD_ALIASES.items():
-            if field_name not in app_fields and (value := raw.get(env_key)):
-                app_fields[field_name] = value
-
         return cls.model_validate(app_fields)
 
 

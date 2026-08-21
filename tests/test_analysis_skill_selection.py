@@ -38,3 +38,13 @@ def test_every_skill_states_a_falsifiable_investigation_contract():
         assert any(
             sentence.startswith("Do not") for sentence in sentences
         ), f"{skill_id} states no prohibited inference"
+
+
+def test_managed_root_activation_outweighs_incidental_capacity_management():
+    skill = analysis_skill_catalog()["managed-reachability-root"]
+    description = " ".join(skill.description.split())
+
+    for signal in ("tagged entry", "advances that cursor", "restores or decrements"):
+        assert signal in description
+    assert "not by itself a bounds-fix signal" in description
+    assert "before settling on bounds-capacity-guard" in description

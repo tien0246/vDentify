@@ -97,7 +97,11 @@ def test_batch_canonicalizes_call_graph_deltas_with_bindiff_map(monkeypatch) -> 
             ],
         },
     )
-    monkeypatch.setattr(server, "_query_instruction_fingerprints", lambda _selectors: {})
+    monkeypatch.setattr(
+        server,
+        "_query_instruction_fingerprints",
+        lambda _selectors, _function_name_map=None: {},
+    )
 
     payload = json.loads(
         server.compare_function_evidence_batch(
@@ -127,3 +131,25 @@ def test_batch_canonicalizes_call_graph_deltas_with_bindiff_map(monkeypatch) -> 
     assert candidate["pseudocode_diff_hunks"] == []
     assert candidate["after"]["callers"] == ["sub_4000"]
     assert candidate["after"]["callees"] == ["sub_2000"]
+
+
+def test_assembly_fingerprint_canonicalizes_matched_function_operands(monkeypatch) -> None:
+    from mcp_servers.binql import server
+
+    monkeypatch.setattr(
+        server,
+        "_run_json_query",
+        lambda _query: [
+            ("before", "sub_1000", "0x1000", "0x1010", "call", "0", "function:sub_2000"),
+            ("after", "sub_1010", "0x1010", "0x1020", "call", "0", "function:sub_3000"),
+        ],
+    )
+
+    digests = server._query_instruction_fingerprints(
+        {"before": ["0x1000"], "after": ["0x1010"]},
+        {"sub_3000": "sub_2000"},
+    )
+
+    assert digests[("before", "sub_1000", "0x1000")] == digests[
+        ("after", "sub_1010", "0x1010")
+    ]

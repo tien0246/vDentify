@@ -14,10 +14,8 @@ from vdentify.config.llm_config import ModelProbeStatus
 _CONFIG_DEFAULTS = {
     "candidate_function_count": 10,
     "deterministic_seed_min_confidence": 0.2,
-    "max_evidence_rounds": 2,
     "expand_frontier_depth": 0,  # disable frontier expansion in fast unit tests
     "expand_max_new_functions": 15,
-    "report_quality_threshold": 0.0,  # accept any result
     "agent_max_iterations": 15,
     "agent_verbose": True,
 }
@@ -419,7 +417,7 @@ class TestRunAnalysisFailFast:
         with pytest.raises(RuntimeError, match="Diff MCP is required"):
             run_analysis(tmp_path)
 
-    @patch("vdentify.cli.build_deterministic_diff_result_from_mcp")
+    @patch("vdentify.cli.build_deterministic_diff_result_with_name_map_from_mcp")
     @patch("vdentify.tools.mcp.create_mcp_connection")
     @patch("vdentify.config.llm_config.load_llm_config")
     @patch("vdentify.config.llm_config.get_config_value", side_effect=_mock_get_config_value)
@@ -440,10 +438,13 @@ class TestRunAnalysisFailFast:
         mock_conn.__exit__ = MagicMock(return_value=False)
         mock_mcp.return_value = mock_conn
 
-        mock_diff_build.return_value = DiffCheckResult(
-            total_functions=100,
-            candidate_functions=[],
-            summary="test",
+        mock_diff_build.return_value = (
+            DiffCheckResult(
+                total_functions=100,
+                candidate_functions=[],
+                summary="test",
+            ),
+            {},
         )
 
         with pytest.raises(RuntimeError, match="BinQL MCP is required"):
@@ -455,7 +456,7 @@ class TestRunAnalysisFailFast:
         return_value=ModelProbeStatus.REACHABLE,
     )
     @patch("vdentify.config.llm_config.get_config")
-    @patch("vdentify.cli.build_deterministic_diff_result_from_mcp")
+    @patch("vdentify.cli.build_deterministic_diff_result_with_name_map_from_mcp")
     @patch("vdentify.tools.mcp.create_mcp_connection")
     @patch("vdentify.config.llm_config.load_llm_config")
     @patch("vdentify.config.llm_config.get_config_value", side_effect=_mock_get_config_value)
@@ -500,19 +501,22 @@ class TestRunAnalysisFailFast:
         mock_conn.__exit__ = MagicMock(return_value=False)
         mock_mcp.return_value = mock_conn
 
-        mock_diff_build.return_value = DiffCheckResult(
-            total_functions=100,
-            candidate_functions=[
-                CandidateFunction(
-                    primary_name="parse_record",
-                    primary_address="0x1000",
-                    secondary_name="parse_record",
-                    secondary_address="0x1000",
-                    similarity=0.9,
-                    confidence=0.9,
-                ),
-            ],
-            summary="test",
+        mock_diff_build.return_value = (
+            DiffCheckResult(
+                total_functions=100,
+                candidate_functions=[
+                    CandidateFunction(
+                        primary_name="parse_record",
+                        primary_address="0x1000",
+                        secondary_name="parse_record_after",
+                        secondary_address="0x1000",
+                        similarity=0.9,
+                        confidence=0.9,
+                    ),
+                ],
+                summary="test",
+            ),
+            {"parse_record_after": "parse_record"},
         )
         mock_get_config.return_value.llm.resolve_model.return_value = "test-model"
         # An empty bundle lets execution reach the later "no candidates" gate — the
@@ -521,6 +525,9 @@ class TestRunAnalysisFailFast:
 
         with pytest.raises(RuntimeError, match="semantic no-ops"):
             run_analysis(tmp_path)
+        assert mock_evidence_build.call_args.kwargs["function_name_map"] == {
+            "parse_record_after": "parse_record",
+        }
 
 
 class TestDeterministicSeedParsing:
@@ -610,17 +617,41 @@ class TestFinalFindingGate:
         missing candidate entry, and a correctly classified case was lost.
         """
         from vdentify.cli import _reconcile_report_findings, _validate_report_provenance
+        from vdentify.schemas.models import (
+            PatchDescription,
+            SeverityLevel,
+            VulnerabilityFinding,
+            VulnerabilityReportEntry,
+        )
 
-        candidate_finding = self._finding("sub_1EF5F0")
-        report_finding = self._finding("sub_1EF5F5F0")
-        report = SimpleNamespace(findings=[report_finding])
-        assessments = [SimpleNamespace(findings=[candidate_finding])]
+        candidate_finding = VulnerabilityFinding(
+            function_name="sub_1EF5F0",
+            function_address="0x1000",
+            vulnerability_type="Use-After-Free",
+            cwe_id="CWE-416",
+            root_cause="A reclaimed object is used by the changed operation.",
+            severity=SeverityLevel.HIGH,
+            exploitability="Runtime reachability is not established.",
+            confidence=0.8,
+        )
+        report_finding = VulnerabilityReportEntry(
+            **candidate_finding.model_dump(exclude={"function_name"}),
+            function_name="sub_1EF5F5F0",
+            patch_description=PatchDescription(
+                what_changed="The patch changes the object lifetime operation.",
+                how_it_fixes="It prevents the recorded post-reclamation use.",
+            ),
+        )
+        report = SimpleNamespace(findings=[report_finding], total_findings=1)
+        assessments = [
+            SimpleNamespace(findings=[candidate_finding], weakness_hypotheses=[])
+        ]
 
         _validate_report_provenance(report, assessments)
 
         # The report still carries the pipeline's spelling, not the retyped one.
         _reconcile_report_findings(report, assessments)
-        assert report_finding.function_name == "sub_1EF5F0"
+        assert report.findings[0].function_name == "sub_1EF5F0"
 
     def test_still_rejects_a_finding_at_an_address_no_candidate_reported(self):
         """Dropping the name from the identity must not weaken the address check."""
@@ -793,21 +824,40 @@ class TestReconcileReportFindings:
 
     def test_classified_fields_are_pinned_to_source(self):
         from vdentify.cli import _reconcile_report_findings
+        from vdentify.schemas.models import (
+            PatchDescription,
+            SeverityLevel,
+            VulnerabilityFinding,
+            VulnerabilityReportEntry,
+        )
 
-        candidate = self._finding(
+        candidate = VulnerabilityFinding(
+            function_name="parse",
+            function_address="0x1000",
+            vulnerability_type="Use-After-Free",
+            cwe_id="CWE-416",
             root_cause="TRUE code-derived cause",
+            severity=SeverityLevel.HIGH,
+            exploitability="Runtime reachability is not established.",
             confidence=0.7,
             analysis_status="supported",
         )
-        # Same identity, but the report writer altered non-identity evidence fields.
-        report_entry = self._finding(root_cause="LLM rewrote this", confidence=0.1)
-        report = SimpleNamespace(findings=[report_entry])
+        report_entry = VulnerabilityReportEntry(
+            **candidate.model_dump(exclude={"root_cause", "confidence"}),
+            root_cause="LLM rewrote this",
+            confidence=0.1,
+            patch_description=PatchDescription(
+                what_changed="The patch changes the lifetime operation.",
+                how_it_fixes="It prevents use of the reclaimed object.",
+            ),
+        )
+        report = SimpleNamespace(findings=[report_entry], total_findings=1)
 
         _reconcile_report_findings(report, [SimpleNamespace(findings=[candidate])])
 
-        assert report_entry.root_cause == "TRUE code-derived cause"
-        assert report_entry.confidence == 0.7
-        assert report_entry.analysis_status == "supported"
+        assert report.findings[0].root_cause == "TRUE code-derived cause"
+        assert report.findings[0].confidence == 0.7
+        assert report.findings[0].analysis_status == "supported"
 
 
 
@@ -823,7 +873,7 @@ class TestTaxonomyReadiness:
         already finding-shaped hypothesis. CWE identity and evidence completeness are
         separate decisions now, so the gate was removed.
         """
-        import vdentify.cli as cli
+        from vdentify import cli
 
         assert not hasattr(cli, "_taxonomy_must_wait")
 

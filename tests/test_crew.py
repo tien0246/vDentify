@@ -1705,6 +1705,17 @@ def test_investigation_task_generalizes_its_do_not_infer_rule():
     template = " ".join(INVESTIGATION_TASK_TEMPLATE.lower().split())
 
     assert "do not infer semantics from names, familiar patch shapes, constants" in template
+
+
+def test_investigation_closes_tool_answerable_missing_items_before_finalizing():
+    from vdentify.agents.crew import INVESTIGATION_TASK_TEMPLATE
+
+    template = " ".join(INVESTIGATION_TASK_TEMPLATE.split())
+
+    assert "inspect every item you would place in missing" in template
+    assert "current candidate or a directly named helper" in template
+    assert "do not state that a helper's body is missing" in template
+    assert "iteration budget is exhausted" in template
     for primed in ("ownership operation", "bookkeeping operation", "allocator, callback"):
         assert primed not in template
 
@@ -2252,7 +2263,26 @@ def test_the_investigation_analyst_receives_the_binql_tools(monkeypatch):
     crew, _task = create_candidate_investigation_crew(_plain_candidate(), tools)
 
     analyst = crew.agents[0]
-    assert [tool.name for tool in analyst.tools] == ["get_callers", "get_pseudocode"]
+    assert [tool.name for tool in analyst.tools] == [
+        "get_callers",
+        "get_pseudocode",
+        "invoke_function",
+        "load_analysis_procedure",
+    ]
+
+
+def test_structured_finalization_tool_returns_the_typed_answer_directly():
+    from vdentify.agents.crew import _structured_finalization_tool
+    from vdentify.schemas.models import CandidateInvestigation
+
+    tool = _structured_finalization_tool(CandidateInvestigation)
+    raw = tool.run(conclusion="rejected", conclusion_reason="No weakness is established.")
+
+    result = CandidateInvestigation.model_validate_json(raw)
+    assert result.conclusion == "rejected"
+    assert tool.result_as_answer is True
+    assert tool.max_usage_count == 1
+    assert "use available tools to answer every missing item" in tool.description
 
 
 def test_open_obligations_are_named_in_the_prompt(monkeypatch):

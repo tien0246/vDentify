@@ -15,12 +15,12 @@ Deterministic compact evidence per candidate     (no LLM, normalized pseudocode 
         │
 for each candidate (CandidatePipeline, isolated LLM context, resumable):
    ① Investigation crew  → CandidateInvestigation
-        │  (model-requested evidence + generic provenance gates; max 2 rounds)
+        │  (one native tool-calling session + generic provenance gates)
    ② Classification crew → CandidateAssessment
         │
 Optional frontier expansion (default 0)          (deterministic candidate discovery)
         │
-Deterministic report assembly → VulnerabilityReport
+Report narrative crew + deterministic finding reconciliation → VulnerabilityReport
         │
 Deterministic finalization                        (report + tool provenance)
 ```
@@ -29,7 +29,7 @@ Deterministic finalization                        (report + tool provenance)
 |-------|----------------|---------------|--------|
 | ① Investigation | `create_candidate_investigation_crew` | `candidate_analyst` | `CandidateInvestigation` |
 | ② Classification | `create_candidate_classification_crew` | `candidate_analyst` | `CandidateAssessment` |
-| ③ Report | `vdentify.cli._build_deterministic_report` | none | `VulnerabilityReport` |
+| ③ Report | `create_evidence_report_crew` + `_reconcile_report_findings` | `report_writer` | `VulnerabilityReport` |
 
 ---
 
@@ -65,7 +65,7 @@ LLM  ──tool_call──▶  BinQL MCP  ──result──▶  LLM  ──▶ 
                                                             │
                           deterministic gate  ◀─────────────┘
                                     │
-                     open obligations, named to the next round
+                     VERIFIED / SUPPORTED / INSUFFICIENT / REJECTED
 ```
 
 `analyst_tools` withholds one tool: `compare_function_evidence_batch` builds the paired
@@ -92,14 +92,12 @@ far it could explore. The bounds now are:
 - **Bounded output on every tool** — paging, hunk limits, memory read caps, and
   index-first call arguments. A single call returning 700 KB breaks a context however
   few calls were made, so these are a separate concern from the iteration count.
-- **A deterministic gate** that decides whether what the round gathered supports what it
-  claimed, and names the shortfall to the next round rather than letting the model decide
-  when it is finished.
+- **A deterministic gate** that decides whether what the session gathered supports what it
+  claimed, and retains any shortfall as `SUPPORTED` or `INSUFFICIENT` without restarting.
 
-**Proof obligations.** The pipeline cannot make a tool call on the analyst's behalf, so
-what it can do is state, in `CandidateAnalysisCall.outstanding_obligations`, exactly which
-claim is unsupported and which tool would settle it. Three obligations, each of which was
-previously a work order the pipeline issued itself:
+**Proof gaps.** After the session, `_unresolved_proof_gaps` records exactly which claimed
+relation lacks provenance. These diagnostics determine verification status; they are not
+work orders for another investigation:
 
 | Obligation | Named tool |
 | --- | --- |
@@ -115,16 +113,19 @@ One consequence worth knowing when reading metrics: there is now a single counte
 ran, and there is no such executor — every MCP query a run issues is an agent tool call,
 which the tool-call hook sees.
 
-Preflight checks only that the endpoint serves a trivial completion. It used to require
-that the endpoint accept a dummy *tool definition*, which refused endpoints that would
-have run the whole pipeline correctly, for a capability nothing exercises.
+Preflight requests one harmless native tool call and verifies the returned tool-call record.
+This matches the candidate analyst, which receives BinQL tools directly; a plain completion
+is not sufficient evidence that an endpoint can run the pipeline.
 
-The analyst reasons over one candidate's compact evidence. It first reconstructs the
-changed operations and evidence gaps as `DeepAnalysisEntry` records — **without**
-assigning a final CWE. It then proposes a `WeaknessHypothesis` for each code-supported
+The analyst reasons over one candidate's compact evidence and proposes a
+`WeaknessHypothesis` for each code-supported
 security concern, each naming candidate CWE IDs as *retrieval keys*, not classifications.
 When evidence is missing it calls the narrowest tool that would close the gap, and
 records the gap in `missing` when no available representation closes it.
+Before finalizing, every `missing` item about the current candidate or a directly named
+helper must either have a tool result, be dynamic/outside static analysis, or remain only
+because the iteration budget is exhausted. A readable helper body is not an unresolved
+gap while `get_pseudocode` is still available.
 
 The task states the **patch direction** — `before` to `after` — as an ordering and
 nothing more. It does not say that `before` is vulnerable or that `after` is a fix:
@@ -137,9 +138,9 @@ pins this: the phrases asserting either direction must stay out of both the task
 the analyst's backstory.
 
 The analysis procedures are the **skill catalog** under
-`src/vdentify/analysis_skills/`. The full catalog is exposed at CrewAI metadata level,
-but no structural selector pre-activates a subset. The analyst loads a procedure on
-demand when the normalized diff or later evidence raises a family-specific question.
+`src/vdentify/analysis_skills/`. The prompt exposes only activation descriptions; the
+bounded `load_analysis_procedure` tool loads one full checklist in the same native agent
+session when the normalized diff or later evidence raises its family-specific question.
 When it uses a procedure it records the ID in `procedure_ids`. It is asked for the fewest
 a change actually requires — one is the normal answer, two only when one changed operation
 genuinely carries two readings whose obligations differ. Naming every procedure whose
@@ -191,32 +192,15 @@ name and hexadecimal address as separate fields. A finding must copy one schedul
 identity; the scope gate rejects callers, callees, neighbouring candidates, and composite
 display labels rather than attempting to parse a model-generated identity string.
 
-`CandidatePipeline` fulfils outstanding evidence requests deterministically and
-runs bounded refinement rounds. When the budget is exhausted, an assessment that has
-already passed the finding gate remains reportable; exhausting refinement does not
-reverse evidence the run already accepted.
-
-Every round receives the latest non-refuted revision of every standing hypothesis.
-This lets the analyst continue the same causal claim through `refines=H<n>` instead
-of creating a second digest when new evidence changes its wording.
-
-The ledger reaches the analyst as labels (`H1`, `H2`, …), never as the content digests
-it is keyed on. The prompt asks for an independent re-derivation from current evidence:
-a prior is not presumed correct, but the same causal claim must refine its existing
-label. A materially different claim receives a new hypothesis; contradictory evidence
-uses the refutation channel. No later reconciliation step revives a hypothesis omitted
-from the current answer.
+The candidate analyst fulfils evidence requests through its native tools in one session.
+`CandidatePipeline` then applies provenance gates once; it does not run a correction crew.
 
 A tool result that reports the record as **unobtainable** — `status` of `unavailable` or
 `unsupported` — settles that question for good, and `_evidence_unobtainable` is what reads
-it. The distinction matters twice: a rejection may rest on a gap nothing can close but not
-on a transient failure, and an unanswerable question is a pipeline limitation rather than
-an agent error in the report. Permanent unavailability also removes the obligation to ask
-again: `_negative_review_obligations` tests it *before* it tests whether the tool
-answered, because `unavailable` is itself an answer, and testing in the other order let a
-permanently unavailable microcode query count as microcode read — so the documented
-assembly-diff substitute was never named and the rejection was blocked on a question the
-analyst was never asked.
+it. The distinction determines reporting: an unanswerable question is a pipeline
+limitation rather than an agent error. It is not negative proof, and it does not create a
+blanket machine-evidence obligation for a rejection whose reasoning never depended on
+that representation.
 
 Two negatives are settled the same way but are not unobtainable. A
 `check_local_microcode_def_use` that finds no direct same-block edge answers with
@@ -264,26 +248,18 @@ and the incompleteness is carried into the finding's `analysis_status` instead.
 
 The label set is closed, so withholding the label is what prevents a finding the gate
 would discard. The prompt's enumeration and the resolution back to digests read the same
-filtered list: labels are positional, so filtering one side and not the other would
-attach a finding to a different claim than the one named.
+The single investigation result is authoritative for which claims stand. Hypothesis
+labels (`H1`, `H2`, …) exist only while the classifier maps those claims to taxonomy;
+pipeline-owned digests remain internal.
 
-The latest investigation round is authoritative for which claims still stand. Earlier
-rounds reach the prompt so a claim can be continued through `refines`, but they are not
-unioned back into the answer: a round that stops carrying a claim has withdrawn it, and
-`_merge_round_artifacts` records that omission as a `refute` revision in the ledger.
-There is no authored-refutation field. The one that existed was never part of
-`CandidateInvestigation`, so no analyst could populate it and no claim was ever
-withdrawn — a round that read the evidence and abandoned one of two hypotheses had it
-restored from the prior set on the way out.
-
-**Output:** `CandidateInvestigation` (analyses, weakness hypotheses, evidence requests).
+**Output:** `CandidateInvestigation` (weakness hypotheses and conclusion).
 
 ---
 
 ## Stage ② — Candidate Classification
 
 **Crew:** `create_candidate_classification_crew` · **Agent:** `create_candidate_classifier`
-· **Tools:** none (tool-free reasoning).
+· **Evidence tools:** none. `invoke_function` is only the typed output channel.
 
 Runs only when the investigation produced weakness hypotheses. `knowledge_loader.py`
 returns a **scoped** CWE reference — only the hypothesized CWEs plus their ancestors
@@ -320,23 +296,21 @@ share a `D<n>` hunk while unresolved; independent hunks remain independently cla
 Evidence acquisition is the analyst's own. What the pipeline adds is generic provenance
 enforcement on claims already present in findings: a direct call-chain transition requires
 verified call-edge evidence and a source/sink claim requires an exact local value-flow
-pair. It cannot obtain either itself, so it states the shortfall as an obligation and the
-next round decides whether to close it or withdraw the claim.
+pair. It cannot obtain either itself. With the default single investigation session, an
+unclosed shortfall remains explicit and downgrades verification rather than restarting the
+whole investigation; a second correction round is opt-in only.
 
 Two obligations beyond that, both deterministic and neither speculative:
 
 - **Unread bodies it named** (`_unread_function_obligations`). A claim may not assign a
   function a purpose, an allocation behaviour, or a write contract without body evidence
-  for that function. A rejection is held to the same obligation through its own
-  `conclusion_reason`: excluding an operation because a helper performs matching
-  reclamation assigns that helper a behaviour. Only decompiler-generated names already
-  known to the candidate are used, capped per round.
+  for that function. Only retained hypotheses create this obligation; incidental function
+  names in a rejected candidate's narrative do not reopen it. Only decompiler-generated
+  names already known to the candidate are used, capped per round.
 - **Microcode for a rejection that rests on equivalence**
-  (`_negative_review_requirements` / `_negative_review_obligations`). When the patch
-  changed what the function computes,
-  a rejection claiming the two sides are equivalent must cite a representation that could
-  show otherwise; normalized pseudocode hides operand width, signedness, and which memory
-  operation executes.
+  only when the conclusion depends on machine details that normalized pseudocode hides,
+  such as operand width, signedness, or the exact memory operation. There is no blanket
+  requirement to read both sides' microcode for every semantic change.
 
 There is no managed-reachability special scheduler, no callee frontier, and no
 family-specific deterministic planner. The callee frontier that expanded two
@@ -346,19 +320,17 @@ removed: the checklist made a negative result cost up to six extra queries to es
 — more than a positive one — and because an unavailable query blocks a rejection, evidence
 with no bearing on the change turned legitimately non-security candidates into lost ones.
 
-Each candidate receives at most two reasoning rounds. `max_evidence_rounds` is bounded to
-1–2 by its own schema rather than only by comment: a measured four-round candidate spent
-its whole budget gathering and reached the taxonomy stage with nothing classified.
+Each candidate receives exactly one reasoning session. Native tool calls gather and
+resolve evidence inside that session; deterministic gates retain any remaining gap as
+`SUPPORTED` or `INSUFFICIENT` rather than restarting the investigation.
 
-What a round *means* changed with native tool calling. It used to be a gather-then-resolve
+What the session *means* changed with native tool calling. It used to be a gather-then-resolve
 step: the investigation named the evidence it wanted, the pipeline executed it between
 rounds, and classification had to wait for the next one — which is how that four-round
-candidate spent its budget. Gathering now happens inside a round, within the analyst's
-iteration budget, so classification runs on the evidence the same round obtained. A second
-round is a **retry**: the gate dropped every finding, a supported hypothesis classified
-nothing, the output was malformed, or an obligation is still open. A permanent tool failure
-settles that question as unavailable; an unresolved claim is retained as `insufficient`
-rather than converted into a negative finding.
+candidate spent its budget. Gathering now happens inside one session, within the analyst's
+iteration budget, so classification runs on the evidence that session obtained. A permanent
+tool failure settles that question as unavailable; an unresolved claim is retained as
+`insufficient` rather than converted into a negative finding.
 
 ---
 
@@ -381,16 +353,16 @@ endpoint is TPM-limited.
 
 The interactive frontend observes the existing candidate state machine; it does not replace
 or reschedule it. Each candidate keeps its stable deterministic `candidate_id`. For every
-analysis round, the backend projects three kinds of scoped work:
+For each candidate, the backend projects scoped work:
 
-1. `candidate:<id>:investigation:r<round>` contains the candidate analyst operation and
+1. `candidate:<id>:investigation:r1` contains the candidate analyst operation and
    the tool calls it makes. Cache hits and misses are explicit events and preserve the
    existing investigation checkpoint behavior.
-2. `candidate:<id>:classification:r<round>` contains the tool-free scoped-CWE assessment.
+2. `candidate:<id>:classification:r1` contains the scoped-CWE assessment.
 
 The TUI collapses these backend scopes into one candidate-centric workflow row. Its detail
-header shows `Evidence → Investigate → Refine → Classify`, and Activity combines the
-candidate's LLM and tool operations across rounds in timestamp order. This is
+header shows `Evidence → Investigate → Classify`, and Activity combines the
+candidate's LLM and tool operations in timestamp order. This is
 only a presentation projection; checkpoint and event scope identities remain unchanged.
 
 Frontier work uses the same stage suffixes beneath

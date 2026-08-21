@@ -2,7 +2,7 @@
 
 These tests verify the full pipeline with mock data — no real LLM, Docker,
 or MCP servers required. They validate:
-- Model chain: DiffCheckResult → DeepAnalysisResult → VulnAnalysisResult → VulnerabilityReport
+- Model chain: DiffCheckResult → VulnAnalysisResult → VulnerabilityReport
 - Preprocessing cache
 """
 
@@ -11,8 +11,6 @@ from __future__ import annotations
 from vdentify.schemas.models import (
     CallEdgeEvidence,
     CandidateFunction,
-    DeepAnalysisEntry,
-    DeepAnalysisResult,
     DiffCheckResult,
     PatchDescription,
     SeverityLevel,
@@ -55,25 +53,6 @@ class TestModelChain:
             summary="2 functions with significant changes in Lua parser subsystem",
         )
 
-    def _make_deep_analysis(self) -> DeepAnalysisResult:
-        """Create a realistic DeepAnalysisResult from diff candidates."""
-        return DeepAnalysisResult(
-            analyses=[
-                DeepAnalysisEntry(
-                    function_name="luaY_parser",
-                    function_address="0x22ef30",
-                    change_description="Added stack depth limit check before recursive descent",
-                    reasoning=(
-                        "Patch adds bounds check preventing stack overflow "
-                        "via deeply nested input"
-                    ),
-                    interesting_patterns=["Unbounded recursion in grammar rules"],
-                    summary="Parser accepts arbitrary nesting depth, patch adds limit",
-                ),
-            ],
-            total_functions_explored=8,
-        )
-
     def _make_vuln_analysis(self) -> VulnAnalysisResult:
         """Create VulnAnalysisResult from deep analysis."""
         return VulnAnalysisResult(
@@ -108,7 +87,6 @@ class TestModelChain:
                             evidence="Parser callback passed to protected parser",
                         ),
                     ],
-                    exploitation_primitive="Stack exhaustion via ~200 levels of nested parentheses",
                     trigger_analysis="Send EVAL command with Lua script: '(((((...)))))'",
                 ),
             ],
@@ -140,7 +118,6 @@ class TestModelChain:
                     call_chain=finding.call_chain,
                     edge_evidence=finding.edge_evidence,
                     confidence=finding.confidence,
-                    exploitation_primitive=finding.exploitation_primitive,
                     trigger_analysis=finding.trigger_analysis,
                 ),
             ],
@@ -151,14 +128,11 @@ class TestModelChain:
     def test_full_chain_no_cve(self):
         """Verify the full code-only model chain."""
         diff = self._make_diff_result()
-        analysis = self._make_deep_analysis()
         vuln = self._make_vuln_analysis()
         report = self._make_report(vuln)
 
         # All models should be valid
         assert len(diff.candidate_functions) == 2
-        assert len(analysis.analyses) == 1
-        assert analysis.analyses[0].reasoning
         assert len(vuln.findings) == 1
         assert report.total_findings == 1
 
@@ -177,24 +151,21 @@ class TestModelChain:
     def test_data_flows_from_diff_to_report(self):
         """Verify data flows correctly through the entire chain."""
         diff = self._make_diff_result()
-        analysis = self._make_deep_analysis()
         vuln = self._make_vuln_analysis()
         report = self._make_report(vuln)
 
         # Function names should propagate through the chain
         diff_name = diff.candidate_functions[0].primary_name
-        analysis_name = analysis.analyses[0].function_name
         finding_name = vuln.findings[0].function_name
         report_name = report.findings[0].function_name
 
-        assert diff_name == analysis_name == finding_name == report_name == "luaY_parser"
+        assert diff_name == finding_name == report_name == "luaY_parser"
 
         # Call chain should propagate from vuln → report
         vuln_chain = vuln.findings[0].call_chain
         report_chain = report.findings[0].call_chain
         assert vuln_chain == report_chain == ["luaL_loadbuffer", "lua_load", "luaY_parser"]
 
-        assert analysis.analyses[0].interesting_patterns == ["Unbounded recursion in grammar rules"]
 
 
 # ===========================================================================

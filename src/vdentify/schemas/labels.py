@@ -23,11 +23,11 @@ HYPOTHESIS_LABEL_PATTERN = r"^H[1-9][0-9]*$"
 OPTIONAL_HYPOTHESIS_LABEL_PATTERN = r"^(H[1-9][0-9]*)?$"
 """Pattern for a hypothesis label whose absence is meaningful.
 
-``WeaknessHypothesis.refines`` is empty for a claim this round proposes for the
-first time, so the empty string has to validate.
+Hypothesis labels are positional identifiers used only between the one investigation
+result and its classifier; they are never persisted as model-authored IDs.
 
 The empty string also has to validate for a label the pipeline has already
-resolved into a ``hypothesis_id`` and cleared. A label numbers one round's
+resolved into a ``hypothesis_id`` and cleared. A label numbers one classification
 enumeration, so keeping it past resolution would let a later stage read a
 number that no longer addresses anything; clearing it is what stops that. A
 cleared field is still written to the checkpoint, so a pattern that refused the
@@ -41,12 +41,7 @@ DIFF_HUNK_LABEL_PATTERN = r"^D[1-9][0-9]*$"
 def hypothesis_labels(
     revisions: Sequence[HypothesisRevision],
 ) -> dict[str, str]:
-    """Map ``H<n>`` to each distinct hypothesis identity, in first-appearance order.
-
-    The ledger is append-only, so one claim owns several revisions — ``propose``,
-    then ``support``, then possibly ``refute``. They share a label because they are
-    one hypothesis: the label names the claim, and the revisions are its history.
-    """
+    """Map ``H<n>`` to each distinct hypothesis identity in list order."""
     labels: dict[str, str] = {}
     seen: set[str] = set()
     for revision in revisions:

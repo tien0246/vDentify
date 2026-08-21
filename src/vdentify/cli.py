@@ -135,7 +135,7 @@ from vdentify.tools.codeql_builder import (
     _canonical_address,
 )
 from vdentify.tools.diff_builder import (
-    build_deterministic_diff_result_from_mcp,
+    build_deterministic_diff_result_with_name_map_from_mcp,
 )
 
 
@@ -168,31 +168,9 @@ def _finding_identity(finding: Any) -> tuple[str, str, str]:
 def _resolve_investigation_labels(
     candidate: Any,
     investigation: Any,
-    prior_hypotheses: "tuple[Any, ...]",
 ) -> None:
-    """Turn the analyst's labels into the ledger identifiers they name.
-
-    The analyst names a prior claim it continues, the claim a withdrawal targets, and
-    the semantic changes a hypothesis explains, all by the labels the task enumerated
-    — see :mod:`vdentify.schemas.labels`. Each is resolved against the same
-    enumeration the task was built from, and the label fields are cleared, so
-    everything downstream reads one identifier space.
-
-    ``refines`` preserves a claim's identity across a refinement:
-    ``assign_hypothesis_id`` derives an identity from the invariant, causal operation,
-    and demonstrated effect, so refining any of that text would otherwise register a
-    second competing claim while the original stayed in the ledger unrefuted.
-    """
-    from vdentify.schemas.labels import hypothesis_labels
-
+    """Stamp the scheduled identity on one-session investigation output."""
     investigation.candidate_id = candidate.candidate_id
-    prior_labels = hypothesis_labels(prior_hypotheses)
-
-    for hypothesis in investigation.weakness_hypotheses:
-        continued = prior_labels.get(hypothesis.refines, "")
-        if continued:
-            hypothesis.hypothesis_id = continued
-        hypothesis.refines = ""
 
 
 def _resolve_classification_labels(
@@ -369,7 +347,7 @@ def _unresolved_report_entries(
                     ),
                     severity=SeverityLevel.INFO,
                     exploitability=f"Unresolved. Evidence still required: {missing}",
-                    attack_vectors=["unestablished"],
+                    attack_vectors=[],
                     confidence=None,
                     analysis_status="unresolved",
                 )
@@ -509,27 +487,53 @@ _PRESERVED_REPORT_FIELDS = (
 
 
 def _reconcile_report_findings(report: Any, assessments: list[Any]) -> None:
-    """Pin each report finding's classified fields to its source candidate.
+    """Build the report finding list from classified candidate findings.
 
-    Rather than trust the report writer to copy them, classified and evidence fields
-    are copied from the matching candidate finding. Findings whose identity matches
-    no candidate are left for :func:`_validate_report_provenance` to reject.
-
-    When several candidate findings share one identity, each is consumed once (FIFO)
-    so distinct report findings receive distinct source evidence rather than all
-    collapsing onto the first candidate.
+    The report model authors prose, not security facts. Match its patch descriptions
+    by function address, then construct every report entry from the authoritative
+    candidate finding. This prevents a rewritten CWE, confidence, function name, or
+    evidence field from affecting either matching or output, and drops invented report
+    entries instead of trying to reconcile them after the fact.
     """
-    by_identity: dict[tuple, deque] = {}
+    from vdentify.schemas.models import PatchDescription, VulnerabilityReportEntry
+
+    drafted_by_address: dict[str, deque] = {}
+    for draft in report.findings:
+        address = _canonical_address(draft.function_address)
+        drafted_by_address.setdefault(address, deque()).append(draft)
+
+    reconciled: list[VulnerabilityReportEntry] = []
     for assessment in assessments:
-        for finding in assessment.findings:
-            by_identity.setdefault(_finding_identity(finding), deque()).append(finding)
-    for finding in report.findings:
-        sources = by_identity.get(_finding_identity(finding))
-        if not sources:
-            continue
-        source = sources.popleft()
-        for field in _PRESERVED_REPORT_FIELDS:
-            setattr(finding, field, getattr(source, field, None))
+        for source in assessment.findings:
+            drafts = drafted_by_address.get(_canonical_address(source.function_address))
+            draft = drafts.popleft() if drafts else None
+            patch_description = (
+                draft.patch_description
+                if draft is not None
+                else PatchDescription(
+                    what_changed=(
+                        "The analyzed binary patch changes the operations described "
+                        "by this classified finding."
+                    ),
+                    how_it_fixes=(
+                        "The precise patch mechanism was not established by the report "
+                        "writer; apply the analyzed patch and retain this evidence gap."
+                    ),
+                )
+            )
+            values = {
+                field: getattr(source, field)
+                for field in _PRESERVED_REPORT_FIELDS
+            }
+            reconciled.append(
+                VulnerabilityReportEntry(
+                    function_address=source.function_address,
+                    patch_description=patch_description,
+                    **values,
+                )
+            )
+    report.findings = reconciled
+    report.total_findings = len(reconciled)
 
 
 # Preprocessing and MCP server management are in the preprocessing module.
@@ -555,7 +559,7 @@ def run_analysis(
         count: Number of candidate functions to analyze.
         audit_all: When True, audit ALL changed functions (overrides count).
         expand_depth: Frontier-expansion rounds after the initial pass; None uses
-            the ``expand_frontier_depth`` config value (default 1). 0 disables it.
+            the ``expand_frontier_depth`` config value (default 0). 0 disables it.
         artifacts_dir: Directory holding preprocessing artifacts. Defaults to
             ``output_dir``. Separating the two lets several runs share one
             expensive preprocessing result while keeping their own state.
@@ -607,7 +611,6 @@ def run_analysis(
     seed_min_conf = float(get_config_value("deterministic_seed_min_confidence", 0.2))
     seed_min_conf = max(0.0, min(1.0, seed_min_conf))
 
-    max_evidence_rounds = get_config_value("max_evidence_rounds", 2)
     candidate_concurrency = int(get_config_value("candidate_concurrency", 1))
 
     # Connect to MCP servers and run crew with tools
@@ -667,13 +670,15 @@ def run_analysis(
         with _runtime_scope(
             "candidate-selection", "system", "Selecting deterministic candidates",
         ):
-            prebuilt_diff_result = build_deterministic_diff_result_from_mcp(
-                diff_tools=mcp.diff_tools,
-                diff_path=inputs["diff_path"],
-                vuln_export=inputs["vuln_export"],
-                patched_export=inputs["patched_export"],
-                count=candidate_count,
-                min_confidence=float(seed_min_conf),
+            prebuilt_diff_result, function_name_map = (
+                build_deterministic_diff_result_with_name_map_from_mcp(
+                    diff_tools=mcp.diff_tools,
+                    diff_path=inputs["diff_path"],
+                    vuln_export=inputs["vuln_export"],
+                    patched_export=inputs["patched_export"],
+                    count=candidate_count,
+                    min_confidence=float(seed_min_conf),
+                )
             )
 
         if prebuilt_diff_result is None:
@@ -699,9 +704,8 @@ def run_analysis(
             encoding="utf-8",
         )
 
-        # Do not begin an expensive run against an endpoint that cannot serve a
-        # trivial completion. This checks reachability only: the pipeline gives no
-        # agent tools, so an endpoint that rejects tool definitions still runs it.
+        # Do not begin an expensive run against an endpoint that cannot emit the
+        # native tool calls the candidate analyst uses for BinQL evidence.
         model_name = get_config().llm.resolve_model()
         if probe_model_endpoint(model_name) is not ModelProbeStatus.REACHABLE:
             msg = (
@@ -765,6 +769,7 @@ def run_analysis(
                 mcp.binql_tools,
                 prebuilt_diff_result.candidate_functions,
                 prebuilt_diff_result.unmatched_functions if audit_all else [],
+                function_name_map=function_name_map,
             )
             compact_evidence_data.update({
                 "selected_count": len(prebuilt_diff_result.candidate_functions),
@@ -878,7 +883,6 @@ def run_analysis(
         pipeline = CandidatePipeline(
             evidence.candidates,
             output_dir / "analysis-state.json",
-            max_evidence_rounds=max(1, max_evidence_rounds),
             concurrency=candidate_concurrency,
             compatible_evidence_digests=frozenset({
                 evidence.source_candidate_digest,
@@ -892,9 +896,6 @@ def run_analysis(
 
         def analyze_candidate(call: CandidateAnalysisCall):
             candidate = call.candidate
-            selected_skill_ids = tuple(
-                skill.skill_id for skill in call.selected_skills
-            )
             observer = initial_observer
             if call.frontier_round is not None and runtime_context.run_id is not None:
                 from vdentify.runtime.candidate_observer import EventCandidatePipelineObserver
@@ -912,18 +913,12 @@ def run_analysis(
 
             investigation = investigation_cache.get(
                 candidate,
-                call.prior_hypotheses,
-                selected_skill_ids,
             )
             investigation_metrics = CandidateRunMetrics()
             if investigation is None:
                 crew, _task = create_candidate_investigation_crew(
                     candidate,
                     worker_binql_tools(),
-                    call.outstanding_obligations,
-                    call.prior_hypotheses,
-                    selected_skill_ids,
-                    frozenset(call.fresh_evidence_ids),
                 )
                 event_context = (
                     event_scope(
@@ -963,14 +958,12 @@ def run_analysis(
                 # the model in place and CrewAI still holds the task's own output.
                 investigation = investigation_result.pydantic.model_copy(deep=True)
                 _resolve_investigation_labels(
-                    candidate, investigation, call.prior_hypotheses,
+                    candidate, investigation,
                 )
                 bind_investigation_evidence(candidate, investigation)
                 investigation_cache.put(
                     candidate,
                     investigation,
-                    call.prior_hypotheses,
-                    selected_skill_ids,
                 )
                 investigation_usage = investigation_result.token_usage
                 investigation_metrics = CandidateRunMetrics(
@@ -1015,7 +1008,6 @@ def run_analysis(
                 return (
                     CandidateAssessment(
                         candidate_id=investigation.candidate_id,
-                        analyses=[],
                         findings=[],
                         cwe_adjudications=[],
                         weakness_hypotheses=[],
@@ -1053,7 +1045,6 @@ def run_analysis(
                 return (
                     CandidateAssessment(
                         candidate_id=investigation.candidate_id,
-                        analyses=[],
                         findings=[],
                         weakness_hypotheses=investigation.weakness_hypotheses,
                         conclusion=investigation.conclusion,
@@ -1081,9 +1072,8 @@ def run_analysis(
                 create_candidate_classification_crew(
                     candidate,
                     investigation,
-                    cwe_reference,
-                    call.gate_rejections,
-                )
+                cwe_reference,
+            )
             )
             classification_scope_id = (
                 observer.scope_id(candidate.candidate_id, "classification", call.round_number)
@@ -1176,7 +1166,6 @@ def run_analysis(
             # decision the investigation already made.
             assessment = CandidateAssessment(
                 candidate_id=investigation.candidate_id,
-                analyses=[],
                 findings=classification.findings,
                 cwe_adjudications=classification.cwe_adjudications,
                 weakness_hypotheses=investigation.weakness_hypotheses,
@@ -1212,7 +1201,7 @@ def run_analysis(
         # open across the initial run AND every expansion round, and be closed exactly
         # once at the end.
         expand_rounds = (
-            int(get_config_value("expand_frontier_depth", 1))
+            int(get_config_value("expand_frontier_depth", 0))
             if expand_depth is None
             else int(expand_depth)
         )
@@ -1370,10 +1359,17 @@ def run_analysis(
                     # absent from CodeQL, which is recorded and skipped without aborting
                     # the remaining frontier.
                     matched_bundle = build_deterministic_evidence_bundle(
-                        mcp.binql_tools, new_candidate_functions, [],
+                        mcp.binql_tools,
+                        new_candidate_functions,
+                        [],
+                        function_name_map=function_name_map,
                     )
                     round_candidates = list(matched_bundle.candidates) + (
-                        resolve_unmatched_candidates(mcp.binql_tools, new_unmatched)
+                        resolve_unmatched_candidates(
+                            mcp.binql_tools,
+                            new_unmatched,
+                            function_name_map=function_name_map,
+                        )
                     )
                     if not round_candidates:
                         logger.info(
@@ -1471,7 +1467,6 @@ def run_analysis(
                     round_pipeline = CandidatePipeline(
                         round_candidates,
                         output_dir / f"analysis-state-expand-{depth + 1}.json",
-                        max_evidence_rounds=max(1, max_evidence_rounds),
                         concurrency=candidate_concurrency,
                         observer=(
                             EventCandidatePipelineObserver(
@@ -1640,7 +1635,6 @@ def run_analysis(
             )
             + expansion_diagnostics
         )
-        acceptance_threshold = float(get_config_value("report_quality_threshold", 0.7))
         with _runtime_scope(
             "finalization:tool-provenance",
             "finalization",
@@ -1776,7 +1770,7 @@ Examples:
     parser.add_argument(
         "--expand-depth", type=int, default=None,
         help="Frontier-expansion rounds after the initial pass (default: config "
-             "expand_frontier_depth, normally 1; 0 disables expansion)",
+             "expand_frontier_depth, normally 0; 0 disables expansion)",
     )
     parser.add_argument(
         "--skip-preprocessing", action="store_true",

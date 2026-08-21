@@ -1,6 +1,13 @@
 ---
 name: managed-reachability-root
-description: Use when one side explicitly retains a produced reference in longer-lived tagged or cursor-managed storage across an execution span, then removes or restores that retention afterward. The procedure determines whether this is runtime reachability protection across collection or reclamation.
+description: >-
+  Use when one side stores a newly produced reference in a tagged entry at a
+  longer-lived cursor, advances that cursor across one or more calls, then restores or
+  decrements it afterward. A capacity/end check or grow call that makes room for the
+  entry is not by itself a bounds-fix signal; evaluate this reachability procedure
+  before settling on bounds-capacity-guard when the store/tag/push/span/pop pattern is
+  present. The procedure determines whether the storage protects runtime reachability
+  across collection or reclamation.
 ---
 
 For a hypothesis using this procedure, establish every proof obligation separately.
@@ -35,20 +42,17 @@ questions; it does not establish that the registry is scanned or that reclamatio
    while showing that both hold the value across it. A side that does not hold the value
    there is not a side missing the record.
 
-Mark an obligation unresolved when its required representation is absent or does not
-connect the recorded value to the registry, the span, or the later use. Do not infer a
-root registry from a write into a structure field, from a tag constant, or from a paired
-add and remove alone. Do not conclude that the side performing the record is correcting a
-defect: a record may serve ordering, iteration, debugging, or bookkeeping unrelated to
-reclamation, so establish the registry's role from its own representation. Where the
-representation shows the registry's structure but no operation reading it as a
-reachability set, the hypothesis is unresolved and the missing reader belongs in
-uncertainty. Do not assign a classification. Do not record such a hypothesis as
-procedure_refutations either: a refutation (evidence_kind contradictory_evidence) must
-name in contradicts_fact what the cited records positively establish against the
-registry, the span, or the reclamation. A representation that has merely not been
-established yet is absence_of_evidence — the pipeline keeps the procedure open and
-schedules its deterministic evidence frontier.
+Mark an obligation unresolved when its required representation is unavailable or does
+not connect the recorded value to the registry, the span, or the later use. Before doing
+so, use available tools to inspect any directly named producer, span operation, or later
+consumer whose body would answer the obligation. Do not infer a root registry from a
+write into a structure field, from a tag constant, or from a paired add and remove alone.
+Do not conclude that the side performing the record is correcting a defect: a record may
+serve ordering, iteration, debugging, or bookkeeping unrelated to reclamation, so
+establish the registry's role from its own representation. Where the available static
+representations show the registry's structure but no operation reading it as a
+reachability set, keep the hypothesis unresolved and name the missing reader in
+`missing`. Do not assign a classification.
 
 This procedure covers a value the runtime may reclaim because nothing records it as
 reachable. object-lifetime-reclamation covers a value that an identifiable operation

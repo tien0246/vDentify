@@ -76,14 +76,12 @@ Repository-owned analysis procedures, by activation description:
 {procedure_catalog}
 
 Naming a procedure in a hypothesis' procedure_ids is exploratory, not an assertion that
-its weakness exists. A named procedure's full proof obligations are supplied to the next
-round, so name the fewest that the changed operations actually require. One is the normal
-answer. Name a second only when one changed operation genuinely carries two readings whose
-obligations differ, and never to hedge between families the same evidence would separate:
-a procedure is a checklist for verifying a claim you already hold, not a way to generate
-claims.
-
-{procedure_obligations}
+its weakness exists. When observed operations raise a procedure's question, call
+load_analysis_procedure with its exact ID and apply the returned obligations before
+concluding. Name the fewest procedures the changed operations actually require. One is
+the normal answer. Name a second only when one changed operation genuinely carries two
+readings whose obligations differ, and never to hedge between families the same evidence
+would separate: a procedure verifies a claim you already hold; it does not generate one.
 
 Before settling on a family, consider the whole lifetime of the changed value or object
 across the hunk: where it is produced, what quantity is derived from it, which operations
@@ -135,18 +133,13 @@ Reason from these core principles:
   caller supplies an object, are exploitability questions recorded in uncertainty and
   analysis status unless the procedure makes them an obligation.
 
-Proof obligations the previous round left open:
-{obligation_json}
-Each names a claim that did not survive the deterministic gate and the tool whose result
-would settle it. Close it with that tool, or withdraw the part of the claim that rests on
-it. Repeating the claim unchanged ends this round exactly as the last one ended.
-
-Standing hypotheses from earlier rounds:
-{prior_hypothesis_json}
-Re-derive each claim from current evidence. This round's hypothesis list is the complete
-set of claims that still stand: continue a claim you still hold with refines, and simply
-omit one the evidence no longer supports. An omitted claim is withdrawn. Emit a new
-hypothesis only for a materially different claim.
+Before finalizing an unresolved hypothesis, inspect every item you would place in
+missing. If an available tool can answer it for the current candidate or a directly
+named helper, call that tool and read its result before finalizing. In particular, do
+not state that a helper's body is missing while get_pseudocode can read that helper.
+Use unresolved with a remaining gap only when the relevant tool returned unavailable or
+bounded-negative evidence, the required fact is dynamic or outside available static
+analysis, or the agent iteration budget is exhausted.
 
 Return CandidateInvestigation according to its schema. In particular:
 - Record any analysis procedure a hypothesis evaluates through its procedure_ids.
@@ -283,7 +276,6 @@ The pipeline attaches evidence provenance and analysis_status. Assign severity o
 from demonstrated impact and recorded uncertainty; do not infer deployment conditions,
 attacker control, or stronger runtime outcomes.
 
-{gate_rejection_line}
 """
 """Static classification instructions.
 
@@ -297,10 +289,9 @@ fixed wording, rather than a prompt assembled inline per candidate.
 def _procedure_catalog_block() -> str:
     """List every procedure an analyst may name, by activation description only.
 
-    The catalog is metadata: naming a procedure costs nothing and its obligations
-    arrive next round. Supplying all fifteen bodies at once would be 44 KB of
-    instructions per round, and supplying none left the analyst guessing which family
-    its own observations belonged to.
+    Supplying all fifteen bodies at once would be 44 KB of instructions. The analyst
+    receives these activation descriptions and loads a relevant body through the
+    bounded procedure tool in the same session.
     """
     from vdentify.agents.analysis_skill_selection import analysis_skill_catalog
 
@@ -310,8 +301,8 @@ def _procedure_catalog_block() -> str:
     )
 
 
-def _procedure_obligations_block(prior_hypotheses: tuple[Any, ...]) -> str:
-    """Supply the obligations of procedures earlier rounds named.
+def _procedure_obligations_block(hypotheses: tuple[Any, ...]) -> str:
+    """Supply the classifier with obligations the investigation applied.
 
     A procedure is what decides whether a claim is supported, so the round that carries
     a claim needs its obligations in full. Bounding this to the procedures already named
@@ -321,14 +312,14 @@ def _procedure_obligations_block(prior_hypotheses: tuple[Any, ...]) -> str:
 
     catalog = analysis_skill_catalog()
     named: list[str] = []
-    for hypothesis in prior_hypotheses:
+    for hypothesis in hypotheses:
         for procedure_id in hypothesis.procedure_ids:
             if procedure_id in catalog and procedure_id not in named:
                 named.append(procedure_id)
     if not named:
         return (
-            "No procedure was named in an earlier round, so no proof obligations are "
-            "supplied yet. Name the procedures the observed operations raise."
+            "The investigation named no analysis procedure, so no procedure-specific "
+            "proof obligations apply."
         )
     return "\n\n".join(
         f"Proof obligations for {identifier}:\n{catalog[identifier].body}"
@@ -336,8 +327,8 @@ def _procedure_obligations_block(prior_hypotheses: tuple[Any, ...]) -> str:
     )
 
 
-#: Procedures whose full obligations one round may carry. Two rival families is the most
-#: any measured candidate pursued at once; more crowds out the evidence.
+#: Procedure bodies the classifier may receive. Two rival families is the most any
+#: measured candidate pursued; more crowds out the evidence.
 _MAX_SUPPLIED_PROCEDURES = 3
 
 
@@ -497,6 +488,45 @@ def _typed_output_guardrail(
     return guardrail
 
 
+def _structured_finalization_tool(model: type[Any]) -> Any:
+    """Return the typed output channel some native providers call invoke_function.
+
+    DeepSeek thinking models can submit the complete task result as a native tool call
+    instead of raw JSON. Without a matching tool CrewAI reports ``Tool not found`` and
+    spends another full-context turn asking for the same object. Marking this channel
+    ``result_as_answer`` terminates the agent on the first schema-valid submission.
+    """
+    from crewai.tools import BaseTool
+    from pydantic import Field
+
+    class StructuredFinalizationTool(BaseTool):
+        output_model: type[Any] = Field(exclude=True)
+
+        def _run(self, **kwargs: Any) -> str:
+            return str(self.output_model.model_validate(kwargs).model_dump_json())
+
+    unresolved_rule = (
+        " Before submitting an unresolved hypothesis, use available tools to answer "
+        "every missing item about the current candidate or a directly named helper. "
+        "Leave a gap only after unavailable or bounded-negative evidence, for a "
+        "dynamic fact, or when the iteration budget is exhausted."
+        if model.__name__ == "CandidateInvestigation"
+        else ""
+    )
+    return StructuredFinalizationTool(
+        name="invoke_function",
+        description=(
+            f"Submit the final {model.__name__} object and end this task. Use this "
+            f"once after evidence gathering is complete.{unresolved_rule}"
+        ),
+        args_schema=model,
+        result_schema=model,
+        result_as_answer=True,
+        max_usage_count=1,
+        output_model=model,
+    )
+
+
 def _parse_typed_output(raw: str, model: type[Any]) -> Any | None:
     """Return the first complete JSON object that validates as ``model``.
 
@@ -527,10 +557,8 @@ def _parse_typed_output(raw: str, model: type[Any]) -> Any | None:
     return None
 
 
-def _investigation_label_check(
-    hypothesis_labels: dict[str, str],
-):
-    """Check every hypothesis label the analyst named."""
+def _investigation_output_check():
+    """Check repository procedure IDs and unresolved hypothesis shape."""
 
     def check(typed: Any) -> str:
         from vdentify.agents.analysis_skill_selection import analysis_skill_catalog
@@ -548,19 +576,6 @@ def _investigation_label_check(
                 + ", ".join(unknown_procedures)
             )
 
-        named_hypotheses = [
-            hypothesis.refines for hypothesis in typed.weakness_hypotheses if hypothesis.refines
-        ]
-        from vdentify.schemas.labels import unknown_labels, format_label_set
-        unknown = unknown_labels(hypothesis_labels, named_hypotheses)
-        if unknown:
-            return (
-                f"These hypothesis labels do not exist: {', '.join(unknown)}. The "
-                f"hypothesis history offers exactly: "
-                f"{format_label_set(hypothesis_labels)}. Leave refines empty for a "
-                "claim you are proposing for the first time."
-            )
-            
         frontierless = [
             hypothesis.claim
             for hypothesis in typed.weakness_hypotheses
@@ -685,10 +700,6 @@ def _classification_label_check(
 def create_candidate_investigation_crew(
     evidence: Any,
     tools: list | None = None,
-    outstanding_obligations: tuple[str, ...] = (),
-    prior_hypotheses: tuple[Any, ...] = (),
-    selected_skill_ids: tuple[str, ...] = (),
-    fresh_evidence_ids: frozenset[str] = frozenset(),
 ) -> tuple[Crew, Task]:
     """Investigate one candidate and propose taxonomy hypotheses without findings."""
     from crewai import Crew, Process, Task
@@ -699,24 +710,10 @@ def create_candidate_investigation_crew(
     analyst = create_candidate_analyst(
         max_iter=_agent_max_iterations(),
         verbose=_agent_verbose(),
-        tools=analyst_tools(tools or []),
-    )
-    obligation_json = json.dumps(list(outstanding_obligations), sort_keys=True)
-    prior_labels = hypothesis_labels(prior_hypotheses)
-    prior_hypothesis_json = json.dumps(
-        [
-            {
-                "label": label_of(prior_labels, hypothesis.hypothesis_id),
-                "action": hypothesis.action,
-                "claim": hypothesis.claim,
-                "candidate_cwe_ids": hypothesis.candidate_cwe_ids,
-                "evidence": hypothesis.evidence,
-                "missing": hypothesis.missing,
-                "procedure_ids": hypothesis.procedure_ids,
-            }
-            for hypothesis in prior_hypotheses
+        tools=[
+            *analyst_tools(tools or []),
+            _structured_finalization_tool(CandidateInvestigation),
         ],
-        sort_keys=True,
     )
     investigation_task = Task(
         description=INVESTIGATION_TASK_TEMPLATE.format(
@@ -724,28 +721,24 @@ def create_candidate_investigation_crew(
             evidence_json=json.dumps(
                 _labelled_evidence_context(
                     evidence,
-                    fresh_evidence_ids,
-                    compact_older_evidence=bool(evidence.targeted_evidence),
                 ),
                 sort_keys=True,
             ),
-            obligation_json=obligation_json,
-            prior_hypothesis_json=prior_hypothesis_json,
             procedure_catalog=_procedure_catalog_block(),
-            procedure_obligations=_procedure_obligations_block(prior_hypotheses),
         ),
         expected_output=(
-            "CandidateInvestigation with analyses, zero or more causal hypotheses, "
-            "procedure coverage, and one evidence-backed conclusion."
+            "CandidateInvestigation with zero or more causal hypotheses, procedure "
+            "coverage, and one evidence-backed conclusion."
         ),
         agent=analyst,
         output_pydantic=CandidateInvestigation,
         guardrail=_typed_output_guardrail(
             "CandidateInvestigation",
-            _investigation_label_check(prior_labels),
+            _investigation_output_check(),
             model=CandidateInvestigation,
             agent=analyst,
         ),
+        guardrail_max_retries=1,
     )
     crew = Crew(
         agents=[analyst],
@@ -761,14 +754,10 @@ def create_candidate_classification_crew(
     evidence: Any,
     investigation: Any,
     cwe_reference: str,
-    gate_rejections: tuple[str, ...] = (),
 ) -> tuple[Crew, Task]:
     """Classify an investigated candidate using only scoped taxonomy context.
 
-    ``gate_rejections`` states why the deterministic finding gate dropped the
-    previous round's classification of this candidate. It is a verdict on the
-    model's own last answer, not a hint about the right one, and without it the
-    retry receives the inputs that produced the rejected answer and reproduces it.
+    The classifier runs once after the native-tool investigation session.
     """
     from crewai import Crew, Process, Task
 
@@ -779,6 +768,7 @@ def create_candidate_classification_crew(
         max_iter=_agent_max_iterations(),
         verbose=_agent_verbose(),
     )
+    classifier.tools = [_structured_finalization_tool(CandidateClassification)]
     recorded_labels = hypothesis_labels(
         [
             hypothesis
@@ -820,19 +810,6 @@ def create_candidate_classification_crew(
                 tuple(investigation.weakness_hypotheses),
             ),
             hypothesis_label_line=format_label_set(recorded_labels),
-            gate_rejection_line=(
-                "A previous round already classified this candidate and the "
-                "deterministic finding gate dropped every finding it produced, for "
-                "these reasons: "
-                + "; ".join(gate_rejections)
-                + ". Each reason names a property of that answer, not of the "
-                "evidence. Emitting an answer with the same property spends this "
-                "round on the same rejection. Return no finding rather than repeat "
-                "it, and say in the reasoning which recorded fact the rejected "
-                "answer lacked."
-                if gate_rejections
-                else "No previous classification of this candidate was rejected."
-            ),
         ),
         expected_output=(
             "CandidateClassification grounded in the investigation and CWE reference."
@@ -845,6 +822,7 @@ def create_candidate_classification_crew(
             model=CandidateClassification,
             agent=classifier,
         ),
+        guardrail_max_retries=1,
     )
     crew = Crew(
         agents=[classifier],
@@ -911,38 +889,9 @@ def _collapse_repeated_payloads(items: list[dict[str, Any]]) -> None:
 
 def _labelled_evidence_context(
     evidence: Any,
-    fresh_evidence_ids: frozenset[str] = frozenset(),
-    *,
-    compact_older_evidence: bool = False,
 ) -> dict[str, Any]:
-    """Serialize candidate evidence for one prompt.
-
-    ``fresh_evidence_ids`` names what the previous round obtained. Each round is a
-    fresh crew kickoff, so those results are no longer in the model's own context and
-    reach it only here — in full.
-
-    When ``compact_older_evidence`` is set, everything else is rendered as a manifest
-    instead of its full payload. Those results were read two or more rounds ago, by a
-    round that wrote what it concluded from them into its hypotheses, and replaying
-    them cost more each round than they added: one measured candidate carried
-    forty-two records and roughly half a million characters of evidence into a
-    two-hundred-thousand-token prompt, having recorded the same conclusions three
-    rounds earlier.
-    """
+    """Serialize the deterministic candidate seed for the investigation prompt."""
     context = model_context_without_identifiers(evidence)
-    if compact_older_evidence:
-        for item, record in zip(
-            context.get("targeted_evidence", []),
-            evidence.targeted_evidence,
-            strict=True,
-        ):
-            if record.evidence_id in fresh_evidence_ids:
-                continue
-            item["payload"] = _classification_evidence_manifest(
-                record.tool_name,
-                record.arguments,
-                record.payload,
-            )
     _collapse_repeated_payloads(context.get("targeted_evidence", []))
     for hunk in context.get("pseudocode_diff_hunks", []):
         lines = hunk.get("lines")
@@ -1101,10 +1050,7 @@ def create_evidence_report_crew(
     """Write the final report from independently classified candidate findings."""
     from crewai import Crew, Process
 
-    from vdentify.schemas.models import (
-        DeepAnalysisResult,
-        VulnAnalysisResult,
-    )
+    from vdentify.schemas.models import VulnAnalysisResult
 
     report_agent = create_report_writer_agent(
         max_iter=_agent_max_iterations(),
@@ -1121,17 +1067,9 @@ def create_evidence_report_crew(
         model_context_without_identifiers(vuln_result),
         sort_keys=True,
     )
-    deep_result = DeepAnalysisResult(
-        analyses=[analysis for assessment in assessments for analysis in assessment.analyses],
-        total_functions_explored=len(assessments),
-    )
     report_task = create_report_writing_task(
         report_agent,
         vuln_analysis_json=vuln_analysis_json,
-        deep_analysis_json=json.dumps(
-            model_context_without_identifiers(deep_result),
-            sort_keys=True,
-        ),
         diff_check_json=diff_result.model_dump_json(),
     )
     return Crew(

@@ -243,9 +243,9 @@ class ToolEvidence(BaseModel):
     that actually came back.
 
     ``arguments`` is whatever the model sent. It is kept verbatim rather than
-    normalized into a typed request, because its purpose is to identify the call in
-    an audit, and a rejected call is as much a part of that record as an accepted
-    one.
+    normalized into a typed request because its purpose is to identify the evidence
+    call in an audit. Attempts to call an unknown tool are diagnostics, not static
+    binary evidence, and never enter this model.
     """
 
     tool_name: str
@@ -272,10 +272,9 @@ class ToolEvidence(BaseModel):
 
 
 class HypothesisRevision(BaseModel):
-    """One immutable update to an evidence-derived weakness hypothesis."""
+    """Shared evidence-derived weakness hypothesis contract."""
 
     hypothesis_id: str
-    action: Literal["propose", "support", "refute"]
     evidence_status: Literal["supported", "unresolved"] = "unresolved"
     claim: str = Field(min_length=10)
     candidate_cwe_ids: list[str] = Field(default_factory=list)
@@ -299,7 +298,7 @@ class CandidateState(StrEnum):
 class CandidateRunMetrics(BaseModel):
     """Accumulated resource usage for one checkpointable candidate."""
 
-    rounds: int = Field(default=0, ge=0)
+    sessions: int = Field(default=0, ge=0)
     elapsed_seconds: float = Field(default=0.0, ge=0.0)
     # One counter, and the name is unambiguous again. It was split into
     # ``agent_tool_calls`` and ``evidence_queries`` because a deterministic executor
@@ -311,14 +310,7 @@ class CandidateRunMetrics(BaseModel):
     completion_tokens: int = Field(default=0, ge=0)
     total_tokens: int = Field(default=0, ge=0)
     evidence_records: int = Field(default=0, ge=0)
-    hypothesis_revisions: int = Field(default=0, ge=0)
-
-
-class AnalysisSkillProvenance(BaseModel):
-    """One deterministically selected analysis procedure and its exact content."""
-
-    skill_id: str = Field(pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
-    content_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+    hypothesis_count: int = Field(default=0, ge=0)
 
 
 class CandidateWorkState(BaseModel):
@@ -327,17 +319,6 @@ class CandidateWorkState(BaseModel):
     candidate_id: str
     state: CandidateState = CandidateState.PENDING
     targeted_evidence: list[ToolEvidence] = Field(default_factory=list)
-    last_round_evidence_ids: list[str] = Field(
-        default_factory=list,
-        description=(
-            "Evidence ids the most recent round obtained. A retry is a fresh crew "
-            "kickoff, so nothing the previous round read is still in the model's "
-            "context: those records reach it only through the prompt, and reach it in "
-            "full. Older records are rendered as content-addressed manifests, because "
-            "an earlier round already wrote what it concluded from them into its "
-            "hypotheses and replaying them cost more each round than they added"
-        ),
-    )
     failure_reason: str = ""
     metrics: CandidateRunMetrics = Field(default_factory=CandidateRunMetrics)
     verified_direct_edges: list[tuple[str, str, str, str, str]] = Field(
@@ -356,28 +337,7 @@ class CandidateWorkState(BaseModel):
         ),
     )
     failure_category: Literal["", "agent_error", "pipeline_limitation"] = ""
-    hypothesis_ledger: list[HypothesisRevision] = Field(default_factory=list)
     evidence_ids: list[str] = Field(default_factory=list)
-    selected_analysis_skills: list[AnalysisSkillProvenance] = Field(
-        default_factory=list,
-    )
-    gate_rejections: list[str] = Field(
-        default_factory=list,
-        description=(
-            "Why the deterministic finding gate dropped each finding of the previous "
-            "round. Carried into the next classification so a retry is told what its "
-            "own last answer failed on instead of being asked the same question again"
-        ),
-    )
-    negative_review_rounds: int = Field(
-        default=0,
-        ge=0,
-        description=(
-            "Rounds that concluded the change was not security relevant and then "
-            "entered negative review. A later round may still report a finding, but "
-            "one that contradicts a completed negative review is not self-verifying"
-        ),
-    )
 
 
 # --- Function Research Agent Output ---
@@ -431,33 +391,6 @@ class StaticEvidenceStep(BaseModel):
     )
 
 
-# --- Deep Code Analyst Output (merged Function Research + Code Analysis) ---
-
-
-class DeepAnalysisEntry(BaseModel):
-    """Combined call-chain and code-change analysis for one function."""
-
-    function_name: str
-    function_address: str = Field(default="")
-
-    change_description: str = Field(description="What specifically changed in the code")
-    reasoning: str = Field(
-        description=(
-            "Evidence-backed interpretation of the change without a duplicate "
-            "security disposition"
-        ),
-    )
-    interesting_patterns: list[str] = Field(default_factory=list)
-    summary: str = Field(default="")
-
-
-class DeepAnalysisResult(BaseModel):
-    """Output of the Deep Code Analyst: combined structural + security analysis."""
-
-    analyses: list[DeepAnalysisEntry]
-    total_functions_explored: int = Field(default=0)
-
-
 # --- Vulnerability Analysis Agent Output ---
 
 
@@ -478,16 +411,6 @@ class WeaknessHypothesis(HypothesisRevision):
     """Current evidence-derived weakness hypothesis awaiting taxonomy comparison."""
 
     hypothesis_id: SkipJsonSchema[str] = ""
-    refines: str = Field(
-        default="",
-        pattern=OPTIONAL_HYPOTHESIS_LABEL_PATTERN,
-        description=(
-            "Label of the earlier hypothesis this claim continues, when it refines "
-            "one from the hypothesis history. Empty for a claim proposed here for "
-            "the first time"
-        ),
-    )
-    action: SkipJsonSchema[Literal["propose", "support", "refute"]] = "support"
     evidence_status: Literal["supported", "unresolved"] = Field(
         description=(
             "supported only when every semantic edge required by this hypothesis "
@@ -497,7 +420,10 @@ class WeaknessHypothesis(HypothesisRevision):
     )
     claim: str = Field(
         min_length=10,
-        description="The detailed claim regarding what the vulnerability is, its effect, and the causal chain.",
+        description=(
+            "The detailed claim regarding what the vulnerability is, its effect, "
+            "and the causal chain."
+        ),
     )
     candidate_cwe_ids: list[str] = Field(
         default_factory=list,
@@ -512,7 +438,10 @@ class WeaknessHypothesis(HypothesisRevision):
     )
     missing: list[str] = Field(
         default_factory=list,
-        description="List of strings describing what evidence is missing to fully support this claim.",
+        description=(
+            "List of strings describing what evidence is missing to fully support "
+            "this claim."
+        ),
     )
     procedure_ids: list[str] = Field(
         default_factory=list,
@@ -605,7 +534,7 @@ class VulnerabilityFinding(BaseModel):
             "from the investigation's hypothesis list"
         ),
     )
-    # Resolved from hypothesis_label in code. _gate_findings and _merge_assessments
+    # Resolved from hypothesis_label in code. _gate_findings
     # key on this digest, and drop a finding whose digest resolves to nothing.
     hypothesis_id: SkipJsonSchema[str] = ""
     vulnerability_type: str = Field(
@@ -623,7 +552,11 @@ class VulnerabilityFinding(BaseModel):
         description="Demonstrated effect, feasible primitive, and remaining uncertainty",
     )
     attack_vectors: list[str] = Field(
-        min_length=1, description="Potential attack vectors",
+        default_factory=list,
+        description=(
+            "Evidence-supported attack vectors; empty when static evidence does not "
+            "establish a runtime delivery path"
+        ),
     )
     confidence: float = Field(
         ge=0.0, le=1.0, description="Agent confidence in this classification",
@@ -879,14 +812,10 @@ class CandidateAssessment(BaseModel):
     """Checkpointable output of one isolated candidate analysis."""
 
     candidate_id: str
-    analyses: list[DeepAnalysisEntry]
     findings: list[VulnerabilityFinding]
     weakness_hypotheses: list[WeaknessHypothesis] = Field(default_factory=list)
-    # There is no refutation field. A claim is withdrawn by omission from the latest
-    # investigation round, which CandidatePipeline._merge_round_artifacts records as a
-    # refute revision. The authored-refutation fields that used to sit here were
-    # excluded from the JSON schema and absent from CandidateInvestigation entirely,
-    # so no stage could ever populate them.
+    # The one investigation result is authoritative; there is no cross-round
+    # refutation or merge field.
     conclusion: Literal["supported", "rejected", "unresolved"] = "unresolved"
     conclusion_reason: str = ""
     conclusion_evidence_ids: SkipJsonSchema[list[str]] = Field(default_factory=list)
@@ -960,7 +889,7 @@ class VulnerabilityReportEntry(BaseModel):
     patch_description: PatchDescription
     severity: SeverityLevel
     exploitability: str = Field(min_length=5)
-    attack_vectors: list[str] = Field(min_length=1)
+    attack_vectors: list[str] = Field(default_factory=list)
     # Worded as on VulnerabilityFinding, which these are copied from: a static edge is
     # provenance for a step, not proof of attacker control.
     source_function: str | None = Field(

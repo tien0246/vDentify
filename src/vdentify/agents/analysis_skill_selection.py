@@ -8,12 +8,9 @@ structural diff signals.
 from __future__ import annotations
 
 import hashlib
-import re
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-
-import yaml
 
 ANALYSIS_SKILLS_ROOT = Path(__file__).resolve().parent.parent / "analysis_skills"
 
@@ -33,27 +30,25 @@ class AnalysisSkillDefinition:
     body: str = ""
 
 
-def _frontmatter_and_body(text: str, path: Path) -> tuple[dict[str, object], str]:
-    match = re.match(r"\A---\s*\n(.*?)\n---\s*\n(.*)\Z", text, re.DOTALL)
-    if match is None:
-        msg = f"Analysis skill has no YAML frontmatter: {path}"
-        raise ValueError(msg)
-    frontmatter = yaml.safe_load(match.group(1))
-    if not isinstance(frontmatter, dict):
-        msg = f"Analysis skill frontmatter is not a mapping: {path}"
-        raise TypeError(msg)
-    return frontmatter, match.group(2).strip()
-
-
 @lru_cache(maxsize=1)
 def analysis_skill_catalog() -> dict[str, AnalysisSkillDefinition]:
-    """Load every repository-owned analysis skill and hash its exact content."""
+    """Load repository-owned skills with CrewAI and hash their exact content."""
+    from crewai.skills import activate_skill, discover_skills
+
+    paths = sorted(ANALYSIS_SKILLS_ROOT.glob("*/SKILL.md"))
+    discovered = discover_skills(ANALYSIS_SKILLS_ROOT)
+    if len(discovered) != len(paths):
+        msg = "CrewAI could not parse every repository-owned analysis skill"
+        raise ValueError(msg)
+
     catalog: dict[str, AnalysisSkillDefinition] = {}
-    for path in sorted(ANALYSIS_SKILLS_ROOT.glob("*/SKILL.md")):
+    for skill in discovered:
+        path = skill.path / "SKILL.md"
         raw = path.read_text(encoding="utf-8")
-        frontmatter, body = _frontmatter_and_body(raw, path)
-        identifier = str(frontmatter.get("name", ""))
-        description = str(frontmatter.get("description", ""))
+        activated = activate_skill(skill)
+        identifier = skill.frontmatter.name
+        description = skill.frontmatter.description
+        body = activated.instructions or ""
         if identifier != path.parent.name:
             msg = f"Analysis skill name {identifier!r} does not match {path.parent.name!r}"
             raise ValueError(msg)

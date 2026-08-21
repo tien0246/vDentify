@@ -50,7 +50,7 @@ BACKSTORY = (
     "6. UNCERTAINTY - When evidence is partial, state limitations clearly instead "
     "of presenting assumptions as facts.\n\n"
     "7. INPUT CONTROLLABILITY — What external input reaches a vulnerable function is "
-    "recorded upstream in exploitation_primitive, trigger_analysis, and "
+    "recorded upstream in exploitability, trigger_analysis, and "
     "ordered evidence, and those fields are copied through unchanged. Your job "
     "is not to add a controllability narrative per finding — there is no field for "
     "one, and inventing it is forbidden. It is to keep the risk assessment honest "
@@ -83,4 +83,5 @@ def create_report_writer_agent(
         verbose=verbose,
         allow_delegation=False,
         max_iter=max_iter,
+        respect_context_window=False,
     )

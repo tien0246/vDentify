@@ -125,22 +125,20 @@ non-streaming call only against an endpoint you connect to directly, where bound
 the whole exchange is both possible and useful.
 
 `VDENTIFY_LLM_CONTEXT_WINDOW_TOKENS` (default `0`, `ge=0`) is the endpoint's real
-context window in tokens. `0` lets CrewAI infer it from the model identifier,
+context window in tokens. `0` lets the compatible adapter infer it from the model identifier,
 which a gateway alias defeats — one alias resolved to 890,439 tokens against a
 gateway that refused a 261,781-token prompt.
 
-State it, because this number does more than document the limit: CrewAI sizes
-context-summarization chunks by it. When a request overflows, the agent executor
-summarizes the history and retries instead of failing, but it splits that history
-into chunks of this size. An over-estimate produces a single chunk holding
-everything, so the compaction call overflows in turn and the run is lost anyway.
+State it, because this number drives the adapter's controlled compaction before a
+request is sent. Agents set `respect_context_window=False`; CrewAI's executor does not
+run a second summarization pass that could discard exact addresses, storage keys, or
+operands. An over-estimate can still let an oversized request reach the endpoint.
 
 Overflow detection reads the structured `code` field of the error body, not its
 message text, because gateways localize the prose. CrewAI's own matcher is a list
 of English phrases containing `context_length_exceeded` but not
 `context_too_large`, so a localized overflow was invisible to it; the adapter
-translates such an error into CrewAI's own `LLMContextLengthExceededError` so the
-existing summarize-and-continue path runs.
+normalizes the structured error consistently for audit and failure handling.
 
 Budget `VDENTIFY_LLM_MAX_TOKENS` against this window rather than against the
 model's advertised maximum. The reserved output counts toward the limit, so a
@@ -156,7 +154,6 @@ VDENTIFY_AGENT_VERBOSE=true
 VDENTIFY_CANDIDATE_FUNCTION_COUNT=10
 VDENTIFY_CANDIDATE_CONCURRENCY=5
 VDENTIFY_DETERMINISTIC_SEED_MIN_CONFIDENCE=0.2
-VDENTIFY_MAX_EVIDENCE_ROUNDS=2
 VDENTIFY_EXPAND_FRONTIER_DEPTH=0
 VDENTIFY_EXPAND_MAX_NEW_FUNCTIONS=15
 VDENTIFY_LOG_LEVEL=INFO
@@ -172,7 +169,6 @@ defaults used when a variable is absent or empty:
 | `VDENTIFY_CANDIDATE_FUNCTION_COUNT` | `10` | `10` | `gt=0` |
 | `VDENTIFY_CANDIDATE_CONCURRENCY` | `5` | `1` | `gt=0` |
 | `VDENTIFY_DETERMINISTIC_SEED_MIN_CONFIDENCE` | `0.2` | `0.2` | `0.0`–`1.0` |
-| `VDENTIFY_MAX_EVIDENCE_ROUNDS` | `2` | `2` | `1`–`2` |
 | `VDENTIFY_EXPAND_FRONTIER_DEPTH` | `0` | `0` | `ge=0` |
 | `VDENTIFY_EXPAND_MAX_NEW_FUNCTIONS` | `15` | `15` | `gt=0` |
 | `VDENTIFY_LOG_LEVEL` | `INFO` | `INFO` | — |
@@ -191,15 +187,6 @@ Iteration count is not the whole bound, though, and raising it is not how you bo
 context. Each tool caps its own output — paging, hunk limits, memory-read caps, and
 index-first call arguments — because one call returning 700 KB breaks a context however
 few calls were made.
-
-`VDENTIFY_MAX_EVIDENCE_ROUNDS` is a different thing: the number of times a *candidate*
-is investigated. It used to be a gather-then-resolve budget, because the pipeline
-executed the evidence the analyst asked for between rounds and classification had to wait
-for the next one — which is how one measured four-round candidate spent its whole budget
-gathering and reached the taxonomy stage with nothing classified. Gathering now happens
-inside a round, so a second round is a retry: the finding gate dropped everything, a
-supported hypothesis classified nothing, the output was malformed, or a proof obligation
-is still open and is named to the retry.
 
 ## Benchmark Settings
 

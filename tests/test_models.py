@@ -6,8 +6,6 @@ from pydantic import ValidationError
 from vdentify.schemas.models import (
     CandidateFunction,
     CandidateInvestigation,
-    DeepAnalysisEntry,
-    DeepAnalysisResult,
     DiffCheckResult,
     PatchDescription,
     SeverityLevel,
@@ -27,7 +25,10 @@ def test_candidate_investigation_normalizes_cwe_hypotheses():
         weakness_hypotheses=[
             WeaknessHypothesis(
                 evidence_status="supported",
-                claim="The changed operation consumes a caller-supplied state without validating its domain.",
+                claim=(
+                    "The changed operation consumes a caller-supplied state without "
+                    "validating its domain."
+                ),
                 candidate_cwe_ids=["cwe-020", "CWE-20", "CWE-703"],
                 evidence=["before-code-evidence"],
             ),
@@ -44,7 +45,10 @@ def test_candidate_investigation_normalizes_cwe_hypotheses():
 def _hypothesis() -> WeaknessHypothesis:
     return WeaknessHypothesis(
         evidence_status="supported",
-        claim="The changed operation consumes a caller-supplied state without validating its domain.",
+        claim=(
+            "The changed operation consumes a caller-supplied state without "
+            "validating its domain."
+        ),
         candidate_cwe_ids=["CWE-20"],
         evidence=["before-code-evidence"],
     )
@@ -126,18 +130,11 @@ def test_classification_schema_excludes_what_the_investigation_already_decided()
     }
 
 
-def test_hypothesis_revision_has_no_supersede_action():
-    """``supersede`` had no producer and no use case, so it is gone.
-
-    Withdrawal is expressed by ``refute``, which ``hypothesis_refutations``
-    populates. Keeping a fourth action alive meant carrying validation and merge
-    branches that could never execute.
-    """
+def test_hypothesis_contract_has_no_cross_session_action():
+    """One investigation result has no propose/support/refute revision ledger."""
     from vdentify.schemas.models import HypothesisRevision
 
-    action = HypothesisRevision.model_fields["action"]
-
-    assert set(action.annotation.__args__) == {"propose", "support", "refute"}
+    assert "action" not in HypothesisRevision.model_fields
     assert "supersedes" not in HypothesisRevision.model_fields
 
 
@@ -397,81 +394,6 @@ class TestVulnAnalysisResult:
         assert result.findings[0].severity == SeverityLevel.CRITICAL
 
 
-class TestDeepAnalysisEntry:
-    def test_schema_has_no_duplicate_security_disposition(self):
-        schema = DeepAnalysisEntry.model_json_schema()
-
-        assert "is_security_relevant" not in schema["properties"]
-
-    def test_minimal(self):
-        entry = DeepAnalysisEntry(
-            function_name="process_cmd",
-            change_description="Added bounds check before memcpy",
-            reasoning="Prevents buffer overflow by validating input length",
-        )
-        assert entry.function_name == "process_cmd"
-        assert entry.function_address == ""
-        assert entry.interesting_patterns == []
-        assert entry.summary == ""
-
-    def test_full(self):
-        entry = DeepAnalysisEntry(
-            function_name="parse_header",
-            function_address="0x401234",
-            change_description="Added length validation",
-            reasoning="Prevents heap overflow",
-            interesting_patterns=["unchecked size from network input"],
-            summary="Network-reachable buffer overflow",
-        )
-        assert entry.function_address == "0x401234"
-        assert entry.change_description == "Added length validation"
-        assert entry.reasoning == "Prevents heap overflow"
-        assert "unchecked size" in entry.interesting_patterns[0]
-        assert entry.summary == "Network-reachable buffer overflow"
-
-
-class TestDeepAnalysisResult:
-    def test_empty(self):
-        result = DeepAnalysisResult(analyses=[])
-        assert result.analyses == []
-        assert result.total_functions_explored == 0
-
-    def test_with_entries(self):
-        result = DeepAnalysisResult(
-            analyses=[
-                DeepAnalysisEntry(
-                    function_name="func_a",
-                    change_description="Added check",
-                    reasoning="Security fix",
-                ),
-                DeepAnalysisEntry(
-                    function_name="func_b",
-                    change_description="Refactored code",
-                    reasoning="Cosmetic change",
-                ),
-            ],
-            total_functions_explored=8,
-        )
-        assert len(result.analyses) == 2
-        assert result.total_functions_explored == 8
-
-    def test_json_roundtrip(self):
-        result = DeepAnalysisResult(
-            analyses=[
-                DeepAnalysisEntry(
-                    function_name="test",
-                    change_description="test change",
-                    reasoning="test reason",
-                ),
-            ],
-            total_functions_explored=1,
-        )
-        json_str = result.model_dump_json()
-        restored = DeepAnalysisResult.model_validate_json(json_str)
-        assert restored.analyses[0].function_name == "test"
-        assert restored.total_functions_explored == 1
-
-
 class TestPatchDescription:
     def test_basic(self):
         pd = PatchDescription(
@@ -567,19 +489,19 @@ class TestFieldValidation:
                 confidence=0.9,
             )
 
-    def test_empty_attack_vectors_rejected(self):
-        with pytest.raises(ValidationError):
-            VulnerabilityFinding(
-                function_name="fn",
-                function_address="0x0",
-                vulnerability_type="Buffer Overflow",
-                cwe_id="CWE-120",
-                root_cause="Missing bounds check on buffer input",
-                severity=SeverityLevel.HIGH,
-                exploitability="Remote code execution possible",
-                attack_vectors=[],  # empty
-                confidence=0.9,
-            )
+    def test_empty_attack_vectors_preserve_static_uncertainty(self):
+        finding = VulnerabilityFinding(
+            function_name="fn",
+            function_address="0x0",
+            vulnerability_type="Buffer Overflow",
+            cwe_id="CWE-120",
+            root_cause="Missing bounds check on buffer input",
+            severity=SeverityLevel.HIGH,
+            exploitability="Not established from available static evidence.",
+            attack_vectors=[],
+            confidence=0.9,
+        )
+        assert finding.attack_vectors == []
 
     def test_similarity_bounds(self):
         with pytest.raises(ValidationError):

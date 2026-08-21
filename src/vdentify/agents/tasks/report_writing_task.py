@@ -24,12 +24,6 @@ INPUT ARTIFACTS:
 • DiffCheckResult — patch scope, candidate function list, summary. Produced \
   deterministically by the BinDiff stage:
 {diff_check_json}
-• DeepAnalysisResult — one entry per analyzed function, each carrying \
-  change_description, evidence-backed reasoning, interesting_patterns, and summary. \
-  It contains no call chains, data-flow paths, or security disposition — those live \
-  only on the VulnAnalysisResult findings. Produced deterministically by the \
-  candidate pipeline:
-{deep_analysis_json}
 
 CONSTRAINTS:
 • Never invent findings, addresses, CWE IDs, severity, or attack vectors.
@@ -67,10 +61,8 @@ The function's name is re-pinned from the source, so the address is what has to 
 exact; a name you retype cannot repair a wrong address and a wrong name cannot spoil \
 a right one.
    • patch_description: the one field you author. Create a PatchDescription with:
-     - what_changed: describe the code modification (from DeepAnalysisResult).
-       Match to the DeepAnalysisEntry with the same function_name. If multiple
-       entries affect the same function, use the entry whose evidence corresponds
-       to the classified finding.
+     - what_changed: describe the code modification from DiffCheckResult and the
+       classified finding without inventing details absent from those artifacts.
      - how_it_fixes: explain the evidence-backed security mechanism
    Two cautions about fields you are copying rather than choosing, because the \
 narrative sections below must not overstate them. call_chain is an ordered \
@@ -90,9 +82,8 @@ not proof of attacker control, so never describe either as demonstrated taint.
    Provide actionable, prioritized remediation steps derived from THIS run's
    findings. Applying the analyzed patch is always the first recommendation.
    Every further step must name the finding or evidence gap that motivates it:
-   • Derive hardening advice from the finding's own root_cause and
-     exploitation_primitive — recommend a mitigation only when the recorded
-     primitive is one it actually constrains.
+   • Derive hardening advice from the finding's own root_cause and exploitability —
+     recommend a mitigation only when the recorded behavior is one it constrains.
    • Derive audit scope from feature_context, naming the affected subsystem.
    • Recommend specific evidence that would resolve a recorded uncertainty.
    Do not recommend generic platform hardening, monitoring, or detection controls
@@ -128,7 +119,6 @@ EXPECTED_OUTPUT = (
 def create_report_writing_task(
     agent: Agent,
     vuln_analysis_json: str,
-    deep_analysis_json: str,
     diff_check_json: str,
 ) -> Task:
     """Create the Report Writing task.
@@ -140,7 +130,6 @@ def create_report_writing_task(
     Args:
         agent: The Report Writer agent.
         vuln_analysis_json: Serialized ``VulnAnalysisResult`` for report context.
-        deep_analysis_json: Serialized ``DeepAnalysisResult`` for report context.
         diff_check_json: Serialized ``DiffCheckResult`` for report context.
 
     """
@@ -151,7 +140,6 @@ def create_report_writing_task(
     return Task(
         description=DESCRIPTION.format(
             vuln_analysis_json=vuln_analysis_json,
-            deep_analysis_json=deep_analysis_json,
             diff_check_json=diff_check_json,
         )
         + JSON_OUTPUT_CONSTRAINT,

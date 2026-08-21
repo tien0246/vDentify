@@ -8,7 +8,7 @@ import logging
 import re
 import threading
 import time
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,7 +21,6 @@ from vdentify.agents.evidence_binding import (
     bind_assessment_evidence,
 )
 from vdentify.schemas.models import (
-    AnalysisSkillProvenance,
     CandidateAssessment,
     CandidateInvestigation,
     CandidateRunMetrics,
@@ -205,7 +204,7 @@ def _names_discouraged_mapping(cwe_id: str) -> bool:
 
 
 UNREAD_FUNCTION_ORDER_LIMIT = 3
-"""Body requests derived per round for functions a claim names but never read."""
+"""Bound on unread function gaps reported from one analyst session."""
 
 
 def _prose_function_selectors(
@@ -263,34 +262,6 @@ class CandidateAnalysisCall:
     round_number: int
     pipeline_group: str
     frontier_round: int | None
-    selected_skills: tuple[AnalysisSkillProvenance, ...] = ()
-    gate_rejections: tuple[str, ...] = ()
-    """Why the finding gate dropped the previous round's findings, if it did.
-
-    A dropped finding costs a round, and the retry used to be handed the same
-    inputs: one measured candidate produced a byte-identical classification prompt
-    in rounds one and three and the same rejected answer both times. The gate's
-    verdict is a fact about the model's own last output, so stating it is what
-    makes the retry a correction rather than another draw.
-    """
-    prior_hypotheses: tuple[HypothesisRevision, ...] = ()
-    fresh_evidence_ids: tuple[str, ...] = ()
-    """Evidence the previous round obtained, which this prompt must carry in full.
-
-    Each round is a fresh crew kickoff, so a tool result the last round read is no
-    longer in the model's context and reaches this one only through the prompt. Older
-    records are compacted to manifests; these are not.
-    """
-    outstanding_obligations: tuple[str, ...] = ()
-    """Proof obligations the previous round left open, as deterministic sentences.
-
-    The analyst reaches the evidence tools itself, so the pipeline cannot execute a
-    query on its behalf and cannot compel one. What it can do is say exactly which
-    claim is unsupported and what would support it. These sentences are the whole of
-    that: each names a function, an instruction pair, or a side, and the tool whose
-    result the gate is looking for. A round that ignores them ends the same way the
-    last one did.
-    """
 
 
 CandidateAnalyzer = Callable[
@@ -419,9 +390,7 @@ _CONCLUDED_STATES = frozenset(
 )
 
 
-def candidate_analysis_contract_digest(
-    selected_skill_ids: Iterable[str] = (),
-) -> str:
+def candidate_analysis_contract_digest() -> str:
     """Fingerprint what a cached investigation actually depends on.
 
     A cached ``CandidateInvestigation`` is only invalid when something the analyst
@@ -453,10 +422,8 @@ def candidate_analysis_contract_digest(
         # FUNCTION_BODY_EVIDENCE_RULE, which is appended to the analyst's backstory.
         "task_template": INVESTIGATION_TASK_TEMPLATE,
         "agent_prompt": candidate_analyst_prompt_contract(),
-        # Procedure content is part of the contract: the prompt carries the whole
-        # catalog's activation descriptions, and the obligations of any procedure an
-        # earlier round named, so an edit to either changes what the analyst was asked.
-        "selected_skills": sorted(set(selected_skill_ids)),
+        # Procedure content is part of the contract: the prompt carries activation
+        # descriptions and the in-session loader returns the selected body.
         "analysis_skills": analysis_skill_contract(),
     }
     return hashlib.sha256(
@@ -477,15 +444,10 @@ class CandidateInvestigationCache:
     @staticmethod
     def _key(
         candidate: FunctionEvidencePair,
-        prior_hypotheses: tuple[HypothesisRevision, ...] = (),
-        selected_skill_ids: Iterable[str] = (),
     ) -> str:
         payload = {
-            "contract_digest": candidate_analysis_contract_digest(selected_skill_ids),
+            "contract_digest": candidate_analysis_contract_digest(),
             "candidate": candidate.model_dump(mode="json"),
-            "prior_hypotheses": [
-                hypothesis.model_dump(mode="json") for hypothesis in prior_hypotheses
-            ],
         }
         return hashlib.sha256(
             json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8"),
@@ -494,13 +456,9 @@ class CandidateInvestigationCache:
     def get(
         self,
         candidate: FunctionEvidencePair,
-        prior_hypotheses: tuple[HypothesisRevision, ...] = (),
-        selected_skill_ids: Iterable[str] = (),
     ) -> CandidateInvestigation | None:
         with self._lock:
-            payload = self._entries.get(
-                self._key(candidate, prior_hypotheses, selected_skill_ids),
-            )
+            payload = self._entries.get(self._key(candidate))
             if payload is None:
                 return None
             investigation = CandidateInvestigation.model_validate(payload)
@@ -512,14 +470,12 @@ class CandidateInvestigationCache:
         self,
         candidate: FunctionEvidencePair,
         investigation: CandidateInvestigation,
-        prior_hypotheses: tuple[HypothesisRevision, ...] = (),
-        selected_skill_ids: Iterable[str] = (),
     ) -> None:
         if investigation.candidate_id != candidate.candidate_id:
             msg = "Investigation ID does not match candidate ID"
             raise ValueError(msg)
         with self._lock:
-            self._entries[self._key(candidate, prior_hypotheses, selected_skill_ids)] = (
+            self._entries[self._key(candidate)] = (
                 investigation.model_dump(mode="json")
             )
             self._write_unlocked()
@@ -561,22 +517,17 @@ class CandidatePipeline:
         self,
         candidates: list[FunctionEvidencePair],
         checkpoint_path: Path,
-        max_evidence_rounds: int = 2,
         concurrency: int = 1,
         compatible_evidence_digests: frozenset[str] = frozenset(),
         observer: CandidatePipelineObserver | None = None,
         pipeline_group: str = "initial",
         frontier_round: int | None = None,
     ) -> None:
-        if max_evidence_rounds < 1:
-            msg = "max_evidence_rounds must be positive"
-            raise ValueError(msg)
         if concurrency < 1:
             msg = "concurrency must be positive"
             raise ValueError(msg)
         self.candidates = candidates
         self.checkpoint_path = checkpoint_path
-        self.max_evidence_rounds = max_evidence_rounds
         self.concurrency = concurrency
         self.compatible_evidence_digests = compatible_evidence_digests
         self.observer = observer or NullCandidatePipelineObserver()
@@ -626,38 +577,6 @@ class CandidatePipeline:
         state.failure_reason = reason[:1000]
         self._set_state(candidate, state, state_value)
         self.observer.candidate_failed(candidate, category, state.failure_reason)
-
-    def _retain_accepted_assessment(
-        self,
-        candidate: FunctionEvidencePair,
-        state: CandidateWorkState,
-        accepted: CandidateAssessment | None = None,
-    ) -> None:
-        """Close a candidate whose last round produced unusable output.
-
-        Rounds refine one candidate, so an output error in a later round does not
-        retract the assessment an earlier round already passed through every gate.
-        Dropping it let one mislabelled record erase evidence-backed findings, so an
-        accepted assessment keeps the terminal state its own gates earn — the same
-        rule the no-pending-requests path applies — while ``failure_category``
-        stays ``agent_error`` so the failed round is still reported as a diagnostic.
-        A candidate with nothing accepted is a plain agent-output failure.
-
-        The caller has already recorded ``failure_category`` and ``failure_reason``.
-        """
-        if accepted is None:
-            accepted = self.assessments.get(candidate.candidate_id)
-        if accepted is None:
-            self._set_state(candidate, state, CandidateState.AGENT_ERROR)
-        elif accepted.findings and self._supported_gate_satisfied(accepted, state):
-            self._set_state(candidate, state, CandidateState.SUPPORTED)
-        else:
-            self._set_state(candidate, state, CandidateState.INSUFFICIENT)
-        self.observer.candidate_failed(
-            candidate,
-            "agent_error",
-            state.failure_reason,
-        )
 
     def run(self, analyzer: CandidateAnalyzer) -> list[CandidateAssessment]:
         """Analyze each candidate and persist progress after every transition."""
@@ -744,357 +663,71 @@ class CandidatePipeline:
         candidate: FunctionEvidencePair,
         analyzer: CandidateAnalyzer,
     ) -> None:
-        """Advance one candidate; one worker owns the candidate for this run."""
+        """Analyze one candidate in one native tool-calling agent session."""
         with self._state_lock:
             state = self.states[candidate.candidate_id]
-            if state.state is CandidateState.AGENT_ERROR:
-                self._set_state(candidate, state, CandidateState.CONTEXT_READY)
-                state.failure_category = ""
-                state.failure_reason = ""
             candidate.targeted_evidence = list(state.targeted_evidence)
+            state.failure_category = ""
+            state.failure_reason = ""
+            self._set_state(candidate, state, CandidateState.INVESTIGATING)
             self._checkpoint_unlocked()
-        # Obligations the previous round left open. There is nothing to execute
-        # between rounds any more: the analyst holds the evidence tools, so a round
-        # that ended with a claim unsupported is followed by a round told which claim
-        # and what would support it, not by a batch of queries run on its behalf.
-        obligations: tuple[str, ...] = ()
-        for round_index in range(self.max_evidence_rounds):
-            round_number = round_index + 1
-            self.observer.candidate_started(candidate, state, round_number)
-            with self._state_lock:
-                # Procedures are named by the analyst per round rather than pre-selected,
-                # so nothing is added to the record here; it is only kept ordered so the
-                # checkpoint it is written to stays byte-stable. What stood here merged an
-                # empty selection into the record through two unused imports and a local
-                # that was never read, left over from deterministic pre-selection.
-                state.selected_analysis_skills = sorted(
-                    state.selected_analysis_skills,
-                    key=lambda skill: skill.skill_id,
-                )
-                self._set_state(candidate, state, CandidateState.INVESTIGATING)
-                self._checkpoint_unlocked()
-            from vdentify.agents.llm_hooks import capture_tool_trace
 
-            started = time.monotonic()
-            assessment = None
-            token_metrics = None
-            self.observer.analysis_started(candidate, round_number)
-            with capture_tool_trace() as trace:
-                try:
-                    assessment, token_metrics = analyzer(
-                        CandidateAnalysisCall(
-                            candidate=candidate,
-                            round_number=round_number,
-                            pipeline_group=self.pipeline_group,
-                            frontier_round=self.frontier_round,
-                            selected_skills=tuple(state.selected_analysis_skills),
-                            gate_rejections=tuple(state.gate_rejections),
-                            fresh_evidence_ids=tuple(state.last_round_evidence_ids),
-                            prior_hypotheses=self._priors_for_round(
-                                state,
-                            ),
-                            outstanding_obligations=obligations,
-                        ),
+        round_number = 1
+        self.observer.candidate_started(candidate, state, round_number)
+        self.observer.analysis_started(candidate, round_number)
+        from vdentify.agents.llm_hooks import capture_tool_trace
+
+        started = time.monotonic()
+        assessment: CandidateAssessment | None = None
+        token_metrics: CandidateRunMetrics | None = None
+        with capture_tool_trace() as trace:
+            try:
+                assessment, token_metrics = analyzer(
+                    CandidateAnalysisCall(
+                        candidate=candidate,
+                        round_number=round_number,
+                        pipeline_group=self.pipeline_group,
+                        frontier_round=self.frontier_round,
+                    ),
+                )
+            except Exception as error:
+                with self._state_lock:
+                    state.metrics.sessions = 1
+                    state.metrics.elapsed_seconds += time.monotonic() - started
+                    state.metrics.tool_calls += trace.tool_calls
+                    self._capture_hook_provenance(state, trace)
+                    self._capture_tool_evidence(candidate, state, trace)
+                    self._fail_candidate(
+                        candidate,
+                        state,
+                        CandidateState.AGENT_ERROR,
+                        "agent_error",
+                        f"{type(error).__name__}: {error}",
                     )
-                except Exception as error:
-                    with self._state_lock:
-                        state.metrics.rounds += 1
-                        state.metrics.elapsed_seconds += time.monotonic() - started
-                        state.metrics.tool_calls += trace.tool_calls
-                        self._capture_hook_provenance(state, trace)
-                        self._capture_tool_evidence(candidate, state, trace)
-                        state.failure_category = "agent_error"
-                        state.failure_reason = (f"{type(error).__name__}: {error}")[:1000]
-                        if round_index + 1 < self.max_evidence_rounds:
-                            self._set_state(candidate, state, CandidateState.CONTEXT_READY)
-                            self.observer.candidate_failed(
-                                candidate,
-                                "agent_error",
-                                state.failure_reason,
-                            )
-                            self._checkpoint_unlocked()
-                            continue
-                        self._retain_accepted_assessment(candidate, state)
-                        self._checkpoint_unlocked()
-                    break
-            if assessment is not None:
-                self.observer.analysis_completed(candidate, assessment, round_number)
-            with self._state_lock:
-                state.metrics.rounds += 1
+                    self._checkpoint_unlocked()
+
+        if assessment is not None:
+            self.observer.analysis_completed(candidate, assessment, round_number)
+        with self._state_lock:
+            if state.state is not CandidateState.AGENT_ERROR:
+                state.metrics.sessions = 1
                 state.metrics.elapsed_seconds += time.monotonic() - started
                 state.metrics.tool_calls += trace.tool_calls
                 self._capture_hook_provenance(state, trace)
                 self._capture_tool_evidence(candidate, state, trace)
                 if assessment is None or token_metrics is None:
-                    state.failure_category = "agent_error"
-                    state.failure_reason = (
-                        state.failure_reason
-                        or "Analyzer returned no typed assessment for this round"
-                    )
-                    self._retain_accepted_assessment(candidate, state)
-                    break
-                state.metrics.prompt_tokens += token_metrics.prompt_tokens
-                state.metrics.completion_tokens += token_metrics.completion_tokens
-                state.metrics.total_tokens += token_metrics.total_tokens
-                if assessment.candidate_id != candidate.candidate_id:
-                    state.failure_category = "agent_error"
-                    state.failure_reason = (
-                        "Candidate assessment ID does not match the scheduled candidate"
-                    )
-                    self._retain_accepted_assessment(candidate, state)
-                    self._checkpoint_unlocked()
-                    break
-                bind_assessment_evidence(
-                    candidate,
-                    assessment,
-                    set(state.evidence_ids),
-                )
-                output_error = self._assessment_scope_error(
-                    candidate,
-                    assessment,
-                ) or self._invalid_static_evidence_reference(candidate, assessment)
-                if not output_error:
-                    output_error = self._merge_round_artifacts(state, assessment)
-                if output_error:
-                    state.failure_category = "agent_error"
-                    state.failure_reason = output_error
-                    if round_index + 1 < self.max_evidence_rounds:
-                        self._set_state(
-                            candidate,
-                            state,
-                            CandidateState.CONTEXT_READY,
-                        )
-                        self.observer.candidate_failed(
-                            candidate,
-                            "agent_error",
-                            output_error,
-                        )
-                        self._checkpoint_unlocked()
-                        continue
-                    self._retain_accepted_assessment(candidate, state)
-                    self._checkpoint_unlocked()
-                    break
-                state.failure_category = ""
-                state.failure_reason = ""
-                previous = self.assessments.get(candidate.candidate_id)
-                assessment = self._merge_assessments(previous, assessment, state)
-                # Drop findings their own hypothesis and adjudication do not support
-                # before any disposition is read off the list, so an unsupported
-                # finding cannot carry a candidate to a terminal state and cannot
-                # suppress a sibling that the evidence does support.
-                kept, unsupported = self._gate_findings(assessment, state)
-                had_findings = bool(assessment.findings)
-                # The gate's verdict is a fact about this round's own output, so it
-                # is carried forward whether or not anything survived. Clearing it
-                # on a clean round keeps a stale complaint out of a later prompt.
-                state.gate_rejections = list(unsupported)
-                if unsupported:
-                    assessment = assessment.model_copy(update={"findings": kept})
-                    state.failure_category = "agent_error"
-                    state.failure_reason = (
-                        "Dropped unsupported finding(s): " + "; ".join(unsupported)
-                    )[:1000]
-                    self.observer.candidate_failed(
+                    self._fail_candidate(
                         candidate,
+                        state,
+                        CandidateState.AGENT_ERROR,
                         "agent_error",
-                        state.failure_reason,
-                    )
-                if had_findings and not kept:
-                    # Every finding was an agent output error. That is not evidence the
-                    # change is benign, so this must not reach the no-findings
-                    # disposition below, which can conclude "rejected".
-                    if round_index + 1 < self.max_evidence_rounds:
-                        # Retrying on the same inputs is another draw, not a
-                        # correction: one measured candidate rebuilt a
-                        # byte-identical classification prompt in rounds one and
-                        # three and was dropped for the same reason both times.
-                        # The round is spent either way, so it carries whatever
-                        # deterministic evidence the claim still owes.
-                        obligations = self._outstanding_obligations(
-                            candidate,
-                            assessment,
-                            state,
-                        )
-                        self._set_state(
-                            candidate,
-                            state,
-                            CandidateState.CONTEXT_READY,
-                        )
-                        self._checkpoint_unlocked()
-                        continue
-                    self._retain_accepted_assessment(candidate, state, previous)
-                    self._checkpoint_unlocked()
-                    break
-
-                self.assessments[candidate.candidate_id] = assessment
-
-                if not assessment.findings:
-                    # Obligations the claim still owes, whether or not it produced a
-                    # finding: the body of a function it assigns behaviour to but never
-                    # read, and — for a rejection that rests on the two sides being
-                    # equivalent — a representation that could have shown otherwise.
-                    # What is deliberately absent is a speculative frontier. Reading a
-                    # hypothesis' prose "missing" list and opening graph queries for it
-                    # introduced functions whose own edges then looked unexamined, and
-                    # one measured candidate grew from an eight-thousand-token prompt to
-                    # two hundred thousand across four rounds, ending on the same
-                    # unresolved sentence it started with.
-                    obligations = self._outstanding_obligations(
-                        candidate,
-                        assessment,
-                        state,
-                    )
-                    if obligations and round_index + 1 < self.max_evidence_rounds:
-                        self._set_state(
-                            candidate,
-                            state,
-                            CandidateState.CONTEXT_READY,
-                        )
-                        if self._candidate_disposition(assessment) == "non_security":
-                            state.negative_review_rounds += 1
-                        self._checkpoint_unlocked()
-                        continue
-                    disposition = self._candidate_disposition(assessment)
-                    if disposition == "non_security":
-                        if self._negative_review_is_blocked(candidate):
-                            self._fail_candidate(
-                                candidate,
-                                state,
-                                CandidateState.INSUFFICIENT,
-                                "pipeline_limitation",
-                                (
-                                    "Required semantic evidence is unavailable; "
-                                    "negative assessment cannot be proven"
-                                ),
-                            )
-                            self._checkpoint_unlocked()
-                            break
-                        self._set_state(candidate, state, CandidateState.REJECTED)
-                    elif disposition == "security_relevant":
-                        # The investigation supports a hypothesis and the taxonomy stage
-                        # classified nothing from it. That is an agent-output shortfall,
-                        # not a limit of the pipeline, so it costs a round like any other
-                        # and the stage is asked again while rounds remain. Failing here
-                        # immediately abandoned candidates with rounds still unused, and
-                        # the same hypothesis did classify on a later attempt.
-                        if round_index + 1 < self.max_evidence_rounds:
-                            state.failure_category = "agent_error"
-                            state.failure_reason = (
-                                "Supported hypotheses produced no classified finding"
-                            )
-                            self._set_state(
-                                candidate,
-                                state,
-                                CandidateState.CONTEXT_READY,
-                            )
-                            self.observer.candidate_failed(
-                                candidate,
-                                "agent_error",
-                                state.failure_reason,
-                            )
-                            self._checkpoint_unlocked()
-                            continue
-                        self._fail_candidate(
-                            candidate,
-                            state,
-                            CandidateState.INSUFFICIENT,
-                            "pipeline_limitation",
-                            ("Security-relevant semantic changes produced no classified finding"),
-                        )
-                    else:
-                        self._fail_candidate(
-                            candidate,
-                            state,
-                            CandidateState.INSUFFICIENT,
-                            "pipeline_limitation",
-                            "Changed-region proof obligations remain unresolved",
-                        )
-                    self._checkpoint_unlocked()
-                    break
-                obligations = self._outstanding_obligations(
-                    candidate,
-                    assessment,
-                    state,
-                )
-                if self._supported_gate_satisfied(assessment, state) and not obligations:
-                    # A pair the def-use query answered "no direct same-block
-                    # edge" for produces no further order, because reissuing it
-                    # returns the same answer. That silence used to satisfy the
-                    # gate: the claim was neither proven nor still being asked
-                    # about, so the finding reached VERIFIED on an answer that
-                    # went against it. The tool established only that no direct
-                    # same-block edge exists — not that no longer or cross-block
-                    # flow does — so the claim survives as supported rather than
-                    # verified, and the gap stays visible in the finding.
-                    reversal = (
-                        state.negative_review_rounds > 0
-                        or any(
-                            hypothesis.evidence_status == "unresolved"
-                            for hypothesis in assessment.weakness_hypotheses
-                        )
-                        or bool(self._refuted_flow_findings(assessment, state))
-                        or bool(self._unprovable_transitions(assessment))
-                    )
-                    self._set_state(
-                        candidate,
-                        state,
-                        (CandidateState.SUPPORTED if reversal else CandidateState.VERIFIED),
-                    )
-                    self._checkpoint_unlocked()
-                    break
-
-                # A finding whose sites are unverified is not accepted, and the
-                # pipeline cannot verify them itself. With rounds left, the claim is
-                # named back to the analyst together with the tool that would settle
-                # it; on the last round the finding is kept as supported rather than
-                # verified, with the gap recorded, or fails the gate outright.
-                if round_index + 1 < self.max_evidence_rounds:
-                    self._set_state(candidate, state, CandidateState.CONTEXT_READY)
-                    self._checkpoint_unlocked()
-                    continue
-                if self._supported_gate_satisfied(assessment, state):
-                    self._set_state(candidate, state, CandidateState.SUPPORTED)
-                    state.failure_category = "pipeline_limitation"
-                    state.failure_reason = (
-                        "Evidence budget exhausted with unresolved proof obligations: "
-                        + "; ".join(obligations)
-                    )[:1000]
-                else:
-                    self._fail_candidate(
-                        candidate,
-                        state,
-                        CandidateState.INSUFFICIENT,
-                        "pipeline_limitation",
-                        "Proof obligations for this claim remain unresolved",
-                    )
-                self._checkpoint_unlocked()
-                break
-        else:
-            # Running out of rounds says refinement stopped, not that the findings are
-            # unsupported. This branch used to fail the candidate unconditionally, so a
-            # round that classified a finding and asked one more question lost the
-            # finding entirely: the request kept the loop going, the rounds ran out, and
-            # an assessment that had passed every gate was reported as insufficient.
-            # Apply the same terminal decision the in-loop exit applies.
-            with self._state_lock:
-                assessment = self.assessments.get(candidate.candidate_id)
-                if assessment is not None and self._supported_gate_satisfied(
-                    assessment,
-                    state,
-                ):
-                    self._set_state(candidate, state, CandidateState.SUPPORTED)
-                    state.failure_category = "pipeline_limitation"
-                    state.failure_reason = (
-                        "Evidence budget exhausted with unresolved proof obligations"
+                        "Analyzer returned no typed assessment",
                     )
                 else:
-                    self._fail_candidate(
-                        candidate,
-                        state,
-                        CandidateState.INSUFFICIENT,
-                        "pipeline_limitation",
-                        "Evidence rounds exhausted without verification",
-                    )
+                    state.metrics.prompt_tokens += token_metrics.prompt_tokens
+                    state.metrics.completion_tokens += token_metrics.completion_tokens
+                    state.metrics.total_tokens += token_metrics.total_tokens
+                    self._finalize_single_assessment(candidate, state, assessment)
                 self._checkpoint_unlocked()
         # Every exit above already checkpointed to disk before reaching here,
         # so this always fires after the candidate's own files are written —
@@ -1109,9 +742,114 @@ class CandidatePipeline:
         }:
             self.observer.checkpoint_ready(
                 candidate,
-                max(1, state.metrics.rounds),
+                max(1, state.metrics.sessions),
                 self.checkpoint_path.name,
             )
+
+    def _finalize_single_assessment(
+        self,
+        candidate: FunctionEvidencePair,
+        state: CandidateWorkState,
+        assessment: CandidateAssessment,
+    ) -> None:
+        """Apply deterministic gates once without restarting investigation."""
+        if assessment.candidate_id != candidate.candidate_id:
+            self._fail_candidate(
+                candidate,
+                state,
+                CandidateState.AGENT_ERROR,
+                "agent_error",
+                "Candidate assessment ID does not match the scheduled candidate",
+            )
+            return
+
+        bind_assessment_evidence(candidate, assessment, set(state.evidence_ids))
+        output_error = self._assessment_scope_error(
+            candidate,
+            assessment,
+        ) or self._invalid_static_evidence_reference(candidate, assessment)
+        if not output_error:
+            output_error = self._validate_assessment_artifacts(state, assessment)
+        if output_error:
+            self._fail_candidate(
+                candidate,
+                state,
+                CandidateState.AGENT_ERROR,
+                "agent_error",
+                output_error,
+            )
+            return
+
+        assessment = self._normalize_assessment_findings(assessment)
+        kept, unsupported = self._gate_findings(assessment)
+        had_findings = bool(assessment.findings)
+        if unsupported:
+            assessment = assessment.model_copy(update={"findings": kept})
+        if had_findings and not kept:
+            self._fail_candidate(
+                candidate,
+                state,
+                CandidateState.AGENT_ERROR,
+                "agent_error",
+                "Dropped unsupported finding(s): " + "; ".join(unsupported),
+            )
+            return
+
+        self.assessments[candidate.candidate_id] = assessment
+        if not assessment.findings:
+            disposition = self._candidate_disposition(assessment)
+            if disposition == "non_security":
+                self._set_state(candidate, state, CandidateState.REJECTED)
+            elif any(
+                hypothesis.evidence_status == "supported"
+                for hypothesis in assessment.weakness_hypotheses
+            ) or assessment.conclusion == "supported":
+                self._fail_candidate(
+                    candidate,
+                    state,
+                    CandidateState.AGENT_ERROR,
+                    "agent_error",
+                    "Security-relevant hypotheses produced no classified finding",
+                )
+            else:
+                self._fail_candidate(
+                    candidate,
+                    state,
+                    CandidateState.INSUFFICIENT,
+                    "pipeline_limitation",
+                    "Changed-region proof obligations remain unresolved",
+                )
+            return
+
+        obligations = self._unresolved_proof_gaps(candidate, assessment, state)
+        if not self._supported_gate_satisfied(assessment):
+            self._fail_candidate(
+                candidate,
+                state,
+                CandidateState.INSUFFICIENT,
+                "pipeline_limitation",
+                "Proof obligations for this claim remain unresolved",
+            )
+            return
+
+        remains_unresolved = (
+            bool(obligations)
+            or any(
+                hypothesis.evidence_status == "unresolved"
+                for hypothesis in assessment.weakness_hypotheses
+            )
+            or bool(self._refuted_flow_findings(assessment, state))
+            or bool(self._unprovable_transitions(assessment))
+        )
+        if remains_unresolved:
+            self._set_state(candidate, state, CandidateState.SUPPORTED)
+            if obligations:
+                state.failure_category = "pipeline_limitation"
+                state.failure_reason = (
+                    "Unresolved proof obligations: " + "; ".join(obligations)
+                )[:1000]
+            return
+        self._set_state(candidate, state, CandidateState.VERIFIED)
 
     def diagnostics(self) -> tuple[tuple[str, str, str], ...]:
         """Return deterministic diagnostics for candidate execution failures."""
@@ -1211,11 +949,11 @@ class CandidatePipeline:
         return reportable
 
     @staticmethod
-    def _merge_round_artifacts(
+    def _validate_assessment_artifacts(
         state: CandidateWorkState,
         assessment: CandidateAssessment,
     ) -> str:
-        """Reduce one round into append-only evidence and hypothesis state."""
+        """Validate one assessment against captured evidence and taxonomy decisions."""
         available_evidence = set(state.evidence_ids)
         unknown_conclusion_evidence = sorted(
             set(assessment.conclusion_evidence_ids) - available_evidence,
@@ -1224,24 +962,7 @@ class CandidatePipeline:
             return "Candidate conclusion references unknown evidence IDs: " + ", ".join(
                 unknown_conclusion_evidence
             )
-        serialized_revisions = {
-            json.dumps(
-                revision.model_dump(mode="json"),
-                sort_keys=True,
-                separators=(",", ":"),
-            )
-            for revision in state.hypothesis_ledger
-        }
-        # Nothing below is written into the ledger until the whole round has
-        # validated. Appending as each revision passed left a rejected round
-        # half-recorded: the caller was told the round failed and retried it,
-        # against a ledger already carrying part of the answer it was retrying.
-        pending_revisions: list[HypothesisRevision] = []
-
-        # Procedures are discovered on demand (loaded via CrewAI skills), not
-        # pre-selected, so a hypothesis may name any repository-owned procedure.
-        # Validate against the full catalog rather than a pre-activated subset, and
-        # do not require that a fixed set of procedures each be evaluated.
+        # A hypothesis may name any repository-owned procedure loaded in-session.
         from vdentify.agents.analysis_skill_selection import analysis_skill_catalog
 
         catalog = set(analysis_skill_catalog())
@@ -1257,40 +978,11 @@ class CandidatePipeline:
                 + ", ".join(unknown_procedures)
             )
 
-        round_hypothesis_ids: set[str] = set()
-        carried_forward = {
-            hypothesis.hypothesis_id for hypothesis in assessment.weakness_hypotheses
-        }
-        for hypothesis_id, standing in CandidatePipeline._latest_hypothesis_actions(
-            state,
-        ).items():
-            if standing.action == "refute" or hypothesis_id in carried_forward:
-                continue
-            revision = standing.model_copy(update={"action": "refute"})
-            encoded = json.dumps(
-                revision.model_dump(mode="json"),
-                sort_keys=True,
-                separators=(",", ":"),
-            )
-            if encoded not in serialized_revisions:
-                pending_revisions.append(revision)
-                serialized_revisions.add(encoded)
-
+        hypothesis_ids: set[str] = set()
         for hypothesis in assessment.weakness_hypotheses:
-            revision = HypothesisRevision.model_validate(
-                hypothesis.model_dump(mode="json"),
-            )
-            if revision.hypothesis_id in round_hypothesis_ids:
-                return f"Round contains multiple revisions for hypothesis {revision.hypothesis_id}"
-            round_hypothesis_ids.add(revision.hypothesis_id)
-            encoded = json.dumps(
-                revision.model_dump(mode="json"),
-                sort_keys=True,
-                separators=(",", ":"),
-            )
-            if encoded not in serialized_revisions:
-                pending_revisions.append(revision)
-                serialized_revisions.add(encoded)
+            if hypothesis.hypothesis_id in hypothesis_ids:
+                return f"Investigation repeats hypothesis {hypothesis.hypothesis_id}"
+            hypothesis_ids.add(hypothesis.hypothesis_id)
 
         adjudications = {
             adjudication.hypothesis_id: adjudication
@@ -1346,48 +1038,9 @@ class CandidatePipeline:
                         f"CWE adjudication references unknown evidence IDs: "
                         f"{', '.join(unknown_evidence)}"
                     )
-        # Every check has passed, so the round is accepted as a whole.
-        state.hypothesis_ledger.extend(pending_revisions)
         state.metrics.evidence_records = len(state.evidence_ids)
-        state.metrics.hypothesis_revisions = len(state.hypothesis_ledger)
+        state.metrics.hypothesis_count = len(assessment.weakness_hypotheses)
         return ""
-
-    @staticmethod
-    def _latest_hypothesis_actions(
-        state: CandidateWorkState,
-    ) -> dict[str, HypothesisRevision]:
-        """Return the standing revision for every hypothesis in the ledger.
-
-        The ledger is append-only and ordered, so the last revision for an ID decides
-        the action in force. ``_merge_round_artifacts`` appends a ``refute`` revision
-        for each withdrawal, which is how a wrong early conclusion stops propagating
-        into later rounds.
-
-        A field the newest revision leaves empty is an omission, not a retraction, so
-        the standing revision keeps what an earlier one established. A round restating
-        a claim more briefly would otherwise erase the primitive and causal chain the
-        finding gate requires, and the gate would then discard a finding built from a
-        claim the run did establish. A non-empty field always wins, however short: that
-        is the round deliberately restating the claim.
-        """
-        latest: dict[str, HypothesisRevision] = {}
-        for revision in state.hypothesis_ledger:
-            standing = latest.get(revision.hypothesis_id)
-            if standing is None:
-                latest[revision.hypothesis_id] = revision
-                continue
-            retained = {
-                field: getattr(standing, field)
-                for field in (
-                    "evidence",
-                    "missing",
-                )
-                if not getattr(revision, field) and getattr(standing, field)
-            }
-            latest[revision.hypothesis_id] = (
-                revision.model_copy(update=retained) if retained else revision
-            )
-        return latest
 
     @staticmethod
     def _finding_key(finding: VulnerabilityFinding) -> tuple[str, ...]:
@@ -1423,7 +1076,7 @@ class CandidatePipeline:
     def _finding_rank(
         finding: VulnerabilityFinding,
         chain_terminal_cwe_id: str = "",
-    ) -> tuple[int, int, int, int, int, float]:
+    ) -> tuple[int, int, int, int, float]:
         """Order competing readings of one change by how well each is established.
 
         Locality used to lead this tuple, which made it lexicographically decisive:
@@ -1463,33 +1116,15 @@ class CandidatePipeline:
         )
 
     @staticmethod
-    def _merge_assessments(
-        previous: CandidateAssessment | None,
+    def _normalize_assessment_findings(
         current: CandidateAssessment,
-        state: CandidateWorkState,
     ) -> CandidateAssessment:
-        """Merge compatible round results without silently reclassifying a hypothesis.
-
-        A hypothesis is an evidence claim with a stable identity. Once a finding for
-        that claim has passed the deterministic gate, later evidence may enrich the
-        same classification, but a taxonomy-only redraw must not replace it with a
-        different CWE. Changing a classification requires the investigator to refute
-        the original hypothesis and emit a distinct replacement. Otherwise an
-        independent refinement round can turn one established weakness into a nearby
-        taxonomy record without any evidence contradicting the first reading.
-        """
-        latest_actions = CandidatePipeline._latest_hypothesis_actions(state)
-        refuted = {
-            hypothesis_id
-            for hypothesis_id, revision in latest_actions.items()
-            if revision.action == "refute"
-        }
+        """Deduplicate competing findings inside one classified assessment."""
         findings: dict[
             tuple[str, ...],
             tuple[VulnerabilityFinding, CweAdjudication | None, WeaknessHypothesis | None],
         ] = {}
-        assessments = (current,) if previous is None else (previous, current)
-        for assessment in assessments:
+        for assessment in (current,):
             adjudications = {
                 adjudication.hypothesis_id: adjudication
                 for adjudication in assessment.cwe_adjudications
@@ -1499,8 +1134,6 @@ class CandidatePipeline:
                 for hypothesis in assessment.weakness_hypotheses
             }
             for finding in assessment.findings:
-                if finding.hypothesis_id in refuted:
-                    continue
                 key = CandidatePipeline._finding_key(finding)
                 selected = findings.get(key)
                 finding_hypothesis = hypotheses.get(finding.hypothesis_id)
@@ -1586,7 +1219,6 @@ class CandidatePipeline:
 
         return CandidateAssessment(
             candidate_id=current.candidate_id,
-            analyses=(current.analyses or (previous.analyses if previous is not None else [])),
             findings=merged_findings,
             weakness_hypotheses=current.weakness_hypotheses,
             conclusion=current.conclusion,
@@ -1612,7 +1244,6 @@ class CandidatePipeline:
     @staticmethod
     def _supported_gate_satisfied(
         assessment: CandidateAssessment,
-        state: CandidateWorkState,
     ) -> bool:
         if not assessment.weakness_hypotheses:
             return False
@@ -1624,18 +1255,17 @@ class CandidatePipeline:
             # nothing was established — for a run that had established a hypothesis and
             # failed to name it.
             return False
-        kept, _ = CandidatePipeline._gate_findings(assessment, state)
+        kept, _ = CandidatePipeline._gate_findings(assessment)
         return len(kept) == len(assessment.findings)
 
     @staticmethod
     def _gate_findings(
         assessment: CandidateAssessment,
-        state: CandidateWorkState,
     ) -> tuple[list[VulnerabilityFinding], tuple[str, ...]]:
         """Split findings into those their own evidence supports and those it does not.
 
-        A finding qualifies when the latest round still supports its hypothesis, that
-        hypothesis cites evidence and names an exploitation primitive with a causal chain, and the
+        A finding qualifies when its investigation supports the hypothesis, that
+        hypothesis cites evidence and names a concrete claim, and the
         finding carries exactly the CWE its adjudication selected. One semantic change
         may back only one finding, so a finding claiming an already-claimed change is
         dropped rather than counted as a second vulnerability — competing
@@ -1647,7 +1277,10 @@ class CandidatePipeline:
         ``insufficient``, and a well-supported finding never reached the report even
         though nothing was wrong with its own evidence.
         """
-        latest = CandidatePipeline._latest_hypothesis_actions(state)
+        hypotheses = {
+            hypothesis.hypothesis_id: hypothesis
+            for hypothesis in assessment.weakness_hypotheses
+        }
         adjudications = {
             adjudication.hypothesis_id: adjudication
             for adjudication in assessment.cwe_adjudications
@@ -1663,7 +1296,7 @@ class CandidatePipeline:
         eligible: list[tuple[int, VulnerabilityFinding, HypothesisRevision]] = []
         dropped: list[str] = []
         for index, finding in enumerate(assessment.findings):
-            revision = latest.get(finding.hypothesis_id)
+            revision = hypotheses.get(finding.hypothesis_id)
             adjudication = adjudications.get(finding.hypothesis_id)
             if revision is not None:
                 finding.analysis_status = revision.evidence_status
@@ -1678,8 +1311,8 @@ class CandidatePipeline:
                     f"for mapping a weakness, so a specific record the evidence "
                     f"supports has to be named instead",
                 )
-            elif revision is None or revision.action != "support":
-                dropped.append(f"{_label(finding)}: no hypothesis the latest round supports")
+            elif revision is None:
+                dropped.append(f"{_label(finding)}: no investigation hypothesis supports it")
             elif adjudication is None:
                 dropped.append(f"{_label(finding)}: hypothesis carries no CWE adjudication")
             elif adjudication.selected_cwe_id != finding.cwe_id:
@@ -1690,31 +1323,26 @@ class CandidatePipeline:
                 not revision.claim
             ):
                 dropped.append(
-                    f"{_label(finding)}: hypothesis names no exploitation primitive and chain",
+                    f"{_label(finding)}: hypothesis names no concrete claim",
                 )
             else:
                 eligible.append((index, finding, revision))
 
         # Pass 2 — supported interpretations outrank unresolved ones. Rival unresolved
-        # interpretations of one changed hunk remain visible until evidence distinguishes
-        # them; pruning one merely because it was emitted second spends later rounds on
-        # the first syntactic fit. Resolving supported rivals by _finding_rank rather
+        # interpretations remain visible until evidence distinguishes them. Resolving
+        # supported rivals by _finding_rank rather
         # than by position keeps this from turning on the order the model happened to
         # emit; the original index only breaks exact ties, so the result is stable.
         #
         # Two readings of one change that stand in an ancestor relationship are not
         # competing at all: the ancestor states less about the same weakness, so
         # keeping it discards a distinction the run established. Rank alone cannot
-        # see that. One measured candidate classified the same change as CWE-825 in
-        # an early round and as CWE-416 — its descendant — in the last round, after
-        # acquiring six evidence records the early round never had. Every ranking
-        # term but self-reported confidence tied, the earlier round had declared a
-        # higher number, and the gate discarded the more specific reading.
+        # see that.
         # Semantic-change ownership was removed together with the
         # semantic-change binding, so competing readings of one change
         # are no longer deduplicated here; every eligible finding is kept.
-        # _merge_assessments still collapses findings that share a sink
-        # instruction across rounds.
+        # _normalize_assessment_findings still collapses findings that share a sink
+        # instruction.
         kept = [finding for _index, finding, _revision in eligible]
         return kept, tuple(dropped)
 
@@ -1744,7 +1372,7 @@ class CandidatePipeline:
 
         Distinguishing the two cases needs published data, not a judgement about
         which record sounds broader. One measured candidate classified a length
-        inconsistency as CWE-130 and, in another round, the buffer access it leads to
+        inconsistency as CWE-130 and, in another run, the buffer access it leads to
         as CWE-805 — a pair MITRE lists as a chain — and the gate discarded the
         second as a competing interpretation, then restated that rejection to the
         model, which stopped proposing it. Records with no chain relation, such as
@@ -1827,23 +1455,19 @@ class CandidatePipeline:
         state: CandidateWorkState,
         trace,
     ) -> None:
-        """Fold one round's tool transcript into the candidate's evidence ledger.
+        """Fold the agent session's tool transcript into the evidence ledger.
 
-        The analyst calls the tools, so this is the only record of what the round
-        obtained. It is what the next round is shown, what provenance is attributed
-        to, and what a checkpoint restores — a resumed candidate must not have to buy
-        its evidence twice.
+        The analyst calls the tools, so this is the record of what the session
+        obtained, what provenance is attributed to, and what a checkpoint restores.
 
         Records are content-addressed, so a call repeated with identical arguments
         that returns an identical payload lands on an id already held and is dropped.
         """
         held = set(state.evidence_ids)
-        state.last_round_evidence_ids = []
         for record in trace.records:
             if record.evidence_id in held:
                 continue
             held.add(record.evidence_id)
-            state.last_round_evidence_ids.append(record.evidence_id)
             state.targeted_evidence.append(record)
             candidate.targeted_evidence.append(record)
             # A def-use pair the query answered by reporting no same-block edge is
@@ -1871,19 +1495,16 @@ class CandidatePipeline:
         state.metrics.evidence_records = len(state.evidence_ids)
 
     @staticmethod
-    def _outstanding_obligations(
+    def _unresolved_proof_gaps(
         candidate: FunctionEvidencePair,
         assessment: CandidateAssessment,
         state: CandidateWorkState,
     ) -> tuple[str, ...]:
-        """Return what this round's claims still owe, as sentences for the next round.
+        """Return proof gaps that prevent a finding from reaching VERIFIED.
 
-        This is the deterministic half of the investigation. The analyst decides which
-        evidence to gather; the pipeline decides whether what it gathered supports what
-        it claimed, and says so in terms the next round can act on. Each sentence names
-        the claim, the subject, and the tool whose result would close it — the pipeline
-        cannot make the call itself, so naming it precisely is the whole of the
-        leverage it has.
+        The analyst decides which evidence to gather. The pipeline determines whether
+        the resulting finding has the provenance it claims. Each sentence names the
+        missing relation for diagnostics; it does not schedule another investigation.
 
         Three obligations, each of which was previously a work order the pipeline
         issued on the analyst's behalf:
@@ -1946,11 +1567,7 @@ class CandidatePipeline:
         obligations.extend(
             CandidatePipeline._unread_function_obligations(candidate, assessment, state),
         )
-        if CandidatePipeline._candidate_disposition(assessment) == "non_security":
-            obligations.extend(
-                CandidatePipeline._negative_review_obligations(candidate, state),
-            )
-        # Order is deterministic and duplicates are dropped; the same round must
+        # Order is deterministic and duplicates are dropped; the same session must
         # produce the same prompt.
         return tuple(dict.fromkeys(obligations))
 
@@ -1966,14 +1583,14 @@ class CandidatePipeline:
         write contract without body evidence for that function. The analyst is told so
         in its backstory; this is what holds it to it. One measured candidate reached a
         supported conclusion whose own uncertainty named two callees, said their memory
-        contract was not established, and never read either, so the round that could
+        contract was not established, and never read either, so the session that could
         have settled whether the wrapped offset leaves the allocation never ran.
 
-        A rejection is held to the same obligation. Excluding an operation because a
-        helper performs matching reclamation assigns that helper a behaviour, and a
-        negative conclusion may no more assert it unread than a positive one.
+        Only retained hypotheses create follow-up evidence obligations. A rejected
+        candidate with no hypotheses is terminal: incidental function names in its
+        narrative do not restart a complete native-tool investigation session.
 
-        Only decompiler-generated names in the claim text are used, and only for
+        Only decompiler-generated names in hypothesis text are used, and only for
         functions no answered pseudocode result already covers.
         """
         already: set[str] = set()
@@ -1989,7 +1606,6 @@ class CandidatePipeline:
             " ".join([hypothesis.claim, *hypothesis.missing])
             for hypothesis in assessment.weakness_hypotheses
         ]
-        claim_texts.append(assessment.conclusion_reason)
 
         named: list[str] = []
         known_functions = _candidate_known_functions(candidate)
@@ -2003,58 +1619,6 @@ class CandidatePipeline:
             "claim that rests on what it does."
             for selector in named[:UNREAD_FUNCTION_ORDER_LIMIT]
         ]
-
-    @staticmethod
-    def _negative_review_obligations(
-        candidate: FunctionEvidencePair,
-        state: CandidateWorkState,
-    ) -> list[str]:
-        """Require machine-level evidence before a rejection is accepted."""
-        requirements = CandidatePipeline._negative_review_requirements(candidate)
-        if not requirements:
-            return []
-        unavailable = CandidatePipeline._unavailable_evidence_keys(candidate)
-        answered = {
-            (evidence.tool_name, _evidence_role(evidence), _evidence_selector(evidence).lower())
-            for evidence in state.targeted_evidence
-            if _evidence_answered(evidence, "get_microcode_slice", "get_assembly_diff")
-        }
-        obligations: list[str] = []
-        blocked_microcode = False
-        for tool_name, role, selector, reason in requirements:
-            if (tool_name, role, selector.lower()) in unavailable:
-                blocked_microcode |= tool_name == "get_microcode_slice"
-                continue
-            if (tool_name, role, selector.lower()) in answered:
-                continue
-            obligations.append(
-                f"{reason} Call {tool_name} on the {role} side for {selector} before "
-                "concluding the change is not security relevant."
-            )
-        if (
-            blocked_microcode
-            and not obligations
-            and candidate.before is not None
-            and candidate.after is not None
-            and candidate.before.function_address
-            and candidate.after.function_address
-            and ("get_assembly_diff", "", "") not in unavailable
-            and not any(
-                evidence.tool_name == "get_assembly_diff"
-                for evidence in state.targeted_evidence
-            )
-        ):
-            # Microcode has a documented substitute: an assembly diff establishes the
-            # same machine semantics for the changed region. Naming it is the only way
-            # the rejection can proceed, because the pipeline cannot make the call.
-            obligations.append(
-                "Microcode cannot be produced for the changed sides, so exact machine "
-                "semantics are still unestablished. Call get_assembly_diff with "
-                f"before_function={candidate.before.function_address} and "
-                f"after_function={candidate.after.function_address} before concluding "
-                "the change is not security relevant."
-            )
-        return obligations
 
     @staticmethod
     def _invalid_static_evidence_reference(
@@ -2111,8 +1675,9 @@ class CandidatePipeline:
             return ""
 
         scoped_items = [
-            ("analysis", item.function_name, item.function_address) for item in assessment.analyses
-        ] + [("finding", item.function_name, item.function_address) for item in assessment.findings]
+            ("finding", item.function_name, item.function_address)
+            for item in assessment.findings
+        ]
         for item_kind, function_name, function_address in scoped_items:
             if (
                 function_name,
@@ -2157,7 +1722,7 @@ class CandidatePipeline:
     def frontier_seed_addresses(self) -> tuple[str, ...]:
         """Return before-side functions whose investigation reached past the candidate.
 
-        The signal is the analyst's own call-graph queries. A round that read callers,
+        The signal is the analyst's own call-graph queries. A session that read callers,
         callees, or a call path was looking outside the changed function for the rest of
         its claim, so that function is where a wider frontier starts. It used to be read
         off pending work orders; those were the same queries, named before they ran
@@ -2184,9 +1749,6 @@ class CandidatePipeline:
         per_candidate = {
             candidate_id: {
                 "state": state.state.value,
-                "selected_analysis_skills": [
-                    skill.model_dump(mode="json") for skill in state.selected_analysis_skills
-                ],
                 **state.metrics.model_dump(mode="json"),
             }
             for candidate_id, state in sorted(self.states.items())
@@ -2194,7 +1756,7 @@ class CandidatePipeline:
         aggregate = {
             "candidates": len(per_candidate),
             "wall_elapsed_seconds": self.wall_elapsed_seconds,
-            "rounds": sum(state.metrics.rounds for state in self.states.values()),
+            "sessions": sum(state.metrics.sessions for state in self.states.values()),
             "elapsed_seconds": sum(state.metrics.elapsed_seconds for state in self.states.values()),
             "tool_calls": sum(
                 state.metrics.tool_calls for state in self.states.values()
@@ -2207,8 +1769,8 @@ class CandidatePipeline:
             "evidence_records": sum(
                 state.metrics.evidence_records for state in self.states.values()
             ),
-            "hypothesis_revisions": sum(
-                state.metrics.hypothesis_revisions for state in self.states.values()
+            "hypotheses": sum(
+                state.metrics.hypothesis_count for state in self.states.values()
             ),
         }
         return {"aggregate": aggregate, "candidates": per_candidate}
@@ -2257,13 +1819,6 @@ class CandidatePipeline:
                         "Ignoring unreadable checkpoint state for %s: %s",
                         candidate_id,
                         error,
-                    )
-                    continue
-                selected_skills = ()
-                if tuple(restored_state.selected_analysis_skills) != selected_skills:
-                    logger.info(
-                        "Ignoring candidate checkpoint with changed selected skill: %s",
-                        candidate_id,
                     )
                     continue
                 if restored_state.candidate_id != candidate_id:
@@ -2442,77 +1997,6 @@ class CandidatePipeline:
 
 
     @staticmethod
-    def _priors_for_round(
-        state: CandidateWorkState,
-    ) -> tuple[HypothesisRevision, ...]:
-        """Return every latest non-refuted hypothesis for explicit refinement."""
-        return tuple(
-            revision
-            for revision in CandidatePipeline._latest_hypothesis_actions(state).values()
-            if revision.action != "refute"
-        )
-
-    @staticmethod
-    def _semantics_changed(candidate: FunctionEvidencePair) -> bool:
-        """Whether the patch altered what the function computes, not just its edges.
-
-        Read from ``changed_evidence``, which the compact-evidence query reports per
-        candidate. It used to be read from semantic change units, which that query no
-        longer produces, so this answered False for every candidate and the negative
-        review below demanded nothing at all.
-        """
-        return bool(
-            set(candidate.changed_evidence) & {"function", "pseudocode", "assembly"},
-        )
-
-    @staticmethod
-    def _negative_review_requirements(
-        candidate: FunctionEvidencePair,
-    ) -> list[tuple[str, str, str, str]]:
-        """Return the (tool, role, selector, reason) evidence a rejection must rest on.
-
-        One rule. When the patch changed what the function computes, a rejection that
-        rests on the two sides being semantically equivalent has to cite a representation
-        that could show otherwise. Normalized pseudocode cannot: it hides operand width,
-        signedness, and which memory operation actually executes. So the microcode for
-        each changed side is required, and nothing else is.
-
-        What this used to demand is gone: type context for both sides whenever the body
-        changed, plus callers and callees whenever the call structure changed. That made a
-        negative result cost more to establish than a positive one — up to six extra
-        queries before a rejection could be accepted, on questions the change never
-        raised. The callers and callees were already in the deterministic bundle, and
-        because an unavailable query blocks the rejection, demanding evidence with no
-        bearing on the change turned legitimately non-security candidates into lost ones.
-
-        A rejection that assigns a behaviour to a helper is still held to reading that
-        helper, by :meth:`_unread_function_obligations`, which reads the rejection's own
-        stated reasoning for exactly that.
-
-        Both :meth:`_negative_review_obligations` and :meth:`_negative_review_is_blocked`
-        read this single list, so what is demanded and what blocks cannot drift.
-        """
-        if not CandidatePipeline._semantics_changed(candidate):
-            return []
-        requirements: list[tuple[str, str, str, str]] = []
-        for side in (candidate.before, candidate.after):
-            if side is None or not side.function_address:
-                continue
-            requirements.append(
-                (
-                    "get_microcode_slice",
-                    side.role,
-                    side.function_address,
-                    (
-                        "Normalized pseudocode cannot establish that the two sides are "
-                        "semantically equivalent: it hides operand width, signedness, "
-                        "and which memory operation executes."
-                    ),
-                )
-            )
-        return requirements
-
-    @staticmethod
     def _unavailable_evidence_keys(
         candidate: FunctionEvidencePair,
     ) -> set[tuple[str, str, str]]:
@@ -2528,35 +2012,6 @@ class CandidatePipeline:
         }
 
 
-
-    @staticmethod
-    def _negative_review_is_blocked(candidate: FunctionEvidencePair) -> bool:
-        """Whether a required semantic question went unanswered for this candidate.
-
-        Only evidence this candidate's change actually required can block. An
-        unavailable tool the change never depended on is a diagnostic, not a
-        reason to withhold a rejection.
-        """
-        requirements = CandidatePipeline._negative_review_requirements(candidate)
-        if not requirements:
-            return False
-        unavailable = CandidatePipeline._unavailable_evidence_keys(candidate)
-        missing = {
-            (tool_name, role, selector)
-            for tool_name, role, selector, _reason in requirements
-            if (tool_name, role, selector.lower()) in unavailable
-        }
-        if not missing:
-            return False
-        if any(tool_name != "get_microcode_slice" for tool_name, _role, _selector in missing):
-            return True
-        # Microcode has a documented substitute: an assembly diff establishes the
-        # same machine semantics for the changed region.
-        return not any(
-            evidence.tool_name == "get_assembly_diff"
-            and evidence.payload.get("status") == "success"
-            for evidence in candidate.targeted_evidence
-        )
 
 
 

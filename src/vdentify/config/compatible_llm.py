@@ -1122,10 +1122,16 @@ class AnthropicSalvagingCompletion(AnthropicCompletion):
                 # A schema mismatch is a rejected judgement, not a formatting
                 # artifact. Salvage has nothing to offer it.
                 raise
-            salvaged = _salvage_structured_output(
-                error,
-                response_model or self.response_format,
+            # CrewAI's external boundary accepts either a Pydantic model class or a
+            # provider response-format object. Salvage can validate only the former.
+            salvage_model = (
+                response_model
+                if isinstance(response_model, type)
+                else self.response_format
+                if isinstance(self.response_format, type)
+                else None
             )
+            salvaged = _salvage_structured_output(error, salvage_model)
             if salvaged is None:
                 raise
             return salvaged

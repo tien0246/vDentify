@@ -33,7 +33,8 @@ FUNCTION_BODY_EVIDENCE_RULE = (
     "behavior, growth behavior, validation behavior, or lifetime effect, inspect body "
     "evidence for that same function. A function name, address, call edge, caller body, "
     "callee list, cross-reference, or argument shape is not body evidence for the callee. "
-    "Request its complete pseudocode when it is not already supplied. If "
+    "Request its pseudocode when it is not already supplied. Follow next_start_line "
+    "when the claim depends on behavior beyond the returned page. If "
     "pseudocode is unavailable, use microcode or assembly and identify that representation "
     "in the reasoning. If no body representation is available, leave the claim unresolved."
 )
@@ -55,7 +56,9 @@ CANDIDATE_ANALYST_BACKSTORY = (
     "guarantees; no call, control-flow, or local def-use edge proves a stronger "
     "semantic relation. Tool unavailability and bounded negative results are evidence "
     "gaps, not proof of absence. Call a tool only to close a gap you have named in the "
-    "claim you are holding, and preserve uncertainty when no available representation "
+    "claim you are holding. If a conclusion depends on operand width, signedness, or "
+    "the exact memory operation, inspect microcode or assembly before settling it. "
+    "Preserve uncertainty when no available representation "
     "closes it. Do not walk the call graph looking for something to find: the changed "
     "function is already localized, and a query whose answer no current claim needs "
     "spends the round without advancing one. A tool that already answered for a given "
@@ -105,6 +108,35 @@ def analyst_tools(binql_tools: list) -> list:
     )
 
 
+def _analysis_procedure_tool() -> object:
+    """Load one repository proof checklist inside the current agent session."""
+    from crewai.tools import BaseTool
+    from pydantic import BaseModel, Field
+
+    class ProcedureInput(BaseModel):
+        procedure_id: str = Field(
+            description="Exact procedure ID from the supplied analysis catalog",
+        )
+
+    class AnalysisProcedureTool(BaseTool):
+        args_schema: type[BaseModel] = ProcedureInput
+
+        def _run(self, procedure_id: str) -> str:
+            procedure = analysis_skill_catalog().get(procedure_id)
+            if procedure is None:
+                available = ", ".join(sorted(analysis_skill_catalog()))
+                return f"Unknown procedure {procedure_id!r}. Available: {available}."
+            return f"Proof obligations for {procedure_id}:\n{procedure.body}"
+
+    return AnalysisProcedureTool(
+        name="load_analysis_procedure",
+        description=(
+            "Load the full proof obligations for one relevant analysis procedure. "
+            "Call this only after observed operations raise the procedure's question."
+        ),
+    )
+
+
 def create_candidate_analyst(
     max_iter: int,
     verbose: bool,
@@ -145,18 +177,12 @@ def create_candidate_analyst(
         goal=CANDIDATE_ANALYST_GOAL,
         backstory=CANDIDATE_ANALYST_BACKSTORY,
         llm=get_llm("candidate_analyst"),
-        tools=list(tools or []),
-        # No CrewAI skills tool. Exposing the catalog as a loadable tool turned each
-        # round into a load loop: one measured candidate issued load_skill for the same
-        # procedure thirty times and emitted no analysis, another walked all fifteen
-        # procedures repeatedly, and both ended their rounds having requested no
-        # evidence at all. Procedures now reach the prompt deterministically — the
-        # catalog's activation descriptions always, and the full obligations of any
-        # procedure a hypothesis named in an earlier round.
+        tools=[*list(tools or []), _analysis_procedure_tool()],
         tool_failure_policy=ToolFailurePolicy.WARN,
         max_iter=max_iter,
         verbose=verbose,
         allow_delegation=False,
+        respect_context_window=False,
     )
 
 
@@ -184,4 +210,5 @@ def create_candidate_classifier(max_iter: int, verbose: bool) -> Agent:
         max_iter=max_iter,
         verbose=verbose,
         allow_delegation=False,
+        respect_context_window=False,
     )

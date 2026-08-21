@@ -59,8 +59,29 @@ def configured_singleton():
 
 
 class TestEndpointProbe:
+    @staticmethod
+    def _openai_tool_response():
+        call = MagicMock()
+        call.type = "function"
+        call.function.name = "vdentify_capability_probe"
+        response = MagicMock()
+        response.choices[0].message.tool_calls = [call]
+        return response
+
+    @staticmethod
+    def _anthropic_tool_response():
+        block = MagicMock()
+        block.type = "tool_use"
+        block.name = "vdentify_capability_probe"
+        response = MagicMock()
+        response.content = [block]
+        return response
+
     @patch("anthropic.Anthropic")
     def test_claude_uses_native_anthropic_probe(self, mock_anthropic):
+        mock_anthropic.return_value.messages.create.return_value = (
+            self._anthropic_tool_response()
+        )
         assert probe_model_endpoint("anthropic/claude-sonnet-4-5") is (
             ModelProbeStatus.REACHABLE
         )
@@ -68,17 +89,14 @@ class TestEndpointProbe:
         client = mock_anthropic.return_value
         kwargs = client.messages.create.call_args.kwargs
         assert kwargs["model"] == "anthropic/claude-sonnet-4-5"
+        assert kwargs["tools"][0]["name"] == "vdentify_capability_probe"
+        assert "tool_choice" not in kwargs
 
     @patch("openai.OpenAI")
-    def test_the_probe_sends_no_tool_definition(self, mock_openai):
-        """The probe must not require a capability the run never exercises.
-
-        Every agent in the pipeline is built with ``tools=[]`` and each MCP query is
-        issued by the deterministic evidence executor, so an endpoint that serves
-        completions but rejects tool definitions runs the pipeline correctly. Probing
-        with a dummy tool refused those endpoints before the first candidate.
-        """
-        mock_openai.return_value.chat.completions.create.return_value = MagicMock()
+    def test_the_probe_requires_a_native_tool_call(self, mock_openai):
+        mock_openai.return_value.chat.completions.create.return_value = (
+            self._openai_tool_response()
+        )
 
         assert probe_model_endpoint("opencode/deepseek-v4-pro") is (
             ModelProbeStatus.REACHABLE
@@ -86,15 +104,17 @@ class TestEndpointProbe:
 
         kwargs = mock_openai.return_value.chat.completions.create.call_args.kwargs
         assert kwargs["model"] == "opencode/deepseek-v4-pro"
-        assert "tools" not in kwargs
+        assert kwargs["tools"][0]["function"]["name"] == "vdentify_capability_probe"
         assert "tool_choice" not in kwargs
 
     @patch("openai.OpenAI")
-    def test_a_served_completion_is_the_signal(self, mock_openai):
-        mock_openai.return_value.chat.completions.create.return_value = MagicMock()
+    def test_a_plain_completion_is_not_enough(self, mock_openai):
+        response = MagicMock()
+        response.choices[0].message.tool_calls = None
+        mock_openai.return_value.chat.completions.create.return_value = response
 
         assert probe_model_endpoint("opencode/deepseek-v4-pro") is (
-            ModelProbeStatus.REACHABLE
+            ModelProbeStatus.UNAVAILABLE
         )
 
     @patch("openai.OpenAI")
@@ -109,7 +129,7 @@ class TestEndpointProbe:
         import httpx
         from openai import APIStatusError
 
-        response = MagicMock()
+        response = self._openai_tool_response()
         create = mock_openai.return_value.chat.completions.create
         create.side_effect = [
             APIStatusError(
@@ -403,9 +423,7 @@ class TestAppConfig:
         assert cfg.agent_verbose is True
         assert cfg.candidate_function_count == 10
         assert cfg.candidate_concurrency == 1
-        assert cfg.expand_frontier_depth == 1
-        assert cfg.report_quality_threshold == 0.7
-        assert cfg.max_evidence_rounds == 2
+        assert cfg.expand_frontier_depth == 0
         assert cfg.benchmark_concurrency == 1
         assert cfg.benchmark_mcp_base_port == 18891
 
@@ -461,7 +479,6 @@ class TestAppConfig:
             "VDENTIFY_CANDIDATE_FUNCTION_COUNT": "5",
             "VDENTIFY_CANDIDATE_CONCURRENCY": "3",
             "VDENTIFY_EXPAND_FRONTIER_DEPTH": "2",
-            "VDENTIFY_LOOP_ACCEPT_THRESHOLD": "0.8",
             "VDENTIFY_BENCHMARK_CONCURRENCY": "4",
             "VDENTIFY_BENCHMARK_MCP_BASE_PORT": "19891",
         }
@@ -478,43 +495,8 @@ class TestAppConfig:
         assert cfg.candidate_function_count == 5
         assert cfg.candidate_concurrency == 3
         assert cfg.expand_frontier_depth == 2
-        # Supplied under its retired name; the alias keeps existing .env files working.
-        assert cfg.report_quality_threshold == 0.8
         assert cfg.benchmark_concurrency == 4
         assert cfg.benchmark_mcp_base_port == 19891
-
-    def test_retired_env_names_are_still_honored(self):
-        """The old names described a report-refinement loop that no longer exists.
-
-        ``max_refinement_iterations`` bounds a candidate's evidence rounds and the
-        threshold only labels the final report's quality score — nothing re-runs
-        when it is not met. Renaming them must not break an existing ``.env``.
-        """
-        cfg = AppConfig.from_env(
-            {
-                **_MINIMAL_ENV,
-                "VDENTIFY_MAX_REFINEMENT_ITERATIONS": "1",
-                "VDENTIFY_LOOP_ACCEPT_THRESHOLD": "0.9",
-            },
-        )
-
-        assert cfg.max_evidence_rounds == 1
-        assert cfg.report_quality_threshold == 0.9
-
-    def test_current_env_name_wins_over_its_retired_alias(self):
-        cfg = AppConfig.from_env(
-            {
-                **_MINIMAL_ENV,
-                "VDENTIFY_MAX_EVIDENCE_ROUNDS": "2",
-                "VDENTIFY_MAX_REFINEMENT_ITERATIONS": "1",
-                "VDENTIFY_REPORT_QUALITY_THRESHOLD": "0.3",
-                "VDENTIFY_LOOP_ACCEPT_THRESHOLD": "0.9",
-            },
-        )
-
-        assert cfg.max_evidence_rounds == 2
-        assert cfg.report_quality_threshold == 0.3
-
 
 class TestBuildLlm:
     def test_claude_model_uses_native_anthropic_adapter(self):

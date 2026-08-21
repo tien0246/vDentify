@@ -1559,15 +1559,17 @@ class TestBoundedBinaryEvidenceTools:
         assert result["resolved_by"] == "instruction_address"
         assert result["function_name"] == "containing_function"
         assert result["code"] == "1\tline one\n2\tline two"
-        assert result["line_count"] == 2
-        assert "has_more" not in result
-        assert "lines" not in result
+        assert result["total_lines"] == 2
+        assert result["has_more"] is False
+        assert result["next_start_line"] is None
         assert "selectedInstruction.getFunction() = f" in captured_query
 
     def test_code_slice_contract_has_only_function_identity(self, binql_server):
         assert list(inspect.signature(binql_server.get_pseudocode).parameters) == [
             "role",
             "function_name_or_address",
+            "start_line",
+            "line_count",
         ]
 
     def test_code_slice_reports_function_entry_resolution(self, binql_server, monkeypatch):
@@ -1582,7 +1584,7 @@ class TestBoundedBinaryEvidenceTools:
         assert result["status"] == "success"
         assert result["resolved_by"] == "function_entry"
 
-    def test_code_slice_returns_complete_function(self, binql_server, monkeypatch):
+    def test_code_slice_returns_small_function_in_one_page(self, binql_server, monkeypatch):
         monkeypatch.setattr(
             binql_server,
             "_run_json_query",
@@ -1592,8 +1594,32 @@ class TestBoundedBinaryEvidenceTools:
         result = json.loads(binql_server.get_pseudocode("before", "function"))
 
         assert result["status"] == "success"
-        assert result["line_count"] == 2
+        assert result["total_lines"] == 2
         assert result["code"] == "1\tline one\n2\tline two"
+
+    def test_code_slice_is_paginated(self, binql_server, monkeypatch):
+        monkeypatch.setattr(
+            binql_server,
+            "_run_json_query",
+            lambda query: [["function", "0x1000", "\n".join(f"line {i}" for i in range(450))]],
+        )
+
+        first = json.loads(binql_server.get_pseudocode("before", "function"))
+        last = json.loads(
+            binql_server.get_pseudocode(
+                "before",
+                "function",
+                start_line=first["next_start_line"],
+                line_count=200,
+            ),
+        )
+
+        assert first["returned_lines"] == 200
+        assert first["has_more"] is True
+        assert first["next_start_line"] == 201
+        assert last["start_line"] == 201
+        assert last["end_line"] == 400
+        assert last["has_more"] is True
 
     def test_microcode_slice_is_paginated(self, binql_server, monkeypatch):
         def run_query(query):

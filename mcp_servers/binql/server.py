@@ -251,7 +251,9 @@ def _compact_side(
 
 def _query_instruction_fingerprints(
     selectors: dict[InputRole, list[str]],
+    function_name_map: dict[str, str] | None = None,
 ) -> dict[tuple[str, str, str], str]:
+    """Hash instruction shapes after canonicalizing matched function operands."""
     filters = [
         "(input.getRole() = " + json.dumps(role) + " and " + _function_filter(selector) + ")"
         for role, role_selectors in selectors.items()
@@ -288,6 +290,9 @@ def _query_instruction_fingerprints(
     """
     grouped: dict[tuple[str, str, str], list[tuple[int, int, str, str]]] = {}
     for role, name, function_address, address, mnemonic, index, operand in _run_json_query(query):
+        if role == "after" and operand.startswith("function:"):
+            target = operand.removeprefix("function:")
+            operand = "function:" + (function_name_map or {}).get(target, target)
         key = (role, name, function_address)
         grouped.setdefault(key, []).append(
             (
@@ -537,7 +542,11 @@ def compare_function_evidence_batch(
         if after_selector:
             selectors["after"].append(after_selector)
     contexts = _query_function_context_batch(database_path, selectors)
-    instruction_fingerprints = _query_instruction_fingerprints(selectors)
+    instruction_fingerprints = (
+        _query_instruction_fingerprints(selectors, function_name_map)
+        if function_name_map
+        else _query_instruction_fingerprints(selectors)
+    )
 
     evidence: list[dict] = []
     for candidate in candidates:
@@ -1703,8 +1712,26 @@ def _selector_failure(
 def get_pseudocode(
     role: InputRole,
     function_name_or_address: str,
+    start_line: int = 1,
+    line_count: int = 200,
 ) -> str:
-    """Return the complete numbered pseudocode for one function."""
+    """Return one bounded, numbered pseudocode range for a function."""
+    if start_line < 1:
+        return json.dumps(
+            {
+                "status": "failure",
+                "error": "start_line must be at least 1",
+                "remediation": ["Use start_line=1 for the first page."],
+            },
+        )
+    if not 1 <= line_count <= 200:
+        return json.dumps(
+            {
+                "status": "failure",
+                "error": "line_count must be between 1 and 200",
+                "remediation": ["Request at most 200 pseudocode lines per call."],
+            },
+        )
     query = f"""
         import Binary
         from Binary::BinaryInput input, Binary::Function f, Binary::DecompiledCode d
@@ -1729,10 +1756,31 @@ def get_pseudocode(
         else:
             resolved_by = "function_name"
         lines = code.splitlines()
+        if lines and start_line > len(lines):
+            return json.dumps(
+                {
+                    "status": "failure",
+                    "role": role,
+                    "function_name": name,
+                    "function_address": address,
+                    "error": (
+                        f"start_line {start_line} is beyond the function's "
+                        f"{len(lines)} pseudocode lines"
+                    ),
+                    "remediation": [
+                        "Use next_start_line from the previous page, or restart at line 1."
+                    ],
+                },
+            )
+        selected_lines = lines[start_line - 1 : start_line - 1 + line_count]
+        end_line = start_line + len(selected_lines) - 1
+        has_more = end_line < len(lines)
         numbered_code = "\n".join(
-            f"{index + 1}\t{text}" for index, text in enumerate(lines)
+            f"{index}\t{text}"
+            for index, text in enumerate(selected_lines, start=start_line)
         )
         content_digest = hashlib.sha256(code.encode("utf-8")).hexdigest()
+        slice_digest = hashlib.sha256(numbered_code.encode("utf-8")).hexdigest()
         return json.dumps(
             {
                 "status": "success",
@@ -1740,8 +1788,14 @@ def get_pseudocode(
                 "resolved_by": resolved_by,
                 "function_name": name,
                 "function_address": address,
-                "line_count": len(lines),
+                "start_line": start_line,
+                "end_line": end_line,
+                "returned_lines": len(selected_lines),
+                "total_lines": len(lines),
+                "has_more": has_more,
+                "next_start_line": end_line + 1 if has_more else None,
                 "content_digest": content_digest,
+                "slice_digest": slice_digest,
                 "code": numbered_code,
             },
         )
