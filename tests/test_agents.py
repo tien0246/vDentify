@@ -184,3 +184,68 @@ class TestCandidateClassifierAgent:
         assert agent.tools == []
         assert "pattern" not in agent.backstory.lower()
         assert "taxonomy reference is contextual metadata" in agent.backstory
+
+
+class TestAnalystToolSurface:
+    """What the candidate analyst may call, and what it may not."""
+
+    @staticmethod
+    def _tools(*names: str) -> list:
+        from types import SimpleNamespace
+
+        return [SimpleNamespace(name=name) for name in names]
+
+    def test_the_candidate_seed_builder_is_withheld(self):
+        """``compare_function_evidence_batch`` builds the analyst's own input.
+
+        It produces the paired pseudocode diff this stage is handed, over any
+        candidate set it is asked for. Exposing it would let the analyst rebuild its
+        own input, or reach a candidate other than the one it was scoped to.
+        """
+        from vdentify.agents.candidate_analyst import analyst_tools
+
+        surface = analyst_tools(
+            self._tools(
+                "compare_function_evidence_batch",
+                "get_pseudocode",
+                "verify_call_chain",
+            ),
+        )
+
+        assert [tool.name for tool in surface] == [
+            "get_pseudocode",
+            "verify_call_chain",
+        ]
+
+    def test_the_two_adjudicating_tools_are_offered(self):
+        """These are the only source of the provenance the finding gate reads.
+
+        ``verify_call_chain`` is what records a verified call edge and
+        ``check_local_microcode_def_use`` what records a value-flow path. Nothing else
+        feeds either set, so withholding them would leave every call-edge and
+        source/sink claim unverifiable while the gate still demanded provenance.
+        """
+        from vdentify.agents.candidate_analyst import analyst_tools
+
+        surface = {
+            tool.name
+            for tool in analyst_tools(
+                self._tools(
+                    "verify_call_chain",
+                    "check_local_microcode_def_use",
+                    "find_call_path",
+                    "list_local_def_use_edges",
+                ),
+            )
+        }
+
+        assert {"verify_call_chain", "check_local_microcode_def_use"} <= surface
+
+    def test_the_order_is_stable(self):
+        """The tool list reaches the prompt, so the same set must render the same."""
+        from vdentify.agents.candidate_analyst import analyst_tools
+
+        forward = analyst_tools(self._tools("get_callers", "get_callees", "read_memory"))
+        reverse = analyst_tools(self._tools("read_memory", "get_callees", "get_callers"))
+
+        assert [tool.name for tool in forward] == [tool.name for tool in reverse]

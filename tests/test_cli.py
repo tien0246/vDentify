@@ -8,7 +8,6 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from vdentify.cli import _evidence_failure_payload
 from vdentify.config.llm_config import ModelProbeStatus
 
 # Sensible defaults for the get_config_value mock used by run_analysis tests.
@@ -24,26 +23,6 @@ _CONFIG_DEFAULTS = {
 }
 
 
-def test_value_flow_failure_preserves_reason_and_guides_agent():
-    payload = _evidence_failure_payload(
-        "value_flow",
-        {
-            "status": "unavailable",
-            "reason": "microcode status is missing for the selected function",
-            "edges": [],
-        },
-    )
-
-    assert payload["status"] == "failure"
-    assert payload["tool_status"] == "unavailable"
-    assert payload["failure"]["reason"] == (
-        "microcode status is missing for the selected function"
-    )
-    assert payload["failure"]["retryable"] is False
-    assert any(
-        "not proof that no flow exists" in instruction
-        for instruction in payload["failure"]["remediation"]
-    )
 
 
 def _mock_get_config_value(key: str, default=None):
@@ -831,47 +810,8 @@ class TestReconcileReportFindings:
         assert report_entry.analysis_status == "supported"
 
 
-class TestUnfulfilledEvidenceRequests:
-    """The CLI filter must use the pipeline's complete-function request identity."""
 
-    @staticmethod
-    def _request(**overrides):
-        from vdentify.schemas.models import EvidenceRequest
 
-        base = {
-            "kind": "pseudocode",
-            "role": "after",
-            "function_name_or_address": "parse_header",
-            "reason": "need the bounds check region",
-        }
-        base.update(overrides)
-        return EvidenceRequest(**base)
-
-    def test_different_functions_are_distinct(self):
-        from vdentify.cli import _unfulfilled_evidence_requests
-
-        answered = self._request(function_name_or_address="parse_header")
-        pending = self._request(function_name_or_address="parse_body")
-
-        remaining = _unfulfilled_evidence_requests(
-            [answered, pending],
-            [SimpleNamespace(request=answered)],
-        )
-
-        assert remaining == [pending]
-
-    def test_exact_repeat_request_is_dropped(self):
-        from vdentify.cli import _unfulfilled_evidence_requests
-
-        answered = self._request()
-        repeat = self._request(reason="asking once more")
-
-        remaining = _unfulfilled_evidence_requests(
-            [repeat],
-            [SimpleNamespace(request=answered)],
-        )
-
-        assert remaining == []
 
 
 class TestTaxonomyReadiness:

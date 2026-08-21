@@ -59,9 +59,12 @@ Deterministic candidate evidence:
 {evidence_json}
 
 Start from pseudocode_diff_hunks when present. They are the changed pseudocode lines;
-omitted code remains unknown. You do not call tools. When a named semantic gap needs
-another representation to close it, emit the narrowest EvidenceRequest that would close
-that gap; the pipeline executes it and supplies the result in the next round.
+omitted code remains unknown. When a named semantic gap needs another representation to
+close it, call the narrowest tool that would close that gap and read the result before
+concluding. Your iteration budget is shared between reading evidence and producing the
+answer, so a query whose answer no claim you hold would use spends the round without
+advancing it. Do not enumerate the call graph, and do not re-ask a tool for a subject it
+already answered for.
 
 Patch direction is before to after, but neither side is presumed vulnerable, fixed, or
 security-relevant. An operation present only on one side establishes behavior only for
@@ -132,9 +135,11 @@ Reason from these core principles:
   caller supplies an object, are exploitability questions recorded in uncertainty and
   analysis status unless the procedure makes them an obligation.
 
-Work orders already executed for this round:
-{work_order_json}
-Use their results to answer the stated questions or preserve the remaining gap.
+Proof obligations the previous round left open:
+{obligation_json}
+Each names a claim that did not survive the deterministic gate and the tool whose result
+would settle it. Close it with that tool, or withdraw the part of the claim that rests on
+it. Repeating the claim unchanged ends this round exactly as the last one ended.
 
 Standing hypotheses from earlier rounds:
 {prior_hypothesis_json}
@@ -151,6 +156,8 @@ Return CandidateInvestigation according to its schema. In particular:
   extent known only relatively, an unproven reachable input, an access not shown to
   execute — belong in missing and leave it true.
 - Every unresolved hypothesis must provide missing edges. A supported hypothesis must have every required semantic edge closed.
+- A hypothesis that assigns a function a purpose, allocation behavior, or write contract
+  requires body evidence for that function, obtained in this round or supplied above.
 - Cite only evidence each hypothesis actually uses. The pipeline resolves natural-key
   citations and rejects fabricated identifiers.
 - Associate hypotheses with the semantic changes they explain.
@@ -677,25 +684,24 @@ def _classification_label_check(
 
 def create_candidate_investigation_crew(
     evidence: Any,
-    work_orders: tuple[Any, ...],
+    tools: list | None = None,
+    outstanding_obligations: tuple[str, ...] = (),
     prior_hypotheses: tuple[Any, ...] = (),
     selected_skill_ids: tuple[str, ...] = (),
+    fresh_evidence_ids: frozenset[str] = frozenset(),
 ) -> tuple[Crew, Task]:
     """Investigate one candidate and propose taxonomy hypotheses without findings."""
     from crewai import Crew, Process, Task
 
-    from vdentify.agents.candidate_analyst import create_candidate_analyst
-    from vdentify.agents.candidate_pipeline import CandidatePipeline
+    from vdentify.agents.candidate_analyst import analyst_tools, create_candidate_analyst
     from vdentify.schemas.models import CandidateInvestigation
 
     analyst = create_candidate_analyst(
         max_iter=_agent_max_iterations(),
         verbose=_agent_verbose(),
+        tools=analyst_tools(tools or []),
     )
-    work_order_json = json.dumps(
-        [order.model_dump(mode="json") for order in work_orders],
-        sort_keys=True,
-    )
+    obligation_json = json.dumps(list(outstanding_obligations), sort_keys=True)
     prior_labels = hypothesis_labels(prior_hypotheses)
     prior_hypothesis_json = json.dumps(
         [
@@ -718,22 +724,19 @@ def create_candidate_investigation_crew(
             evidence_json=json.dumps(
                 _labelled_evidence_context(
                     evidence,
-                    frozenset(
-                        CandidatePipeline._request_key(order) for order in work_orders
-                    ),
-                    compact_older_evidence=bool(work_orders),
+                    fresh_evidence_ids,
+                    compact_older_evidence=bool(evidence.targeted_evidence),
                 ),
                 sort_keys=True,
             ),
-            work_order_json=work_order_json,
+            obligation_json=obligation_json,
             prior_hypothesis_json=prior_hypothesis_json,
             procedure_catalog=_procedure_catalog_block(),
             procedure_obligations=_procedure_obligations_block(prior_hypotheses),
         ),
         expected_output=(
             "CandidateInvestigation with analyses, zero or more causal hypotheses, "
-            "procedure coverage, targeted evidence requests, and one evidence-backed "
-            "conclusion."
+            "procedure coverage, and one evidence-backed conclusion."
         ),
         agent=analyst,
         output_pydantic=CandidateInvestigation,
@@ -877,11 +880,11 @@ def _significant_hunk_lines(lines: list[str]) -> list[str]:
 def _collapse_repeated_payloads(items: list[dict[str, Any]]) -> None:
     """Render one payload once, and point later identical answers at it.
 
-    Two orders that differ only in a field the queried tool does not read return the
+    Two calls that differ only in an argument the queried tool does not read return the
     same answer, and every one of them was rendered in full into every later round. One
     measured candidate carried forty-two evidence records holding fourteen distinct
     payloads, replaying roughly half a million characters of duplicate text. Each
-    repeat keeps its own record, so the order still reads as answered, but its payload
+    repeat keeps its own record, so the call still reads as answered, but its payload
     becomes a reference to the first record carrying that content.
     """
     first_by_digest: dict[str, int] = {}
@@ -900,7 +903,7 @@ def _collapse_repeated_payloads(items: list[dict[str, Any]]) -> None:
             "status": payload.get("status", ""),
             "same_answer_as_record": seen,
             "note": (
-                "This order returned the same answer as the record above; the tool "
+                "This call returned the same answer as the record above; the tool "
                 "does not distinguish them."
             ),
         }
@@ -908,33 +911,36 @@ def _collapse_repeated_payloads(items: list[dict[str, Any]]) -> None:
 
 def _labelled_evidence_context(
     evidence: Any,
-    fresh_request_keys: frozenset[Any] = frozenset(),
+    fresh_evidence_ids: frozenset[str] = frozenset(),
     *,
     compact_older_evidence: bool = False,
 ) -> dict[str, Any]:
     """Serialize candidate evidence for one prompt.
 
-    ``fresh_request_keys`` names the orders executed for this round. When
-    ``compact_older_evidence`` is set, everything else is rendered as a manifest
-    instead of its full payload: an earlier round already read those answers and wrote
-    what it concluded from them into its hypotheses, while replaying them cost more
-    each round than they added. One measured candidate carried forty-two records and
-    roughly half a million characters of evidence into a two-hundred-thousand-token
-    prompt, having recorded the same conclusions three rounds earlier.
+    ``fresh_evidence_ids`` names what the previous round obtained. Each round is a
+    fresh crew kickoff, so those results are no longer in the model's own context and
+    reach it only here — in full.
+
+    When ``compact_older_evidence`` is set, everything else is rendered as a manifest
+    instead of its full payload. Those results were read two or more rounds ago, by a
+    round that wrote what it concluded from them into its hypotheses, and replaying
+    them cost more each round than they added: one measured candidate carried
+    forty-two records and roughly half a million characters of evidence into a
+    two-hundred-thousand-token prompt, having recorded the same conclusions three
+    rounds earlier.
     """
     context = model_context_without_identifiers(evidence)
     if compact_older_evidence:
-        from vdentify.agents.candidate_pipeline import CandidatePipeline
-
         for item, record in zip(
             context.get("targeted_evidence", []),
             evidence.targeted_evidence,
             strict=True,
         ):
-            if CandidatePipeline._request_key(record.request) in fresh_request_keys:
+            if record.evidence_id in fresh_evidence_ids:
                 continue
             item["payload"] = _classification_evidence_manifest(
-                record.request.model_dump(mode="json"),
+                record.tool_name,
+                record.arguments,
                 record.payload,
             )
     _collapse_repeated_payloads(context.get("targeted_evidence", []))
@@ -974,7 +980,8 @@ def _classification_evidence(evidence: Any) -> Any:
                 item.model_copy(
                     update={
                         "payload": _classification_evidence_manifest(
-                            item.request.model_dump(mode="json"),
+                            item.tool_name,
+                            item.arguments,
                             item.payload,
                         ),
                     },
@@ -985,8 +992,12 @@ def _classification_evidence(evidence: Any) -> Any:
     )
 
 
-def _classification_evidence_manifest(request: dict[str, Any], payload: dict) -> dict:
-    """Summarize one targeted result without replaying its rendered representation."""
+def _classification_evidence_manifest(
+    tool_name: str,
+    arguments: dict[str, Any],
+    payload: dict,
+) -> dict:
+    """Summarize one tool result without replaying its rendered representation."""
     encoded = json.dumps(
         payload,
         default=str,
@@ -994,10 +1005,10 @@ def _classification_evidence_manifest(request: dict[str, Any], payload: dict) ->
         separators=(",", ":"),
     ).encode("utf-8")
     manifest: dict[str, Any] = {
-        "kind": request.get("kind", ""),
-        "request": request,
+        "tool_name": tool_name,
+        "arguments": arguments,
         "status": payload.get("status", ""),
-        "role": payload.get("role", request.get("role", "")),
+        "role": payload.get("role", arguments.get("role", "")),
         "function_name": payload.get("function_name", ""),
         "function_address": payload.get("function_address", ""),
         "content_digest": hashlib.sha256(encoded).hexdigest(),
@@ -1046,7 +1057,7 @@ def _classification_evidence_manifest(request: dict[str, Any], payload: dict) ->
             if field in microcode
         }
 
-    if request.get("kind") == "value_flow":
+    if tool_name == "check_local_microcode_def_use":
         manifest["edges"] = [
             _classification_value_flow_edge(edge)
             for edge in payload.get("edges", [])

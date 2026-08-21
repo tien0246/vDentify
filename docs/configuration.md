@@ -178,12 +178,28 @@ defaults used when a variable is absent or empty:
 | `VDENTIFY_LOG_LEVEL` | `INFO` | `INFO` | — |
 
 `VDENTIFY_AGENT_MAX_ITERATIONS` bounds the tool-calling turns of one crew
-kickoff. `0` means unbounded and is the setting to avoid: every turn resends the
-accumulated tool transcript, so prompt cost grows quadratically in the turn
-count. An unbounded run over nine candidates was measured at 9.7M prompt tokens
-across 217 turns, most of them re-fetching code slices the agent had already
-read. Raise it when candidates legitimately end on a forced answer; do not
-disable it to buy depth.
+kickoff. It is the **only** loop budget: the candidate analyst gathers evidence and
+produces its answer within it, and there is no separate tool-call cap layered on top.
+Raise it when candidates legitimately end on a forced answer.
+
+`0` means unbounded and is the setting to avoid: every turn resends the accumulated
+tool transcript, so prompt cost grows quadratically in the turn count. An unbounded run
+over nine candidates was measured at 9.7M prompt tokens across 217 turns, most of them
+re-fetching code slices the agent had already read.
+
+Iteration count is not the whole bound, though, and raising it is not how you bound
+context. Each tool caps its own output — paging, hunk limits, memory-read caps, and
+index-first call arguments — because one call returning 700 KB breaks a context however
+few calls were made.
+
+`VDENTIFY_MAX_EVIDENCE_ROUNDS` is a different thing: the number of times a *candidate*
+is investigated. It used to be a gather-then-resolve budget, because the pipeline
+executed the evidence the analyst asked for between rounds and classification had to wait
+for the next one — which is how one measured four-round candidate spent its whole budget
+gathering and reached the taxonomy stage with nothing classified. Gathering now happens
+inside a round, so a second round is a retry: the finding gate dropped everything, a
+supported hypothesis classified nothing, the output was malformed, or a proof obligation
+is still open and is named to the retry.
 
 ## Benchmark Settings
 

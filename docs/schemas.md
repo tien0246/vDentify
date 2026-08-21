@@ -12,7 +12,7 @@ The pipeline is Investigation → Classification → Evidence Report; see
 [agents.md](agents.md) for the stage descriptions this file mirrors.
 
 Full field tables below are given only for the models that cross an agent boundary
-(`DiffCheckResult`, `FunctionEvidencePair`, `EvidenceRequest`, `CandidateInvestigation`,
+(`DiffCheckResult`, `FunctionEvidencePair`, `ToolEvidence`, `CandidateInvestigation`,
 `WeaknessHypothesis`, `CandidateAssessment`, `VulnerabilityFinding`,
 `VulnerabilityReportEntry`, `VulnerabilityReport`). The remaining models are described in
 prose with their producer and consumer, because their fields change with the deterministic
@@ -80,7 +80,7 @@ boundary.
 | `added_callees` / `removed_callees` | `list[str]` | `[]` | Canonicalized callee deltas |
 | `added_strings` / `removed_strings` | `list[str]` | `[]` | String-reference deltas |
 | `has_more_pseudocode_diff_hunks` | `bool` | `False` | Whether additional hunks were not returned |
-| `targeted_evidence` | `list[TargetedEvidence]` | `[]` | Work-order results merged into the candidate |
+| `targeted_evidence` | `list[ToolEvidence]` | `[]` | Transcript of the tool calls made for this candidate |
 
 The after-side function/caller/callee names are canonicalized through the global BinDiff
 mapping before comparison. Pseudocode normalization intentionally does **not** normalize
@@ -131,33 +131,36 @@ with no representation delta, kept for metrics but excluded from LLM analysis), 
 
 ---
 
-## Targeted Evidence and Work Orders
+## Tool Evidence
 
-### `EvidenceRequest`
+### `ToolEvidence`
 
-Emitted by the analyst when the compact evidence is insufficient, and executed
-deterministically by the BinQL work-order executor in `vdentify.cli`. This is the only
-way an agent obtains additional evidence.
+One native tool call the analyst made, and what the tool returned. A record of what
+happened, not a request for something to happen: the analyst reaches the BinQL tools
+itself, so the pipeline no longer decides which query runs and reads the transcript
+afterwards instead.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `kind` | `Literal[...]` | required | One of `pseudocode`, `type_context`, `value_flow`, `def_use_edges`, `def_use_summary`, `call_arguments`, `callers`, `callees`, `call_chain`, `call_path`, `assembly_diff`, `microcode_slice`, `memory`, `address_references` |
-| `role` | `Literal["before", "after"]` | required | Which binary side to query |
-| `function_name_or_address` | `str` | required | Target selector |
-| `paired_function_name_or_address` | `str` | `""` | Counterpart selector for paired queries |
-| `source_instruction_address` | `str` | `""` | Instruction the value flows from |
-| `sink_instruction_address` | `str` | `""` | Instruction the value flows to |
-| `length` | `int \| None` | `None`, `1 ≤ x ≤ 4096` | Byte length for memory reads |
-| `max_depth` | `int \| None` | `None`, `1 ≤ x ≤ 12` | Bound for call-path traversal |
-| `reason` | `str` | required, `min_length=10` | Why the evidence is needed |
-| `related_functions` | `list[str]` | `[]` | Ordered functions for chain queries |
+| `tool_name` | `str` | required | The tool that was called |
+| `arguments` | `dict` | `{}` | Whatever the model sent, verbatim |
+| `payload` | `dict` | required | The parsed tool result |
+| `evidence_id` | `str` | derived | Content address, see below |
 
-### `TargetedEvidence`
+`arguments` is kept verbatim rather than normalized into a typed request, because its
+purpose is to identify the call in an audit — and a rejected call is as much a part of
+that record as an accepted one. `_evidence_selector` reads the subject back out of it
+(`function_name_or_address`, `address`, `from_function`, or `before_function`) and
+`_evidence_role` reads the side.
 
-One bounded work-order result: the originating `request`, an opaque `payload` dict, and an
-`evidence_id`. The `assign_evidence_id` model validator fills `evidence_id` with the first
-24 hex characters of the sha256 of the canonical JSON of `{request, payload}` when it is
-empty, so identical evidence is deduplicated across rounds.
+The `assign_evidence_id` model validator fills `evidence_id` with the first 24 hex
+characters of the sha256 of the canonical JSON of `{tool_name, arguments, payload}` when
+it is empty, so a call repeated with identical arguments that returns an identical
+payload lands on an id already held and is dropped by `_capture_tool_evidence`.
+
+The predecessor of this model was a pair: `EvidenceRequest`, a typed request the analyst
+emitted, and `TargetedEvidence`, the work-order result the pipeline executed for it. Both
+are gone along with the executor — see the Stage ① section of `agents.md`.
 
 ---
 
@@ -174,16 +177,18 @@ String enum: `pending`, `context_ready`, `investigating`, `verified`, `supported
 ### `CandidateWorkState`
 
 Everything the pipeline needs to resume one candidate: `candidate_id`, `state`, the
-accumulated `evidence_requests` and `targeted_evidence`, `completed_work_orders`,
-`failure_reason` and `failure_category`, `metrics`, verified direct call edges and
-value-flow functions collected from tool results, the append-only `hypothesis_ledger`,
-and `evidence_ids`.
+accumulated `targeted_evidence` transcript, `failure_reason` and `failure_category`,
+`metrics`, verified direct call edges and value-flow paths collected from tool results,
+`value_flow_absences`, the append-only `hypothesis_ledger`, and `evidence_ids`.
 
 ### `CandidateRunMetrics`
 
-Non-negative counters for one candidate: rounds, elapsed seconds, tool calls, prompt /
-completion / total tokens, evidence records, and hypothesis revisions. Aggregated by the
-CLI into `analysis-metrics.json`.
+Non-negative counters for one candidate: rounds, elapsed seconds, `tool_calls`,
+prompt / completion / total tokens, evidence records, and hypothesis revisions.
+Aggregated by the CLI into `analysis-metrics.json`. There used to be a second counter,
+`evidence_queries`, for the queries a deterministic executor ran on the analyst's behalf;
+there is no such executor, so every query a run issues is one of the analyst's own tool
+calls.
 
 ### `HypothesisRevision`
 
@@ -244,7 +249,6 @@ The stage's `output_pydantic`.
 | `candidate_id` | `str` | `""` (stamped) | `SkipJsonSchema`; set in code from the scheduled candidate |
 | `analyses` | `list[DeepAnalysisEntry]` | required | Per-function change analysis |
 | `weakness_hypotheses` | `list[WeaknessHypothesis]` | `[]` | Code-supported security concerns; the complete set that still stands, since omission is withdrawal |
-| `evidence_requests` | `list[EvidenceRequest]` | `[]` | Gaps to fill before the next round |
 | `conclusion` | `Literal["supported","rejected","unresolved"]` | `"unresolved"` | Round outcome |
 | `conclusion_reason` | `str` | `""` | Rationale; `min_length=20` when `rejected` |
 
@@ -332,7 +336,6 @@ The stage's `output_pydantic` — only what the taxonomy comparison itself contr
 | `candidate_id` | `str` | `""` (stamped) | `SkipJsonSchema`; set in code from the scheduled candidate |
 | `findings` | `list[VulnerabilityFinding]` | `[]` | Classified findings, possibly empty |
 | `cwe_adjudications` | `list[CweAdjudication]` | `[]` | One decision per finding, keyed by `hypothesis_label` |
-| `evidence_requests` | `list[EvidenceRequest]` | `[]` | Evidence still needed to separate taxonomy candidates |
 
 The selected CWE must lie inside `CweTaxonomy.classification_scope` of the hypotheses'
 `candidate_cwe_ids` — which spans each seed's ancestors, children, and same-parent
@@ -351,7 +354,6 @@ plus the classification above. Not an LLM output: every field except `findings` 
 | `candidate_id` | `str` | required | Candidate assessed |
 | `analyses` | `list[DeepAnalysisEntry]` | required | Carried forward from investigation |
 | `findings` | `list[VulnerabilityFinding]` | required | From the classification |
-| `evidence_requests` | `list[EvidenceRequest]` | `[]` | Investigation and classification gaps, deduplicated |
 | `weakness_hypotheses` | `list[WeaknessHypothesis]` | `[]` | Carried forward; the latest round's set is authoritative |
 | `cwe_adjudications` | `list[CweAdjudication]` | `[]` | Taxonomy decisions per hypothesis |
 

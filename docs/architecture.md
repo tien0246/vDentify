@@ -54,7 +54,7 @@ INPUT: V_vuln + V_patched (ELF x86_64 binaries)
 │                                                      │
 │  ③ Investigation Agent (LLM) ───────────────────→    │
 │     Evidence analysis + WeaknessHypotheses (no CWE)  │
-│     Bounded deterministic evidence work-order rounds │
+│     Native tool_calls to BinQL, bounded by iteration │
 │     Output: CandidateInvestigation                   │
 │         │                                            │
 │  ④ Classification Agent (LLM, scoped CWE) ──────→    │

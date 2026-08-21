@@ -102,7 +102,7 @@ def test_declaration_only_lines_leave_the_hunk_view():
 def test_a_fetched_body_is_passed_through_unchanged():
     """A body is read for what it computes, so nothing is filtered out of it."""
     from vdentify.agents.crew import _labelled_evidence_context
-    from vdentify.schemas.models import EvidenceRequest, FunctionEvidencePair, TargetedEvidence
+    from vdentify.schemas.models import FunctionEvidencePair, ToolEvidence
 
     code = "1\tint parse(char *dest)\n2\t  char v4;\n3\t  memcpy(dest, src, n);\n"
     candidate = FunctionEvidencePair(
@@ -110,13 +110,9 @@ def test_a_fetched_body_is_passed_through_unchanged():
         similarity=0.5,
         confidence=0.5,
         targeted_evidence=[
-            TargetedEvidence(
-                request=EvidenceRequest(
-                    kind="pseudocode",
-                    role="before",
-                    function_name_or_address="sub_1",
-                    reason="Body evidence for the changed function.",
-                ),
+            ToolEvidence(
+                tool_name="get_pseudocode",
+                arguments={"role": "before", "function_name_or_address": "sub_1"},
                 payload={"status": "success", "code": code},
             ),
         ],

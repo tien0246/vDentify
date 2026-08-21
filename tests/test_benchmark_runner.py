@@ -119,7 +119,7 @@ def test_runner_reads_full_pipeline_metrics(tmp_path: Path) -> None:
                     "preprocessing_seconds": 12.5,
                     "analysis_seconds": 8.25,
                 },
-                "totals": {"evidence_queries": 19, "agent_tool_calls": 0},
+                "totals": {"tool_calls": 7},
                 "llm_usage": {
                     "calls": 4,
                     "prompt_tokens": 100,
@@ -135,8 +135,7 @@ def test_runner_reads_full_pipeline_metrics(tmp_path: Path) -> None:
 
     assert performance.preprocessing_seconds == 12.5
     assert performance.analysis_seconds == 8.25
-    assert performance.evidence_queries == 19
-    assert performance.agent_tool_calls == 0
+    assert performance.tool_calls == 7
     assert performance.total_tokens == 125
 
 

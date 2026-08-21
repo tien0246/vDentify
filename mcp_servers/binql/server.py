@@ -1363,7 +1363,19 @@ def get_microcode_slice(
     limit: int | None = None,
     start_address: str | None = None,
 ) -> str:
-    """Return bounded top-level Hex-Rays microcode instructions for one function."""
+    """Return bounded top-level Hex-Rays microcode instructions for one function.
+
+    Use when pseudocode leaves machine-level semantics ambiguous: integer width,
+    signedness, which load or store an expression compiles to, or the real operands
+    of a branch. Read ``get_pseudocode`` first -- this is not the way to find out
+    what a function does.
+
+    ``start_address`` selects the region. Without it every call returns the same
+    first page, so a caller that wanted a later region received the slice it had
+    already read: one measured candidate spent three rounds re-requesting a widening
+    window and grew its prompt past 200k tokens without ever reaching the
+    instructions it named. Pass the address you want to look at.
+    """
     page = _resolve_pagination(offset, limit)
     if page is None:
         return _INVALID_PAGINATION
@@ -2069,6 +2081,20 @@ def check_local_microcode_def_use(
                         "selected instruction addresses; this does not rule out longer "
                         "or cross-block flow."
                     ),
+                    # This query is deterministic over a database that does not
+                    # change during a run, so asking again returns this same answer.
+                    # Measured across saved runs it answered this way 352 times
+                    # against 79 successes, and the same pair was re-asked in every
+                    # later round. The pair is settled: record the gap in the
+                    # claim's uncertainty instead of querying it again.
+                    "final": True,
+                    "remediation": [
+                        (
+                            "Do not re-ask for this instruction pair. Record the "
+                            "unproven step in the hypothesis' missing edges, or pick "
+                            "endpoints from list_local_def_use_edges."
+                        ),
+                    ],
                     "edges": [],
                 },
             )
@@ -2163,15 +2189,22 @@ def list_call_arguments(
     role: InputRole,
     function_name_or_address: str,
     callee_name_contains: str = "",
-    include_arguments: bool = True,
+    include_arguments: bool | None = None,
     offset: int | None = None,
     limit: int | None = None,
 ) -> str:
     """List what each call in a function passes, and which local value defines it.
 
-    Pass ``include_arguments=False`` for the index alone -- one line per call, no
-    argument detail. That is the cheap form to read first on a function with many
-    calls; then call again with ``callee_name_contains`` set to the one that matters.
+    Two forms. Called with no ``callee_name_contains``, this returns the index alone
+    -- one line per call, no argument detail -- which is what to read first on a
+    function whose calls you have not seen. Naming a callee returns the argument
+    detail for those call sites.
+
+    Argument detail for every call in a function is a dump rather than a map: one
+    measured function produced 38k characters of it, which was then retained and
+    re-rendered in every later round of that candidate. So the detail follows the
+    callee you name. ``include_arguments`` overrides that default in either
+    direction when the shape of the answer, rather than its size, is what matters.
 
     This is the one step across a call boundary that the local relations cannot
     take. ``list_local_def_use_edges`` stops at the edge of a function and says so —
@@ -2220,6 +2253,12 @@ def list_call_arguments(
     if page is None:
         return _INVALID_PAGINATION
     offset, limit = page
+    # Omitted means "detail for the callee I named, index otherwise". An explicit
+    # value is honoured. None arrives both from an omitted argument and from
+    # CrewAI's MCP adapter, which forwards every optional parameter as null.
+    include_arguments = (
+        bool(callee_name_contains) if include_arguments is None else include_arguments
+    )
     callee_filter = (
         f'and callText.matches("%" + {json.dumps(callee_name_contains)} + "%")'
         if callee_name_contains

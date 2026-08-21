@@ -221,8 +221,9 @@ deterministic and has no agent key.
    `create_*_crew(...) -> tuple["Crew", "Task"]` factory that constructs its agent and
    tasks inline, calls `_agent_max_iterations()` / `_agent_verbose()` for the config
    values, and returns the crew together with the task whose `output_pydantic` holds the
-   result. Agents are built without tools: what an agent needs is expressed as typed
-   request records the pipeline executes, not as tools it calls.
+   result. Only the candidate analyst holds tools — the BinQL evidence tools, assembled by
+   `analyst_tools`. A stage that adjudicates or assembles what an earlier stage
+   established stays tool-free, so it cannot acquire or alter code evidence.
    ```python
    def create_new_crew(evidence: Any) -> tuple["Crew", "Task"]:
        from crewai import Crew, Process, Task

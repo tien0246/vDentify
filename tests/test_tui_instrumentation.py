@@ -11,9 +11,7 @@ from vdentify.runtime.candidate_observer import EventCandidatePipelineObserver
 from vdentify.schemas.models import (
     CandidateAssessment,
     CandidateRunMetrics,
-    EvidenceRequest,
     FunctionEvidencePair,
-    TargetedEvidence,
 )
 
 
@@ -77,150 +75,57 @@ def test_frontier_scope_contains_frontier_round(tmp_path):
     assert "frontier:2:candidate:stable-candidate:investigation:r1" in stream.getvalue()
 
 
-def test_targeted_work_orders_emit_paired_tool_operations(tmp_path):
-    stream = StringIO()
-    configure_event_sink(StdoutEventSink(stream))
-    request = EvidenceRequest(
-        kind="pseudocode",
-        role="before",
-        function_name_or_address="0x1000",
-        reason="Inspect the complete changed function body",
-    )
-    try:
-        observer = EventCandidatePipelineObserver(run_id="run", pipeline_group="initial")
-        pipeline = CandidatePipeline(
-            [_candidate()],
-            tmp_path / "state.json",
-            observer=observer,
-            pipeline_group="initial",
-            work_order_executor=lambda requests: [
-                TargetedEvidence(request=requests[0], payload={"status": "success"}),
-            ],
-        )
 
-        def analyze(call):
-            assessment = CandidateAssessment(
+
+
+
+def test_a_failed_tool_result_is_recorded_without_aborting_the_candidate(tmp_path):
+    """A tool that answers "I could not" is evidence about the pipeline, not a crash.
+
+    The failure has to survive into the transcript: it is what tells a later round,
+    and the report, that the question was asked and could not be answered. It used to
+    reach the event stream from the deterministic executor; the analyst makes the call
+    itself now, so the record is what carries it.
+    """
+    from vdentify.agents.llm_hooks import _record_tool_evidence
+    from vdentify.schemas.models import CandidateState
+
+    pipeline = CandidatePipeline([_candidate()], tmp_path / "state.json")
+
+    def analyze(call):
+        _record_tool_evidence(
+            "get_microcode_slice",
+            {
+                "role": "before",
+                "function_name_or_address": "function_without_microcode",
+            },
+            json.dumps({
+                "status": "failure",
+                "failure": {
+                    "reason": "microcode status is missing",
+                    "remediation": ["Withdraw unsupported value-flow claims."],
+                },
+            }),
+        )
+        return (
+            CandidateAssessment(
                 candidate_id=call.candidate.candidate_id,
                 analyses=[],
                 findings=[],
-            )
-            if call.round_number == 1:
-                assessment.evidence_requests = [request]
-            return assessment, CandidateRunMetrics()
-
-        pipeline.run(analyze)
-    finally:
-        reset_event_sink()
-
-    events = [json.loads(line) for line in stream.getvalue().splitlines()]
-    operations = [event for event in events if event["name"].startswith("operation.")]
-    assert [event["name"] for event in operations] == [
-        "operation.started",
-        "operation.completed",
-    ]
-    assert operations[0]["operation_id"] == operations[1]["operation_id"]
-    assert operations[0]["data"]["tool_name"] == "get_pseudocode"
-    assert operations[0]["data"]["arguments"]["function_name_or_address"] == "0x1000"
-    assert json.loads(operations[1]["data"]["result_preview"])["status"] == "success"
-
-
-def test_failed_targeted_work_order_closes_tool_operation(tmp_path):
-    stream = StringIO()
-    configure_event_sink(StdoutEventSink(stream))
-    request = EvidenceRequest(
-        kind="callers",
-        role="before",
-        function_name_or_address="missing_function",
-        reason="Resolve callers needed for the proposed reachability chain",
-    )
-
-    def fail_work_order(_requests):
-        raise RuntimeError("selector resolved to 0 functions")
-
-    try:
-        observer = EventCandidatePipelineObserver(run_id="run", pipeline_group="initial")
-        pipeline = CandidatePipeline(
-            [_candidate()],
-            tmp_path / "state.json",
-            observer=observer,
-            pipeline_group="initial",
-            work_order_executor=fail_work_order,
+            ),
+            CandidateRunMetrics(),
         )
 
-        def analyze(call):
-            return (
-                CandidateAssessment(
-                    candidate_id=call.candidate.candidate_id,
-                    analyses=[],
-                    findings=[],
-                    evidence_requests=[request],
-                ),
-                CandidateRunMetrics(),
-            )
+    pipeline.run(analyze)
 
-        pipeline.run(analyze)
-    finally:
-        reset_event_sink()
-
-    events = [json.loads(line) for line in stream.getvalue().splitlines()]
-    operations = [event for event in events if event["name"].startswith("operation.")]
-    assert [event["name"] for event in operations] == [
-        "operation.started",
-        "operation.failed",
-    ]
-    assert operations[0]["operation_id"] == operations[1]["operation_id"]
-    assert operations[1]["data"]["error_preview"] == "selector resolved to 0 functions"
-
-
-def test_structured_tool_failure_is_visible_without_aborting_candidate(tmp_path):
-    stream = StringIO()
-    configure_event_sink(StdoutEventSink(stream))
-    request = EvidenceRequest(
-        kind="value_flow",
-        role="before",
-        function_name_or_address="function_without_microcode",
-        reason="Verify the proposed typed source-to-sink evidence path",
+    state = pipeline.states["stable-candidate"]
+    assert state.state is not CandidateState.AGENT_ERROR
+    record = next(
+        evidence
+        for evidence in state.targeted_evidence
+        if evidence.tool_name == "get_microcode_slice"
     )
-
-    try:
-        observer = EventCandidatePipelineObserver(run_id="run", pipeline_group="initial")
-        pipeline = CandidatePipeline(
-            [_candidate()],
-            tmp_path / "state.json",
-            observer=observer,
-            pipeline_group="initial",
-            work_order_executor=lambda requests: [
-                TargetedEvidence(
-                    request=requests[0],
-                    payload={
-                        "status": "failure",
-                        "failure": {
-                            "reason": "microcode status is missing",
-                            "remediation": ["Withdraw unsupported value-flow claims."],
-                        },
-                    },
-                ),
-            ],
-        )
-
-        def analyze(call):
-            assessment = CandidateAssessment(
-                candidate_id=call.candidate.candidate_id,
-                analyses=[],
-                findings=[],
-            )
-            if call.round_number == 1:
-                assessment.evidence_requests = [request]
-            return assessment, CandidateRunMetrics()
-
-        pipeline.run(analyze)
-    finally:
-        reset_event_sink()
-
-    events = [json.loads(line) for line in stream.getvalue().splitlines()]
-    operation = next(event for event in events if event["name"] == "operation.failed")
-    assert operation["message"] == "microcode status is missing"
-    payload = json.loads(operation["data"]["result_preview"])
-    assert payload["failure"]["remediation"] == [
+    assert record.payload["failure"]["reason"] == "microcode status is missing"
+    assert record.payload["failure"]["remediation"] == [
         "Withdraw unsupported value-flow claims.",
     ]

@@ -207,7 +207,6 @@ class EventEnvelope(BaseModel):
         if is_operation and self.data.get("kind") not in {
             "llm",
             "tool",
-            "work_order",
             "checkpoint",
         }:
             msg = "operation events require a supported data.kind"

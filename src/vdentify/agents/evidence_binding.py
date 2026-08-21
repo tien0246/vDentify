@@ -203,7 +203,8 @@ def _evidence_records(
     The kind travels with the record because a function has many of them. A
     citation that named only the function matched the body, the declared types,
     and the caller listing alike, so unrelated evidence could stand behind a
-    claim about any one of them.
+    claim about any one of them. For a body record the kind is the
+    ``EvidenceReference`` kind; for a tool record it is the tool's own name.
     """
     records: list[tuple[str, str, str, str, str]] = []
     for side in (candidate.before, candidate.after):
@@ -220,14 +221,18 @@ def _evidence_records(
     for evidence in candidate.targeted_evidence:
         if not evidence.evidence_id or evidence.payload.get("status") != "success":
             continue
-        request = evidence.request
         payload = evidence.payload
+        role = evidence.arguments.get("role")
         records.append((
             evidence.evidence_id,
-            request.role,
+            role if role in {"before", "after"} else "before",
             str(payload.get("function_name", "")),
             _normalize_address(str(payload.get("function_address", ""))),
-            request.kind,
+            # The tool that produced it is what a record is a record *of*. A
+            # function owns several at once — its body, its declared types, its
+            # verified edges — and a citation naming only the function matched all
+            # of them, so evidence unrelated to the claim could stand behind it.
+            evidence.tool_name,
         ))
     return records
 

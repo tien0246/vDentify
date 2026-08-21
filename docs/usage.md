@@ -164,7 +164,7 @@ make tui VULN=<path> PATCHED=<path> [OUTPUT=<dir>] [COUNT=<n>]
 
 The sidebar is a stable workflow rather than a raw event list. System phases appear once,
 and every candidate occupies one row named after its function even when refinement creates
-multiple investigation, work-order, and classification scopes. Selecting a candidate
+multiple investigation and classification scopes. Selecting a candidate
 aggregates its rounds without mixing operations from another candidate.
 
 - Click a work unit, or focus the list with `Tab` and use the arrow keys. Press `Enter`

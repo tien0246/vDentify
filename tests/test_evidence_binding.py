@@ -5,10 +5,9 @@ from __future__ import annotations
 from vdentify.agents.evidence_binding import _matching_evidence_ids
 from vdentify.schemas.models import (
     EvidenceReference,
-    EvidenceRequest,
     FunctionEvidencePair,
     FunctionSideEvidence,
-    TargetedEvidence,
+    ToolEvidence,
 )
 
 
@@ -31,27 +30,22 @@ def _candidate() -> FunctionEvidencePair:
             ),
         ),
         targeted_evidence=[
-            TargetedEvidence(
-                request=EvidenceRequest(
-                    kind="type_context",
-                    role="before",
-                    function_name_or_address="0x1000",
-                    reason="The declared width decides whether the bound holds.",
-                ),
+            ToolEvidence(
+                tool_name="get_function_types",
+                arguments={"role": "before", "function_name_or_address": "0x1000"},
                 payload={
                     "status": "success",
                     "function_name": "parse",
                     "function_address": "0x1000",
                 },
             ),
-            TargetedEvidence(
-                request=EvidenceRequest(
-                    kind="call_chain",
-                    role="before",
-                    function_name_or_address="0x1000",
-                    related_functions=["parse", "memcpy"],
-                    reason="The proposed direct transition must be verified.",
-                ),
+            ToolEvidence(
+                tool_name="verify_call_chain",
+                arguments={
+                    "role": "before",
+                    "function_name_or_address": "0x1000",
+                    "function_names": ["parse", "memcpy"],
+                },
                 payload={
                     "status": "success",
                     "function_name": "parse",
@@ -93,7 +87,7 @@ def test_a_citation_naming_a_kind_binds_only_that_kind():
     candidate = _candidate()
     owned = _owned(candidate)
 
-    for kind in ("type_context", "call_chain", "decompiled_code"):
+    for kind in ("get_function_types", "verify_call_chain", "decompiled_code"):
         matches = _matching_evidence_ids(
             candidate, "before", "parse", "0x1000", owned, kind,
         )
@@ -105,7 +99,12 @@ def test_a_kind_the_function_does_not_own_matches_nothing():
 
     assert (
         _matching_evidence_ids(
-            candidate, "before", "parse", "0x1000", _owned(candidate), "value_flow",
+            candidate,
+            "before",
+            "parse",
+            "0x1000",
+            _owned(candidate),
+            "check_local_microcode_def_use",
         )
         == []
     )

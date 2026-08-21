@@ -160,6 +160,16 @@ class ToolTrace:
     """Evidence and usage emitted by one candidate execution context."""
 
     tool_calls: int = 0
+    records: list[Any] = field(default_factory=list)
+    """Every tool call this context made, as ``ToolEvidence``.
+
+    The analyst calls the BinQL tools itself, so this transcript is the pipeline's
+    only record of what evidence the round actually obtained. It is what later
+    rounds are shown, what provenance is attributed to, and what a checkpoint
+    restores. Typed as ``Any`` because this module is imported by the event bus
+    during CrewAI startup and must not pull the schema package in with it; every
+    element is a :class:`vdentify.schemas.models.ToolEvidence`.
+    """
     verified_direct_edges: set[tuple[str, str, str, str, str]] = field(
         default_factory=set,
     )
@@ -502,6 +512,60 @@ def _record_invalid_input_role(tool_name: str, tool_args: dict | str) -> None:
     _record_diagnostic(diagnostic)
 
 
+def _record_tool_evidence(
+    tool_name: str,
+    tool_args: dict | str,
+    output: Any,
+) -> None:
+    """Add one completed tool call to the active candidate's transcript.
+
+    Only inside a candidate context. A tool call made outside one belongs to no
+    candidate, so there is nothing to attribute it to.
+    """
+    trace = _tool_trace_context.get()
+    if trace is None:
+        return
+    from vdentify.schemas.models import ToolEvidence
+
+    match tool_args:
+        case dict() as arguments:
+            pass
+        case str() as encoded_args:
+            try:
+                decoded_args = json.loads(encoded_args)
+            except json.JSONDecodeError:
+                arguments = {"raw": encoded_args}
+            else:
+                arguments = (
+                    decoded_args if type(decoded_args) is dict else {"raw": encoded_args}
+                )
+        case _:
+            arguments = {}
+
+    # A tool that answered in something other than JSON still happened, and the
+    # round still spent an iteration on it. Recording the raw text keeps the
+    # transcript complete and lets the failure reach the report as a pipeline
+    # limitation rather than vanishing.
+    from vdentify.tools.codeql_builder import parse_json_payload
+
+    try:
+        payload = parse_json_payload(output)
+    except (TypeError, ValueError, json.JSONDecodeError):
+        payload = {
+            "status": "failure",
+            "error": "tool output was not a JSON payload",
+            "raw": _format_tool_result(output, max_len=2000),
+        }
+
+    record = ToolEvidence(
+        tool_name=tool_name,
+        arguments=arguments,
+        payload=payload,
+    )
+    with trace.lock:
+        trace.records.append(record)
+
+
 def _record_verified_direct_edges(tool_name: str, output: Any) -> None:
     """Record direct edges from the bounded CodeQL edge-verification tool."""
     if not tool_name.endswith("verify_call_chain"):
@@ -769,6 +833,7 @@ class _EventLogger:
             tool_name = event.tool_name or "?"
             _record_verified_direct_edges(tool_name, event.output)
             _record_value_flow_evidence(tool_name, event.output)
+            _record_tool_evidence(tool_name, event.tool_args, event.output)
             elapsed = (event.finished_at - event.started_at).total_seconds()
             _write_audit(
                 "tool-calls.jsonl",

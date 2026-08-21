@@ -61,76 +61,8 @@ class ExecutionError(RuntimeError):
         self.exit_code = exit_code
 
 
-_EVIDENCE_FAILURE_REMEDIATION: dict[str, tuple[str, ...]] = {
-    "pseudocode": (
-        "Use a function name, function entry address, or an address of an owned instruction.",
-        ("Use the before/after function identity from the candidate when the requested code is "
-        "paired."),
-    ),
-    "type_context": (
-        "Retry with an exact function name or entry address from the candidate evidence.",
-        "If type recovery is unavailable, preserve that limitation instead of inventing a type.",
-    ),
-    "value_flow": (
-        ("Treat unavailable value-flow data as an evidence limitation, not proof that no flow "
-        "exists."),
-        "Use get_microcode_slice to inspect local transformed operations when microcode exists.",
-        "Revise or withdraw source/sink claims that require unavailable typed def-use evidence.",
-    ),
-    "callers": (
-        "Retry with an exact function name or entry address present in the selected role.",
-    ),
-    "callees": (
-        "Retry with an exact function name or entry address present in the selected role.",
-    ),
-    "call_chain": (
-        "Provide an ordered chain containing at least two functions from the same role.",
-        "Discover missing neighbors with get_callers or get_callees before retrying verification.",
-    ),
-    "assembly_diff": (
-        "Use the paired before and after function identities from the deterministic candidate.",
-    ),
-    "microcode_slice": (
-        "Retry with an exact function identity and inspect the returned analysis status.",
-        "Use assembly when Hex-Rays microcode is unavailable; do not infer typed def-use edges.",
-    ),
-    "memory": (
-        "Use a hexadecimal virtual address or an extracted symbol from the selected role.",
-    ),
-    "address_references": (
-        "Use a hexadecimal virtual address or an extracted symbol from the selected role.",
-    ),
-}
 
 
-def _evidence_failure_payload(kind: str, payload: dict[str, Any]) -> dict[str, Any]:
-    """Preserve a tool failure and add generic recovery guidance for the analyst."""
-    tool_status = str(payload.get("status", "failure"))
-    reason = str(
-        payload.get("error")
-        or payload.get("reason")
-        or f"{kind} could not satisfy the evidence request",
-    )
-    failure_code = str(payload.get("code") or f"{kind}_{tool_status}")
-    normalized = dict(payload)
-    normalized.update(
-        {
-            "status": "failure",
-            "tool_status": tool_status,
-            "failure": {
-                "code": failure_code,
-                "reason": reason,
-                "remediation": list(
-                    _EVIDENCE_FAILURE_REMEDIATION.get(
-                        kind,
-                        ("Correct the request using identifiers present in candidate evidence.",),
-                    ),
-                ),
-                "retryable": tool_status not in {"unavailable", "unsupported"},
-            },
-        },
-    )
-    return normalized
 
 
 @contextmanager
@@ -201,8 +133,6 @@ def _runtime_scope(
 
 from vdentify.tools.codeql_builder import (
     _canonical_address,
-    call_tool,
-    parse_json_payload,
 )
 from vdentify.tools.diff_builder import (
     build_deterministic_diff_result_from_mcp,
@@ -303,26 +233,6 @@ def _resolve_classification_labels(
     ]
 
 
-def _unfulfilled_evidence_requests(
-    requests: list[Any],
-    fulfilled_evidence: list[Any],
-) -> list[Any]:
-    """Keep the requests whose exact evidence query has not been answered yet.
-
-    Identity comes from ``CandidatePipeline._request_key`` so the CLI and the
-    pipeline agree on what "the same request" means.
-    """
-    from vdentify.agents.candidate_pipeline import CandidatePipeline
-
-    fulfilled = {
-        CandidatePipeline._request_key(evidence.request)
-        for evidence in fulfilled_evidence
-    }
-    return [
-        request
-        for request in requests
-        if CandidatePipeline._request_key(request) not in fulfilled
-    ]
 
 
 def _validate_report_provenance(
@@ -499,7 +409,7 @@ def _build_report_without_findings(
         if hypothesis.evidence_status == "unresolved"
     ]
     incomplete = any(
-        assessment.conclusion == "unresolved" or assessment.evidence_requests
+        assessment.conclusion == "unresolved"
         for assessment in assessments
     )
     diagnostics: list[AnalysisDiagnostic] = []
@@ -835,7 +745,6 @@ def run_analysis(
         from vdentify.schemas.models import (
             CandidateAssessment,
             CandidateRunMetrics,
-            TargetedEvidence,
         )
         from vdentify.tools.codeql_builder import (
             _address_sort_key,
@@ -957,207 +866,6 @@ def run_analysis(
         def worker_binql_tools() -> list:
             return worker_pool.binql_tools()
 
-        def worker_binql_tools_by_name() -> dict:
-            return {tool.name: tool for tool in worker_binql_tools()}
-
-        def _normalize_selector(value: str) -> str:
-            """Reduce a model-supplied selector to one the evidence tools resolve.
-
-            The analyst sometimes emits a combined ``name@0xADDRESS`` identity
-            (both halves of the candidate scope joined), which names no function on
-            either side and returns no body. The tools resolve a bare function name
-            or a bare entry address, so an address half is preferred when present
-            and the name half is used otherwise.
-            """
-            selector = value.strip()
-            if "@" not in selector:
-                return selector
-            parts = [part.strip() for part in selector.split("@") if part.strip()]
-            for part in parts:
-                lowered = part.lower()
-                if lowered.startswith("0x") and all(
-                    character in "0123456789abcdef" for character in lowered[2:]
-                ):
-                    return part
-            return parts[0] if parts else selector
-
-        def execute_work_orders(work_orders):
-            binql_tools_by_name = worker_binql_tools_by_name()
-            results = []
-            for work_order in work_orders:
-                selector = _normalize_selector(work_order.function_name_or_address)
-                if not selector:
-                    results.append(TargetedEvidence(
-                        request=work_order,
-                        payload=_evidence_failure_payload(
-                            work_order.kind,
-                            {
-                                "status": "invalid_request",
-                                "code": "missing_selector",
-                                "reason": (
-                                    f"{work_order.kind} requires a function or address selector"
-                                ),
-                            },
-                        ),
-                    ))
-                    continue
-                if work_order.kind == "pseudocode":
-                    raw = call_tool(
-                        binql_tools_by_name["get_pseudocode"],
-                        role=work_order.role,
-                        function_name_or_address=selector,
-                    )
-                elif work_order.kind == "type_context":
-                    raw = call_tool(
-                        binql_tools_by_name["get_function_types"],
-                        role=work_order.role,
-                        function_name_or_address=selector,
-                        offset=0,
-                        limit=200,
-                    )
-                elif work_order.kind == "value_flow":
-                    raw = call_tool(
-                        binql_tools_by_name["check_local_microcode_def_use"],
-                        role=work_order.role,
-                        function_name_or_address=selector,
-                        source_instruction_address=work_order.source_instruction_address,
-                        sink_instruction_address=work_order.sink_instruction_address,
-                    )
-                elif work_order.kind == "call_arguments":
-                    raw = call_tool(
-                        binql_tools_by_name["list_call_arguments"],
-                        role=work_order.role,
-                        function_name_or_address=selector,
-                        # The index only. Argument detail for every call in a
-                        # function is a dump, not a map: one measured function
-                        # produced 38k characters of it, retained and re-rendered
-                        # every later round. The analyst narrows by callee itself,
-                        # and its own call is transient.
-                        # A bare order asks for the index; an order naming a callee
-                        # in related_functions asks what that one call receives.
-                        callee_name_contains=(
-                            work_order.related_functions[0]
-                            if work_order.related_functions
-                            else ""
-                        ),
-                        include_arguments=bool(work_order.related_functions),
-                        offset=0,
-                        limit=60 if not work_order.related_functions else 20,
-                    )
-                elif work_order.kind == "def_use_summary":
-                    raw = call_tool(
-                        binql_tools_by_name["summarize_local_def_use_edges"],
-                        role=work_order.role,
-                        function_name_or_address=selector,
-                    )
-                elif work_order.kind == "def_use_edges":
-                    raw = call_tool(
-                        binql_tools_by_name["list_local_def_use_edges"],
-                        role=work_order.role,
-                        function_name_or_address=selector,
-                        offset=0,
-                        limit=200,
-                    )
-                elif work_order.kind == "callers":
-                    raw = call_tool(
-                        binql_tools_by_name["get_callers"],
-                        role=work_order.role,
-                        function_name_or_address=selector,
-                    )
-                elif work_order.kind == "callees":
-                    raw = call_tool(
-                        binql_tools_by_name["get_callees"],
-                        role=work_order.role,
-                        function_name_or_address=selector,
-                    )
-                elif work_order.kind == "call_chain":
-                    raw = call_tool(
-                        binql_tools_by_name["verify_call_chain"],
-                        role=work_order.role,
-                        function_names=work_order.related_functions,
-                    )
-                elif work_order.kind == "call_path":
-                    # The order names the destination in related_functions; the
-                    # candidate selector is the origin, so one entry is enough.
-                    raw = call_tool(
-                        binql_tools_by_name["find_call_path"],
-                        role=work_order.role,
-                        from_function=selector,
-                        to_function=(
-                            work_order.related_functions[0]
-                            if work_order.related_functions
-                            else ""
-                        ),
-                        max_depth=work_order.max_depth or 6,
-                    )
-                elif work_order.kind == "assembly_diff":
-                    paired_selector = _normalize_selector(
-                        work_order.paired_function_name_or_address,
-                    )
-                    if not paired_selector:
-                        results.append(TargetedEvidence(
-                            request=work_order,
-                            payload=_evidence_failure_payload(
-                                work_order.kind,
-                                {
-                                    "status": "invalid_request",
-                                    "code": "missing_paired_selector",
-                                    "reason": (
-                                        "assembly_diff requires both before and after selectors"
-                                    ),
-                                },
-                            ),
-                        ))
-                        continue
-                    raw = call_tool(
-                        binql_tools_by_name["get_assembly_diff"],
-                        before_function=selector,
-                        after_function=paired_selector,
-                        context_lines=3,
-                        hunk_limit=10,
-                        hunk_offset=0,
-                    )
-                elif work_order.kind == "microcode_slice":
-                    # Honour the region the order names. Pinning offset 0 with an empty
-                    # start address returned the same first page for every order, so an
-                    # analyst that asked for a later region received the slice it had
-                    # already read and asked again: one measured candidate spent three
-                    # rounds re-requesting a widening window and grew its prompt past
-                    # 200k tokens without ever seeing the instructions it named.
-                    raw = call_tool(
-                        binql_tools_by_name["get_microcode_slice"],
-                        role=work_order.role,
-                        function_name_or_address=selector,
-                        offset=0,
-                        limit=work_order.length or 200,
-                        start_address=_normalize_selector(
-                            work_order.source_instruction_address,
-                        ),
-                    )
-                elif work_order.kind == "memory":
-                    raw = call_tool(
-                        binql_tools_by_name["read_memory"],
-                        role=work_order.role,
-                        address=selector,
-                        length=work_order.length or 64,
-                    )
-                else:
-                    raw = call_tool(
-                        binql_tools_by_name["get_address_references"],
-                        role=work_order.role,
-                        address=selector,
-                        offset=0,
-                        limit=200,
-                    )
-                payload = parse_json_payload(raw)
-                if payload.get("status") != "success":
-                    payload = _evidence_failure_payload(work_order.kind, payload)
-                results.append(TargetedEvidence(
-                    request=work_order,
-                    payload=payload,
-                ))
-            return results
-
         initial_observer = None
         if runtime_context.run_id is not None:
             from vdentify.runtime.candidate_observer import EventCandidatePipelineObserver
@@ -1172,7 +880,6 @@ def run_analysis(
             output_dir / "analysis-state.json",
             max_evidence_rounds=max(1, max_evidence_rounds),
             concurrency=candidate_concurrency,
-            work_order_executor=execute_work_orders,
             compatible_evidence_digests=frozenset({
                 evidence.source_candidate_digest,
             }),
@@ -1185,7 +892,6 @@ def run_analysis(
 
         def analyze_candidate(call: CandidateAnalysisCall):
             candidate = call.candidate
-            work_orders = call.work_orders
             selected_skill_ids = tuple(
                 skill.skill_id for skill in call.selected_skills
             )
@@ -1213,9 +919,11 @@ def run_analysis(
             if investigation is None:
                 crew, _task = create_candidate_investigation_crew(
                     candidate,
-                    work_orders,
+                    worker_binql_tools(),
+                    call.outstanding_obligations,
                     call.prior_hypotheses,
                     selected_skill_ids,
+                    frozenset(call.fresh_evidence_ids),
                 )
                 event_context = (
                     event_scope(
@@ -1303,7 +1011,6 @@ def run_analysis(
             if (
                 investigation.conclusion == "rejected"
                 and not investigation.weakness_hypotheses
-                and not investigation.evidence_requests
             ):
                 return (
                     CandidateAssessment(
@@ -1311,7 +1018,6 @@ def run_analysis(
                         analyses=[],
                         findings=[],
                         cwe_adjudications=[],
-                        evidence_requests=[],
                         weakness_hypotheses=[],
                         conclusion="rejected",
                         conclusion_reason=investigation.conclusion_reason,
@@ -1321,44 +1027,17 @@ def run_analysis(
                     ),
                     investigation_metrics,
                 )
-            investigation.evidence_requests = _unfulfilled_evidence_requests(
-                investigation.evidence_requests,
-                candidate.targeted_evidence,
-            )
-            # Gather-then-resolve: while an actionable evidence frontier remains and
-            # rounds are left, return the investigation for another evidence round
-            # rather than classifying now. This drives an unresolved hypothesis
-            # toward supported on the evidence it names, instead of asking taxonomy to
-            # judge it on an incomplete frontier and settle for insufficient_evidence.
-            # Identity and completeness stay separate: on the final round, or once the
-            # frontier is exhausted, classification runs on whatever was established.
-            # Reserve the final round for classification. Deferring whenever any
-            # request is open spent the whole budget gathering: one measured candidate
-            # ran four investigation rounds, never reached the taxonomy stage at all,
-            # and produced no finding from a hypothesis it had already named. A claim
-            # that is still gathering on the last round is classified on what it
-            # established, with the incompleteness carried in analysis_status.
-            gathering_rounds = max(1, max_evidence_rounds - 1)
-            may_gather_again = call.round_number < gathering_rounds
-            if investigation.evidence_requests and may_gather_again:
-                return (
-                    CandidateAssessment(
-                        candidate_id=investigation.candidate_id,
-                        analyses=[],
-                        findings=[],
-                        cwe_adjudications=[],
-                        evidence_requests=investigation.evidence_requests,
-                        weakness_hypotheses=investigation.weakness_hypotheses,
-                        conclusion=investigation.conclusion,
-                        conclusion_reason=investigation.conclusion_reason,
-                        conclusion_evidence_ids=investigation.conclusion_evidence_ids,
-                    ),
-                    investigation_metrics,
-                )
-            # Once the frontier is exhausted (or on the final round), CWE identity and
-            # evidence completeness are separate decisions: a finding-shaped hypothesis
-            # is classified even while unresolved, with the incompleteness preserved in
-            # analysis_status.
+            # No gather-then-resolve round any more. That step existed because
+            # gathering cost a round: the investigation named the evidence it wanted,
+            # the pipeline executed it between rounds, and classification had to wait
+            # for the next one. It cost the whole budget in one measured candidate,
+            # which ran four investigation rounds, never reached the taxonomy stage,
+            # and produced no finding from a hypothesis it had already named. The
+            # analyst now gathers inside its own iterations, so the evidence it wanted
+            # is already in hand when this returns, and classification runs on it now.
+            # CWE identity and evidence completeness stay separate decisions: a
+            # finding-shaped hypothesis is classified even while unresolved, with the
+            # incompleteness preserved in analysis_status.
             # The same predicate the classification task's label set is built from, so
             # the labels it offers and the list this resolves them against agree.
             # Labels are positional: filtering one side and not the other would attach
@@ -1376,7 +1055,6 @@ def run_analysis(
                         candidate_id=investigation.candidate_id,
                         analyses=[],
                         findings=[],
-                        evidence_requests=investigation.evidence_requests,
                         weakness_hypotheses=investigation.weakness_hypotheses,
                         conclusion=investigation.conclusion,
                         conclusion_reason=investigation.conclusion_reason,
@@ -1505,12 +1183,6 @@ def run_analysis(
                 conclusion=investigation.conclusion,
                 conclusion_reason=investigation.conclusion_reason,
                 conclusion_evidence_ids=investigation.conclusion_evidence_ids,
-                evidence_requests=list({
-                    CandidatePipeline._request_key(request): request
-                    for request in (
-                        investigation.evidence_requests
-                    )
-                }.values()),
             )
             bind_assessment_evidence(candidate, assessment)
             return (
@@ -1535,7 +1207,7 @@ def run_analysis(
             "Candidate analysis worker pool: concurrency=%d",
             candidate_concurrency,
         )
-        # Frontier expansion (below) reuses execute_work_orders / analyze_candidate,
+        # Frontier expansion (below) reuses analyze_candidate,
         # which draw BinQL connections from worker_pool. The pool must therefore stay
         # open across the initial run AND every expansion round, and be closed exactly
         # once at the end.
@@ -1801,7 +1473,6 @@ def run_analysis(
                         output_dir / f"analysis-state-expand-{depth + 1}.json",
                         max_evidence_rounds=max(1, max_evidence_rounds),
                         concurrency=candidate_concurrency,
-                        work_order_executor=execute_work_orders,
                         observer=(
                             EventCandidatePipelineObserver(
                                 run_id=runtime_context.run_id,
@@ -1912,7 +1583,7 @@ def run_analysis(
         result.pydantic.analysis_incomplete = bool(
             result.pydantic.unresolved_hypotheses
             or any(
-                assessment.conclusion == "unresolved" or assessment.evidence_requests
+                assessment.conclusion == "unresolved"
                 for assessment in all_candidate_assessments
             )
             or expansion_diagnostics
@@ -1935,9 +1606,8 @@ def run_analysis(
         finalization_metrics = {
             "elapsed_seconds": time.monotonic() - finalization_started,
             # The report writer is built with tools=[], so this is zero unless that
-            # changes. It is recorded under its own name rather than merged with the
-            # evidence executor's MCP query count.
-            "agent_tool_calls": max(
+            # changes.
+            "tool_calls": max(
                 0, get_tool_call_count() - finalization_tool_calls_before,
             ),
             "prompt_tokens": result.token_usage.prompt_tokens,
@@ -2298,22 +1968,12 @@ def execute(
                 "analysis_seconds": phase2_elapsed,
                 "total_seconds": total_elapsed,
             }
-            # evidence_queries is read back out of the pipeline aggregates rather
-            # than from a global counter: the deterministic evidence executor issues
-            # MCP queries directly, so the agent tool-call hook never sees them. The
-            # benchmark reads this block, and while the two shared one name it
-            # recorded every run's query count as zero.
-            aggregates = [execution_metrics.get("aggregate") or {}]
-            aggregates += [
-                round_metrics.get("aggregate") or {}
-                for round_metrics in (execution_metrics.get("expansion") or [])
-            ]
+            # One counter, from the tool-call hook. There is no deterministic evidence
+            # executor any more, so every MCP query this run issued was an agent tool
+            # call and the hook saw all of them. The second total came from the
+            # pipeline aggregates because the executor's queries bypassed the hook.
             execution_metrics["totals"] = {
-                "evidence_queries": sum(
-                    int(aggregate.get("evidence_queries", 0) or 0)
-                    for aggregate in aggregates
-                ),
-                "agent_tool_calls": get_tool_call_count(),
+                "tool_calls": get_tool_call_count(),
             }
             execution_metrics["llm_usage"] = get_llm_usage_summary()
             metrics_path.write_text(

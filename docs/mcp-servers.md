@@ -47,13 +47,20 @@ Each agent receives tools from the appropriate MCP server:
 |-------|------------|-------|
 | BinDiff candidate selection (deterministic) | Diff (8891) | `get_diff_summary`, `list_matched_functions`, `list_unmatched_functions` |
 | Compact evidence per candidate (deterministic) | BinQL (8892) | `compare_function_evidence_batch` |
-| Targeted evidence (deterministic executor, on the analyst's request) | BinQL (8892) | the 14 evidence tools below |
+| Targeted evidence (native `tool_calls` by the candidate analyst) | BinQL (8892) | the 14 evidence tools below |
 | Frontier expansion (deterministic) | Diff (8891) + BinQL (8892) | `list_matched_functions`, `list_unmatched_functions`, `compare_function_evidence_batch` |
 
-**No agent receives MCP tools.** The candidate analyst, the classifier, and the Evidence
-Report writer are all built with `tools=[]`. The analyst names what it needs as typed
-`EvidenceRequest` records and the deterministic executor issues the query, so the tools
-below are called by the pipeline rather than by a model.
+**One agent receives MCP tools.** The candidate analyst holds the 14 evidence tools
+below, assembled by `analyst_tools`, and calls them itself. The classifier and the
+Evidence Report writer are still built with `tools=[]`: classification is a taxonomy
+decision over a completed investigation and must not be able to acquire or alter code
+evidence, and the report writer assembles what the pipeline already established.
+
+`compare_function_evidence_batch` is withheld from the analyst even though it lives on
+the same server. It builds the paired pseudocode diff the analyst is *handed*, over any
+candidate set it is asked for, so exposing it would let the analyst rebuild its own input
+or reach a candidate outside its scope. The Diff MCP tools are orchestrator tools for
+candidate discovery and frontier expansion, and are not offered to the analyst either.
 
 Connection uses FastMCP's HTTP transport (`mcp.run(transport="http", ...)`);
 `pyproject.toml` and both server images pin `fastmcp>=2.0.0`.
@@ -223,24 +230,38 @@ caller must state them.
 ### Tools
 
 The server exposes 15 tools. One serves the compact-evidence pass; the other 14 are the
-kinds an `EvidenceRequest` can name, executed by the pipeline on the analyst's behalf. No
-agent holds any of them: there is no agent-facing allowlist any more, because there is no
-agent-facing tool list to narrow.
+candidate analyst's own tool surface, called through native `tool_calls`.
+
+Because a model chooses the arguments now, the bounds that keep one answer from filling a
+context have to live in the tools rather than in a caller:
+
+- `list_call_arguments` returns the **index** — one line per call, no argument detail —
+  unless `callee_name_contains` names a callee. Detail for every call in a function is a
+  dump rather than a map: one measured function produced 38k characters of it, retained
+  and re-rendered in every later round. `include_arguments` overrides the default in
+  either direction when the shape of the answer, rather than its size, is the point.
+- `get_microcode_slice` honours `start_address`. Without one, every call returns the same
+  first page: one measured candidate spent three rounds re-requesting a widening window
+  and grew its prompt past 200k tokens without reaching the instructions it named.
+- `check_local_microcode_def_use` marks a `not_found` answer `final: true` with explicit
+  remediation. The query is deterministic over a database that does not change during a
+  run; measured across saved runs it answered this way 352 times against 79 successes,
+  and the same pair was re-asked every later round.
 
 | Tool | Consumer |
 |------|----------|
 | `compare_function_evidence_batch` | Compact-evidence pass |
-| `read_memory` | Evidence executor |
-| `get_address_references` | Evidence executor |
-| `get_microcode_slice` | Evidence executor |
-| `get_assembly_diff` | Evidence executor |
-| `get_pseudocode` | Evidence executor |
-| `get_function_types` | Evidence executor |
-| `list_local_def_use_edges` | Evidence executor |
-| `check_local_microcode_def_use` | Evidence executor |
-| `get_callers` | Evidence executor |
-| `get_callees` | Evidence executor |
-| `verify_call_chain` | Evidence executor |
+| `read_memory` | Candidate analyst |
+| `get_address_references` | Candidate analyst |
+| `get_microcode_slice` | Candidate analyst |
+| `get_assembly_diff` | Candidate analyst |
+| `get_pseudocode` | Candidate analyst |
+| `get_function_types` | Candidate analyst |
+| `list_local_def_use_edges` | Candidate analyst |
+| `check_local_microcode_def_use` | Candidate analyst |
+| `get_callers` | Candidate analyst |
+| `get_callees` | Candidate analyst |
+| `verify_call_chain` | Candidate analyst |
 
 #### `compare_function_evidence_batch` (orchestrator)
 

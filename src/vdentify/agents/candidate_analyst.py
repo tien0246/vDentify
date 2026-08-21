@@ -54,8 +54,12 @@ CANDIDATE_ANALYST_BACKSTORY = (
     "effect must be established. Use each tool only for the relation its description "
     "guarantees; no call, control-flow, or local def-use edge proves a stronger "
     "semantic relation. Tool unavailability and bounded negative results are evidence "
-    "gaps, not proof of absence. Request only evidence that closes a named gap, and "
-    "preserve uncertainty when no available representation closes it. "
+    "gaps, not proof of absence. Call a tool only to close a gap you have named in the "
+    "claim you are holding, and preserve uncertainty when no available representation "
+    "closes it. Do not walk the call graph looking for something to find: the changed "
+    "function is already localized, and a query whose answer no current claim needs "
+    "spends the round without advancing one. A tool that already answered for a given "
+    "subject returns the same answer again; read what you have rather than asking twice. "
     f"{FUNCTION_BODY_EVIDENCE_RULE} "
     "Keep competing procedure hypotheses separate until their distinguishing proof "
     "obligations are resolved. A procedure you load stays in context for the rest of "
@@ -81,18 +85,46 @@ def candidate_analyst_prompt_contract() -> dict[str, str]:
     }
 
 
+#: BinQL tools this stage must not be given.
+#:
+#: ``compare_function_evidence_batch`` builds the deterministic candidate seed —
+#: the paired pseudocode diff the analyst is handed. Exposing it would let the
+#: analyst rebuild its own input, or reach candidates other than the one it was
+#: scoped to.
+EXCLUDED_ANALYST_TOOLS = frozenset({"compare_function_evidence_batch"})
+
+
+def analyst_tools(binql_tools: list) -> list:
+    """Return the BinQL tools the candidate analyst may call, in stable order.
+
+    Order is fixed by name so the same tool list produces the same prompt.
+    """
+    return sorted(
+        (tool for tool in binql_tools if tool.name not in EXCLUDED_ANALYST_TOOLS),
+        key=lambda tool: tool.name,
+    )
+
+
 def create_candidate_analyst(
     max_iter: int,
     verbose: bool,
+    tools: list | None = None,
 ) -> Agent:
     """Create an analyst whose context is limited to one candidate.
 
-    No tools. This stage is a planner, not a tool user: the analyst reasons over the
-    evidence it was given and names what else it needs as typed EvidenceRequest records,
-    which the pipeline executes against the MCP servers between rounds. The parameter
-    that used to carry a tool list was always passed an empty one, which made the
-    architecture look broken in the logs — every request recorded ``tools=[]`` — when it
-    was working exactly as designed.
+    The analyst calls the BinQL tools itself. What replaced was a deterministic
+    protocol: the analyst emitted typed evidence requests, and the pipeline converted
+    them to work orders, executed them against the MCP servers between rounds, and fed
+    the results back. That protocol was a tool-calling loop with extra steps — one
+    request schema, one dispatcher, one round scheduler — and the questions it could
+    express were a fixed subset of what the tools already accept.
+
+    The measured failure that motivated it was real, and is recorded below. It was not
+    caused by native tool calling; it was caused by an agent with no bound on how far
+    it could explore. The bounds now are: one candidate of scope, a fixed iteration
+    budget (``VDENTIFY_AGENT_MAX_ITERATIONS``), bounded output on every tool, and a
+    deterministic gate that names an unsupported claim back to the next round instead
+    of letting the model decide when it is finished.
 
     No planning. Enabling it swaps CrewAI's executor for the experimental one,
     which decomposes the task into steps and asks for the typed result only in a
@@ -113,7 +145,7 @@ def create_candidate_analyst(
         goal=CANDIDATE_ANALYST_GOAL,
         backstory=CANDIDATE_ANALYST_BACKSTORY,
         llm=get_llm("candidate_analyst"),
-        tools=[],
+        tools=list(tools or []),
         # No CrewAI skills tool. Exposing the catalog as a loadable tool turned each
         # round into a load loop: one measured candidate issued load_skill for the same
         # procedure thirty times and emitted no analysis, another walked all fifteen

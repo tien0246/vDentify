@@ -1,6 +1,7 @@
 """Tests for isolated candidate scheduling, scoring, and resume behavior."""
 
 import json
+import re
 import threading
 import time
 from types import SimpleNamespace
@@ -25,16 +26,35 @@ from vdentify.schemas.models import (
     CweAdjudication,
     CweChainLink,
     EvidenceReference,
-    EvidenceRequest,
     FunctionEvidencePair,
     FunctionSideEvidence,
     HypothesisRevision,
     SeverityLevel,
     StaticEvidenceStep,
-    TargetedEvidence,
+    ToolEvidence,
     VulnerabilityFinding,
     WeaknessHypothesis,
 )
+
+
+def _record_tool_call(tool_name: str, payload: dict, **arguments) -> None:
+    """Record a tool call the way the CrewAI event hook records a real one.
+
+    The analyst calls tools inside its own crew kickoff, so a test analyzer stands in
+    for that by writing to the same trace the pipeline opened around it. This goes
+    through the production recorder rather than appending to the trace directly, so a
+    change to how a payload is parsed or an absence is settled is exercised here too.
+    """
+    from vdentify.agents.llm_hooks import _record_tool_evidence
+
+    _record_tool_evidence(tool_name, arguments, json.dumps(payload))
+
+
+def _named_function(obligation: str) -> str:
+    """Return the function an unread-body obligation names."""
+    match = re.search(r"behaviour to (\S+) without", obligation)
+    assert match, obligation
+    return match.group(1)
 
 
 def _candidate(candidate_id: str = "candidate-1") -> FunctionEvidencePair:
@@ -137,11 +157,11 @@ def _verified_with_flow_claim(
     candidate_id: str = "candidate-1",
 ) -> CandidateAssessment:
     hypothesis = WeaknessHypothesis(
-        evidence_status='supported',
-        hypothesis_id='copy-overflow-hypothesis',
-        candidate_cwe_ids=['CWE-120'],
-        claim='A caller-controlled length reaches a fixed-size copy. Adjacent memory can be overwritten by the copy.',
-        evidence=['before-code-evidence'],
+        evidence_status="supported",
+        hypothesis_id="copy-overflow-hypothesis",
+        candidate_cwe_ids=["CWE-120"],
+        claim="A caller-controlled length reaches a fixed-size copy. Adjacent memory can be overwritten by the copy.",
+        evidence=["before-code-evidence"],
         identity_established=True,
     )
     return CandidateAssessment(
@@ -202,10 +222,12 @@ def test_rejected_candidate_is_checkpointed_and_not_reanalyzed(tmp_path):
 
     def analyze(call):
         nonlocal calls
-        candidate, requests = call.candidate, call.work_orders
         calls += 1
-        assert requests == ()
-        return _rejected(candidate.candidate_id), CandidateRunMetrics(total_tokens=10)
+        assert call.outstanding_obligations == ()
+        return (
+            _rejected(call.candidate.candidate_id),
+            CandidateRunMetrics(total_tokens=10),
+        )
 
     first = CandidatePipeline([_candidate()], checkpoint)
     first_results = first.run(analyze)
@@ -235,28 +257,38 @@ def test_negative_assessment_requires_semantic_evidence_review(tmp_path):
     one while turning tool gaps with no bearing on the change into lost candidates.
     """
     candidate = _semantic_candidate()
-    pipeline = CandidatePipeline(
-        [candidate],
-        tmp_path / "state.json",
-        work_order_executor=lambda requests: [
-            TargetedEvidence(request=request, payload={"status": "success"})
-            for request in requests
-        ],
-    )
+    pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
+    obligations_seen = []
 
-    pipeline.run(
-        lambda _call: (
+    def analyze(call):
+        obligations_seen.append(call.outstanding_obligations)
+        # Round one holds the rejection without reading either side's microcode, so
+        # the gate names both. Round two reads them and the rejection is accepted.
+        if call.round_number > 1:
+            for side in (candidate.before, candidate.after):
+                _record_tool_call(
+                    "get_microcode_slice",
+                    {"status": "success"},
+                    role=side.role,
+                    function_name_or_address=side.function_address,
+                )
+        return (
             _non_security_assessment(candidate.candidate_id),
             CandidateRunMetrics(total_tokens=10),
-        ),
-    )
+        )
 
+    pipeline.run(analyze)
+
+    assert obligations_seen[0] == ()
+    assert len(obligations_seen[1]) == 2
+    assert all(
+        "get_microcode_slice" in obligation for obligation in obligations_seen[1]
+    )
     assert pipeline.states[candidate.candidate_id].state is CandidateState.REJECTED
-    assert pipeline.states[candidate.candidate_id].metrics.evidence_queries == 2
     assert {
-        evidence.request.kind
+        evidence.tool_name
         for evidence in pipeline.states[candidate.candidate_id].targeted_evidence
-    } == {"microcode_slice"}
+    } == {"get_microcode_slice"}
     reportable = pipeline.reportable_assessments()
     assert len(reportable) == 1
     assert reportable[0].conclusion == "rejected"
@@ -265,60 +297,58 @@ def test_negative_assessment_requires_semantic_evidence_review(tmp_path):
 
 def test_negative_review_uses_assembly_when_microcode_is_unavailable(tmp_path):
     candidate = _semantic_candidate()
-
-    def execute(requests):
-        return [
-            TargetedEvidence(
-                request=request,
-                payload={
-                    "status": (
-                        "unavailable"
-                        if request.kind == "microcode_slice"
-                        else "success"
-                    ),
-                },
-            )
-            for request in requests
-        ]
-
     pipeline = CandidatePipeline(
         [candidate],
         tmp_path / "state.json",
         max_evidence_rounds=3,
-        work_order_executor=execute,
     )
 
-    pipeline.run(
-        lambda _call: (
+    def analyze(call):
+        if call.round_number == 1:
+            # Microcode cannot be produced for either side. That is permanent, so it
+            # is not an obligation the next round can discharge by asking again.
+            for side in (candidate.before, candidate.after):
+                _record_tool_call(
+                    "get_microcode_slice",
+                    {"status": "unavailable"},
+                    role=side.role,
+                    function_name_or_address=side.function_address,
+                )
+        elif call.round_number == 2:
+            _record_tool_call(
+                "get_assembly_diff",
+                {"status": "success"},
+                before_function=candidate.before.function_address,
+                after_function=candidate.after.function_address,
+            )
+        return (
             _non_security_assessment(candidate.candidate_id),
             CandidateRunMetrics(total_tokens=10),
-        ),
-    )
+        )
+
+    pipeline.run(analyze)
 
     state = pipeline.states[candidate.candidate_id]
     assert state.state is CandidateState.REJECTED
-    # Round 1 issues the four scoped queries; microcode comes back unavailable on
-    # both sides, so round 2 issues only the assembly-diff substitute. The failed
-    # microcode queries are not re-issued — only successful evidence is recorded as
-    # completed, so retrying would consume every remaining round.
-    assert state.metrics.evidence_queries == 3
+    # The unavailable microcode is not demanded again: an unobtainable result is
+    # settled, and re-asking would spend every remaining round on it. The assembly
+    # diff is the documented substitute, and reading it unblocks the rejection.
     assert any(
-        evidence.request.kind == "assembly_diff"
-        for evidence in state.targeted_evidence
+        evidence.tool_name == "get_assembly_diff" for evidence in state.targeted_evidence
     )
     assert (
         sum(
-            evidence.request.kind == "microcode_slice"
+            evidence.tool_name == "get_microcode_slice"
             for evidence in state.targeted_evidence
         )
         == 2
     )
 
 
-def _requirement_kinds(candidate: FunctionEvidencePair) -> set[str]:
+def _requirement_tools(candidate: FunctionEvidencePair) -> set[str]:
     return {
-        kind
-        for kind, _role, _selector, _reason in (
+        tool_name
+        for tool_name, _role, _selector, _reason in (
             CandidatePipeline._negative_review_requirements(candidate)
         )
     }
@@ -333,36 +363,28 @@ def test_unavailable_evidence_the_change_never_needed_does_not_block_rejection()
     """
     candidate = _semantic_candidate()
     candidate.targeted_evidence = [
-        TargetedEvidence(
-            request=EvidenceRequest(
-                kind="callers",
-                role="before",
-                function_name_or_address="0x00001000",
-                reason="Inspect incoming semantic context.",
-            ),
+        ToolEvidence(
+            tool_name="get_callers",
+            arguments={"role": "before", "function_name_or_address": "0x00001000"},
             payload={"status": "unsupported"},
         ),
     ]
 
-    assert "callers" not in _requirement_kinds(candidate)
+    assert "get_callers" not in _requirement_tools(candidate)
     assert not CandidatePipeline._negative_review_is_blocked(candidate)
 
 
 def test_unavailable_required_evidence_still_blocks_rejection():
     candidate = _semantic_candidate()
     candidate.targeted_evidence = [
-        TargetedEvidence(
-            request=EvidenceRequest(
-                kind="microcode_slice",
-                role="before",
-                function_name_or_address="0x00001000",
-                reason="Inspect the transformed memory operations.",
-            ),
+        ToolEvidence(
+            tool_name="get_microcode_slice",
+            arguments={"role": "before", "function_name_or_address": "0x00001000"},
             payload={"status": "unavailable"},
         ),
     ]
 
-    assert "microcode_slice" in _requirement_kinds(candidate)
+    assert "get_microcode_slice" in _requirement_tools(candidate)
     assert CandidatePipeline._negative_review_is_blocked(candidate)
 
 
@@ -379,10 +401,10 @@ class TestPriorsForRound:
         return HypothesisRevision(
             hypothesis_id=hypothesis_id,
             action=action,
-            evidence_status='supported',
-            candidate_cwe_ids=['CWE-197'],
-            claim='The cursor is narrowed before it is reused. A later write lands at the wrapped offset.',
-            evidence=['before-code-evidence'],
+            evidence_status="supported",
+            candidate_cwe_ids=["CWE-197"],
+            claim="The cursor is narrowed before it is reused. A later write lands at the wrapped offset.",
+            evidence=["before-code-evidence"],
             identity_established=True,
         )
 
@@ -526,21 +548,6 @@ class TestContractDigest:
 
         assert candidate_analysis_contract_digest() != baseline
 
-    def test_manual_version_bump_invalidates_the_cache(self, monkeypatch):
-        """The escape hatch for a semantic change the digest cannot observe."""
-        from vdentify.agents import candidate_pipeline
-        from vdentify.agents.candidate_pipeline import (
-            candidate_analysis_contract_digest,
-        )
-
-        baseline = candidate_analysis_contract_digest()
-        monkeypatch.setattr(
-            candidate_pipeline,
-            "CANDIDATE_CONTRACT_VERSION",
-            candidate_pipeline.CANDIDATE_CONTRACT_VERSION + 1,
-        )
-
-        assert candidate_analysis_contract_digest() != baseline
 
     def test_cache_is_dropped_when_the_contract_changes(self, tmp_path, monkeypatch):
         """A stale contract must not resurrect an investigation from disk."""
@@ -577,14 +584,11 @@ def test_candidate_disposition_is_derived_from_analysis_conclusion():
         candidate_id="candidate-1",
         analyses=[],
         findings=[],
-        evidence_requests=[
-            EvidenceRequest(
-                kind="type_context",
-                role="before",
-                function_name_or_address="0x1000",
-                reason="Resolve the changed object's type before classification.",
-            ),
-        ],
+        conclusion="unresolved",
+        conclusion_reason=(
+            "The declared width of the changed object is not established, so "
+            "whether the bound holds is undecided."
+        ),
     )
     assert CandidatePipeline._candidate_disposition(unresolved) == "unresolved"
     supported = _verified_with_flow_claim()
@@ -608,15 +612,13 @@ def test_investigation_cache_is_scoped_to_targeted_evidence(tmp_path):
     resumed = CandidateInvestigationCache(tmp_path / "investigations.json")
     assert resumed.get(candidate) == initial_investigation
 
-    candidate.targeted_evidence.append(TargetedEvidence(
-        request=EvidenceRequest(
-            kind="pseudocode",
-            role="before",
-            function_name_or_address="0x1000",
-            reason="Resolve the omitted operation.",
+    candidate.targeted_evidence.append(
+        ToolEvidence(
+            tool_name="get_pseudocode",
+            arguments={"role": "before", "function_name_or_address": "0x1000"},
+            payload={"status": "success"},
         ),
-        payload={"status": "success"},
-    ))
+    )
     assert resumed.get(candidate) is None
 
     refined_investigation = CandidateInvestigation(
@@ -640,78 +642,28 @@ def test_investigation_cache_is_scoped_to_targeted_evidence(tmp_path):
     assert resumed.get(candidate) is None
 
 
-def test_work_order_deduplication_reuses_complete_function_body():
-    first = EvidenceRequest(
-        kind="pseudocode",
-        role="before",
-        function_name_or_address="0x1000",
-        reason="Inspect the unresolved operation in this function.",
-    )
-    second = first.model_copy(update={"reason": "Inspect the same function body again."})
-
-    assert CandidatePipeline._dedupe_requests([first, second]) == [second]
 
 
-def test_work_order_deduplication_reuses_completed_immutable_evidence():
-    request = EvidenceRequest(
-        kind="value_flow",
-        role="before",
-        function_name_or_address="0x1000",
-        source_instruction_address="0x1010",
-        sink_instruction_address="0x1018",
-        reason="Verify whether the changed value reaches the sensitive operation.",
-    )
-    candidate = _candidate()
-    candidate.targeted_evidence = [
-        TargetedEvidence(request=request, payload={"status": "success", "edges": []}),
-    ]
-
-    assert CandidatePipeline._dedupe_requests([request], candidate) == []
 
 
-def test_work_order_deduplication_canonicalizes_candidate_name_and_address():
-    candidate = _scoped_candidate()
-    by_name = EvidenceRequest(
-        kind="value_flow",
-        role="before",
-        function_name_or_address="copy_field",
-        source_instruction_address="0x1010",
-        sink_instruction_address="0x1018",
-        reason="Inspect the candidate flow using its recovered function name.",
-    )
-    by_address = by_name.model_copy(
-        update={"function_name_or_address": "0x00001000"},
-    )
-
-    assert CandidatePipeline._dedupe_requests([by_name, by_address], candidate) == [
-        by_address,
-    ]
 
 
-def test_vague_value_flow_request_becomes_microcode_selection_work():
-    request = EvidenceRequest(
-        kind="value_flow",
-        role="before",
-        function_name_or_address="copy_field",
-        reason="Identify whether the changed value reaches the later operation.",
-    )
-
-    normalized = CandidatePipeline._normalize_requests([request])
-
-    assert len(normalized) == 1
-    assert normalized[0].kind == "microcode_slice"
 
 
 def test_source_sink_claim_requests_its_exact_local_instruction_pair():
     assessment = _verified_with_flow_claim()
     state = CandidateWorkState(candidate_id="candidate-1")
 
-    requests = CandidatePipeline._derive_provenance_work_orders(assessment, state)
+    obligations = CandidatePipeline._outstanding_obligations(
+        _candidate("candidate-1"), assessment, state,
+    )
 
-    value_flow = next(request for request in requests if request.kind == "value_flow")
-    assert value_flow.function_name_or_address == "0x1000"
-    assert value_flow.source_instruction_address == "0x1010"
-    assert value_flow.sink_instruction_address == "0x1018"
+    value_flow = next(
+        obligation
+        for obligation in obligations
+        if "check_local_microcode_def_use" in obligation
+    )
+    assert "0x1010 -> 0x1018" in value_flow
 
 
 def test_a_pair_the_def_use_query_already_answered_is_not_asked_again():
@@ -726,52 +678,17 @@ def test_a_pair_the_def_use_query_already_answered_is_not_asked_again():
     state = CandidateWorkState(candidate_id="candidate-1")
     state.value_flow_absences = [("before", "0x1000", "0x1010", "0x1018")]
 
-    requests = CandidatePipeline._derive_provenance_work_orders(assessment, state)
-
-    assert [request for request in requests if request.kind == "value_flow"] == []
-
-
-def test_the_answer_reaches_the_ledger_through_the_wrapper_the_cli_applies():
-    """The recorder reads a payload the CLI has already rewritten.
-
-    Every non-success result is wrapped before this stage: the tool's status
-    moves to ``tool_status`` and ``status`` becomes ``"failure"`` so the analyst
-    gets a reason and remediation. Matching on ``status`` therefore recorded
-    nothing in the run, only in a test that built the payload by hand — so the
-    settled pair was reordered every round exactly as before.
-    """
-    from vdentify.cli import _evidence_failure_payload
-
-    payload = _evidence_failure_payload(
-        "value_flow",
-        {
-            "status": "not_found",
-            "function_address": "0x1000",
-            "source_instruction_address": "0x1010",
-            "sink_instruction_address": "0x1018",
-        },
-    )
-    assert payload["status"] == "failure"
-    state = CandidateWorkState(candidate_id="candidate-1")
-
-    CandidatePipeline._record_targeted_provenance(
-        state,
-        [
-            TargetedEvidence(
-                request=EvidenceRequest(
-                    kind="value_flow",
-                    role="before",
-                    function_name_or_address="0x1000",
-                    source_instruction_address="0x1010",
-                    sink_instruction_address="0x1018",
-                    reason="Whether the read reaches the store decides the claim.",
-                ),
-                payload=payload,
-            ),
-        ],
+    obligations = CandidatePipeline._outstanding_obligations(
+        _candidate("candidate-1"), assessment, state,
     )
 
-    assert state.value_flow_absences == [("before", "0x1000", "0x1010", "0x1018")]
+    assert not [
+        obligation
+        for obligation in obligations
+        if "check_local_microcode_def_use" in obligation
+    ]
+
+
 
 
 def test_a_pair_the_query_answered_against_cannot_reach_verified(tmp_path):
@@ -788,10 +705,14 @@ def test_a_pair_the_query_answered_against_cannot_reach_verified(tmp_path):
     state.value_flow_absences = [("before", "0x1000", "0x1010", "0x1018")]
 
     assert CandidatePipeline._refuted_flow_findings(assessment, state) == ["0x1000"]
-    # No value_flow order remains, which is precisely why the gate stopped
+    # No value-flow obligation remains, which is precisely why the gate stopped
     # noticing that the claim was never established.
-    requests = CandidatePipeline._derive_provenance_work_orders(assessment, state)
-    assert [request for request in requests if request.kind == "value_flow"] == []
+    obligations = CandidatePipeline._outstanding_obligations(candidate, assessment, state)
+    assert not [
+        obligation
+        for obligation in obligations
+        if "check_local_microcode_def_use" in obligation
+    ]
 
 
 def test_a_pair_the_query_confirmed_is_not_treated_as_refuted(tmp_path):
@@ -818,83 +739,67 @@ def test_an_unanswered_pair_is_still_asked_after_a_different_one_settles():
     state = CandidateWorkState(candidate_id="candidate-1")
     state.value_flow_absences = [("before", "0x1000", "0x2220", "0x2228")]
 
-    requests = CandidatePipeline._derive_provenance_work_orders(assessment, state)
-
-    value_flow = next(request for request in requests if request.kind == "value_flow")
-    assert value_flow.source_instruction_address == "0x1010"
-
-
-def test_truncated_hunk_requests_complete_pseudocode():
-    candidate = _scoped_candidate()
-    candidate.pseudocode_diff_hunks = [
-        CodeDiffHunk(
-            before_start=300,
-            before_end=340,
-            after_start=305,
-            after_end=345,
-            lines=["-omitted"],
-            truncated=True,
-        ),
-    ]
-
-    requests = CandidatePipeline._derive_work_orders(candidate, _rejected())
-    code_request = next(request for request in requests if request.kind == "pseudocode")
-
-    assert code_request.function_name_or_address == "0x00001000"
-    assert "start_line" not in type(code_request).model_fields
-    assert "line_count" not in type(code_request).model_fields
-
-
-def test_unclassified_candidate_can_request_evidence_before_rejection(tmp_path):
-    request = EvidenceRequest(
-        kind="pseudocode",
-        role="before",
-        function_name_or_address="0x1000",
-        reason="The omitted operation determines whether the invariant is violated.",
+    obligations = CandidatePipeline._outstanding_obligations(
+        _candidate("candidate-1"), assessment, state,
     )
+
+    value_flow = next(
+        obligation
+        for obligation in obligations
+        if "check_local_microcode_def_use" in obligation
+    )
+    assert "0x1010 -> 0x1018" in value_flow
+
+
+
+
+def test_evidence_a_round_reads_reaches_the_next_round(tmp_path):
+    """A round's tool results are the next round's context, and are counted once."""
     calls = 0
 
     def analyze(call):
         nonlocal calls
-        candidate, requests = call.candidate, call.work_orders
+        candidate = call.candidate
         calls += 1
         if calls == 1:
-            assert requests == ()
+            assert call.candidate.targeted_evidence == []
+            _record_tool_call(
+                "get_pseudocode",
+                {"status": "success", "code": "int parse(void) { }"},
+                role="before",
+                function_name_or_address="0x1000",
+            )
+            # An unresolved claim naming a function it never read owes a body,
+            # so the candidate is not finished and a second round runs.
             return (
-                CandidateAssessment(
-                    candidate_id=candidate.candidate_id,
-                    analyses=[],
-                    findings=[],
-                    evidence_requests=[request],
+                _claim_naming(
+                    "It does not establish what sub_AAB40 writes.",
                 ),
                 CandidateRunMetrics(total_tokens=10),
             )
-        assert candidate.targeted_evidence[0].request == request
+        assert candidate.targeted_evidence[0].tool_name == "get_pseudocode"
+        assert candidate.targeted_evidence[0].payload["code"] == "int parse(void) { }"
         return _rejected(candidate.candidate_id), CandidateRunMetrics(total_tokens=10)
 
     pipeline = CandidatePipeline(
         [_candidate()],
         tmp_path / "state.json",
         max_evidence_rounds=2,
-        work_order_executor=lambda requests: [
-            TargetedEvidence(request=requests[0], payload={"status": "success"}),
-        ],
     )
 
     pipeline.run(analyze)
 
     assert calls == 2
     assert pipeline.states["candidate-1"].state is CandidateState.REJECTED
-    assert pipeline.states["candidate-1"].metrics.evidence_queries == 1
+    assert len(pipeline.states["candidate-1"].targeted_evidence) == 1
 
 
 def test_metrics_summary_aggregates_candidate_execution(tmp_path):
     pipeline = CandidatePipeline([_candidate()], tmp_path / "state.json")
 
     def analyze(call):
-        candidate, requests = call.candidate, call.work_orders
-        assert requests == ()
-        return _rejected(candidate.candidate_id), CandidateRunMetrics(
+        assert call.outstanding_obligations == ()
+        return _rejected(call.candidate.candidate_id), CandidateRunMetrics(
             prompt_tokens=120,
             completion_tokens=30,
             total_tokens=150,
@@ -906,7 +811,6 @@ def test_metrics_summary_aggregates_candidate_execution(tmp_path):
     aggregate = summary["aggregate"]
     assert aggregate["candidates"] == 1
     assert aggregate["rounds"] == 1
-    assert aggregate["evidence_queries"] == 0
     assert aggregate["prompt_tokens"] == 120
     assert aggregate["completion_tokens"] == 30
     assert aggregate["total_tokens"] == 150
@@ -922,10 +826,9 @@ def test_verified_claim_schedules_only_missing_provenance(tmp_path):
     calls = 0
 
     def analyze(call):
-        _candidate, requests = call.candidate, call.work_orders
         nonlocal calls
         calls += 1
-        assert requests == ()
+        assert call.outstanding_obligations == ()
         return _verified_with_flow_claim(), CandidateRunMetrics(total_tokens=10)
 
     pipeline = CandidatePipeline(
@@ -957,26 +860,7 @@ def test_finding_that_reverses_a_negative_review_is_supported_not_verified(tmp_p
     def analyze(call):
         return _verified_with_flow_claim(), CandidateRunMetrics(total_tokens=10)
 
-    def execute(requests):
-        return [
-            TargetedEvidence(
-                request=request,
-                payload={
-                    "status": "success",
-                    "role": "before",
-                    "function_name": request.function_name_or_address,
-                    "function_address": "0x2000",
-                    "edges": [{"source": {}, "sink": {}}],
-                },
-            )
-            for request in requests
-        ]
-
-    pipeline = CandidatePipeline(
-        [candidate],
-        tmp_path / "state.json",
-        work_order_executor=execute,
-    )
+    pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
     state = pipeline.states[candidate.candidate_id]
     state.verified_direct_edges = [
         ("before", "main", "0x2000", "copy_field", "0x1000"),
@@ -999,124 +883,38 @@ def test_finding_that_reverses_a_negative_review_is_supported_not_verified(tmp_p
 class TestUnobtainableEvidence:
     """A tool that cannot produce a record must not be asked again every round.
 
-    ``cli._evidence_failure_payload`` normalizes every failure to
-    ``status="failure"`` and records the tool's own verdict under ``tool_status``, so
-    readers that inspect ``status`` alone never see permanent unavailability.
+    Permanent unavailability is not a missed attempt. It settles the question, and a
+    rejection may rest on it where it may not rest on a transient failure.
     """
 
-    @staticmethod
-    def _normalized_failure(tool_status: str) -> dict:
-        """The exact shape `_evidence_failure_payload` produces."""
-        return {
-            "status": "failure",
-            "tool_status": tool_status,
-            "edges": [],
-            "failure": {
-                "code": f"value_flow_{tool_status}",
-                "reason": "microcode status is missing for the selected function",
-                "remediation": ["Use assembly when microcode is unavailable."],
-                "retryable": tool_status not in {"unavailable", "unsupported"},
-            },
-        }
-
-    @staticmethod
-    def _request() -> EvidenceRequest:
-        return EvidenceRequest(
-            kind="value_flow",
-            role="before",
-            function_name_or_address="copy_field",
-            source_instruction_address="0x1010",
-            sink_instruction_address="0x1018",
-            reason="Establish whether the retained pointer is later dereferenced.",
-        )
-
-    def test_normalized_unavailable_failure_is_unobtainable(self):
-        from vdentify.agents.candidate_pipeline import _evidence_unobtainable
-
-        payload = self._normalized_failure("unavailable")
-        # The outer status alone would say nothing but "failure".
-        assert payload["status"] == "failure"
-        assert _evidence_unobtainable(payload)
-
     def test_raw_unavailable_status_is_unobtainable(self):
-        """A payload that never passed through the normalizer keeps its raw status."""
         from vdentify.agents.candidate_pipeline import _evidence_unobtainable
 
         assert _evidence_unobtainable({"status": "unavailable"})
         assert _evidence_unobtainable({"status": "unsupported"})
 
-    def test_retryable_failure_is_not_unobtainable(self):
-        from vdentify.agents.candidate_pipeline import (
-            _evidence_attempt_settled,
-            _evidence_unobtainable,
-        )
 
-        payload = self._normalized_failure("error")
-        assert payload["failure"]["retryable"] is True
-        assert not _evidence_unobtainable(payload)
-        assert not _evidence_attempt_settled(payload)
 
-    def test_not_found_settles_only_the_exact_request(self):
-        from vdentify.agents.candidate_pipeline import (
-            _evidence_attempt_settled,
-            _evidence_unobtainable,
-        )
 
-        payload = self._normalized_failure("not_found")
 
-        assert not _evidence_unobtainable(payload)
-        assert _evidence_attempt_settled(payload)
-
-    def test_success_settles_the_attempt(self):
-        from vdentify.agents.candidate_pipeline import (
-            _evidence_attempt_settled,
-            _evidence_unobtainable,
-        )
-
-        assert _evidence_attempt_settled({"status": "success"})
-        assert not _evidence_unobtainable({"status": "success"})
-
-    def test_unobtainable_request_is_not_reissued(self):
-        candidate = _candidate()
-        request = self._request()
-        candidate.targeted_evidence = [
-            TargetedEvidence(
-                request=request,
-                payload=self._normalized_failure("unavailable"),
-            ),
-        ]
-
-        surviving = CandidatePipeline._dedupe_requests([request], candidate)
-
-        assert surviving == []
-
-    def test_retryable_failure_is_reissued(self):
-        """A transient failure is a missed attempt, not a settled one."""
-        candidate = _candidate()
-        request = self._request()
-        candidate.targeted_evidence = [
-            TargetedEvidence(
-                request=request,
-                payload=self._normalized_failure("error"),
-            ),
-        ]
-
-        surviving = CandidatePipeline._dedupe_requests([request], candidate)
-
-        assert [item.kind for item in surviving] == ["value_flow"]
 
     def test_negative_review_sees_the_unavailable_key(self):
         candidate = _candidate()
-        request = self._request()
         candidate.targeted_evidence = [
-            TargetedEvidence(
-                request=request,
-                payload=self._normalized_failure("unavailable"),
+            ToolEvidence(
+                tool_name="check_local_microcode_def_use",
+                arguments={
+                    "role": "before",
+                    "function_name_or_address": "copy_field",
+                    "source_instruction_address": "0x1010",
+                    "sink_instruction_address": "0x1018",
+                },
+                payload={"status": "unavailable"},
             ),
         ]
 
         assert CandidatePipeline._unavailable_evidence_keys(candidate) == {
-            ("value_flow", "before", "copy_field"),
+            ("check_local_microcode_def_use", "before", "copy_field"),
         }
 
 
@@ -1172,8 +970,8 @@ def test_supported_hypothesis_without_a_finding_retries_while_rounds_remain(tmp_
 def test_rounds_exhausted_keeps_an_assessment_that_passed_every_gate(tmp_path):
     """Running out of rounds means refinement stopped, not that findings are unsupported.
 
-    A round that classified a finding and asked one further question used to lose the
-    finding: the request kept the loop going, the rounds ran out, and the exhaustion
+    A round that classified a finding while still owing an obligation used to lose the
+    finding: the obligation kept the loop going, the rounds ran out, and the exhaustion
     branch failed the candidate unconditionally even though its assessment had already
     passed every gate.
     """
@@ -1183,61 +981,22 @@ def test_rounds_exhausted_keeps_an_assessment_that_passed_every_gate(tmp_path):
     candidate = _candidate()
 
     def analyze(call):
-        # Every round classifies a finding and still asks for one more record, so
-        # `pending` is never empty and the loop always reaches exhaustion.
-        assessment = _verified_with_flow_claim()
-        return (
-            assessment.model_copy(
-                update={
-                    "evidence_requests": [
-                        EvidenceRequest(
-                            kind="value_flow",
-                            role="before",
-                            function_name_or_address="copy_field",
-                            source_instruction_address="0x1010",
-                            sink_instruction_address="0x1018",
-                            reason="Trace the retained pointer to a later dereference.",
-                        ),
-                    ],
-                },
-            ),
-            CandidateRunMetrics(total_tokens=10),
-        )
+        # Every round classifies a finding whose value-flow claim is never
+        # established, so an obligation always remains and the loop reaches
+        # exhaustion.
+        return _verified_with_flow_claim(), CandidateRunMetrics(total_tokens=10)
 
-    def execute(requests):
-        return [
-            TargetedEvidence(
-                request=request,
-                payload={
-                    "status": "success",
-                    "role": "before",
-                    "function_name": request.function_name_or_address,
-                    "function_address": "0x2000",
-                    "edges": [{"source": {}, "sink": {}}],
-                },
-            )
-            for request in requests
-        ]
-
-    pipeline = CandidatePipeline(
-        [candidate],
-        tmp_path / "state.json",
-        work_order_executor=execute,
-    )
+    pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
     state = pipeline.states[candidate.candidate_id]
     state.verified_direct_edges = [
         ("before", "main", "0x2000", "copy_field", "0x1000"),
         ("before", "copy_field", "0x1000", "memcpy", "0x3000"),
-    ]
-    state.value_flow_paths = [
-        ("before", "copy_field", "0x1000", "0x1010", "0x1018"),
     ]
 
     pipeline.run(analyze)
 
     assert state.state is CandidateState.SUPPORTED
     assert state.failure_category == "pipeline_limitation"
-    assert state.evidence_requests
     assert any(
         code == "evidence_budget_exhausted"
         for _category, code, _message in pipeline.diagnostics()
@@ -1245,58 +1004,6 @@ def test_rounds_exhausted_keeps_an_assessment_that_passed_every_gate(tmp_path):
     assert pipeline.assessments[candidate.candidate_id].findings
 
 
-def test_resume_passes_saved_targeted_work_orders(tmp_path):
-    checkpoint = tmp_path / "state.json"
-    request = EvidenceRequest(
-        kind="type_context",
-        role="before",
-        function_name_or_address="0x1000",
-        reason="The parameter type is required to verify controllability.",
-    )
-    initial = CandidatePipeline([_candidate()], checkpoint)
-    checkpoint.write_text(
-        json.dumps(
-            {
-                "contract_digest": initial.contract_digest,
-                "evidence_digest": initial.evidence_digest,
-                "states": {
-                    "candidate-1": {
-                        "candidate_id": "candidate-1",
-                        "state": "investigating",
-                        "evidence_requests": [request.model_dump(mode="json")],
-                        "completed_work_orders": [],
-                        "failure_reason": "",
-                    },
-                },
-                "assessments": {},
-            },
-        ),
-        encoding="utf-8",
-    )
-
-    def analyze(call):
-        candidate, requests = call.candidate, call.work_orders
-        # The order is what the evidence answers, so both reach the analyst. This
-        # asserted `requests == ()` and so agreed with the defect it was named for:
-        # every prompt of every run stated that no work order had been placed.
-        assert requests == (request,)
-        assert candidate.targeted_evidence[0].request == request
-        return _rejected(candidate.candidate_id), CandidateRunMetrics(total_tokens=10)
-
-    def execute(requests):
-        assert requests == (request,)
-        return [
-            TargetedEvidence(
-                request=request,
-                payload={"status": "success", "entries": []},
-            ),
-        ]
-
-    pipeline = CandidatePipeline([_candidate()], checkpoint, work_order_executor=execute)
-    pipeline.run(analyze)
-    assert pipeline.states["candidate-1"].state is CandidateState.REJECTED
-    assert pipeline.states["candidate-1"].metrics.evidence_queries == 1
-    assert pipeline.states["candidate-1"].completed_work_orders == ["type_context:before:0x1000"]
 
 
 def test_resume_ignores_checkpoint_for_different_evidence(tmp_path):
@@ -1419,11 +1126,11 @@ def _supported_without_findings(
         findings=[],
         weakness_hypotheses=[
             WeaknessHypothesis(
-                evidence_status='supported',
-                hypothesis_id='lifetime-hypothesis',
-                candidate_cwe_ids=['CWE-416'],
-                claim='The value is held across a call that can reclaim it. A later read can reach reclaimed storage.',
-                evidence=['before-code-evidence'],
+                evidence_status="supported",
+                hypothesis_id="lifetime-hypothesis",
+                candidate_cwe_ids=["CWE-416"],
+                claim="The value is held across a call that can reclaim it. A later read can reach reclaimed storage.",
+                evidence=["before-code-evidence"],
                 identity_established=True,
             ),
         ],
@@ -1432,33 +1139,31 @@ def _supported_without_findings(
             "The changed body establishes the retention and the intervening call."
         ),
         conclusion_evidence_ids=["before-code-evidence"],
-        evidence_requests=list(evidence_requests),
     )
 
 
 def test_outstanding_requests_make_an_unclassified_hypothesis_a_limitation(tmp_path):
-    """A round that ended with the classifier still waiting is a capability gap.
+    """A round that ended on a question no tool could answer is a capability gap.
 
-    Whether any tool could have answered the request is a property of the pipeline,
-    so this must not be filed against the agent.
+    Whether any tool could have answered it is a property of the pipeline, so this
+    must not be filed against the agent.
     """
-    from vdentify.schemas.models import EvidenceRequest
-
     candidate = _candidate("candidate-1")
-    request = EvidenceRequest(
-        kind="pseudocode",
-        role="after",
-        function_name_or_address="sub_1",
-        reason="Determine whether the intervening call can reclaim the object.",
-    )
+
+    def analyze(call):
+        _record_tool_call(
+            "get_pseudocode",
+            {"status": "unavailable", "reason": "the decompiler produced no body"},
+            role="after",
+            function_name_or_address="sub_1",
+        )
+        return (
+            _supported_without_findings(call.candidate.candidate_id),
+            CandidateRunMetrics(total_tokens=10),
+        )
 
     pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
-    pipeline.run(
-        lambda call: (
-            _supported_without_findings(call.candidate.candidate_id, (request,)),
-            CandidateRunMetrics(total_tokens=10),
-        ),
-    )
+    pipeline.run(analyze)
 
     assert pipeline.states["candidate-1"].state is CandidateState.INSUFFICIENT
     codes = {code for _category, code, _message in pipeline.diagnostics()}
@@ -1493,7 +1198,7 @@ def _claim_naming(text: str) -> CandidateAssessment:
 
     The text used to live in an ``uncertainty`` field. That field is gone, and what it
     held — the semantic edges a claim has not closed — is now ``missing``, which is the
-    other half of what ``_unread_function_orders`` reads.
+    other half of what ``_unread_function_obligations`` reads.
     """
     return CandidateAssessment(
         candidate_id="candidate-1",
@@ -1530,36 +1235,32 @@ def test_a_claim_naming_an_unread_function_derives_a_body_request():
     )
     state = CandidateWorkState(candidate_id="candidate-1")
 
-    orders = CandidatePipeline._unread_function_orders(candidate, assessment, state)
+    obligations = CandidatePipeline._unread_function_obligations(
+        candidate, assessment, state,
+    )
 
-    assert [order.function_name_or_address for order in orders] == [
+    assert [_named_function(obligation) for obligation in obligations] == [
         "sub_AAB40",
         "sub_AAB30",
     ]
-    assert all(order.kind == "pseudocode" for order in orders)
+    assert all("get_pseudocode" in obligation for obligation in obligations)
 
 
 def test_a_function_already_read_is_not_requested_again():
-    from vdentify.schemas.models import TargetedEvidence
-
     candidate = _candidate("candidate-1")
     assessment = _claim_naming("The write contract of sub_AAB40 is unestablished.")
     state = CandidateWorkState(
         candidate_id="candidate-1",
         targeted_evidence=[
-            TargetedEvidence(
-                request=EvidenceRequest(
-                    kind="pseudocode",
-                    role="before",
-                    function_name_or_address="sub_AAB40",
-                    reason="Read the write helper body to establish its contract.",
-                ),
+            ToolEvidence(
+                tool_name="get_pseudocode",
+                arguments={"role": "before", "function_name_or_address": "sub_AAB40"},
                 payload={"status": "success"},
             ),
         ],
     )
 
-    assert CandidatePipeline._unread_function_orders(candidate, assessment, state) == []
+    assert CandidatePipeline._unread_function_obligations(candidate, assessment, state) == []
 
 
 def test_a_body_request_that_failed_is_asked_again():
@@ -1569,28 +1270,22 @@ def test_a_body_request_that_failed_is_asked_again():
     read, so the order was never reissued and a claim could rest on a body that
     never materialised.
     """
-    from vdentify.schemas.models import TargetedEvidence
-
     candidate = _candidate("candidate-1")
     assessment = _claim_naming("The write contract of sub_AAB40 is unestablished.")
     state = CandidateWorkState(
         candidate_id="candidate-1",
         targeted_evidence=[
-            TargetedEvidence(
-                request=EvidenceRequest(
-                    kind="pseudocode",
-                    role="before",
-                    function_name_or_address="sub_AAB40",
-                    reason="Read the write helper body to establish its contract.",
-                ),
+            ToolEvidence(
+                tool_name="get_pseudocode",
+                arguments={"role": "before", "function_name_or_address": "sub_AAB40"},
                 payload={"status": "failure", "reason": "query evaluation failed"},
             ),
         ],
     )
 
-    orders = CandidatePipeline._unread_function_orders(candidate, assessment, state)
+    obligations = CandidatePipeline._unread_function_obligations(candidate, assessment, state)
 
-    assert [order.function_name_or_address for order in orders] == ["sub_AAB40"]
+    assert [_named_function(obligation) for obligation in obligations] == ["sub_AAB40"]
 
 
 def test_a_body_the_decompiler_cannot_produce_is_not_asked_again():
@@ -1599,30 +1294,23 @@ def test_a_body_the_decompiler_cannot_produce_is_not_asked_again():
     Reissuing it every round for the rest of the candidate spends the budget on
     a question already settled.
     """
-    from vdentify.schemas.models import TargetedEvidence
-
     candidate = _candidate("candidate-1")
     assessment = _claim_naming("The write contract of sub_AAB40 is unestablished.")
     state = CandidateWorkState(
         candidate_id="candidate-1",
         targeted_evidence=[
-            TargetedEvidence(
-                request=EvidenceRequest(
-                    kind="pseudocode",
-                    role="before",
-                    function_name_or_address="sub_AAB40",
-                    reason="Read the write helper body to establish its contract.",
-                ),
+            ToolEvidence(
+                tool_name="get_pseudocode",
+                arguments={"role": "before", "function_name_or_address": "sub_AAB40"},
                 payload={
-                    "status": "failure",
-                    "tool_status": "unavailable",
+                    "status": "unavailable",
                     "reason": "decompilation failed",
                 },
             ),
         ],
     )
 
-    assert CandidatePipeline._unread_function_orders(candidate, assessment, state) == []
+    assert CandidatePipeline._unread_function_obligations(candidate, assessment, state) == []
 
 
 def test_the_candidate_own_identities_are_never_re_requested():
@@ -1632,7 +1320,7 @@ def test_the_candidate_own_identities_are_never_re_requested():
     assessment = _claim_naming(f"The truncation inside {named} is established.")
     state = CandidateWorkState(candidate_id="candidate-1")
 
-    assert CandidatePipeline._unread_function_orders(candidate, assessment, state) == []
+    assert CandidatePipeline._unread_function_obligations(candidate, assessment, state) == []
 
 
 def test_prose_that_names_no_generated_function_derives_nothing():
@@ -1643,7 +1331,7 @@ def test_prose_that_names_no_generated_function_derives_nothing():
     )
     state = CandidateWorkState(candidate_id="candidate-1")
 
-    assert CandidatePipeline._unread_function_orders(candidate, assessment, state) == []
+    assert CandidatePipeline._unread_function_obligations(candidate, assessment, state) == []
 
 
 def _candidate_with_callees(
@@ -1659,24 +1347,6 @@ def _candidate_with_callees(
     return candidate
 
 
-def test_a_body_order_names_the_side_the_function_exists_on():
-    """A patch that introduces a helper is described by naming that helper.
-
-    Ordering every cited body against the before side spent half of one measured
-    round on ``selector 'sub_X' names no function in the before binary``, and the
-    analyst then recorded the function it never read as an evidence gap that kept
-    its hypothesis unresolved.
-    """
-    candidate = _candidate_with_callees(
-        before=("sub_AA1000", "sub_AA3000"), after=("sub_AA2000", "sub_AA3000"),
-    )
-
-    assert CandidatePipeline._selector_role(candidate, "sub_AA2000") == "after"
-    assert CandidatePipeline._selector_role(candidate, "sub_AA1000") == "before"
-    # Present on both sides: the weakness claim is about the before side.
-    assert CandidatePipeline._selector_role(candidate, "sub_AA3000") == "before"
-    # Unknown to either listing: nothing justifies preferring the patched side.
-    assert CandidatePipeline._selector_role(candidate, "sub_AA9000") == "before"
 
 
 def _managed_root_state(candidate_id: str = "candidate-1") -> CandidateWorkState:
@@ -1703,7 +1373,7 @@ def test_round_must_cover_every_deterministically_selected_procedure(tmp_path):
     ]
     assessment = _verified_with_flow_claim(candidate.candidate_id)
 
-    error = CandidatePipeline._merge_round_artifacts(candidate, state, assessment)
+    error = CandidatePipeline._merge_round_artifacts(state, assessment)
     assert error == (
         "Round did not evaluate selected analysis procedures: managed-reachability-root"
     )
@@ -1714,7 +1384,7 @@ def test_round_must_cover_every_deterministically_selected_procedure(tmp_path):
     # The semantic-change gate requires the hypothesis to name the change unit it
     # explains when the candidate carries one; the fixture candidate does.
     assessment.weakness_hypotheses[0].change_ids = ["change-1"]
-    assert CandidatePipeline._merge_round_artifacts(candidate, state, assessment) == ""
+    assert CandidatePipeline._merge_round_artifacts(state, assessment) == ""
 
 
 def test_body_requests_are_capped_per_round():
@@ -1724,33 +1394,34 @@ def test_body_requests_are_capped_per_round():
     )
     state = CandidateWorkState(candidate_id="candidate-1")
 
-    orders = CandidatePipeline._unread_function_orders(candidate, assessment, state)
+    obligations = CandidatePipeline._unread_function_obligations(candidate, assessment, state)
 
-    assert len(orders) == UNREAD_FUNCTION_ORDER_LIMIT
+    assert len(obligations) == UNREAD_FUNCTION_ORDER_LIMIT
 
 
 def test_a_round_that_asks_for_something_still_owes_its_unread_bodies(tmp_path):
-    """The body-evidence obligation is not waived by the round asking for anything.
+    """A claim owes a body for every function it assigns behaviour to.
 
-    Deriving the body orders only when the round asked for nothing made the rule
-    conditional on the investigator's own request list. A measured candidate named
-    an unread function in its uncertainty and emitted one request of its own; the
-    request survived, the obligation was dropped, and that function stayed unread
-    for every remaining round.
+    The obligation used to be derived only when the round asked for nothing itself,
+    which made the rule conditional on the investigator's own request list. A
+    measured candidate named an unread function in its uncertainty and asked one
+    question of its own; its request survived, the obligation was dropped, and that
+    function stayed unread for every remaining round.
     """
     from vdentify.agents.llm_hooks import reset_tool_call_counter
 
     reset_tool_call_counter()
     candidate = _candidate()
 
-    own_request = EvidenceRequest(
-        kind="value_flow",
-        role="before",
-        function_name_or_address="copy_field",
-        reason="Determine whether the copy length reaches the destination write.",
-    )
-
     def analyze(call):
+        # The round reads one body of its own choosing. That does not discharge the
+        # obligation for the other function its claim names.
+        _record_tool_call(
+            "get_pseudocode",
+            {"status": "success", "code": "void copy_field(void) { }"},
+            role="before",
+            function_name_or_address="copy_field",
+        )
         supported = _verified_with_flow_claim()
         # The open edge names the unread function. It used to be an ``uncertainty``
         # field; that field was removed and ``missing`` carries it now. model_copy does
@@ -1771,7 +1442,6 @@ def test_a_round_that_asks_for_something_still_owes_its_unread_bodies(tmp_path):
                     "findings": [
                         supported.findings[0].model_copy(update={"verified": False}),
                     ],
-                    "evidence_requests": [own_request],
                 },
             ),
             CandidateRunMetrics(total_tokens=10),
@@ -1780,15 +1450,16 @@ def test_a_round_that_asks_for_something_still_owes_its_unread_bodies(tmp_path):
     pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
     pipeline.run(analyze)
 
-    pending = pipeline.states[candidate.candidate_id].evidence_requests
-    # Both survive: the investigator keeps the kind of evidence it asked for, and
-    # the claim still owes a body for the function it assigned behaviour to.
-    assert any(order.kind == own_request.kind for order in pending)
+    state = pipeline.states[candidate.candidate_id]
     assert any(
-        order.kind == "pseudocode"
-        and order.function_name_or_address == "sub_AAB40"
-        for order in pending
+        evidence.tool_name == "get_pseudocode" for evidence in state.targeted_evidence
     )
+    obligations = CandidatePipeline._outstanding_obligations(
+        candidate,
+        pipeline.assessments[candidate.candidate_id],
+        state,
+    )
+    assert any("sub_AAB40" in obligation for obligation in obligations)
 
 
 def test_a_gated_finding_retries_with_the_verdict_and_fresh_orders(tmp_path):
@@ -1808,13 +1479,7 @@ def test_a_gated_finding_retries_with_the_verdict_and_fresh_orders(tmp_path):
     def analyze(call):
         # Orders are executed before the call is built, so what the retry actually
         # receives is the evidence they produced.
-        calls.append((
-            call.gate_rejections,
-            tuple(
-                evidence.request.function_name_or_address
-                for evidence in call.candidate.targeted_evidence
-            ),
-        ))
+        calls.append((call.gate_rejections, call.outstanding_obligations))
         supported = _verified_with_flow_claim()
         # The open edge names the unread function. It used to be an ``uncertainty``
         # field; that field was removed and ``missing`` carries it now. model_copy does
@@ -1846,32 +1511,24 @@ def test_a_gated_finding_retries_with_the_verdict_and_fresh_orders(tmp_path):
                             },
                         ),
                     ],
-                    "evidence_requests": [],
                 },
             ),
             CandidateRunMetrics(total_tokens=10),
         )
 
-    pipeline = CandidatePipeline(
-        [candidate],
-        tmp_path / "state.json",
-        work_order_executor=lambda requests: [
-            TargetedEvidence(request=request, payload={"status": "success"})
-            for request in requests
-        ],
-    )
+    pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
     pipeline.run(analyze)
 
     assert len(calls) > 1, "a dropped finding should still buy a retry"
-    first_rejections, first_evidence = calls[0]
-    retry_rejections, retry_evidence = calls[1]
+    first_rejections, first_obligations = calls[0]
+    retry_rejections, retry_obligations = calls[1]
     # The verdict is on an answer, so the first attempt is never told about one.
     assert first_rejections == ()
+    assert first_obligations == ()
     assert any("Pillar" in reason for reason in retry_rejections)
     # The retry is not the same question again: it also carries the body the claim
     # owed, which the round that produced the rejected finding never read.
-    assert retry_evidence != first_evidence
-    assert "sub_AAB40" in retry_evidence
+    assert any("sub_AAB40" in obligation for obligation in retry_obligations)
 
 
 def _rejection(reason: str, conclusion: str = "rejected") -> CandidateAssessment:
@@ -1895,16 +1552,12 @@ def _read_body(
     selector: str,
     code: str,
     role: Literal["before", "after"] = "before",
-) -> TargetedEvidence:
-    return TargetedEvidence(
-        request=EvidenceRequest(
-            kind="pseudocode",
-            role=role,
-            function_name_or_address=selector,
-            reason="Read the body before assigning it a behaviour.",
-        ),
-        payload={"status": "success", "function_name": selector, "code": code},
-    )
+) -> ToolEvidence:
+    return ToolEvidence(
+               tool_name="get_pseudocode",
+               arguments={"role": role, "function_name_or_address": selector},
+               payload={"status": "success", "function_name": selector, "code": code},
+           )
 
 
 def test_a_rejection_naming_an_unread_function_derives_a_body_request():
@@ -1921,10 +1574,10 @@ def test_a_rejection_naming_an_unread_function_derives_a_body_request():
     )
     state = CandidateWorkState(candidate_id="candidate-1")
 
-    orders = CandidatePipeline._unread_function_orders(candidate, assessment, state)
+    obligations = CandidatePipeline._unread_function_obligations(candidate, assessment, state)
 
-    assert [order.function_name_or_address for order in orders] == ["sub_BB100"]
-    assert all(order.kind == "pseudocode" for order in orders)
+    assert [_named_function(obligation) for obligation in obligations] == ["sub_BB100"]
+    assert all("get_pseudocode" in obligation for obligation in obligations)
 
 
 def test_a_rejection_that_cites_no_function_derives_nothing():
@@ -1932,7 +1585,7 @@ def test_a_rejection_that_cites_no_function_derives_nothing():
     assessment = _rejection("The changed operation preserves the bound invariant.")
     state = CandidateWorkState(candidate_id="candidate-1")
 
-    assert CandidatePipeline._unread_function_orders(candidate, assessment, state) == []
+    assert CandidatePipeline._unread_function_obligations(candidate, assessment, state) == []
 
 
 def test_a_rejection_reading_the_helper_it_names_owes_nothing_further():
@@ -1953,16 +1606,16 @@ def test_a_rejection_reading_the_helper_it_names_owes_nothing_further():
         ],
     )
 
-    assert CandidatePipeline._unread_function_orders(candidate, assessment, state) == []
+    assert CandidatePipeline._unread_function_obligations(candidate, assessment, state) == []
 
 
 def _claim_revision(primitive: str, steps: int) -> HypothesisRevision:
     return HypothesisRevision(
-        hypothesis_id='same-claim',
-        action='support',
-        candidate_cwe_ids=['CWE-416'],
-        claim='The before side omits the temporary record. A later consumer may read reclaimed storage.',
-        evidence=['before-code-evidence'],
+        hypothesis_id="same-claim",
+        action="support",
+        candidate_cwe_ids=["CWE-416"],
+        claim="The before side omits the temporary record. A later consumer may read reclaimed storage.",
+        evidence=["before-code-evidence"],
         identity_established=True,
     )
 
@@ -2031,11 +1684,11 @@ def test_a_reachability_finding_with_a_partial_chain_survives_the_gate():
     from vdentify.schemas.models import SeverityLevel
 
     hypothesis = WeaknessHypothesis(
-        evidence_status='supported',
-        hypothesis_id='reachability-hypothesis',
-        candidate_cwe_ids=['CWE-416'],
-        claim='The before side omits the temporary record across token construction. A later consumer may read a value the runtime was free to reclaim.',
-        evidence=['before-code-evidence'],
+        evidence_status="supported",
+        hypothesis_id="reachability-hypothesis",
+        candidate_cwe_ids=["CWE-416"],
+        claim="The before side omits the temporary record across token construction. A later consumer may read a value the runtime was free to reclaim.",
+        evidence=["before-code-evidence"],
         identity_established=True,
     )
     finding = VulnerabilityFinding(
@@ -2143,10 +1796,8 @@ def test_model_supplied_evidence_ids_are_replaced_by_internal_provenance(
     )
     pipeline.run(analyze)
 
-    state = pipeline.states[candidate.candidate_id]
-    assert calls == 1
-    assert state.state is CandidateState.INSUFFICIENT
-    assert state.failure_category == "pipeline_limitation"
+    # The model cited a semantic-change identifier, which is not an evidence id.
+    # Binding replaces it with the provenance this candidate actually owns.
     assert pipeline.assessments[candidate.candidate_id].conclusion_evidence_ids == [
         "before-code-evidence",
     ]
@@ -2223,26 +1874,18 @@ def _candidate_with_tool_evidence(
     """A candidate whose successful tool evidence covers two distinct functions."""
     candidate = _semantic_candidate(candidate_id)
     candidate.targeted_evidence = [
-        TargetedEvidence(
-            request=EvidenceRequest(
-                kind="microcode_slice",
-                role="before",
-                function_name_or_address="0x00001000",
-                reason="Resolve the transformed memory operation.",
-            ),
+        ToolEvidence(
+            tool_name="get_microcode_slice",
+            arguments={"role": "before", "function_name_or_address": "0x00001000"},
             payload={
                 "status": "success",
                 "function_name": "copy_field",
                 "function_address": "0x00001000",
             },
         ),
-        TargetedEvidence(
-            request=EvidenceRequest(
-                kind="callers",
-                role="before",
-                function_name_or_address="0x00002000",
-                reason="Resolve the incoming semantic context.",
-            ),
+        ToolEvidence(
+            tool_name="get_callers",
+            arguments={"role": "before", "function_name_or_address": "0x00002000"},
             payload={
                 "status": "success",
                 "function_name": "unrelated_helper",
@@ -2459,9 +2102,7 @@ def test_omitting_a_claim_appends_a_ledger_revision_that_drops_its_findings(tmp_
         ],
     )
 
-    assert CandidatePipeline._merge_round_artifacts(
-        candidate, state, first_round,
-    ) == ""
+    assert CandidatePipeline._merge_round_artifacts(state, first_round) == ""
 
     # The round simply does not carry the claim any more. That is the withdrawal.
     second_round = CandidateAssessment(
@@ -2476,9 +2117,7 @@ def test_omitting_a_claim_appends_a_ledger_revision_that_drops_its_findings(tmp_
         ),
     )
 
-    assert CandidatePipeline._merge_round_artifacts(
-        candidate, state, second_round,
-    ) == ""
+    assert CandidatePipeline._merge_round_artifacts(state, second_round) == ""
     assert [
         (revision.hypothesis_id, revision.action)
         for revision in state.hypothesis_ledger
@@ -2585,26 +2224,10 @@ def test_scope_error_is_retried_while_evidence_rounds_remain(tmp_path):
             assessment.findings[0].function_address = "0x2000"
         return assessment, CandidateRunMetrics(total_tokens=10)
 
-    def execute(requests):
-        return [
-            TargetedEvidence(
-                request=request,
-                payload={
-                    "status": "success",
-                    "role": "before",
-                    "function_name": request.function_name_or_address,
-                    "function_address": "0x2000",
-                    "edges": [{"source": {}, "sink": {}}],
-                },
-            )
-            for request in requests
-        ]
-
     pipeline = CandidatePipeline(
         [candidate],
         tmp_path / "state.json",
         max_evidence_rounds=3,
-        work_order_executor=execute,
     )
     state = pipeline.states[candidate.candidate_id]
     state.verified_direct_edges = [
@@ -2670,12 +2293,12 @@ def _two_finding_assessment():
 def _ledger_state(*, shared_change: bool):
     state = CandidateWorkState(candidate_id="candidate-1")
     revision = HypothesisRevision(
-        hypothesis_id='strong-hypothesis',
-        action='support',
-        evidence_status='supported',
-        candidate_cwe_ids=['CWE-120'],
-        claim='A caller-controlled length reaches a fixed-size copy. Adjacent memory can be overwritten by the copy.',
-        evidence=['before-code-evidence'],
+        hypothesis_id="strong-hypothesis",
+        action="support",
+        evidence_status="supported",
+        candidate_cwe_ids=["CWE-120"],
+        claim="A caller-controlled length reaches a fixed-size copy. Adjacent memory can be overwritten by the copy.",
+        evidence=["before-code-evidence"],
         identity_established=True,
     )
     state.hypothesis_ledger = [
@@ -2937,16 +2560,12 @@ class TestPillarAbstraction:
         assert any("Pillar abstraction" in reason for reason in dropped)
 
 
-def _microcode_evidence(role: str, rows: list[dict[str, object]]) -> TargetedEvidence:
-    return TargetedEvidence(
-        request=EvidenceRequest(
-            kind="microcode_slice",
-            role=role,
-            function_name_or_address="0x0000000000001000",
-            reason="Resolve the operand the changed call consumes.",
-        ),
-        payload={"status": "success", "role": role, "instructions": rows},
-    )
+def _microcode_evidence(role: str, rows: list[dict[str, object]]) -> ToolEvidence:
+    return ToolEvidence(
+               tool_name="get_microcode_slice",
+               arguments={"role": role, "function_name_or_address": "0x0000000000001000"},
+               payload={"status": "success", "role": role, "instructions": rows},
+           )
 
 
 class TestProseAddresses:
@@ -3115,16 +2734,18 @@ def test_candidates_run_concurrently_with_deterministic_checkpoint(tmp_path):
     max_active = 0
 
     def analyze(call):
-        candidate, requests = call.candidate, call.work_orders
         nonlocal active, max_active
-        assert requests == ()
+        assert call.outstanding_obligations == ()
         with lock:
             active += 1
             max_active = max(max_active, active)
         time.sleep(0.05)
         with lock:
             active -= 1
-        return _rejected(candidate.candidate_id), CandidateRunMetrics(total_tokens=10)
+        return (
+            _rejected(call.candidate.candidate_id),
+            CandidateRunMetrics(total_tokens=10),
+        )
 
     pipeline = CandidatePipeline(candidates, checkpoint, concurrency=5)
     assessments = pipeline.run(analyze)
@@ -3245,94 +2866,10 @@ def test_agent_error_is_terminal_but_not_reportable(tmp_path):
     )
 
 
-def test_single_function_call_chain_becomes_bidirectional_discovery():
-    request = EvidenceRequest(
-        kind="call_chain",
-        role="before",
-        function_name_or_address="target",
-        related_functions=["target"],
-        reason="Verify the proposed reachability path.",
-    )
-
-    normalized = CandidatePipeline._normalize_requests([request])
-
-    assert [item.kind for item in normalized] == ["callers", "callees"]
-    assert {item.function_name_or_address for item in normalized} == {"target"}
-    assert all(item.related_functions == [] for item in normalized)
 
 
-def test_assembly_diff_uses_deterministic_candidate_pair():
-    request = EvidenceRequest(
-        kind="assembly_diff",
-        role="after",
-        function_name_or_address="0x00002000",
-        paired_function_name_or_address="",
-        reason="Inspect the machine-level delta hidden by equivalent pseudocode.",
-    )
-
-    normalized = CandidatePipeline._normalize_requests([request], _scoped_candidate())
-
-    assert len(normalized) == 1
-    assert normalized[0].role == "before"
-    assert normalized[0].function_name_or_address == "0x00001000"
-    assert normalized[0].paired_function_name_or_address == "0x00001020"
 
 
-def test_failed_evidence_is_returned_to_next_analysis_round(tmp_path):
-    request = EvidenceRequest(
-        kind="assembly_diff",
-        role="before",
-        function_name_or_address="0x1000",
-        reason="Inspect an assembly delta that needs a paired function selector.",
-    )
-    calls = 0
-
-    def return_failed_evidence(requests):
-        return [
-            TargetedEvidence(
-                request=requests[0],
-                payload={
-                    "status": "failure",
-                    "tool_status": "invalid_request",
-                    "failure": {
-                        "code": "missing_paired_selector",
-                        "reason": "assembly_diff requires both selectors",
-                        "remediation": ["Use the deterministic candidate pair."],
-                        "retryable": True,
-                    },
-                },
-            ),
-        ]
-
-    def analyze_with_recovery(call):
-        nonlocal calls
-        calls += 1
-        if calls == 1:
-            return (
-                CandidateAssessment(
-                    candidate_id=call.candidate.candidate_id,
-                    analyses=[],
-                    findings=[],
-                    evidence_requests=[request],
-                ),
-                CandidateRunMetrics(total_tokens=10),
-            )
-        assert call.candidate.targeted_evidence[0].payload["failure"]["retryable"]
-        return _rejected(call.candidate.candidate_id), CandidateRunMetrics(total_tokens=10)
-
-    pipeline = CandidatePipeline(
-        [_candidate()],
-        tmp_path / "state.json",
-        max_evidence_rounds=2,
-        work_order_executor=return_failed_evidence,
-    )
-
-    pipeline.run(analyze_with_recovery)
-
-    state = pipeline.states["candidate-1"]
-    assert calls == 2
-    assert state.state is CandidateState.REJECTED
-    assert state.completed_work_orders == []
 
 
 def test_insufficient_assessment_is_not_reportable(tmp_path):
@@ -3366,15 +2903,9 @@ def test_unscheduled_candidate_still_blocks_finalization(tmp_path):
 
 def test_last_valid_assessment_survives_later_agent_output_error(tmp_path):
     calls = 0
+    # The finding's value-flow claim is never established, so round one leaves an
+    # obligation open and a second round runs.
     assessment = _verified_with_flow_claim()
-    assessment.evidence_requests = [
-        EvidenceRequest(
-            kind="pseudocode",
-            role="before",
-            function_name_or_address="copy_field",
-            reason="Inspect the complete changed function.",
-        ),
-    ]
 
     def analyze(call):
         nonlocal calls
@@ -3383,16 +2914,7 @@ def test_last_valid_assessment_survives_later_agent_output_error(tmp_path):
             return assessment, CandidateRunMetrics(total_tokens=10)
         raise ValueError("invalid structured output")
 
-    pipeline = CandidatePipeline(
-        [_candidate()],
-        tmp_path / "state.json",
-        work_order_executor=lambda requests: [
-            TargetedEvidence(
-                request=requests[0],
-                payload={"status": "success", "lines": ["return value;"]},
-            ),
-        ],
-    )
+    pipeline = CandidatePipeline([_candidate()], tmp_path / "state.json")
 
     assert pipeline.run(analyze) == [assessment]
     # The accepted round-1 assessment keeps the terminal state its own gates earn
@@ -3410,16 +2932,7 @@ def test_last_valid_assessment_survives_a_later_round_whose_findings_are_all_dro
     monkeypatch,
 ):
     accepted = _verified_with_flow_claim()
-    accepted.evidence_requests = [
-        EvidenceRequest(
-            kind="pseudocode",
-            role="before",
-            function_name_or_address="copy_field",
-            reason="Inspect the complete changed function.",
-        ),
-    ]
     rejected_round = accepted.model_copy(deep=True)
-    rejected_round.evidence_requests = []
     rejected_round.findings[0].confidence = 1.0
     rejected_round.findings[0].root_cause = "DROP_THIS otherwise well-formed finding"
 
@@ -3445,13 +2958,6 @@ def test_last_valid_assessment_survives_a_later_round_whose_findings_are_all_dro
         [_candidate()],
         tmp_path / "state.json",
         max_evidence_rounds=2,
-        work_order_executor=lambda requests: [
-            TargetedEvidence(
-                request=request,
-                payload={"status": "success", "code": "return value;"},
-            )
-            for request in requests
-        ],
     )
 
     result = pipeline.run(analyze)
@@ -3462,43 +2968,6 @@ def test_last_valid_assessment_survives_a_later_round_whose_findings_are_all_dro
     assert pipeline.states["candidate-1"].failure_category == "agent_error"
 
 
-def test_repeated_targeted_evidence_stops_without_another_llm_round(tmp_path):
-    candidate = _candidate()
-    request = EvidenceRequest(
-        kind="pseudocode",
-        role="before",
-        function_name_or_address="copy_field",
-        reason="Inspect the complete changed operation before adjudication.",
-    )
-    repeated = TargetedEvidence(
-        request=request,
-        payload={
-            "status": "failure",
-            "error_code": "function_selector_not_found",
-        },
-    )
-    pipeline = CandidatePipeline(
-        [candidate],
-        tmp_path / "state.json",
-        work_order_executor=lambda _requests: [repeated],
-    )
-    state = pipeline.states[candidate.candidate_id]
-    state.evidence_requests = [request]
-    state.targeted_evidence = [repeated]
-    state.evidence_ids = [repeated.evidence_id]
-    candidate.targeted_evidence = [repeated]
-    analysis_calls = 0
-
-    def analyze(_call):
-        nonlocal analysis_calls
-        analysis_calls += 1
-        return _rejected(), CandidateRunMetrics()
-
-    pipeline.run(analyze)
-
-    assert analysis_calls == 0
-    assert state.state is CandidateState.INSUFFICIENT
-    assert state.failure_reason == "Targeted work orders returned no new evidence"
 
 
 def test_missing_direct_value_flow_does_not_drop_a_supported_finding(tmp_path):
@@ -3509,47 +2978,43 @@ def test_missing_direct_value_flow_does_not_drop_a_supported_finding(tmp_path):
     assessment.findings[0].call_chain = []
     assessment.findings[0].edge_evidence = []
     calls = 0
-    value_flow_requests: list[EvidenceRequest] = []
 
-    def analyze(_call):
+    def analyze(call):
         nonlocal calls
         calls += 1
-        return assessment, CandidateRunMetrics()
-
-    def execute(requests):
-        results: list[TargetedEvidence] = []
-        for request in requests:
-            if request.kind == "value_flow":
-                value_flow_requests.append(request)
-                payload = {
-                    "status": "failure",
-                    "tool_status": "not_found",
+        if calls == 1:
+            # The query answers, and answers against the claim: no direct same-block
+            # edge connects the pair. That settles it, so it is not asked again.
+            _record_tool_call(
+                "check_local_microcode_def_use",
+                {
+                    "status": "not_found",
+                    "role": "before",
+                    "function_name": "copy_field",
+                    "function_address": "0x1000",
+                    "source_instruction_address": "0x1010",
+                    "sink_instruction_address": "0x1018",
                     "edges": [],
-                    "failure": {
-                        "code": "value_flow_not_found",
-                        "reason": "No direct same-block def-use edge connects the pair.",
-                        "remediation": ["Inspect a different local relation if needed."],
-                        "retryable": True,
-                    },
-                }
-            else:
-                payload = {"status": "success", "rows": []}
-            results.append(TargetedEvidence(request=request, payload=payload))
-        return results
+                },
+                role="before",
+                function_name_or_address="copy_field",
+                source_instruction_address="0x1010",
+                sink_instruction_address="0x1018",
+            )
+        return assessment, CandidateRunMetrics()
 
     pipeline = CandidatePipeline(
         [candidate],
         tmp_path / "state.json",
         max_evidence_rounds=3,
-        work_order_executor=execute,
     )
     pipeline.run(analyze)
 
-    # The direct flow miss settles its exact request. The candidate has no type-based
-    # claim, so the fallback must not spend another round on unrelated type context.
-    assert calls == 2
-    assert len(value_flow_requests) == 1
-    assert pipeline.states[candidate.candidate_id].state is CandidateState.SUPPORTED
+    state = pipeline.states[candidate.candidate_id]
+    # The settled absence produces no further obligation, so the finding — which does
+    # not claim the edge — is kept rather than being held open on a closed question.
+    assert not CandidatePipeline._outstanding_obligations(candidate, assessment, state)
+    assert state.state is CandidateState.SUPPORTED
     assert pipeline.reportable_assessments() == [assessment]
 
 
@@ -3653,64 +3118,10 @@ def test_same_cwe_at_same_sink_is_one_reportable_finding():
     assert len(merged.cwe_adjudications) == 1
 
 
-def test_supported_local_finding_does_not_force_type_context():
-    assessment = _verified_with_flow_claim()
-    finding = assessment.findings[0]
-    finding.source_function = None
-    finding.sink_function = None
-    finding.source_instruction_address = None
-    finding.sink_instruction_address = None
-    finding.call_chain = []
-    finding.edge_evidence = []
-
-    assert CandidatePipeline._derive_work_orders(_candidate(), assessment) == []
 
 
-def test_partial_endpoint_claim_requests_the_def_use_edges_that_name_the_pair():
-    """One named endpoint has to lead to the tool that supplies the missing one.
-
-    ``check_local_microcode_def_use`` is the only source of value-flow corroboration
-    and it requires both instruction addresses, so a finding naming a sink without a
-    source can never derive a ``value_flow`` request and its claim is downgraded
-    unproven. Runs showed the consequence: ``list_local_def_use_edges`` was never
-    requested while the claim was dropped on nearly every finding. Enumerating the
-    edges is what the def-use tool itself directs a caller to do first.
-    """
-    assessment = _verified_with_flow_claim()
-    finding = assessment.findings[0]
-    finding.source_function = None
-    finding.source_instruction_address = None
-    finding.sink_function = "sink"
-    finding.sink_instruction_address = "0x401020"
-    finding.call_chain = []
-    finding.edge_evidence = []
-
-    requests = CandidatePipeline._derive_work_orders(_candidate(), assessment)
-
-    kinds = [request.kind for request in requests]
-    assert "def_use_edges" in kinds
-    # The pair is still unknown, so nothing may claim confirmation yet.
-    assert "value_flow" not in kinds
 
 
-def test_complete_endpoint_pair_still_requests_value_flow_confirmation():
-    """A finding carrying both addresses must go straight to the confirming tool."""
-    assessment = _verified_with_flow_claim()
-    finding = assessment.findings[0]
-    finding.source_function = "source"
-    finding.source_instruction_address = "0x401000"
-    finding.sink_function = "sink"
-    finding.sink_instruction_address = "0x401020"
-    finding.call_chain = []
-    finding.edge_evidence = []
-
-    kinds = [
-        request.kind
-        for request in CandidatePipeline._derive_work_orders(_candidate(), assessment)
-    ]
-
-    assert "value_flow" in kinds
-    assert "def_use_edges" not in kinds
 
 
 def test_explicit_evidence_backed_refutation_removes_prior_finding():
@@ -3721,11 +3132,11 @@ def test_explicit_evidence_backed_refutation_removes_prior_finding():
         candidate_id="candidate-1",
         hypothesis_ledger=[
             HypothesisRevision(
-                hypothesis_id='hypothesis-1',
-                action='refute',
-                candidate_cwe_ids=['CWE-120'],
-                claim='Bounded copy operation. No out-of-bounds access is reachable.',
-                evidence=['new-static-evidence'],
+                hypothesis_id="hypothesis-1",
+                action="refute",
+                candidate_cwe_ids=["CWE-120"],
+                claim="Bounded copy operation. No out-of-bounds access is reachable.",
+                evidence=["new-static-evidence"],
                 identity_established=True,
             ),
         ],
@@ -3741,12 +3152,12 @@ def test_supported_gate_requires_primitive_chain_and_cwe_adjudication(tmp_path):
     pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
     state = pipeline.states[candidate.candidate_id]
     hypothesis = WeaknessHypothesis(
-        evidence_status='supported',
-        hypothesis_id='hypothesis-1',
-        action='support',
-        candidate_cwe_ids=['CWE-787', 'CWE-120'],
-        claim='The changed copy length bypasses the destination bound. Adjacent object state can be overwritten.',
-        evidence=['before-code-evidence'],
+        evidence_status="supported",
+        hypothesis_id="hypothesis-1",
+        action="support",
+        candidate_cwe_ids=["CWE-787", "CWE-120"],
+        claim="The changed copy length bypasses the destination bound. Adjacent object state can be overwritten.",
+        evidence=["before-code-evidence"],
         identity_established=True,
     )
     finding = _verified_with_flow_claim().findings[0]
@@ -3773,7 +3184,6 @@ def test_supported_gate_requires_primitive_chain_and_cwe_adjudication(tmp_path):
     )
 
     assert CandidatePipeline._merge_round_artifacts(
-        candidate,
         state,
         assessment,
     ) == ""
@@ -3784,12 +3194,12 @@ def test_cwe_adjudication_must_compare_every_hypothesis_alternative(tmp_path):
     candidate = _semantic_candidate()
     pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
     hypothesis = WeaknessHypothesis(
-        evidence_status='supported',
-        hypothesis_id='hypothesis-1',
-        action='support',
-        candidate_cwe_ids=['CWE-787', 'CWE-120'],
-        claim='The changed copy length bypasses the destination bound. Adjacent object state can be overwritten.',
-        evidence=['before-code-evidence'],
+        evidence_status="supported",
+        hypothesis_id="hypothesis-1",
+        action="support",
+        candidate_cwe_ids=["CWE-787", "CWE-120"],
+        claim="The changed copy length bypasses the destination bound. Adjacent object state can be overwritten.",
+        evidence=["before-code-evidence"],
         identity_established=True,
     )
     finding = _verified_with_flow_claim().findings[0]
@@ -3815,7 +3225,6 @@ def test_cwe_adjudication_must_compare_every_hypothesis_alternative(tmp_path):
     )
 
     error = CandidatePipeline._merge_round_artifacts(
-        candidate,
         pipeline.states[candidate.candidate_id],
         assessment,
     )
@@ -3843,12 +3252,12 @@ def test_classified_cwe_may_be_a_taxonomy_relative_of_the_hypothesis_seeds(tmp_p
     candidate = _semantic_candidate()
     pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
     hypothesis = WeaknessHypothesis(
-        evidence_status='supported',
-        hypothesis_id='hypothesis-1',
-        action='support',
-        candidate_cwe_ids=['CWE-787', 'CWE-120'],
-        claim='The changed copy length bypasses the destination bound. Adjacent stack state can be overwritten.',
-        evidence=['before-code-evidence'],
+        evidence_status="supported",
+        hypothesis_id="hypothesis-1",
+        action="support",
+        candidate_cwe_ids=["CWE-787", "CWE-120"],
+        claim="The changed copy length bypasses the destination bound. Adjacent stack state can be overwritten.",
+        evidence=["before-code-evidence"],
         identity_established=True,
     )
     finding = _verified_with_flow_claim().findings[0]
@@ -3876,7 +3285,6 @@ def test_classified_cwe_may_be_a_taxonomy_relative_of_the_hypothesis_seeds(tmp_p
     )
 
     assert CandidatePipeline._merge_round_artifacts(
-        candidate,
         pipeline.states[candidate.candidate_id],
         assessment,
     ) == ""
@@ -3886,12 +3294,12 @@ def test_supported_terminal_rejects_an_unrelated_selected_cwe(tmp_path):
     candidate = _semantic_candidate()
     pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
     hypothesis = WeaknessHypothesis(
-        evidence_status='supported',
-        hypothesis_id='hypothesis-1',
-        chain_terminal_cwe_id='CWE-787',
-        candidate_cwe_ids=['CWE-787', 'CWE-805'],
-        claim='The changed base mismatch reaches the destination write. The write exceeds the destination object extent.',
-        evidence=['before-code-evidence'],
+        evidence_status="supported",
+        hypothesis_id="hypothesis-1",
+        chain_terminal_cwe_id="CWE-787",
+        candidate_cwe_ids=["CWE-787", "CWE-805"],
+        claim="The changed base mismatch reaches the destination write. The write exceeds the destination object extent.",
+        evidence=["before-code-evidence"],
         identity_established=True,
     )
     finding = _verified_with_flow_claim().findings[0]
@@ -3915,7 +3323,6 @@ def test_supported_terminal_rejects_an_unrelated_selected_cwe(tmp_path):
     )
 
     error = CandidatePipeline._merge_round_artifacts(
-        candidate,
         pipeline.states[candidate.candidate_id],
         assessment,
     )
@@ -3929,12 +3336,12 @@ def test_supported_terminal_allows_an_established_specialization(tmp_path):
     candidate = _semantic_candidate()
     pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
     hypothesis = WeaknessHypothesis(
-        evidence_status='supported',
-        hypothesis_id='hypothesis-1',
-        chain_terminal_cwe_id='CWE-787',
-        candidate_cwe_ids=['CWE-787', 'CWE-122'],
-        claim='The changed length reaches a heap-backed destination write. The write exceeds the heap allocation extent.',
-        evidence=['before-code-evidence'],
+        evidence_status="supported",
+        hypothesis_id="hypothesis-1",
+        chain_terminal_cwe_id="CWE-787",
+        candidate_cwe_ids=["CWE-787", "CWE-122"],
+        claim="The changed length reaches a heap-backed destination write. The write exceeds the heap allocation extent.",
+        evidence=["before-code-evidence"],
         identity_established=True,
     )
     finding = _verified_with_flow_claim().findings[0]
@@ -3958,7 +3365,6 @@ def test_supported_terminal_allows_an_established_specialization(tmp_path):
     )
 
     assert CandidatePipeline._merge_round_artifacts(
-        candidate,
         pipeline.states[candidate.candidate_id],
         assessment,
     ) == ""
@@ -3969,12 +3375,12 @@ def test_non_seed_cwe_still_must_compare_every_seed_alternative(tmp_path):
     candidate = _semantic_candidate()
     pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
     hypothesis = WeaknessHypothesis(
-        evidence_status='supported',
-        hypothesis_id='hypothesis-1',
-        action='support',
-        candidate_cwe_ids=['CWE-787', 'CWE-120'],
-        claim='The changed copy length bypasses the destination bound. Adjacent stack state can be overwritten.',
-        evidence=['before-code-evidence'],
+        evidence_status="supported",
+        hypothesis_id="hypothesis-1",
+        action="support",
+        candidate_cwe_ids=["CWE-787", "CWE-120"],
+        claim="The changed copy length bypasses the destination bound. Adjacent stack state can be overwritten.",
+        evidence=["before-code-evidence"],
         identity_established=True,
     )
     finding = _verified_with_flow_claim().findings[0]
@@ -4001,7 +3407,6 @@ def test_non_seed_cwe_still_must_compare_every_seed_alternative(tmp_path):
     )
 
     assert CandidatePipeline._merge_round_artifacts(
-        candidate,
         pipeline.states[candidate.candidate_id],
         assessment,
     ) == (
@@ -4021,12 +3426,12 @@ def test_a_chain_layer_is_not_an_uncompared_alternative(tmp_path):
     candidate = _semantic_candidate()
     pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
     hypothesis = WeaknessHypothesis(
-        evidence_status='supported',
-        hypothesis_id='hypothesis-1',
-        action='support',
-        candidate_cwe_ids=['CWE-1284', 'CWE-131', 'CWE-787', 'CWE-120'],
-        claim='Repeated modifiers are counted inconsistently for the offset. The constructed rule line is written beyond its buffer.',
-        evidence=['before-code-evidence'],
+        evidence_status="supported",
+        hypothesis_id="hypothesis-1",
+        action="support",
+        candidate_cwe_ids=["CWE-1284", "CWE-131", "CWE-787", "CWE-120"],
+        claim="Repeated modifiers are counted inconsistently for the offset. The constructed rule line is written beyond its buffer.",
+        evidence=["before-code-evidence"],
         identity_established=True,
     )
     finding = _verified_with_flow_claim().findings[0]
@@ -4073,7 +3478,6 @@ def test_a_chain_layer_is_not_an_uncompared_alternative(tmp_path):
     )
 
     assert CandidatePipeline._merge_round_artifacts(
-        candidate,
         pipeline.states[candidate.candidate_id],
         assessment,
     ) == ""
@@ -4090,12 +3494,12 @@ def test_a_lifetime_reading_needs_no_root_cause_invented_for_it(tmp_path):
     candidate = _semantic_candidate()
     pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
     hypothesis = WeaknessHypothesis(
-        evidence_status='supported',
-        hypothesis_id='hypothesis-1',
-        action='support',
-        candidate_cwe_ids=['CWE-416', 'CWE-415'],
-        claim='The changed path reclaims the object before the later use. The reclaimed object is read through the stale reference.',
-        evidence=['before-code-evidence'],
+        evidence_status="supported",
+        hypothesis_id="hypothesis-1",
+        action="support",
+        candidate_cwe_ids=["CWE-416", "CWE-415"],
+        claim="The changed path reclaims the object before the later use. The reclaimed object is read through the stale reference.",
+        evidence=["before-code-evidence"],
         identity_established=True,
     )
     finding = _verified_with_flow_claim().findings[0]
@@ -4130,7 +3534,6 @@ def test_a_lifetime_reading_needs_no_root_cause_invented_for_it(tmp_path):
     )
 
     assert CandidatePipeline._merge_round_artifacts(
-        candidate,
         pipeline.states[candidate.candidate_id],
         assessment,
     ) == ""
@@ -4144,12 +3547,12 @@ def test_a_seed_outside_the_chain_is_still_owed_a_rejection(tmp_path):
     candidate = _semantic_candidate()
     pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
     hypothesis = WeaknessHypothesis(
-        evidence_status='supported',
-        hypothesis_id='hypothesis-1',
-        action='support',
-        candidate_cwe_ids=['CWE-1284', 'CWE-787', 'CWE-120'],
-        claim='Repeated modifiers are counted inconsistently for the offset. The constructed rule line is written beyond its buffer.',
-        evidence=['before-code-evidence'],
+        evidence_status="supported",
+        hypothesis_id="hypothesis-1",
+        action="support",
+        candidate_cwe_ids=["CWE-1284", "CWE-787", "CWE-120"],
+        claim="Repeated modifiers are counted inconsistently for the offset. The constructed rule line is written beyond its buffer.",
+        evidence=["before-code-evidence"],
         identity_established=True,
     )
     finding = _verified_with_flow_claim().findings[0]
@@ -4189,7 +3592,6 @@ def test_a_seed_outside_the_chain_is_still_owed_a_rejection(tmp_path):
     )
 
     assert CandidatePipeline._merge_round_artifacts(
-        candidate,
         pipeline.states[candidate.candidate_id],
         assessment,
     ) == (
@@ -4202,12 +3604,12 @@ def test_overlapping_supported_hypotheses_cannot_emit_two_findings(tmp_path):
     pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
     hypotheses = [
         WeaknessHypothesis(
-            evidence_status='supported',
-            hypothesis_id=f'hypothesis-{index}',
-            action='support',
+            evidence_status="supported",
+            hypothesis_id=f"hypothesis-{index}",
+            action="support",
             candidate_cwe_ids=[cwe_id],
-            claim='The destination must remain within its allocated object.',
-            evidence=['before-code-evidence'],
+            claim="The destination must remain within its allocated object.",
+            evidence=["before-code-evidence"],
             identity_established=True,
         )
         for index, operation, primitive, effect, cwe_id in (
@@ -4256,7 +3658,7 @@ def test_overlapping_supported_hypotheses_cannot_emit_two_findings(tmp_path):
     )
     state = pipeline.states[candidate.candidate_id]
 
-    assert CandidatePipeline._merge_round_artifacts(candidate, state, assessment) == ""
+    assert CandidatePipeline._merge_round_artifacts(state, assessment) == ""
     assert not CandidatePipeline._supported_gate_satisfied(assessment, state)
 
 
@@ -4515,18 +3917,15 @@ def test_evidence_builder_isolates_matched_pairs_without_codeql_identity():
     assert bundle.unresolved_identities[0].selector == "0x2000"
 
 
-def _callers_evidence(selector: str, callers: tuple[tuple[str, str], ...]) -> TargetedEvidence:
-    return TargetedEvidence(
-        request=EvidenceRequest(
-            kind="callers",
-            role="before",
-            function_name_or_address=selector,
-            reason="Establish the incoming context for the recorded state.",
-        ),
+def _callers_evidence(selector: str, callers: tuple[tuple[str, str], ...]) -> ToolEvidence:
+    return ToolEvidence(
+        tool_name="get_callers",
+        arguments={"role": "before", "function_name_or_address": selector},
         payload={
             "status": "success",
             "edges": [
-                {"caller": name, "caller_address": address} for name, address in callers
+                {"caller": name, "caller_address": address}
+                for name, address in callers
             ],
         },
     )
@@ -4550,108 +3949,34 @@ def test_records_with_no_stated_chain_edge_still_compete():
     assert not CandidatePipeline._is_chain_linked_cwe("CWE-20", "CWE-787")
 
 
-def _call_index_evidence(holder: str, calls: tuple[str, ...]) -> TargetedEvidence:
-    return TargetedEvidence(
-        request=EvidenceRequest(
-            kind="call_arguments",
-            role="before",
-            function_name_or_address=holder,
-            reason="Index the calls this function makes.",
-        ),
+def _call_index_evidence(holder: str, calls: tuple[str, ...]) -> ToolEvidence:
+    return ToolEvidence(
+        tool_name="list_call_arguments",
+        arguments={"role": "before", "function_name_or_address": holder},
         payload={
             "status": "success",
-            "call_sites": [{"call_address": f"0x{i:x}", "call": text}
-                           for i, text in enumerate(calls)],
+            "call_sites": [
+                {"call_address": f"0x{index:x}", "call": text}
+                for index, text in enumerate(calls)
+            ],
         },
     )
 
 
-def _failed_evidence(kind: str, role: str, selector: str) -> TargetedEvidence:
-    return TargetedEvidence(
-        request=EvidenceRequest(
-            kind=kind, role=role, function_name_or_address=selector,
-            reason="Read the body this claim names.",
-        ),
-        payload={
-            "status": "failure",
-            # The code the server states this with. Without it the payload is
-            # just "something went wrong", which does not establish that the
-            # side has no such function.
-            "error_code": "function_selector_not_found",
-            "reason": f"selector '{selector}' names no function in the {role} binary",
-        },
-    )
 
 
-def _unreadable_evidence(kind: str, role: str, selector: str) -> TargetedEvidence:
-    """A failure that says nothing about whether the function exists."""
-    return TargetedEvidence(
-        request=EvidenceRequest(
-            kind=kind, role=role, function_name_or_address=selector,
-            reason="Read the body this claim names.",
-        ),
-        payload={"status": "failure", "reason": "query evaluation failed"},
-    )
 
 
-def test_a_selector_that_failed_on_one_side_is_retried_on_the_other():
-    """A name the patch introduced exists only after, and the reverse for a removal."""
-    from vdentify.agents.candidate_pipeline import _prune_dead_selectors
-
-    state = CandidateWorkState(
-        candidate_id="candidate-1",
-        targeted_evidence=[_failed_evidence("pseudocode", "before", "sub_NEW")],
-    )
-    requests = [
-        EvidenceRequest(
-            kind="pseudocode", role="before", function_name_or_address="sub_NEW",
-            reason="The claim assigns behaviour to this function.",
-        ),
-    ]
-
-    assert [(r.role, r.function_name_or_address)
-            for r in _prune_dead_selectors(requests, state)] == [("after", "sub_NEW")]
 
 
-def test_a_selector_that_failed_on_both_sides_is_dropped():
-    """Reordering a name nothing can read spends every remaining round on it.
-
-    One measured candidate ordered a body, a call path, a call index and a def-use
-    map for one selector against the side it does not exist on, all four failed
-    identically, and the claim recorded the unread function as its blocking gap.
-    """
-    from vdentify.agents.candidate_pipeline import _prune_dead_selectors
-
-    state = CandidateWorkState(
-        candidate_id="candidate-1",
-        targeted_evidence=[
-            _failed_evidence("pseudocode", "before", "sub_GONE"),
-            _failed_evidence("pseudocode", "after", "sub_GONE"),
-        ],
-    )
-    requests = [
-        EvidenceRequest(
-            kind="def_use_summary", role="before", function_name_or_address="sub_GONE",
-            reason="The claim leaves an open question about this function.",
-        ),
-        EvidenceRequest(
-            kind="pseudocode", role="before", function_name_or_address="sub_LIVE",
-            reason="The claim assigns behaviour to this function.",
-        ),
-    ]
-
-    assert [r.function_name_or_address
-            for r in _prune_dead_selectors(requests, state)] == ["sub_LIVE"]
 
 
-def _assembly_diff_evidence(selector: str, lines: tuple[str, ...]) -> TargetedEvidence:
-    return TargetedEvidence(
-        request=EvidenceRequest(
-            kind="assembly_diff", role="before", function_name_or_address=selector,
-            reason="Instruction-level evidence for the changed span.",
-        ),
-        payload={"status": "success", "hunks": [{"lines": list(lines)}]},
-    )
+def _assembly_diff_evidence(selector: str, lines: tuple[str, ...]) -> ToolEvidence:
+    return ToolEvidence(
+               tool_name="get_assembly_diff",
+               arguments={"before_function": selector},
+               payload={"status": "success", "hunks": [{"lines": list(lines)}]},
+           )
 
 
 def test_two_findings_at_distinct_access_sites_both_survive(tmp_path):
@@ -4681,93 +4006,8 @@ def test_two_findings_at_distinct_access_sites_both_survive(tmp_path):
     assert pipeline is not None
 
 
-def test_a_failure_that_is_not_about_existence_does_not_kill_the_selector():
-    """Only "this side has no such function" settles a name.
-
-    Every non-success status used to count. A value_flow query answering that
-    one instruction pair has no direct same-block edge says nothing about
-    whether the function exists, and a transient failure says less — yet either
-    marked the name dead, and every other order for it was then redirected to
-    the opposite side or dropped entirely.
-    """
-    from vdentify.agents.candidate_pipeline import _prune_dead_selectors
-
-    state = CandidateWorkState(
-        candidate_id="candidate-1",
-        targeted_evidence=[_unreadable_evidence("value_flow", "before", "0x1000")],
-    )
-    requests = [
-        EvidenceRequest(
-            kind="pseudocode",
-            role="before",
-            function_name_or_address="0x1000",
-            reason="Read the body the claim names.",
-        ),
-    ]
-
-    kept = _prune_dead_selectors(requests, state)
-
-    assert [(request.kind, request.role) for request in kept] == [
-        ("pseudocode", "before"),
-    ]
 
 
-def test_an_order_with_no_result_is_reissued_rather_than_dropped(tmp_path):
-    """A batch that loses one order used to clear every pending request.
-
-    Nothing reconciled results against requests, so the analyst was told all of
-    them had run and the missing evidence was never asked for again — letting an
-    assessment rest on evidence that was never delivered.
-    """
-    candidate = _candidate()
-    answered = EvidenceRequest(
-        kind="pseudocode",
-        role="before",
-        function_name_or_address="0x1000",
-        reason="Read the body the claim names.",
-    )
-    dropped = EvidenceRequest(
-        kind="type_context",
-        role="before",
-        function_name_or_address="0x1000",
-        reason="The parameter type is required to verify controllability.",
-    )
-    batches: list[list[str]] = []
-    reported: list[list[str]] = []
-
-    def execute(requests):
-        batches.append([request.kind for request in requests])
-        # The type_context order never comes back.
-        return [
-            TargetedEvidence(
-                request=answered,
-                payload={"status": "success", "code": f"round {len(batches)}"},
-            ),
-        ]
-
-    def analyze(call):
-        reported.append([order.kind for order in call.work_orders])
-        assessment = _rejected(call.candidate.candidate_id)
-        # Keep the candidate going so the next round is observable.
-        assessment.evidence_requests = [dropped] if len(reported) == 1 else []
-        return assessment, CandidateRunMetrics(total_tokens=10)
-
-    pipeline = CandidatePipeline(
-        [candidate],
-        tmp_path / "state.json",
-        work_order_executor=execute,
-        max_evidence_rounds=3,
-    )
-    state = pipeline.states[candidate.candidate_id]
-    state.evidence_requests = [answered, dropped]
-    state.state = CandidateState.INVESTIGATING
-    pipeline.run(analyze)
-
-    # Only the delivered order is reported as executed.
-    assert reported[0] == ["pseudocode"]
-    # And the lost one is asked for again rather than silently abandoned.
-    assert len(batches) >= 2
-    assert "type_context" in batches[1]
 
 
 def test_a_concluded_state_without_an_assessment_is_not_restored(tmp_path):
@@ -4791,7 +4031,6 @@ def test_a_concluded_state_without_an_assessment_is_not_restored(tmp_path):
                         "candidate_id": "candidate-1",
                         "state": "rejected",
                         "evidence_requests": [],
-                        "completed_work_orders": [],
                         "failure_reason": "",
                     },
                 },
@@ -4823,7 +4062,6 @@ def test_an_assessment_filed_under_another_candidate_is_not_restored(tmp_path):
                         "candidate_id": "candidate-1",
                         "state": "rejected",
                         "evidence_requests": [],
-                        "completed_work_orders": [],
                         "failure_reason": "",
                     },
                 },
@@ -4839,38 +4077,8 @@ def test_an_assessment_filed_under_another_candidate_is_not_restored(tmp_path):
     assert pipeline.states["candidate-1"].state is not CandidateState.REJECTED
 
 
-def test_a_patched_only_candidate_asks_the_side_it_actually_has():
-    """The orders hardcoded the before role and its selector.
-
-    A patched-only candidate has no before side, so every one of them asked the
-    before binary about an empty name — three unanswerable orders per round —
-    and the after-side obligation they were meant to carry was never asked.
-    """
-    candidate = _candidate()
-    candidate.before = None
-    candidate.after = FunctionSideEvidence(
-        role="after",
-        function_name="new_check",
-        function_address="0x9000",
-    )
-    assessment = _verified_with_flow_claim()
-    assessment.candidate_id = candidate.candidate_id
-
-    requests = CandidatePipeline._derive_work_orders(candidate, assessment)
-
-    assert requests
-    assert {request.role for request in requests} == {"after"}
-    assert all(request.function_name_or_address for request in requests)
 
 
-def test_a_candidate_with_neither_side_orders_nothing():
-    candidate = _candidate()
-    candidate.before = None
-    candidate.after = None
-    assessment = _verified_with_flow_claim()
-    assessment.candidate_id = candidate.candidate_id
-
-    assert CandidatePipeline._derive_work_orders(candidate, assessment) == []
 
 
 @pytest.mark.parametrize("concurrency", [1, 2])
@@ -5047,3 +4255,143 @@ class TestProseFunctionSelectors:
         assert _prose_function_selectors(
             "The guarded write does not bound the length.",
         ) == []
+
+
+class TestToolTranscript:
+    """The transcript of tool calls is the pipeline's only record of the evidence.
+
+    The analyst reaches the BinQL tools itself, so nothing between rounds observes
+    what it read. What it obtained has to be captured from the round's own trace, or
+    a later round is shown nothing, provenance has nothing to attribute to, and a
+    resumed candidate buys its evidence twice.
+    """
+
+    @staticmethod
+    def _trace(*records) -> SimpleNamespace:
+        return SimpleNamespace(records=list(records))
+
+    @staticmethod
+    def _record(tool_name: str, payload: dict, **arguments) -> ToolEvidence:
+        return ToolEvidence(
+            tool_name=tool_name,
+            arguments=arguments,
+            payload=payload,
+        )
+
+    def test_a_round_transcript_reaches_the_candidate_and_the_checkpoint(self):
+        candidate = _candidate()
+        state = CandidateWorkState(candidate_id=candidate.candidate_id)
+        record = self._record(
+            "get_pseudocode",
+            {"status": "success", "code": "void copy_field(void) { }"},
+            role="before",
+            function_name_or_address="copy_field",
+        )
+
+        CandidatePipeline._capture_tool_evidence(
+            candidate, state, self._trace(record),
+        )
+
+        assert candidate.targeted_evidence == [record]
+        assert state.targeted_evidence == [record]
+        assert state.evidence_ids == [record.evidence_id]
+        assert state.metrics.evidence_records == 1
+
+    def test_an_identical_repeat_call_lands_on_a_held_record(self):
+        """Records are content-addressed, so the same answer is not stored twice."""
+        candidate = _candidate()
+        state = CandidateWorkState(candidate_id=candidate.candidate_id)
+        first = self._record(
+            "get_callers",
+            {"status": "success", "edges": []},
+            role="before",
+            function_name_or_address="copy_field",
+        )
+        second = self._record(
+            "get_callers",
+            {"status": "success", "edges": []},
+            role="before",
+            function_name_or_address="copy_field",
+        )
+
+        CandidatePipeline._capture_tool_evidence(
+            candidate, state, self._trace(first, second),
+        )
+
+        assert len(state.targeted_evidence) == 1
+
+    def test_a_pair_with_no_edge_is_recorded_as_settled(self):
+        """The tool answered, and answered against the claim.
+
+        The query is deterministic over a fixed database, so the same pair asked
+        again returns the same answer. Recording the absence is what stops the gate
+        holding a claim open on a question that has already been closed.
+        """
+        candidate = _candidate()
+        state = CandidateWorkState(candidate_id=candidate.candidate_id)
+        record = self._record(
+            "check_local_microcode_def_use",
+            {
+                "status": "not_found",
+                "role": "before",
+                "function_name": "copy_field",
+                "function_address": "0x1000",
+                "source_instruction_address": "0x1010",
+                "sink_instruction_address": "0x1018",
+                "final": True,
+                "edges": [],
+            },
+            role="before",
+            function_name_or_address="copy_field",
+            source_instruction_address="0x1010",
+            sink_instruction_address="0x1018",
+        )
+
+        CandidatePipeline._capture_tool_evidence(
+            candidate, state, self._trace(record),
+        )
+
+        assert state.value_flow_absences == [
+            ("before", "0x1000", "0x1010", "0x1018"),
+        ]
+
+
+def test_an_unverified_call_transition_names_the_tool_that_would_settle_it():
+    """The pipeline cannot make the call, so it has to name it precisely.
+
+    A finding asserting a direct transition no verified edge covers used to produce a
+    ``call_chain`` work order the pipeline executed itself. Nothing can compel the
+    call now, so the obligation states the claim, the transition, and the exact
+    invocation that would close it.
+    """
+    candidate = _candidate()
+    assessment = _verified_with_flow_claim()
+    state = CandidateWorkState(candidate_id="candidate-1")
+
+    obligations = CandidatePipeline._outstanding_obligations(
+        candidate, assessment, state,
+    )
+
+    edge_obligations = [
+        obligation for obligation in obligations if "verify_call_chain" in obligation
+    ]
+    assert edge_obligations
+    assert all("function_names=" in obligation for obligation in edge_obligations)
+
+
+def test_a_verified_transition_is_not_named_again():
+    candidate = _candidate()
+    assessment = _verified_with_flow_claim()
+    state = CandidateWorkState(candidate_id="candidate-1")
+    state.verified_direct_edges = [
+        ("before", "main", "0x2000", "copy_field", "0x1000"),
+        ("before", "copy_field", "0x1000", "memcpy", "0x3000"),
+    ]
+
+    obligations = CandidatePipeline._outstanding_obligations(
+        candidate, assessment, state,
+    )
+
+    assert not [
+        obligation for obligation in obligations if "verify_call_chain" in obligation
+    ]

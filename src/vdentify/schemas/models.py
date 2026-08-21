@@ -198,7 +198,7 @@ class FunctionEvidencePair(BaseModel):
             "has_more_structured_diff_hunks",
         ),
     )
-    targeted_evidence: list[TargetedEvidence] = Field(default_factory=list)
+    targeted_evidence: list[ToolEvidence] = Field(default_factory=list)
 
 
 class UnresolvedFunctionIdentity(BaseModel):
@@ -233,53 +233,38 @@ class EvidenceBundle(BaseModel):
     )
 
 
-class EvidenceRequest(BaseModel):
-    """One targeted request emitted by an analyst for missing evidence."""
+class ToolEvidence(BaseModel):
+    """One native tool call the analyst made, and what the tool returned.
 
-    kind: Literal[
-        "pseudocode",
-        "type_context",
-        "value_flow",
-        "def_use_edges",
-        "def_use_summary",
-        "call_arguments",
-        "callers",
-        "callees",
-        "call_chain",
-        "call_path",
-        "assembly_diff",
-        "microcode_slice",
-        "memory",
-        "address_references",
-    ]
-    role: Literal["before", "after"]
-    function_name_or_address: str
-    paired_function_name_or_address: str = ""
-    source_instruction_address: str = ""
-    sink_instruction_address: str = ""
-    length: int | None = Field(default=None, ge=1, le=4096)
-    max_depth: int | None = Field(default=None, ge=1, le=12)
-    reason: str = Field(min_length=10)
-    related_functions: list[str] = Field(default_factory=list)
+    A record of what happened, not a request for something to happen. The analyst
+    reaches the BinQL tools itself, so the pipeline no longer decides which query
+    runs; it reads the transcript afterwards to attribute provenance, to carry
+    earlier answers into later rounds, and to check that a claim rests on a result
+    that actually came back.
 
+    ``arguments`` is whatever the model sent. It is kept verbatim rather than
+    normalized into a typed request, because its purpose is to identify the call in
+    an audit, and a rejected call is as much a part of that record as an accepted
+    one.
+    """
 
-class TargetedEvidence(BaseModel):
-    """Bounded tool result produced for one deterministic work order."""
-
-    request: EvidenceRequest
+    tool_name: str
+    arguments: dict = Field(default_factory=dict)
     payload: dict
     evidence_id: str = ""
 
     @model_validator(mode="after")
-    def assign_evidence_id(self) -> TargetedEvidence:
+    def assign_evidence_id(self) -> ToolEvidence:
         if self.evidence_id:
             return self
         encoded = json.dumps(
             {
-                "request": self.request.model_dump(mode="json"),
+                "tool_name": self.tool_name,
+                "arguments": self.arguments,
                 "payload": self.payload,
             },
             sort_keys=True,
+            default=str,
             separators=(",", ":"),
         ).encode("utf-8")
         self.evidence_id = hashlib.sha256(encoded).hexdigest()[:24]
@@ -316,17 +301,12 @@ class CandidateRunMetrics(BaseModel):
 
     rounds: int = Field(default=0, ge=0)
     elapsed_seconds: float = Field(default=0.0, ge=0.0)
-    # Two counters, not one. These used to share the name ``tool_calls``, which made
-    # the metric unreadable: a candidate that issued six MCP queries and zero agent
-    # tool calls reported the same number as one that did the reverse, and no agent in
-    # this pipeline can do the reverse at all.
-    #
-    # evidence_queries counts deterministic MCP queries the evidence executor ran for
-    # this candidate's work orders. agent_tool_calls counts native tool calls the model
-    # made itself, which is structurally zero while every agent is built with tools=[]
-    # and exists so that reintroducing a tool would not be silently unmeasured.
-    evidence_queries: int = Field(default=0, ge=0)
-    agent_tool_calls: int = Field(default=0, ge=0)
+    # One counter, and the name is unambiguous again. It was split into
+    # ``agent_tool_calls`` and ``evidence_queries`` because a deterministic executor
+    # issued MCP queries the agent tool-call hook never saw, and the two shared the
+    # name ``tool_calls``. There is no such executor: every query a candidate causes
+    # is one of its own tool calls.
+    tool_calls: int = Field(default=0, ge=0)
     prompt_tokens: int = Field(default=0, ge=0)
     completion_tokens: int = Field(default=0, ge=0)
     total_tokens: int = Field(default=0, ge=0)
@@ -346,9 +326,18 @@ class CandidateWorkState(BaseModel):
 
     candidate_id: str
     state: CandidateState = CandidateState.PENDING
-    evidence_requests: list[EvidenceRequest] = Field(default_factory=list)
-    targeted_evidence: list[TargetedEvidence] = Field(default_factory=list)
-    completed_work_orders: list[str] = Field(default_factory=list)
+    targeted_evidence: list[ToolEvidence] = Field(default_factory=list)
+    last_round_evidence_ids: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Evidence ids the most recent round obtained. A retry is a fresh crew "
+            "kickoff, so nothing the previous round read is still in the model's "
+            "context: those records reach it only through the prompt, and reach it in "
+            "full. Older records are rendered as content-addressed manifests, because "
+            "an earlier round already wrote what it concluded from them into its "
+            "hypotheses and replaying them cost more each round than they added"
+        ),
+    )
     failure_reason: str = ""
     metrics: CandidateRunMetrics = Field(default_factory=CandidateRunMetrics)
     verified_direct_edges: list[tuple[str, str, str, str, str]] = Field(
@@ -584,7 +573,6 @@ class CandidateInvestigation(BaseModel):
     candidate_id: SkipJsonSchema[str] = ""
     summary: str = Field(default="", description="Summary of the investigation findings.")
     weakness_hypotheses: list[WeaknessHypothesis] = Field(default_factory=list)
-    evidence_requests: list[EvidenceRequest] = Field(default_factory=list)
     conclusion: Literal["supported", "rejected", "unresolved"] = "unresolved"
     conclusion_reason: str = ""
     conclusion_evidence_ids: SkipJsonSchema[list[str]] = Field(default_factory=list)
@@ -596,7 +584,7 @@ class CandidateInvestigation(BaseModel):
         ):
             self.conclusion = "supported"
             return self
-        if self.evidence_requests or self.weakness_hypotheses:
+        if self.weakness_hypotheses:
             self.conclusion = "unresolved"
             return self
         if self.conclusion != "rejected":
@@ -893,7 +881,6 @@ class CandidateAssessment(BaseModel):
     candidate_id: str
     analyses: list[DeepAnalysisEntry]
     findings: list[VulnerabilityFinding]
-    evidence_requests: list[EvidenceRequest] = Field(default_factory=list)
     weakness_hypotheses: list[WeaknessHypothesis] = Field(default_factory=list)
     # There is no refutation field. A claim is withdrawn by omission from the latest
     # investigation round, which CandidatePipeline._merge_round_artifacts records as a

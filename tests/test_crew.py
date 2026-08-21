@@ -1354,33 +1354,21 @@ def test_typed_output_guardrail_is_accepted_by_task_construction():
 
 def test_classification_evidence_uses_content_addressed_manifests():
     from vdentify.agents.crew import _classification_evidence
-    from vdentify.schemas.models import (
-        EvidenceRequest,
-        FunctionEvidencePair,
-        TargetedEvidence,
-    )
+    from vdentify.schemas.models import FunctionEvidencePair, ToolEvidence
 
-    request = EvidenceRequest(
-        kind="value_flow",
-        role="before",
-        function_name_or_address="copy_field",
-        source_instruction_address="0x1010",
-        sink_instruction_address="0x1020",
-        reason="Classify the demonstrated microcode def-use relationship.",
-    )
-    code_request = EvidenceRequest(
-        kind="pseudocode",
-        role="after",
-        function_name_or_address="copy_field",
-        reason="Inspect the patched body.",
-    )
     evidence = FunctionEvidencePair(
         candidate_id="candidate",
         similarity=0.5,
         confidence=0.9,
         targeted_evidence=[
-            TargetedEvidence(
-                request=request,
+            ToolEvidence(
+                tool_name="check_local_microcode_def_use",
+                arguments={
+                    "role": "before",
+                    "function_name_or_address": "copy_field",
+                    "source_instruction_address": "0x1010",
+                    "sink_instruction_address": "0x1020",
+                },
                 payload={
                     "status": "success",
                     "role": "before",
@@ -1416,8 +1404,9 @@ def test_classification_evidence_uses_content_addressed_manifests():
                     ],
                 },
             ),
-            TargetedEvidence(
-                request=code_request,
+            ToolEvidence(
+                tool_name="get_pseudocode",
+                arguments={"role": "after", "function_name_or_address": "copy_field"},
                 payload={
                     "status": "success",
                     "role": "after",
@@ -2222,3 +2211,127 @@ def test_reintroducing_a_refuted_hypothesis_is_caught_by_the_guardrail():
     assert accepted is False
     assert "H1" in feedback
     assert "refines" in feedback
+
+
+def _plain_candidate():
+    """The smallest candidate an investigation prompt can be built from."""
+    from vdentify.schemas.models import FunctionEvidencePair
+
+    return FunctionEvidencePair(
+        candidate_id="candidate-1",
+        similarity=0.8,
+        confidence=0.9,
+    )
+
+
+def test_the_investigation_analyst_receives_the_binql_tools(monkeypatch):
+    """The analyst reaches the evidence tools itself.
+
+    It used to be built with an empty tool list on purpose: it named the evidence it
+    needed as typed requests and the pipeline executed them between rounds. Every log
+    line recorded ``tools=[]``, and a candidate's whole evidence frontier cost it a
+    round. The tools are attached now, minus the deterministic seed builder.
+    """
+    from crewai.tools import BaseTool
+
+    from vdentify.agents.crew import create_candidate_investigation_crew
+
+    class _StubTool(BaseTool):
+        name: str = ""
+        description: str = "stub"
+
+        def _run(self) -> str:
+            return ""
+
+    _stub_agent_construction(monkeypatch)
+    tools = [
+        _StubTool(name=name)
+        for name in ("compare_function_evidence_batch", "get_pseudocode", "get_callers")
+    ]
+
+    crew, _task = create_candidate_investigation_crew(_plain_candidate(), tools)
+
+    analyst = crew.agents[0]
+    assert [tool.name for tool in analyst.tools] == ["get_callers", "get_pseudocode"]
+
+
+def test_open_obligations_are_named_in_the_prompt(monkeypatch):
+    """A retry is a correction only if it is told what its last answer failed on.
+
+    The pipeline cannot make the call that would settle a claim, so what it can do is
+    state the claim, the subject, and the tool. That has to reach the prompt.
+    """
+    from vdentify.agents.crew import create_candidate_investigation_crew
+
+    _stub_agent_construction(monkeypatch)
+    obligation = (
+        "The source/sink claim on copy_field has no value-flow result for "
+        "0x1010 -> 0x1018. Call check_local_microcode_def_use on the before side "
+        "for that exact pair, or record the unproven step in the hypothesis' "
+        "missing edges."
+    )
+
+    _crew, task = create_candidate_investigation_crew(
+        _plain_candidate(),
+        [],
+        (obligation,),
+    )
+
+    assert "Proof obligations the previous round left open" in task.description
+    assert "check_local_microcode_def_use" in task.description
+    assert "0x1010 -> 0x1018" in task.description
+
+
+def test_a_round_with_nothing_outstanding_says_so(monkeypatch):
+    from vdentify.agents.crew import create_candidate_investigation_crew
+
+    _stub_agent_construction(monkeypatch)
+
+    _crew, task = create_candidate_investigation_crew(_plain_candidate(), [], ())
+
+    assert "Proof obligations the previous round left open:\n[]" in task.description
+
+
+def test_the_previous_round_evidence_reaches_a_retry_in_full(monkeypatch):
+    """Each round is a fresh kickoff, so nothing the last one read is still in context.
+
+    Older records are compacted to content-addressed manifests, because the round that
+    read them wrote its conclusions into its hypotheses and replaying them cost more
+    each round than they added — one measured candidate carried forty-two records and
+    roughly half a million characters into a 200k-token prompt. What the *previous*
+    round read is different: it reaches the retry only through this prompt.
+    """
+    from vdentify.agents.crew import create_candidate_investigation_crew
+    from vdentify.schemas.models import FunctionEvidencePair, ToolEvidence
+
+    older = ToolEvidence(
+        tool_name="get_pseudocode",
+        arguments={"role": "before", "function_name_or_address": "sub_OLD"},
+        payload={"status": "success", "code": "OLDER_ROUND_BODY"},
+    )
+    fresh = ToolEvidence(
+        tool_name="get_pseudocode",
+        arguments={"role": "before", "function_name_or_address": "sub_NEW"},
+        payload={"status": "success", "code": "PREVIOUS_ROUND_BODY"},
+    )
+    candidate = FunctionEvidencePair(
+        candidate_id="candidate-1",
+        similarity=0.8,
+        confidence=0.9,
+        targeted_evidence=[older, fresh],
+    )
+
+    _stub_agent_construction(monkeypatch)
+    _crew, task = create_candidate_investigation_crew(
+        candidate,
+        [],
+        (),
+        (),
+        (),
+        frozenset({fresh.evidence_id}),
+    )
+
+    assert "PREVIOUS_ROUND_BODY" in task.description
+    assert "OLDER_ROUND_BODY" not in task.description
+    # The compacted record is still auditable: its digest stands in for the payload.
+    assert "content_digest" in task.description

@@ -2537,3 +2537,139 @@ class TestLocalIndexBijection:
         ]
 
         assert binql_server._local_index_bijection(before, after)["1"] == "2"
+
+
+class TestIndexFirstCallArguments:
+    """Argument detail follows the callee you name, not every call in a function.
+
+    Detail for every call is a dump rather than a map: one measured function produced
+    38k characters of it, retained and re-rendered in every later round of that
+    candidate. The bound used to live in the deterministic executor, which chose
+    ``include_arguments`` on the analyst's behalf. The analyst calls the tool itself
+    now, so the default has to be in the tool.
+    """
+
+    @staticmethod
+    def _include_arguments(binql_server, monkeypatch, **arguments) -> bool:
+        """Return what ``list_call_arguments`` resolved ``include_arguments`` to.
+
+        Read off the queries it runs: the argument and register queries are skipped
+        entirely for the index form, so a single site query means index-only.
+        """
+        queries: list[str] = []
+
+        def record(query: str) -> list[list]:
+            queries.append(query)
+            # One call site, so the tool does not short-circuit before deciding
+            # whether to ask for argument detail. Only that decision is under test
+            # here, not the rendering.
+            return [] if "MicrocodeCallArgument" in query else [["0x1000", "call $memcpy"]]
+
+        monkeypatch.setattr(binql_server, "_readiness_error", lambda: None)
+        monkeypatch.setattr(binql_server, "_run_json_query", record)
+        monkeypatch.setattr(binql_server, "_sysv_abi_applies", lambda: (False, ""))
+        monkeypatch.setattr(
+            binql_server,
+            "_microcode_operand_detail",
+            lambda *_args: SimpleNamespace(
+                level="full",
+                function_name="copy_field",
+                function_address="0x1000",
+                reason="",
+            ),
+        )
+        binql_server.list_call_arguments(**arguments)
+        return any("MicrocodeCallArgument" in query for query in queries)
+
+    def test_omitted_include_arguments_returns_the_index(
+        self, binql_server, monkeypatch,
+    ):
+        assert not self._include_arguments(
+            binql_server,
+            monkeypatch,
+            role="before",
+            function_name_or_address="copy_field",
+        )
+
+    def test_naming_a_callee_returns_its_argument_detail(
+        self, binql_server, monkeypatch,
+    ):
+        assert self._include_arguments(
+            binql_server,
+            monkeypatch,
+            role="before",
+            function_name_or_address="copy_field",
+            callee_name_contains="memcpy",
+        )
+
+    def test_an_explicit_value_wins_over_the_default(
+        self, binql_server, monkeypatch,
+    ):
+        """Both directions, because the shape of the answer is sometimes the point."""
+        assert self._include_arguments(
+            binql_server,
+            monkeypatch,
+            role="before",
+            function_name_or_address="copy_field",
+            include_arguments=True,
+        )
+        assert not self._include_arguments(
+            binql_server,
+            monkeypatch,
+            role="before",
+            function_name_or_address="copy_field",
+            callee_name_contains="memcpy",
+            include_arguments=False,
+        )
+
+    def test_null_include_arguments_resolves_like_an_omission(
+        self, binql_server, monkeypatch,
+    ):
+        """CrewAI's MCP adapter forwards every optional parameter as null."""
+        assert not self._include_arguments(
+            binql_server,
+            monkeypatch,
+            role="before",
+            function_name_or_address="copy_field",
+            include_arguments=None,
+        )
+
+
+def test_a_def_use_pair_with_no_edge_is_reported_as_settled(binql_server, monkeypatch):
+    """A negative answer here is final, and has to say so.
+
+    The query is deterministic over a database that does not change during a run, so
+    the same pair asked again returns the same answer. Measured across saved runs it
+    answered this way 352 times against 79 successes, and the same pair was re-asked
+    in every later round of the candidate. The pipeline used to memoize that for the
+    analyst; the analyst calls the tool itself now, so the finality is part of the
+    answer.
+    """
+    monkeypatch.setattr(binql_server, "_readiness_error", lambda: None)
+    monkeypatch.setattr(binql_server, "_run_json_query", lambda _query: [])
+    monkeypatch.setattr(
+        binql_server,
+        "_microcode_operand_detail",
+        lambda *_args: SimpleNamespace(
+            level="full",
+            function_name="copy_field",
+            function_address="0x1000",
+            reason="",
+        ),
+    )
+
+    payload = json.loads(
+        binql_server.check_local_microcode_def_use(
+            role="before",
+            function_name_or_address="copy_field",
+            source_instruction_address="0x1010",
+            sink_instruction_address="0x1018",
+        ),
+    )
+
+    assert payload["status"] == "not_found"
+    assert payload["final"] is True
+    assert any("Do not re-ask" in step for step in payload["remediation"])
+    # The bounded negative is still bounded: it rules out a direct same-block edge
+    # and nothing else.
+    assert "does not rule out longer" in payload["reason"]

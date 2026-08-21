@@ -55,32 +55,65 @@ only when needed. Functions with no representation delta are dropped before any 
 ## Stage ① — Candidate Investigation
 
 **Crew:** `create_candidate_investigation_crew` · **Agent:** `create_candidate_analyst`
-· **Tools:** none.
+· **Tools:** the BinQL tools, minus `compare_function_evidence_batch`.
 
-**The analyst is a planner, not a tool user.** It is built with `tools=[]` and cannot
-emit a native tool call. When it needs another representation it says so in typed
-`EvidenceRequest` records, and the deterministic executor issues the MCP queries between
-rounds:
+**The analyst calls the evidence tools itself**, through native `tool_calls` inside one
+crew kickoff:
 
 ```
-LLM  ──EvidenceRequest[]──▶  CandidatePipeline  ──▶  MCP (diff / binql)
- ▲                                                        │
- └───────────────  TargetedEvidence  ◀───────────────────┘
+LLM  ──tool_call──▶  BinQL MCP  ──result──▶  LLM  ──▶  CandidateInvestigation
+                                                            │
+                          deterministic gate  ◀─────────────┘
+                                    │
+                     open obligations, named to the next round
 ```
 
-This is a deliberate choice, not a workaround. Round count is bounded, every request is
-schema-validated before execution, results are checkpointable, dedupable, and traceable
-to provenance, and the model cannot loop tools indefinitely. The alternative was measured:
-one candidate under an agentic planner/executor took 130 steps and 2.1M tokens and
-produced no hypothesis at all.
+`analyst_tools` withholds one tool: `compare_function_evidence_batch` builds the paired
+pseudocode diff this stage is *handed*, over any candidate set it is asked for, so
+exposing it would let the analyst rebuild its own input or reach a candidate outside its
+scope. The Diff MCP tools (`get_diff_summary`, `list_matched_functions`,
+`list_unmatched_functions`) are orchestrator tools and are not offered here either.
 
-Two consequences worth knowing when reading logs or metrics:
+What this replaced was a deterministic protocol: the analyst emitted typed
+`EvidenceRequest` records, the pipeline converted them to work orders, executed them
+against the MCP servers between rounds, and fed the results back. That was a
+tool-calling loop with extra steps — one request schema, one dispatcher, one round
+scheduler — and the questions it could express were a fixed subset of what the tools
+already accept.
 
-- Every investigation request records `"tools": []`. That is correct, not broken.
-- Agent tool calls and MCP evidence queries are counted separately, as
-  `agent_tool_calls` and `evidence_queries`. They shared the name `tool_calls`, which
-  made both unreadable — and because the benchmark read the agent counter, it recorded
-  every run's query count as zero.
+The measured failure that motivated it was real: one candidate under an agentic
+planner/executor took 130 steps and 2.1M tokens and produced no hypothesis at all. That
+was not caused by native tool calling; it was caused by an agent with no bound on how
+far it could explore. The bounds now are:
+
+- **One candidate of scope.** The changed function is already localized by BinDiff.
+- **One iteration budget**, `VDENTIFY_AGENT_MAX_ITERATIONS`, covering reading evidence
+  and producing the answer. There is no second tool-call budget layered on it.
+- **Bounded output on every tool** — paging, hunk limits, memory read caps, and
+  index-first call arguments. A single call returning 700 KB breaks a context however
+  few calls were made, so these are a separate concern from the iteration count.
+- **A deterministic gate** that decides whether what the round gathered supports what it
+  claimed, and names the shortfall to the next round rather than letting the model decide
+  when it is finished.
+
+**Proof obligations.** The pipeline cannot make a tool call on the analyst's behalf, so
+what it can do is state, in `CandidateAnalysisCall.outstanding_obligations`, exactly which
+claim is unsupported and which tool would settle it. Three obligations, each of which was
+previously a work order the pipeline issued itself:
+
+| Obligation | Named tool |
+| --- | --- |
+| A finding asserts a direct call transition no verified edge covers | `verify_call_chain` |
+| A source/sink pair has no value-flow result, and no settled negative for that exact pair | `check_local_microcode_def_use` |
+| A claim assigns behaviour to a function whose body was never read (capped at 3/round) | `get_pseudocode` |
+| A rejection rests on the sides being equivalent, with no machine-level evidence | `get_microcode_slice`, or `get_assembly_diff` where microcode is unavailable |
+
+A round that repeats the claim unchanged ends the way the last one did.
+
+One consequence worth knowing when reading metrics: there is now a single counter,
+`tool_calls`. `evidence_queries` counted the queries the deterministic executor
+ran, and there is no such executor — every MCP query a run issues is an agent tool call,
+which the tool-call hook sees.
 
 Preflight checks only that the endpoint serves a trivial completion. It used to require
 that the endpoint accept a dummy *tool definition*, which refused endpoints that would
@@ -90,7 +123,8 @@ The analyst reasons over one candidate's compact evidence. It first reconstructs
 changed operations and evidence gaps as `DeepAnalysisEntry` records — **without**
 assigning a final CWE. It then proposes a `WeaknessHypothesis` for each code-supported
 security concern, each naming candidate CWE IDs as *retrieval keys*, not classifications.
-When evidence is missing it emits a precise `EvidenceRequest` instead of guessing.
+When evidence is missing it calls the narrowest tool that would close the gap, and
+records the gap in `missing` when no available representation closes it.
 
 The task states the **patch direction** — `before` to `after` — as an ordering and
 nothing more. It does not say that `before` is vulnerable or that `after` is a fix:
@@ -173,17 +207,26 @@ label. A materially different claim receives a new hypothesis; contradictory evi
 uses the refutation channel. No later reconciliation step revives a hypothesis omitted
 from the current answer.
 
-A work order whose tool reports the record as **unobtainable** settles that request for
-good. `cli._evidence_failure_payload` normalizes every tool failure to
-`status="failure"`, moves the tool's own verdict to `tool_status`, and derives
-`failure.retryable` from it — so `_evidence_unobtainable` reads `tool_status` and
-`failure.retryable`, never `status` alone. A reader that inspected only `status` saw
-nothing but `"failure"`, so `_dedupe_requests` re-issued the same impossible request
-every round and `_unavailable_evidence_keys` matched nothing. The executor then returned
-a byte-identical payload whose content-addressed `evidence_id` was already held, and the
-no-new-evidence guard closed the candidate as `insufficient` — discarding a supported
-hypothesis over evidence that could never have existed. A retryable failure is still a
-missed attempt and is re-issued; only permanent unavailability closes the request.
+A tool result that reports the record as **unobtainable** — `status` of `unavailable` or
+`unsupported` — settles that question for good, and `_evidence_unobtainable` is what reads
+it. The distinction matters twice: a rejection may rest on a gap nothing can close but not
+on a transient failure, and an unanswerable question is a pipeline limitation rather than
+an agent error in the report. Permanent unavailability also removes the obligation to ask
+again: `_negative_review_obligations` tests it *before* it tests whether the tool
+answered, because `unavailable` is itself an answer, and testing in the other order let a
+permanently unavailable microcode query count as microcode read — so the documented
+assembly-diff substitute was never named and the rejection was blocked on a question the
+analyst was never asked.
+
+Two negatives are settled the same way but are not unobtainable. A
+`check_local_microcode_def_use` that finds no direct same-block edge answers with
+`status="not_found"` and `final: true`: the query is deterministic over a database that
+does not change during a run, so the same pair asked again returns the same answer.
+Measured across saved runs it answered this way 352 times against 79 successes, and the
+same pair was re-asked in every later round. `_capture_tool_evidence` records the pair in
+`value_flow_absences`, which is what stops the gate holding a claim open on a question
+already closed against it — while keeping the bounded negative bounded: no direct
+same-block edge is not proof that no longer or cross-block flow exists.
 
 Reachability (`verify_call_chain`) is kept
 distinct from local def-use (`list_local_def_use_edges`,
@@ -274,23 +317,23 @@ their own latest non-refuted hypothesis, candidate-owned evidence, and a selecte
 adjudication. Competing interpretations may
 share a `D<n>` hunk while unresolved; independent hunks remain independently claimable.
 
-Evidence acquisition is intentionally small. The pipeline executes the analyst's
-`EvidenceRequest`s, requests full pseudocode for both available sides when compact hunks
-are truncated/paginated, requests assembly for assembly-only deltas, and enforces generic
-provenance for claims already present in findings: direct call-chain transitions require
-verified call-edge evidence and source/sink claims require an exact local value-flow pair.
+Evidence acquisition is the analyst's own. What the pipeline adds is generic provenance
+enforcement on claims already present in findings: a direct call-chain transition requires
+verified call-edge evidence and a source/sink claim requires an exact local value-flow
+pair. It cannot obtain either itself, so it states the shortfall as an obligation and the
+next round decides whether to close it or withdraw the claim.
 
-Beyond the analyst's own requests it adds exactly two things, both deterministic and
-neither speculative:
+Two obligations beyond that, both deterministic and neither speculative:
 
-- **Unread bodies it named** (`_unread_function_orders`). A claim may not assign a
+- **Unread bodies it named** (`_unread_function_obligations`). A claim may not assign a
   function a purpose, an allocation behaviour, or a write contract without body evidence
   for that function. A rejection is held to the same obligation through its own
   `conclusion_reason`: excluding an operation because a helper performs matching
   reclamation assigns that helper a behaviour. Only decompiler-generated names already
   known to the candidate are used, capped per round.
 - **Microcode for a rejection that rests on equivalence**
-  (`_negative_review_requirements`). When the patch changed what the function computes,
+  (`_negative_review_requirements` / `_negative_review_obligations`). When the patch
+  changed what the function computes,
   a rejection claiming the two sides are equivalent must cite a representation that could
   show otherwise; normalized pseudocode hides operand width, signedness, and which memory
   operation executes.
@@ -305,9 +348,17 @@ with no bearing on the change turned legitimately non-security candidates into l
 
 Each candidate receives at most two reasoning rounds. `max_evidence_rounds` is bounded to
 1–2 by its own schema rather than only by comment: a measured four-round candidate spent
-its whole budget gathering and reached the taxonomy stage with nothing classified. A
-permanent tool failure settles that request as unavailable; an unresolved claim is
-retained as `insufficient` rather than converted into a negative finding.
+its whole budget gathering and reached the taxonomy stage with nothing classified.
+
+What a round *means* changed with native tool calling. It used to be a gather-then-resolve
+step: the investigation named the evidence it wanted, the pipeline executed it between
+rounds, and classification had to wait for the next one — which is how that four-round
+candidate spent its budget. Gathering now happens inside a round, within the analyst's
+iteration budget, so classification runs on the evidence the same round obtained. A second
+round is a **retry**: the gate dropped every finding, a supported hypothesis classified
+nothing, the output was malformed, or an obligation is still open. A permanent tool failure
+settles that question as unavailable; an unresolved claim is retained as `insufficient`
+rather than converted into a negative finding.
 
 ---
 
@@ -332,16 +383,14 @@ The interactive frontend observes the existing candidate state machine; it does 
 or reschedule it. Each candidate keeps its stable deterministic `candidate_id`. For every
 analysis round, the backend projects three kinds of scoped work:
 
-1. `candidate:<id>:investigation:r<round>` contains the candidate analyst operation and its
-   evidence requests.
-2. `candidate:<id>:work-orders:r<round>` contains deterministic evidence acquisition used to
-   fill those requests. Cache hits and misses are explicit events and preserve the existing
-   investigation checkpoint behavior.
-3. `candidate:<id>:classification:r<round>` contains the tool-free scoped-CWE assessment.
+1. `candidate:<id>:investigation:r<round>` contains the candidate analyst operation and
+   the tool calls it makes. Cache hits and misses are explicit events and preserve the
+   existing investigation checkpoint behavior.
+2. `candidate:<id>:classification:r<round>` contains the tool-free scoped-CWE assessment.
 
 The TUI collapses these backend scopes into one candidate-centric workflow row. Its detail
 header shows `Evidence → Investigate → Refine → Classify`, and Activity combines the
-candidate's LLM, tool, and work-order operations across rounds in timestamp order. This is
+candidate's LLM and tool operations across rounds in timestamp order. This is
 only a presentation projection; checkpoint and event scope identities remain unchanged.
 
 Frontier work uses the same stage suffixes beneath
