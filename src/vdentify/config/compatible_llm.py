@@ -1,4 +1,10 @@
-"""Portable CrewAI adapter for OpenAI-compatible chat-completion APIs."""
+"""Portable CrewAI adapters for the chat-completion APIs vDentify talks to.
+
+Holds the OpenAI-compatible adapter, the native-Anthropic adapter, and the
+structured-output salvage both share. The salvage is provider-agnostic — it reads
+a pydantic ``ValidationError``, not a wire format — so keeping one copy is what
+stops one provider recovering a fenced answer while the other dies on it.
+"""
 
 from __future__ import annotations
 
@@ -13,6 +19,7 @@ from enum import StrEnum
 from threading import Lock
 from typing import Any
 
+from crewai.llms.providers.anthropic.completion import AnthropicCompletion
 from crewai.llms.providers.openai.completion import OpenAICompletion
 from crewai.utilities.types import LLMMessage
 from openai import APIConnectionError, APIStatusError, APITimeoutError
@@ -1070,3 +1077,55 @@ class CompatibleCompletion(OpenAICompletion):
         if response_model is None:
             return result
         return response_model.model_validate_json(result)
+
+
+class AnthropicSalvagingCompletion(AnthropicCompletion):
+    """Native-Anthropic adapter that reads a wrapped object out of its own answer.
+
+    CrewAI's Anthropic provider validates structured output with
+    ``response_model.model_validate_json(text)`` on the raw response text, with no
+    allowance for anything around the object. A model that fences its JSON — which
+    is ordinary behaviour, and what the prompt's own examples look like — therefore
+    fails the whole call: one measured run lost its finished report to
+    ``Invalid JSON: expected value at line 1 column 1`` with a complete, correct
+    object sitting inside the fence.
+
+    Re-requesting cannot help, because the same prompt produces the same fence. The
+    answer is already in hand, so it is read out instead. This is the same recovery
+    :class:`CompatibleCompletion` applies on the OpenAI-compatible path, against the
+    same error shape; without it the two adapters disagreed about whether a fenced
+    answer is an answer, and which one a run got depended only on the model name.
+    """
+
+    def call(
+        self,
+        messages: str | list[LLMMessage],
+        tools: list[dict[str, Any]] | None = None,
+        callbacks: list[Any] | None = None,
+        available_functions: dict[str, Any] | None = None,
+        from_task: Any | None = None,
+        from_agent: Any | None = None,
+        response_model: type[Any] | None = None,
+    ) -> str | Any:
+        try:
+            return super().call(
+                messages,
+                tools,
+                callbacks,
+                available_functions,
+                from_task,
+                from_agent,
+                response_model,
+            )
+        except ValidationError as error:
+            if not _is_unparseable_json(error):
+                # A schema mismatch is a rejected judgement, not a formatting
+                # artifact. Salvage has nothing to offer it.
+                raise
+            salvaged = _salvage_structured_output(
+                error,
+                response_model or self.response_format,
+            )
+            if salvaged is None:
+                raise
+            return salvaged

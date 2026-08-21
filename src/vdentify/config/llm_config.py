@@ -228,9 +228,9 @@ class LLMConfig(BaseModel):
             kwargs["stream"] = True
 
         if _uses_anthropic_adapter(model, self.api_flavor):
-            from crewai.llms.providers.anthropic.completion import AnthropicCompletion
+            from vdentify.config.compatible_llm import AnthropicSalvagingCompletion
 
-            anthropic_llm = AnthropicCompletion(**kwargs)
+            anthropic_llm = AnthropicSalvagingCompletion(**kwargs)
             logger.info(
                 "Building LLM: model=%s, adapter=%s, base_url=%s, credential=%s, "
                 "temperature=%.2f%s",

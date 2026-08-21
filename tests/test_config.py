@@ -523,7 +523,9 @@ class TestBuildLlm:
             base_url="https://api.anthropic.com",
             api_key="sk-ant-test",
         )
-        with patch("crewai.llms.providers.anthropic.completion.AnthropicCompletion") as mock_llm:
+        with patch(
+            "vdentify.config.compatible_llm.AnthropicSalvagingCompletion",
+        ) as mock_llm:
             cfg.build_llm()
 
         assert mock_llm.call_args.kwargs == {
@@ -539,7 +541,9 @@ class TestBuildLlm:
             model="deepseek-v4-pro",
             agent_models={"candidate_analyst": "claude-sonnet-4-5"},
         )
-        with patch("crewai.llms.providers.anthropic.completion.AnthropicCompletion") as mock_llm:
+        with patch(
+            "vdentify.config.compatible_llm.AnthropicSalvagingCompletion",
+        ) as mock_llm:
             cfg.build_llm("candidate_analyst")
 
         assert mock_llm.call_args.kwargs["model"] == "claude-sonnet-4-5"
@@ -1691,3 +1695,97 @@ class TestReasoningCapture:
 
         assert returned is response
         assert reasoning == "async trace"
+
+
+class TestAnthropicSalvagingCompletion:
+    """The native-Anthropic adapter must read a fenced object out of its own answer.
+
+    CrewAI's provider validates structured output with ``model_validate_json`` on the
+    raw response text, so a model that fences its JSON fails the whole call. One
+    measured run lost a finished report to ``expected value at line 1 column 1`` with
+    a complete object inside the fence. The OpenAI-compatible adapter already
+    recovered this; the two disagreed only by model name.
+    """
+
+    class Payload(BaseModel):
+        candidate_id: str
+
+    @staticmethod
+    def _completion():
+        from vdentify.config.compatible_llm import AnthropicSalvagingCompletion
+
+        return AnthropicSalvagingCompletion(model="claude-probe", api_key="probe")
+
+    @classmethod
+    def _json_error(cls, raw: str) -> ValidationError:
+        try:
+            cls.Payload.model_validate_json(raw)
+        except ValidationError as exc:
+            return exc
+        raise AssertionError(f"{raw!r} unexpectedly parsed")
+
+    def test_a_fenced_object_is_read_out_instead_of_failing_the_call(self, monkeypatch):
+        from crewai.llms.providers.anthropic.completion import AnthropicCompletion
+
+        error = self._json_error('```json\n{"candidate_id": "c1"}\n```')
+
+        def raise_validation(*_args, **_kwargs):
+            raise error
+
+        monkeypatch.setattr(AnthropicCompletion, "call", raise_validation)
+        completion = self._completion()
+
+        salvaged = completion.call("prompt", response_model=self.Payload)
+
+        assert salvaged.candidate_id == "c1"
+
+    def test_a_schema_mismatch_still_raises(self, monkeypatch):
+        """A rejected judgement is not a formatting artifact; salvage must not mask it."""
+        from crewai.llms.providers.anthropic.completion import AnthropicCompletion
+
+        try:
+            self.Payload.model_validate_json('{"wrong_field": 1}')
+        except ValidationError as exc:
+            mismatch = exc
+
+        def raise_validation(*_args, **_kwargs):
+            raise mismatch
+
+        monkeypatch.setattr(AnthropicCompletion, "call", raise_validation)
+        completion = self._completion()
+
+        with pytest.raises(ValidationError):
+            completion.call("prompt", response_model=self.Payload)
+
+    def test_an_unrecoverable_response_still_raises(self, monkeypatch):
+        from crewai.llms.providers.anthropic.completion import AnthropicCompletion
+
+        error = self._json_error("no object here at all")
+
+        def raise_validation(*_args, **_kwargs):
+            raise error
+
+        monkeypatch.setattr(AnthropicCompletion, "call", raise_validation)
+        completion = self._completion()
+
+        with pytest.raises(ValidationError):
+            completion.call("prompt", response_model=self.Payload)
+
+    def test_the_configured_response_format_is_used_when_none_is_passed(
+        self, monkeypatch,
+    ):
+        """CrewAI passes the model per call, but the adapter may also hold one."""
+        from crewai.llms.providers.anthropic.completion import AnthropicCompletion
+
+        error = self._json_error('```json\n{"candidate_id": "c2"}\n```')
+
+        def raise_validation(*_args, **_kwargs):
+            raise error
+
+        monkeypatch.setattr(AnthropicCompletion, "call", raise_validation)
+        completion = self._completion()
+        completion.response_format = self.Payload
+
+        salvaged = completion.call("prompt")
+
+        assert salvaged.candidate_id == "c2"
