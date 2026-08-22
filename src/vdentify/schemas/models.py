@@ -189,6 +189,13 @@ class FunctionEvidencePair(BaseModel):
     removed_callers: list[str] = Field(default_factory=list)
     added_callees: list[str] = Field(default_factory=list)
     removed_callees: list[str] = Field(default_factory=list)
+    after_function_aliases: dict[str, str] = Field(
+        default_factory=dict,
+        description=(
+            "Canonical names used in normalized diff text mapped to raw after-side "
+            "function names accepted by evidence tools"
+        ),
+    )
     added_strings: list[str] = Field(default_factory=list)
     removed_strings: list[str] = Field(default_factory=list)
     has_more_pseudocode_diff_hunks: bool = Field(

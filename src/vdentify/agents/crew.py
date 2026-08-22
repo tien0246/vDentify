@@ -65,6 +65,9 @@ concluding. Your iteration budget is shared between reading evidence and produci
 answer, so a query whose answer no claim you hold would use spends the round without
 advancing it. Do not enumerate the call graph, and do not re-ask a tool for a subject it
 already answered for.
+Normalized diff text uses canonical before-side names. Before an after-side tool call,
+translate a canonical helper through after_function_aliases when that mapping is present;
+the raw after-side name is the selector the tool accepts.
 
 Patch direction is before to after, but neither side is presumed vulnerable, fixed, or
 security-relevant. An operation present only on one side establishes behavior only for
@@ -137,6 +140,9 @@ Before finalizing an unresolved hypothesis, inspect every item you would place i
 missing. If an available tool can answer it for the current candidate or a directly
 named helper, call that tool and read its result before finalizing. In particular, do
 not state that a helper's body is missing while get_pseudocode can read that helper.
+When get_pseudocode returns has_more=true for a body the claim depends on, read
+next_start_line before following indirect callees or finalizing. Read directly named
+producers, span operations, and later consumers before exploring their callees.
 Use unresolved with a remaining gap only when the relevant tool returned unavailable or
 bounded-negative evidence, the required fact is dynamic or outside available static
 analysis, or the agent iteration budget is exhausted.
@@ -520,7 +526,6 @@ def _structured_finalization_tool(model: type[Any]) -> Any:
             f"once after evidence gathering is complete.{unresolved_rule}"
         ),
         args_schema=model,
-        result_schema=model,
         result_as_answer=True,
         max_usage_count=1,
         output_model=model,
@@ -575,6 +580,31 @@ def _investigation_output_check():
                 "These procedure IDs are not repository-owned analysis procedures: "
                 + ", ".join(unknown_procedures)
             )
+
+        for hypothesis in typed.weakness_hypotheses:
+            for missing in hypothesis.missing:
+                selectors = re.findall(
+                    r"\bsub_[0-9a-f]+\b",
+                    missing,
+                    flags=re.IGNORECASE,
+                )
+                asks_for_body = re.search(
+                    r"\b(?:body|pseudocode|decompil(?:e|ed|ation))\b",
+                    missing,
+                    flags=re.IGNORECASE,
+                )
+                settled_unavailable = re.search(
+                    r"\b(?:unavailable|unsupported|failed|failure|bounded-negative)\b",
+                    missing,
+                    flags=re.IGNORECASE,
+                )
+                if selectors and asks_for_body and not settled_unavailable:
+                    return (
+                        "An unresolved missing item directly requests body evidence for "
+                        f"{', '.join(dict.fromkeys(selectors))}. Call get_pseudocode for "
+                        "those helpers and read every returned page before finalizing. "
+                        "Keep the gap only if the tool reports unavailable or failure."
+                    )
 
         frontierless = [
             hypothesis.claim

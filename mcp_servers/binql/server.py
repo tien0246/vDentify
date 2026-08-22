@@ -622,6 +622,9 @@ def compare_function_evidence_batch(
         before_callers = (
             {entry["name"] for entry in before_context["callers"]} if before_context else set()
         )
+        raw_after_callers = (
+            {entry["name"] for entry in after_context["callers"]} if after_context else set()
+        )
         after_callers = (
             {
                 (function_name_map or {}).get(entry["name"], entry["name"])
@@ -633,6 +636,9 @@ def compare_function_evidence_batch(
         before_callees = (
             {entry["name"] for entry in before_context["callees"]} if before_context else set()
         )
+        raw_after_callees = (
+            {entry["name"] for entry in after_context["callees"]} if after_context else set()
+        )
         after_callees = (
             {
                 (function_name_map or {}).get(entry["name"], entry["name"])
@@ -642,10 +648,20 @@ def compare_function_evidence_batch(
             else set()
         )
         if after_side is not None:
-            after_side["callers"] = sorted(after_callers)[:MAX_CONTEXT_ITEMS]
-            after_side["callees"] = sorted(after_callees)[:MAX_CONTEXT_ITEMS]
-            after_side["caller_count"] = len(after_callers)
-            after_side["callee_count"] = len(after_callees)
+            # Preserve role-valid selectors for follow-up tools. Canonicalized names
+            # are used only for before/after delta comparison below.
+            after_side["callers"] = sorted(raw_after_callers)[:MAX_CONTEXT_ITEMS]
+            after_side["callees"] = sorted(raw_after_callees)[:MAX_CONTEXT_ITEMS]
+            after_side["caller_count"] = len(raw_after_callers)
+            after_side["callee_count"] = len(raw_after_callees)
+        after_names = raw_after_callers | raw_after_callees
+        if after_context is not None:
+            after_names.add(after_context["name"])
+        after_function_aliases = {
+            (function_name_map or {})[name]: name
+            for name in sorted(after_names)
+            if (function_name_map or {}).get(name, name) != name
+        }
         before_strings = (
             {entry["value"] for entry in before_context["strings"]} if before_context else set()
         )
@@ -681,6 +697,7 @@ def compare_function_evidence_batch(
                 "removed_callers": sorted(before_callers - after_callers)[:MAX_CONTEXT_ITEMS],
                 "added_callees": sorted(after_callees - before_callees)[:MAX_CONTEXT_ITEMS],
                 "removed_callees": sorted(before_callees - after_callees)[:MAX_CONTEXT_ITEMS],
+                "after_function_aliases": after_function_aliases,
                 "added_strings": sorted(after_strings - before_strings)[:MAX_CONTEXT_ITEMS],
                 "removed_strings": sorted(before_strings - after_strings)[:MAX_CONTEXT_ITEMS],
                 "has_more_pseudocode_diff_hunks": has_more_pseudocode_hunks,
@@ -1712,10 +1729,12 @@ def _selector_failure(
 def get_pseudocode(
     role: InputRole,
     function_name_or_address: str,
-    start_line: int = 1,
-    line_count: int = 200,
+    start_line: int | None = None,
+    line_count: int | None = None,
 ) -> str:
     """Return one bounded, numbered pseudocode range for a function."""
+    start_line = 1 if start_line is None else start_line
+    line_count = 200 if line_count is None else line_count
     if start_line < 1:
         return json.dumps(
             {

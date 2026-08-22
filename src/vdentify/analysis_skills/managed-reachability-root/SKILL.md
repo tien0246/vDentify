@@ -32,8 +32,8 @@ questions; it does not establish that the registry is scanned or that reclamatio
 
 4. Show from the operation's body or runtime contract that it can trigger collection,
    scanning, or reclamation in the runtime that consumes the registry. Allocation in the
-   same runtime is not sufficient by itself, and neither is the operation's position in
-   the span.
+   same runtime establishes an allocation opportunity but not that collection actually
+   runs, and neither does the operation's position in the span.
 5. Identify an operation inside the registered span whose semantics require the value to
    remain valid, including a use after the intervening reclamation-capable operation but
    before the entry is removed. State how that operation reaches the value — through the
@@ -42,10 +42,23 @@ questions; it does not establish that the registry is scanned or that reclamatio
    while showing that both hold the value across it. A side that does not hold the value
    there is not a side missing the record.
 
-Mark an obligation unresolved when its required representation is unavailable or does
+Separate weakness identity from its execution witness. When the evidence establishes a
+new runtime-managed object, a tagged cursor-managed registry, a balanced add/span/remove,
+the unrecorded side holding the same object across that span, and a use or retained field
+that requires the object to stay valid, it establishes the missing-reachability
+mechanism. State that mechanism directly rather than as a possible intention. Whether a
+collector actually runs, scans this registry, and reclaims the object on a concrete
+execution is an execution witness: keep those facts in `missing` and the evidence status
+unresolved, but do not use them to erase the established family identity. Conversely,
+if the producer is not shown to create a runtime-managed object, the registry structure
+is not established, or the same value is not held across the span, family identity
+remains unresolved.
+
+Mark family identity unresolved when its required representation is unavailable or does
 not connect the recorded value to the registry, the span, or the later use. Before doing
 so, use available tools to inspect any directly named producer, span operation, or later
-consumer whose body would answer the obligation. Do not infer a root registry from a
+consumer whose body would answer the obligation. Finish every relevant paginated body
+before following an indirect callee. Do not infer a root registry from a
 write into a structure field, from a tag constant, or from a paired add and remove alone.
 Do not conclude that the side performing the record is correcting a defect: a record may
 serve ordering, iteration, debugging, or bookkeeping unrelated to reclamation, so

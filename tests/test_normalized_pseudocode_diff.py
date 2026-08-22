@@ -129,8 +129,15 @@ def test_batch_canonicalizes_call_graph_deltas_with_bindiff_map(monkeypatch) -> 
     candidate = payload["candidates"][0]
     assert candidate["changed_evidence"] == []
     assert candidate["pseudocode_diff_hunks"] == []
-    assert candidate["after"]["callers"] == ["sub_4000"]
-    assert candidate["after"]["callees"] == ["sub_2000"]
+    # Role-local metadata preserves valid after-side tool selectors; only deltas use
+    # the canonical map.
+    assert candidate["after"]["callers"] == ["sub_5000"]
+    assert candidate["after"]["callees"] == ["sub_3000"]
+    assert candidate["after_function_aliases"] == {
+        "sub_1000": "sub_1010",
+        "sub_2000": "sub_3000",
+        "sub_4000": "sub_5000",
+    }
 
 
 def test_assembly_fingerprint_canonicalizes_matched_function_operands(monkeypatch) -> None:

@@ -378,12 +378,13 @@ both instruction counts, `total_hunks`, `has_more`, and `hunks`, each with
 get_pseudocode(
     role: InputRole,
     function_name_or_address: str,
-    start_line: int,
-    line_count: int,
+    start_line: int | None = None,
+    line_count: int | None = None,
 ) -> str
 ```
 
 A compact, tab-numbered pseudocode range for one function (`line_count` <= 200).
+Omitted or null pagination selects the first page with a 200-line limit.
 An address selector also resolves through any instruction the function owns;
 `resolved_by` reports `function_name`, `function_entry`, or
 `instruction_address`. Returns `start_line`, `end_line`, `returned_lines`,

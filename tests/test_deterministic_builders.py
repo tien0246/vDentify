@@ -1621,6 +1621,28 @@ class TestBoundedBinaryEvidenceTools:
         assert last["end_line"] == 400
         assert last["has_more"] is True
 
+    def test_code_slice_accepts_null_pagination_as_the_first_page(
+        self, binql_server, monkeypatch,
+    ):
+        monkeypatch.setattr(
+            binql_server,
+            "_run_json_query",
+            lambda query: [["function", "0x1000", "line one\nline two"]],
+        )
+
+        result = json.loads(
+            binql_server.get_pseudocode(
+                "before",
+                "function",
+                start_line=None,
+                line_count=None,
+            ),
+        )
+
+        assert result["status"] == "success"
+        assert result["start_line"] == 1
+        assert result["returned_lines"] == 2
+
     def test_microcode_slice_is_paginated(self, binql_server, monkeypatch):
         def run_query(query):
             if "FunctionAnalysisStatus" in query:

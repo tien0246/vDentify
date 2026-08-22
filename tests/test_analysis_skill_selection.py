@@ -48,3 +48,8 @@ def test_managed_root_activation_outweighs_incidental_capacity_management():
         assert signal in description
     assert "not by itself a bounds-fix signal" in description
     assert "before settling on bounds-capacity-guard" in description
+
+    body = " ".join(skill.body.split())
+    assert "Separate weakness identity from its execution witness" in body
+    assert "it establishes the missing-reachability mechanism" in body
+    assert "do not use them to erase the established family identity" in body

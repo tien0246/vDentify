@@ -33,8 +33,9 @@ FUNCTION_BODY_EVIDENCE_RULE = (
     "behavior, growth behavior, validation behavior, or lifetime effect, inspect body "
     "evidence for that same function. A function name, address, call edge, caller body, "
     "callee list, cross-reference, or argument shape is not body evidence for the callee. "
-    "Request its pseudocode when it is not already supplied. Follow next_start_line "
-    "when the claim depends on behavior beyond the returned page. If "
+    "Request its pseudocode when it is not already supplied. A page with has_more=true "
+    "is not complete body evidence: when the claim depends on that body, follow "
+    "next_start_line before moving to indirect callees or finalizing. If "
     "pseudocode is unavailable, use microcode or assembly and identify that representation "
     "in the reasoning. If no body representation is available, leave the claim unresolved."
 )

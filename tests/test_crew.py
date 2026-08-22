@@ -1705,6 +1705,8 @@ def test_investigation_task_generalizes_its_do_not_infer_rule():
     template = " ".join(INVESTIGATION_TASK_TEMPLATE.lower().split())
 
     assert "do not infer semantics from names, familiar patch shapes, constants" in template
+    for primed in ("ownership operation", "bookkeeping operation", "allocator, callback"):
+        assert primed not in template
 
 
 def test_investigation_closes_tool_answerable_missing_items_before_finalizing():
@@ -1715,9 +1717,53 @@ def test_investigation_closes_tool_answerable_missing_items_before_finalizing():
     assert "inspect every item you would place in missing" in template
     assert "current candidate or a directly named helper" in template
     assert "do not state that a helper's body is missing" in template
+    assert "read next_start_line before following indirect callees" in template
+    assert "producers, span operations, and later consumers" in template
     assert "iteration budget is exhausted" in template
-    for primed in ("ownership operation", "bookkeeping operation", "allocator, callback"):
-        assert primed not in template
+    assert "translate a canonical helper through after_function_aliases" in template
+
+
+def test_investigation_guardrail_rejects_a_named_unread_helper_body():
+    from types import SimpleNamespace
+
+    from vdentify.agents.crew import _investigation_output_check
+
+    check = _investigation_output_check()
+    output = SimpleNamespace(
+        weakness_hypotheses=[
+            SimpleNamespace(
+                procedure_ids=["managed-reachability-root"],
+                evidence_status="unresolved",
+                claim="A produced object is held across an allocation span.",
+                missing=["Body evidence for sub_22F610 is still required."],
+            ),
+        ],
+    )
+
+    feedback = check(output)
+
+    assert "Call get_pseudocode" in feedback
+    assert "sub_22F610" in feedback
+
+
+def test_investigation_guardrail_accepts_an_unavailable_helper_body():
+    from types import SimpleNamespace
+
+    from vdentify.agents.crew import _investigation_output_check
+
+    check = _investigation_output_check()
+    output = SimpleNamespace(
+        weakness_hypotheses=[
+            SimpleNamespace(
+                procedure_ids=["managed-reachability-root"],
+                evidence_status="unresolved",
+                claim="A produced object is held across an allocation span.",
+                missing=["Body evidence for sub_22F610 is unavailable after decompilation failed."],
+            ),
+        ],
+    )
+
+    assert check(output) == ""
 
 
 def _skill_bodies() -> dict[str, str]:
