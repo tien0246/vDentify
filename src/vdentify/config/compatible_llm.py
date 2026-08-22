@@ -1164,11 +1164,15 @@ class CompatibleCompletion(OpenAICompletion):
             return True
         try:
             TypeAdapter(dict[str, Any]).validate_json(content)
-        except ValidationError as error:
-            msg = f"Endpoint accepted {mode.value} but returned invalid object JSON"
-            raise RuntimeError(
-                msg,
-            ) from error
+        except ValidationError:
+            logger.warning(
+                "Structured output mode %s returned a non-object reply from %s for "
+                "model %s; treating the mode as unsupported",
+                mode.value,
+                self.base_url,
+                self.model,
+            )
+            return False
         return True
 
     @staticmethod

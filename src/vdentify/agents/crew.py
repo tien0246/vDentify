@@ -696,10 +696,19 @@ def _classification_label_check(
     reference, and refusing it outright would turn a legitimate one into an exhausted
     retry and a failed candidate. Restating the rule costs one call; a stage that
     answers the same way again has answered, and the diagnostic records it.
+
+    Every rule an answer breaks is reported together. A rejection re-runs the whole
+    task, so reporting one rule at a time charged a full round per broken rule, and
+    ``Task.guardrail_max_retries`` bounds the rounds rather than the rules: an answer
+    breaking two rules could exhaust the budget and fail the candidate while each rule
+    had spoken only once. Rules that a broken label makes meaningless are still
+    answered alone, because reporting them against labels that do not exist would
+    describe a different answer than the one that arrived.
     """
     restated_taxonomy_gaps: set[str] = set()
 
     def check(typed: Any) -> str:
+        violations: list[str] = []
         unknown = unknown_labels(
             hypothesis_labels,
             [finding.hypothesis_label for finding in typed.findings]
@@ -724,8 +733,9 @@ def _classification_label_check(
                 label for label in set(adjudication_labels) if adjudication_labels.count(label) > 1
             )
             if duplicates:
-                return "Each hypothesis requires exactly one adjudication; repeated: " + ", ".join(
-                    duplicates
+                violations.append(
+                    "Each hypothesis requires exactly one adjudication; repeated: "
+                    + ", ".join(duplicates),
                 )
             silent = sorted(
                 f"{label} (proposed {', '.join(records)})"
@@ -733,7 +743,7 @@ def _classification_label_check(
                 if label not in adjudication_labels
             )
             if silent:
-                return (
+                violations.append(
                     "These hypotheses were retained for taxonomy consideration but "
                     f"have no adjudication: {'; '.join(silent)}. Emit exactly one "
                     "selected or taxonomy_gap decision for each."
@@ -758,7 +768,7 @@ def _classification_label_check(
             )
             if unstated_gaps:
                 restated_taxonomy_gaps.update(unstated_gaps)
-                return (
+                violations.append(
                     f"These decisions answered a retained hypothesis with taxonomy_gap: "
                     f"{', '.join(unstated_gaps)}. Read the supplied records once more "
                     "before repeating it. A record's definition describes a weakness, "
@@ -783,7 +793,7 @@ def _classification_label_check(
             if not adjudication.hypothesis_label
         ]
         if unlabelled:
-            return (
+            violations.append(
                 "Every finding and adjudication must name the hypothesis it "
                 f"classifies in hypothesis_label, chosen from "
                 f"{format_label_set(hypothesis_labels)}. Records without one: "
@@ -803,7 +813,7 @@ def _classification_label_check(
             {finding.cwe_id for finding in typed.findings if is_taxonomy_pillar(finding.cwe_id)}
         )
         if pillars:
-            return (
+            violations.append(
                 f"These records are Pillar abstractions: {', '.join(pillars)}. A "
                 "Pillar groups weaknesses and is never a reportable classification, "
                 "so a finding naming one is discarded. Select the record in the "
@@ -820,7 +830,7 @@ def _classification_label_check(
             }
         )
         if unmappable:
-            return (
+            violations.append(
                 f"MITRE marks these records as not to be used when mapping a real "
                 f"weakness: {', '.join(unmappable)}. The catalog publishes that "
                 "judgement per record, and it is separate from abstraction, so a "
@@ -851,7 +861,7 @@ def _classification_label_check(
             owed -= {link.cwe_id for link in adjudication.cwe_chain}
             uncompared = sorted(owed - set(adjudication.rejected_cwe_ids))
             if uncompared:
-                return (
+                violations.append(
                     f"The adjudication for {adjudication.hypothesis_label} selected "
                     f"{adjudication.selected_cwe_id} but never compared the records the "
                     f"investigation proposed: {', '.join(uncompared)}. Each proposed "
@@ -868,7 +878,15 @@ def _classification_label_check(
                     "each remaining omitted record in rejected_cwe_ids and say in the "
                     "rationale which recorded fact it contradicts."
                 )
-        return ""
+        if not violations:
+            return ""
+        if len(violations) == 1:
+            return violations[0]
+        # Numbered, so the stage can see that more than one thing is wrong and answer
+        # all of it in the one round this costs.
+        return "This answer breaks more than one rule. Fix all of them:\n\n" + "\n\n".join(
+            f"{index}. {violation}" for index, violation in enumerate(violations, 1)
+        )
 
     return check
 

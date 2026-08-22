@@ -2031,3 +2031,150 @@ def test_the_one_shot_bound_is_per_session_not_global():
 
     assert "sub_ABC123" in _investigation_output_check(frozenset())(typed)
     assert "sub_ABC123" in _investigation_output_check(frozenset())(typed)
+
+
+def test_two_broken_rules_are_reported_in_one_round():
+    """A rejection re-runs the whole task, so one rule per round charges a round each.
+
+    ``Task.guardrail_max_retries`` bounds rounds, not rules, so an answer breaking two
+    rules could exhaust the budget and fail the candidate while each rule had spoken
+    only once.
+    """
+    from vdentify.agents.crew import _classification_label_check
+
+    check = _classification_label_check(
+        {"H1": "digest-a", "H2": "digest-b"},
+        {"H1": ("CWE-125", "CWE-787"), "H2": ("CWE-416",)},
+    )
+    typed = SimpleNamespace(
+        findings=[
+            SimpleNamespace(hypothesis_label="H1", cwe_id="CWE-805", ordered_evidence=[]),
+        ],
+        cwe_adjudications=[
+            SimpleNamespace(
+                hypothesis_label="H1",
+                decision="selected",
+                selected_cwe_id="CWE-805",
+                cwe_chain=[],
+                rejected_cwe_ids=[],
+            ),
+        ],
+    )
+
+    feedback = check(typed)
+
+    # H2 was left unanswered and H1's proposed records were never compared. Both
+    # arrive together rather than costing a round apiece.
+    assert "more than one rule" in feedback
+    assert "H2" in feedback
+    assert "CWE-125" in feedback
+    assert "CWE-787" in feedback
+    assert "1." in feedback
+    assert "2." in feedback
+
+
+def test_one_broken_rule_still_reads_as_itself():
+    """A single violation is stated plainly, with no list framing around it.
+
+    CWE-119 is Discouraged for mapping without being a Pillar, so exactly one rule
+    answers it. A Pillar would break both, and saying so twice would be accurate.
+    """
+    from vdentify.agents.crew import _classification_label_check
+
+    check = _classification_label_check({"H1": "digest-a"}, {"H1": ("CWE-787",)})
+    typed = SimpleNamespace(
+        findings=[
+            SimpleNamespace(hypothesis_label="H1", cwe_id="CWE-119", ordered_evidence=[]),
+        ],
+        cwe_adjudications=[
+            SimpleNamespace(
+                hypothesis_label="H1",
+                decision="selected",
+                selected_cwe_id="CWE-119",
+                cwe_chain=[],
+                rejected_cwe_ids=["CWE-787"],
+            ),
+        ],
+    )
+
+    feedback = check(typed)
+
+    assert "more than one rule" not in feedback
+    assert "not to be used when mapping" in feedback
+
+
+def test_an_unknown_label_is_answered_alone():
+    """Rules keyed on labels describe a different answer when the label does not exist."""
+    from vdentify.agents.crew import _classification_label_check
+
+    check = _classification_label_check(
+        {"H1": "digest-a"},
+        {"H1": ("CWE-787",)},
+    )
+    typed = SimpleNamespace(
+        findings=[
+            SimpleNamespace(hypothesis_label="H9", cwe_id="CWE-664", ordered_evidence=[]),
+        ],
+        cwe_adjudications=[
+            SimpleNamespace(
+                hypothesis_label="H9",
+                decision="selected",
+                selected_cwe_id="CWE-664",
+                cwe_chain=[],
+                rejected_cwe_ids=[],
+            ),
+        ],
+    )
+
+    feedback = check(typed)
+
+    assert "do not exist" in feedback
+    assert "more than one rule" not in feedback
+    # The Pillar and silent-hypothesis rules would both fire against H1, and saying so
+    # would describe an answer that never arrived.
+    assert "Pillar" not in feedback
+
+
+def test_sequential_violations_are_not_merged_by_this():
+    """The bound this cannot cross, from the run that motivated the change.
+
+    A candidate answered H1 alone; the silent-hypothesis rule reported H2. The retry
+    added H2 as taxonomy_gap, which the restatement rule then reported, and the budget
+    was gone. The second violation did not exist when the first was reported -- the
+    answer created it in response -- so combining messages cannot merge them. Only the
+    round budget covers that sequence.
+    """
+    from vdentify.agents.crew import _classification_label_check
+
+    check = _classification_label_check(
+        {"H1": "digest-a", "H2": "digest-b"},
+        {"H1": ("CWE-415",), "H2": ("CWE-416",)},
+    )
+
+    def answer(adjudications):
+        return SimpleNamespace(findings=[], cwe_adjudications=adjudications)
+
+    h1_only = [
+        SimpleNamespace(
+            hypothesis_label="H1",
+            decision="selected",
+            selected_cwe_id="CWE-415",
+            cwe_chain=[],
+            rejected_cwe_ids=[],
+        ),
+    ]
+    first = check(answer(h1_only))
+    assert "H2" in first
+    assert "taxonomy_gap" not in first.split("Emit exactly one")[0]
+
+    second = check(answer([
+        *h1_only,
+        SimpleNamespace(
+            hypothesis_label="H2",
+            decision="taxonomy_gap",
+            selected_cwe_id="",
+            cwe_chain=[],
+            rejected_cwe_ids=[],
+        ),
+    ]))
+    assert "taxonomy_gap" in second

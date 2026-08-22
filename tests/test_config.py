@@ -2,6 +2,7 @@ import re
 
 """Tests for LLM configuration module."""
 
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -841,6 +842,65 @@ class TestCompatibleCompletion:
             )
 
         assert call.call_count == 1
+
+    def test_a_non_object_probe_reply_reads_as_an_unsupported_mode(self):
+        """The measured loss this answer replaces.
+
+        A probe reply that is not an object has not demonstrated the contract, which
+        is what the probe reports. Raising instead discarded the fallback chain the
+        caller owns -- json_object, then prompt-constrained JSON -- and ended the run:
+        one case died on "Endpoint accepted json_schema but returned invalid object
+        JSON" while the same model, artifacts and code produced a finding on the runs
+        either side of it.
+        """
+        from vdentify.config.compatible_llm import CompatibleCompletion
+
+        completion = CompatibleCompletion(
+            model="capability-probe-test-model",
+            api_key="sk-test",
+            base_url="https://capability-probe.invalid/v1",
+        )
+        reply = SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content="Sure! {ok: true}"))],
+        )
+        with patch.object(
+            CompatibleCompletion,
+            "_get_sync_client",
+            return_value=SimpleNamespace(
+                chat=SimpleNamespace(
+                    completions=SimpleNamespace(create=lambda **_kwargs: reply),
+                ),
+            ),
+        ):
+            assert completion._probe_structured_output(
+                StructuredOutputMode.JSON_SCHEMA,
+            ) is False
+
+    def test_a_non_object_reply_still_reaches_the_prompt_fallback(self):
+        """Every mode answering unusably must land on prompt constraint, not an error."""
+        from vdentify.config.compatible_llm import CompatibleCompletion
+
+        completion = CompatibleCompletion(
+            model="capability-probe-fallback-model",
+            api_key="sk-test",
+            base_url="https://capability-probe-fallback.invalid/v1",
+        )
+        reply = SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content="not an object"))],
+        )
+        with patch.object(
+            CompatibleCompletion,
+            "_get_sync_client",
+            return_value=SimpleNamespace(
+                chat=SimpleNamespace(
+                    completions=SimpleNamespace(create=lambda **_kwargs: reply),
+                ),
+            ),
+        ):
+            assert (
+                completion._resolve_structured_output_mode()
+                == StructuredOutputMode.PROMPT
+            )
 
     def test_auto_mode_probes_in_order_and_caches_result(self):
         from vdentify.config.compatible_llm import CompatibleCompletion

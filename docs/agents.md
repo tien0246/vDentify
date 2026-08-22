@@ -282,6 +282,19 @@ than describing a mechanism. A repeated answer stands and is reported. A further
 that stated back a selection naming an ancestor of a proposed record was withdrawn: see
 [schemas.md](schemas.md#cweadjudication) for the measurement that removed it.
 
+Every rule an answer breaks is reported together, numbered. A rejection re-runs the
+whole task, so reporting one rule at a time charged a full round per broken rule, and
+`Task.guardrail_max_retries` bounds rounds rather than rules: an answer breaking two
+could exhaust the budget and fail the candidate while each rule had spoken only once.
+A label that does not exist is still answered alone, because rules keyed on labels
+would otherwise describe an answer that never arrived.
+
+This does not cover violations that arrive in sequence. One measured candidate answered
+H1 alone, was told H2 had no adjudication, added H2 as `taxonomy_gap` on the retry, and
+lost the candidate to the restatement rule with the budget gone. The second violation
+did not exist when the first was reported — the answer created it in response — so only
+the round budget covers that shape.
+
 A rule requiring a finding's `ordered_evidence` to include at least one `before`-role
 event was tried and withdrawn. It was added after a candidate received both pseudocode
 payloads with an explicit role field, recorded the before side as the one that kept

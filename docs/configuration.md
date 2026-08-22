@@ -70,6 +70,15 @@ the body, and looking exactly like a transport fault. A structured reply cannot 
 consumed incrementally anyway, so it is requested whole; tool loops and free-text replies
 still stream.
 
+A structured-output capability probe that comes back with something other than a JSON
+object reports the mode as unsupported rather than raising. The caller owns a fallback
+chain — `json_schema`, then `json_object`, then prompt-constrained JSON — and raising
+discarded it and ended the run: one case died on "Endpoint accepted json_schema but
+returned invalid object JSON" while the same model, artifacts and code produced a
+finding on the runs either side of it. A rejected mode and a transport error already
+answer this way, and an empty reply is read as acceptance, so an unusable reply is not
+the one outcome that is fatal.
+
 Reasoning text is captured out of the reply and written to the audit, under either field
 name an OpenAI-compatible endpoint uses: DeepSeek's own API names it
 `reasoning_content`, while OpenRouter normalizes the same text to `reasoning`. Both
