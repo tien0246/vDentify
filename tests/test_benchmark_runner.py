@@ -460,7 +460,65 @@ def test_force_reports_artifacts_it_cannot_delete_instead_of_rebuilding_over_the
 
     assert record.status == "pipeline_error"
     assert "survived the force clean" in record.detail
-    assert commands == []
+    # One reclaim is attempted, because foreign ownership is the cause this can
+    # address, and it is the only command: preprocessing must not start over a
+    # directory that is part old and part gone.
+    assert [command[0] for command in commands] == ["docker"]
+    # The image runs the preprocessor, so the entrypoint has to be replaced or the
+    # arguments arrive as its command line and it exits on them without chowning.
+    assert commands[0][commands[0].index("--entrypoint") + 1] == "chown"
+    assert not any("--before" in command for command in commands)
+
+
+def test_force_reclaims_container_owned_artifacts_and_rebuilds(
+    monkeypatch, tmp_path: Path,
+) -> None:
+    """The measured failure this reclaim exists for.
+
+    Preprocessing runs in a container as root and writes into the bind-mounted run
+    directory, so the directories holding the artifacts belong to root and the host
+    account cannot unlink what is inside them. One run of --force failed all eight
+    cases that had ever been preprocessed, each naming the same CodeQL page dump.
+    Handing ownership back with the privileges that took it lets the removal proceed.
+    """
+    workspace = BenchmarkWorkspace(tmp_path)
+    workspace.ensure()
+    case = _case()
+    build_dir = workspace.case_build_dir(case.case_id)
+    build_dir.mkdir(parents=True)
+    (build_dir / "before").write_bytes(b"before")
+    (build_dir / "after").write_bytes(b"after")
+    (build_dir / "oracle.json").write_text("{}", encoding="utf-8")
+    (build_dir / "build.json").write_text(
+        BuildRecord(case_id=case.case_id, ok=True).model_dump_json(),
+        encoding="utf-8",
+    )
+    run_dir = workspace.case_run_dir(case.case_id)
+    sealed = run_dir / "codeql-db"
+    sealed.mkdir(parents=True)
+    (sealed / "sentinel").write_text("stale", encoding="utf-8")
+    sealed.chmod(0o500)
+    commands: list[list[str]] = []
+
+    def fake_subprocess(command, **kwargs):
+        commands.append(command)
+        # Stand in for the container: the reclaim is what makes the tree writable.
+        if "--entrypoint" in command and "chown" in command:
+            sealed.chmod(0o700)
+        return __import__("subprocess").CompletedProcess(command, 0)
+
+    monkeypatch.setattr("vdentify.benchmark.runner.subprocess.run", fake_subprocess)
+    try:
+        record = run_case(workspace, case, force=True)
+    finally:
+        if sealed.exists():
+            sealed.chmod(0o700)
+
+    assert "survived the force clean" not in record.detail
+    assert not sealed.exists()
+    # Reclaim first, then the preprocessing the force clean was making room for.
+    assert commands[0][commands[0].index("--entrypoint") + 1] == "chown"
+    assert any("--before" in command for command in commands)
 
 
 def test_run_case_preprocesses_when_artifacts_are_incomplete(

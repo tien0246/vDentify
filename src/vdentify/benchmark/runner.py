@@ -142,6 +142,52 @@ def _discard_directory(path: Path) -> tuple[str, ...]:
     return tuple(survivors)
 
 
+#: The image whose container wrote the artifacts, reused to hand them back. Any image
+#: with a shell would do; this one is already required for preprocessing to have run at
+#: all, so reclaiming never pulls anything.
+_RECLAIM_IMAGE = "vdentify-preprocessor"
+
+
+def _reclaim_directory(path: Path) -> None:
+    """Take ownership of artifacts a container wrote as another account.
+
+    Preprocessing runs in a container as root and writes into the bind-mounted run
+    directory, so both the files and the directories holding them belong to root.
+    Unlinking a file needs write permission on its parent, which the host account does
+    not have, so ``--force`` could not rebuild any case that had ever been
+    preprocessed: one measured run failed all eight such cases, each naming the same
+    CodeQL page dump. Ownership is handed back with the same privileges that took it,
+    and the removal itself stays in this process, where the survivor check can see it.
+
+    Best effort by design. A host with no Docker, or a tree already owned correctly,
+    leaves the caller's own error to be reported rather than replacing it with one
+    about reclaiming.
+    """
+    try:
+        subprocess.run(
+            [
+                "docker",
+                "run",
+                "--rm",
+                # The image runs the preprocessor, so without this the arguments
+                # below arrive as its command line and it exits on them.
+                "--entrypoint",
+                "chown",
+                "-v",
+                f"{path}:/reclaim",
+                _RECLAIM_IMAGE,
+                "-R",
+                f"{os.getuid()}:{os.getgid()}",
+                "/reclaim",
+            ],
+            check=True,
+            capture_output=True,
+            timeout=600,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        logger.warning("Could not reclaim %s for removal: %s", path, error)
+
+
 def _performance(path: Path, disk_bytes: int) -> PerformanceRecord:
     if not path.is_file():
         return PerformanceRecord(disk_bytes=disk_bytes)
@@ -267,6 +313,12 @@ def run_case(
             case.case_id,
         )
         undeletable = _discard_directory(run_dir)
+        if undeletable:
+            # Everything that survives is foreign-owned, which is the one cause this
+            # can address. Reclaim once and repeat the removal; a survivor after that
+            # is a real failure and is reported as before.
+            _reclaim_directory(run_dir)
+            undeletable = _discard_directory(run_dir)
         if undeletable:
             record = RunRecord(
                 case_id=case.case_id,

@@ -119,7 +119,17 @@ LLM cost.
 `--force` verifies that the run directory actually went away instead of suppressing the
 errors. Removal is not all-or-nothing when part of the tree was written by another
 account, so a suppressed failure left the directory part old and part gone and
-preprocessing restarted on top of it; the case now reports which artifacts survived.
+preprocessing restarted on top of it; the case reports which artifacts survived.
+
+Foreign ownership is the one cause of that, and it is the ordinary case rather than an
+edge one: preprocessing runs in a container as root and writes into the bind-mounted run
+directory, so the directories holding the artifacts belong to root and the host account
+cannot unlink what is inside them. `--force` therefore could not rebuild any case that
+had ever been preprocessed — one run failed all eight such cases, each naming the same
+CodeQL page dump. A surviving artifact now triggers one reclaim, a container that hands
+ownership back with the privileges that took it, and the removal is repeated. The
+removal itself stays in-process so the survivor check still sees it, and a survivor after
+the reclaim is reported as before.
 Interrupting a batch removes the preprocessing containers before joining the pool —
 `docker run` outlives the process that started it and an interrupt only reaches the main
 thread, so a worker blocked on a container would otherwise wait for it to finish on its
