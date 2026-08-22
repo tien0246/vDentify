@@ -1065,9 +1065,9 @@ class TestLabelResolution:
             cwe_adjudications=[
                 CweAdjudication(
                     hypothesis_label="H1",
-                    decision="insufficient_evidence",
+                    decision="taxonomy_gap",
                     selected_cwe_id=None,
-                    rationale="The terminal lifetime witness remains unresolved.",
+                    rationale="No supplied record covers the established mechanism.",
                 ),
             ],
         )
@@ -1079,7 +1079,7 @@ class TestLabelResolution:
         restored = CandidateClassification.model_validate(
             classification.model_dump(mode="json"),
         )
-        assert restored.cwe_adjudications[0].decision == "insufficient_evidence"
+        assert restored.cwe_adjudications[0].decision == "taxonomy_gap"
         assert restored.cwe_adjudications[0].selected_cwe_id is None
 
     def test_the_response_schema_still_demands_an_adjudication_label(self):

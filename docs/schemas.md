@@ -374,9 +374,12 @@ The taxonomy decision for one hypothesis: `hypothesis_label` (resolved to
 optional semantic positions and may each appear at most once. The final link, or the
 impact link when present, must carry `selected_cwe_id`.
 
-`decision` is `selected` or `taxonomy_gap`. `insufficient_evidence` remains in the type
-so checkpoints written before this rule still load, but the classification guardrail
-refuses it for every hypothesis the task offered and re-prompts the stage. Whether the
+`decision` is `selected` or `taxonomy_gap` — the schema offers no third answer.
+`insufficient_evidence` existed once and the guardrail then spent a re-prompt refusing it
+on every candidate that chose it: a state the schema invited and the code forbade. It is
+gone from the type; a checkpoint or a model response still carrying it is read as
+`taxonomy_gap`, which is indistinguishable downstream (no selection, no finding) and
+keeps the old reason verbatim in `rationale`. Whether the
 evidence establishes the weakness is decided upstream, by the investigation that held
 the evidence and the tools; a hypothesis reaching classification has already passed
 `finding_shape_ready`, and this stage has no tools and no access to the binary, so it
@@ -395,8 +398,16 @@ supplied record. It is **stated back once** per hypothesis: a record's definitio
 describes a weakness rather than a proof obligation, so a record about referencing
 released memory or about an access leaving an extent is not disqualified because the
 release or the access was undemonstrated. A stage that answers `taxonomy_gap` again has
-answered, and the decision is recorded. The classification task therefore allows two
-guardrail retries — the two rules compose, and one budget was exhausted by the first.
+answered, and the decision is recorded.
+
+A third rule was tried and withdrawn: a selection that named an **ancestor** of a
+proposed record was stated back, on the ground that an open execution witness had pushed
+the answer up the taxonomy. It is measurably harmful. `CWE-122` is a descendant of
+`CWE-787`, so a hypothesis proposing both made a correct `CWE-787` selection look like
+generalization, and the restatement drove the stage down to the heap specialization the
+evidence had not established. Case `2560e7af6aca729d` went from 3/3 correct to 0/3 with
+the rule in place and back to 3/3 without it. Abstraction is the stage's judgement to
+make, and it was making it correctly.
 
 ### `CallEdgeEvidence`
 

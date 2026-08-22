@@ -404,7 +404,7 @@ def test_unresolved_evidence_does_not_force_taxonomy_generalization():
     assert "CWE identity and evidence completeness are separate decisions" in template
     assert "execution witness needed to fully support the vulnerability" in template
     assert "pipeline preserves that incompleteness in analysis_status" in template
-    assert "decision=insufficient_evidence is refused" in template
+    assert "the schema offers no third answer" in template
     assert "missing condition prevents distinguishing whether that weakness exists" not in template
     assert "Never use an empty string as selected_cwe_id" in template
 
@@ -1565,6 +1565,8 @@ def test_an_answered_hypothesis_passes_the_same_check():
                     hypothesis_label="H1",
                     decision="selected",
                     selected_cwe_id="CWE-787",
+                    cwe_chain=[],
+                    rejected_cwe_ids=[],
                 ),
             ],
         ),
@@ -1635,53 +1637,43 @@ def test_structured_finalization_tool_returns_the_typed_answer_directly():
     assert "use available tools to answer every missing item" in tool.description
 
 
-def test_declining_a_classifiable_hypothesis_on_evidence_is_refused():
-    """The evidence judgement belongs to the stage that held the evidence.
+def test_the_schema_offers_no_evidence_judgement_to_the_classifier():
+    """The refused decision is gone from the contract instead of policed in a retry.
 
     The classification task already separates an identity condition -- which object or
-    value the changed operations act on, which operation they perform, their ordering,
-    which side performs them -- from an execution witness, which is a fact about what
-    happens at run time around operations already identified. It already says a
-    hypothesis whose remaining gaps are execution witnesses names its weakness
-    distinctly.
+    value the changed operations act on, their ordering, which side performs them --
+    from an execution witness, a fact about what happens at run time around operations
+    already identified. It already says a hypothesis whose remaining gaps are execution
+    witnesses names its weakness distinctly.
 
-    Nothing held the classifier to it. Two measured candidates recorded an established
-    mechanism, proposed the matching records, and were declined on rationales naming
-    only execution witnesses -- "does not establish the destination object's extent",
-    "does not establish that reclamation occurs during the span" -- so both runs
-    reported no finding for work they had already done. Supplying the procedure
-    obligations as prose did not change it, and neither did requiring the decision to
-    name the identity element it found missing: the retry named one and repeated the
-    same extent rationale underneath it. The decision itself is refused for a
-    hypothesis this stage was offered, because this stage has no tools and no binary.
+    Two measured candidates ignored that and answered insufficient_evidence on
+    execution-witness rationales -- "does not establish the destination object's
+    extent", "does not establish that reclamation occurs during the span" -- so both
+    runs reported nothing for work they had already done. That was first met with a
+    guardrail branch that refused the value, which meant the schema invited a state the
+    code then spent a re-prompt forbidding. The state is simply not in the schema now.
     """
-    from vdentify.agents.crew import (
-        _classification_label_check,
-        _typed_output_guardrail,
-    )
+    from vdentify.schemas.models import CandidateClassification, CweAdjudication
 
-    guardrail = _typed_output_guardrail(
-        "CandidateClassification",
-        _classification_label_check({"H1": "digest-a"}, {"H1": ("CWE-787", "CWE-122")}),
-    )
-    output = SimpleNamespace(
-        pydantic=SimpleNamespace(
-            findings=[],
-            cwe_adjudications=[
-                SimpleNamespace(
-                    hypothesis_label="H1",
-                    decision="insufficient_evidence",
-                    selected_cwe_id=None,
-                ),
-            ],
-        ),
-    )
+    # What the classifier is shown is the response schema, so that is where the answer
+    # has to be absent -- not in a branch that reads it back and re-prompts.
+    schema = json.dumps(CandidateClassification.model_json_schema())
+    assert "insufficient_evidence" not in schema
+    decision = CweAdjudication.model_json_schema()["properties"]["decision"]
+    assert decision["enum"] == ["selected", "taxonomy_gap"]
 
-    accepted, feedback = guardrail(output)
-    assert accepted is False
-    assert "H1" in feedback
-    assert "execution witness" in feedback
-    assert "taxonomy_gap" in feedback
+    # A checkpoint written under the old contract still has to load, and a model that
+    # emits the retired value anyway is folded rather than failed: the two answers were
+    # indistinguishable downstream -- no selection, no finding -- and the reason the old
+    # record gave survives verbatim in its rationale.
+    legacy = CweAdjudication.model_validate({
+        "hypothesis_label": "H1",
+        "decision": "insufficient_evidence",
+        "selected_cwe_id": None,
+        "rationale": "The terminal lifetime witness remains unresolved.",
+    })
+    assert legacy.decision == "taxonomy_gap"
+    assert legacy.rationale == "The terminal lifetime witness remains unresolved."
 
 
 def test_a_taxonomy_gap_on_an_offered_hypothesis_is_restated_once():
@@ -1740,6 +1732,8 @@ def test_an_unoffered_hypothesis_may_still_be_answered_on_evidence():
                 hypothesis_label="H2",
                 decision="selected",
                 selected_cwe_id="CWE-787",
+                cwe_chain=[],
+                rejected_cwe_ids=[],
             ),
         ],
     )
@@ -1748,74 +1742,62 @@ def test_an_unoffered_hypothesis_may_still_be_answered_on_evidence():
 
 
 def test_the_classification_task_states_which_stage_decides_the_evidence():
-    """The refused move and the reason it is refused are both in the prompt."""
+    """The prompt says which decision is this stage's and which is not."""
     from vdentify.agents.crew import CLASSIFICATION_TASK_TEMPLATE
 
-    assert "execution witness" in CLASSIFICATION_TASK_TEMPLATE
-    assert "decision=insufficient_evidence is refused" in CLASSIFICATION_TASK_TEMPLATE
+    template = " ".join(CLASSIFICATION_TASK_TEMPLATE.split())
+
+    assert "execution witness" in template
+    assert "the schema offers no third answer" in template
+    assert "the evidence judgement is not made here" in template
 
 
-def test_generalizing_to_an_ancestor_of_a_proposal_is_restated_once():
-    """The same refusal a third time, now as an abstraction-level choice.
+def test_an_uncompared_proposed_record_is_refused_before_the_candidate_dies():
+    """The measured loss this check exists for.
 
-    With insufficient_evidence refused and taxonomy_gap stated back, one measured
-    candidate selected CWE-825 over the proposed CWE-416 and said why: "CWE-825 is the
-    broader supplied match because actual freeing, reuse, and a post-release dereference
-    are not established; CWE-416 would require that narrower execution witness". CWE-825
-    is CWE-416's parent, so the open witness moved the answer up the taxonomy instead of
-    into analysis_status -- which is the one thing an open witness may not do.
-
-    Selecting an ancestor is still legitimate when a condition the descendant's own
-    definition requires is genuinely absent rather than merely undemonstrated, so this is
-    stated back once rather than refused.
+    One run selected CWE-805, rejected ten records, and omitted the two the
+    hypothesis had proposed. The deterministic validator downstream requires every
+    proposed record to be the selection, a retained chain layer, or a rejection, and
+    failing it fails the whole candidate with no second call -- so a complete finding
+    became no finding over the omission alone. Refusing here costs one call instead.
     """
     from vdentify.agents.crew import _classification_label_check
 
-    check = _classification_label_check({"H1": "digest-a"}, {"H1": ("CWE-416",)})
+    check = _classification_label_check(
+        {"H1": "digest-a"},
+        {"H1": ("CWE-119", "CWE-125", "CWE-787")},
+    )
     typed = SimpleNamespace(
-        findings=[SimpleNamespace(hypothesis_label="H1", cwe_id="CWE-825")],
+        findings=[SimpleNamespace(hypothesis_label="H1", cwe_id="CWE-805")],
         cwe_adjudications=[
             SimpleNamespace(
                 hypothesis_label="H1",
                 decision="selected",
-                selected_cwe_id="CWE-825",
+                selected_cwe_id="CWE-805",
+                cwe_chain=[],
+                rejected_cwe_ids=["CWE-121", "CWE-122", "CWE-825"],
             ),
         ],
     )
 
-    first = check(typed)
-    assert "H1" in first
-    assert "CWE-416" in first
-    assert "execution witness" in first
+    feedback = check(typed)
 
-    # Held to, the stage's repeated answer stands.
-    assert check(typed) == ""
+    assert "CWE-125" in feedback
+    assert "CWE-787" in feedback
+    # CWE-119 is Discouraged, so the reference substitutes it out and the validator
+    # never asks for it. Demanding it here would recreate the contradiction that
+    # already cost one measured run its finding.
+    assert "CWE-119" not in feedback
 
 
-def test_selecting_the_proposed_record_itself_is_not_generalization():
-    """The check must not fire on the answer it is trying to produce."""
+def test_a_retained_chain_layer_is_not_owed_a_rejection():
+    """A proposed record kept as a cwe_chain layer has been accounted for."""
     from vdentify.agents.crew import _classification_label_check
 
-    check = _classification_label_check({"H1": "digest-a"}, {"H1": ("CWE-416",)})
-    typed = SimpleNamespace(
-        findings=[SimpleNamespace(hypothesis_label="H1", cwe_id="CWE-416")],
-        cwe_adjudications=[
-            SimpleNamespace(
-                hypothesis_label="H1",
-                decision="selected",
-                selected_cwe_id="CWE-416",
-            ),
-        ],
+    check = _classification_label_check(
+        {"H1": "digest-a"},
+        {"H1": ("CWE-193", "CWE-787")},
     )
-
-    assert check(typed) == ""
-
-
-def test_selecting_an_unrelated_branch_is_not_generalization():
-    """Abstraction orders a record only against its own ancestors and descendants."""
-    from vdentify.agents.crew import _classification_label_check
-
-    check = _classification_label_check({"H1": "digest-a"}, {"H1": ("CWE-416",)})
     typed = SimpleNamespace(
         findings=[SimpleNamespace(hypothesis_label="H1", cwe_id="CWE-787")],
         cwe_adjudications=[
@@ -1823,8 +1805,49 @@ def test_selecting_an_unrelated_branch_is_not_generalization():
                 hypothesis_label="H1",
                 decision="selected",
                 selected_cwe_id="CWE-787",
+                cwe_chain=[SimpleNamespace(cwe_id="CWE-193")],
+                rejected_cwe_ids=[],
             ),
         ],
     )
 
     assert check(typed) == ""
+
+
+def test_a_taxonomy_gap_owes_no_rejections():
+    """taxonomy_gap declines the whole reference; it produces no finding to validate."""
+    from vdentify.agents.crew import _classification_label_check
+
+    check = _classification_label_check(
+        {"H1": "digest-a"},
+        {"H1": ("CWE-125", "CWE-787")},
+    )
+    typed = SimpleNamespace(
+        findings=[],
+        cwe_adjudications=[
+            SimpleNamespace(
+                hypothesis_label="H1",
+                decision="taxonomy_gap",
+                selected_cwe_id="",
+                cwe_chain=[],
+                rejected_cwe_ids=[],
+            ),
+        ],
+    )
+
+    # The first taxonomy_gap is stated back once; that is the taxonomy_gap rule, not
+    # this one, and the message must not be about uncompared records.
+    first = check(typed)
+    assert "taxonomy_gap" in first
+    assert "never compared" not in first
+    assert check(typed) == ""
+
+
+def test_the_classification_prompt_states_the_rejection_contract():
+    """The stage is told the rule the guardrail enforces."""
+    from vdentify.agents.crew import CLASSIFICATION_TASK_TEMPLATE
+
+    template = " ".join(CLASSIFICATION_TASK_TEMPLATE.split())
+
+    assert "Account for every record the hypothesis listed in candidate_cwe_ids" in template
+    assert "left out of all three is not a decision" in template

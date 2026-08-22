@@ -246,16 +246,32 @@ identity, consumed a classification call whose only available answer was
 mechanism is established but whose runtime reachability is not still has a CWE identity,
 and the incompleteness is carried into the finding's `analysis_status` instead.
 
-Because that gate runs first, `insufficient_evidence` is not an answer the classification
-stage may give for a hypothesis it was offered: the guardrail refuses it and re-prompts.
-The stage has no tools and no access to the binary, so it cannot gather what would close
-an evidence gap, and the evidence judgement is the investigation's. Its choices are the
-record the established mechanism matches, or `taxonomy_gap` when no supplied record
-covers those semantics.
+Because that gate runs first, the classification schema carries no
+`insufficient_evidence`: the stage has no tools and no access to the binary, so it cannot
+gather what would close an evidence gap, and the evidence judgement is the
+investigation's. Its two answers are the record the established mechanism matches, or
+`taxonomy_gap` when no supplied record covers those semantics. The value was briefly
+kept in the schema and refused by the guardrail instead — a state invited and then
+forbidden — which cost a re-prompt on every candidate that chose it.
 
 `taxonomy_gap` is stated back once rather than refused, because the same declining
 reason reappeared through it — a record read as requiring proof of the witness rather
-than describing a mechanism. A repeated answer stands and is reported.
+than describing a mechanism. A repeated answer stands and is reported. A further rule
+that stated back a selection naming an ancestor of a proposed record was withdrawn: see
+[schemas.md](schemas.md#cweadjudication) for the measurement that removed it.
+
+Every record a hypothesis proposed in `candidate_cwe_ids` must end up as the selection,
+a retained `cwe_chain` layer, or an entry in `rejected_cwe_ids`, and the guardrail
+refuses an adjudication that leaves one out of all three. The rule is the deterministic
+validator's, and it used to be enforced only there: a benchmark run selected CWE-805,
+rejected ten records, omitted the two the hypothesis had proposed, and lost a complete
+finding because a validator failure fails the whole candidate with no second call.
+Neither the task text nor the guardrail mentioned the field, so the stage was never
+asked for the comparison. Stating the rule in the prompt and checking it in the
+guardrail spends one call on the same stage instead of the candidate; the validator
+stays as the backstop. Discouraged and Pillar records are exempt for the same reason
+they are exempt downstream — the reference substitutes them out, so demanding a decision
+about one asks for a judgement the pipeline withheld.
 
 The label set is closed, so withholding the label is what prevents a finding the gate
 would discard. The prompt's enumeration and the resolution back to digests read the same

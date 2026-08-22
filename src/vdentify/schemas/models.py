@@ -715,13 +715,13 @@ class CweAdjudication(BaseModel):
     # already consumed. An adjudication that arrives without a label is refused by
     # the classification guardrail, where the retry can name the valid labels.
     hypothesis_id: SkipJsonSchema[str] = ""
-    # ``insufficient_evidence`` is a judgement about the evidence, and the stage that
-    # emits an adjudication has neither tools nor the binary. Whether the evidence
-    # establishes the weakness is settled upstream, by the investigation that gathered
-    # it; a hypothesis reaching classification at all has already passed that gate. The
-    # value stays in the type because checkpoints written before the classification
-    # guardrail refused it still have to load.
-    decision: Literal["selected", "insufficient_evidence", "taxonomy_gap"] = Field(
+    # There is no ``insufficient_evidence``. Whether the evidence establishes the
+    # weakness is settled upstream by the investigation that held the evidence and the
+    # tools, and only a hypothesis that already passed that gate is offered here. The
+    # value existed once and the guardrail then spent a re-prompt refusing it on every
+    # candidate that chose it: a state the schema invited and the code forbade. Removing
+    # it from the schema is what the guardrail branch was standing in for.
+    decision: Literal["selected", "taxonomy_gap"] = Field(
         description=(
             "selected when a supplied record matches the established weakness "
             "semantics, taxonomy_gap when none does. Whether the evidence establishes "
@@ -760,11 +760,23 @@ class CweAdjudication(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def restore_checkpoint_decision(cls, value: Any) -> Any:
-        """Read checkpoints written before adjudications carried an explicit decision."""
-        if isinstance(value, dict) and "decision" not in value:
+        """Read a checkpoint written under an earlier decision contract.
+
+        Two shapes predate the current one: an adjudication with no ``decision`` at all,
+        and one carrying ``insufficient_evidence``. The second is read as
+        ``taxonomy_gap`` because the two are indistinguishable downstream -- both leave
+        ``selected_cwe_id`` null and emit no finding -- and the reason the old record
+        gave is preserved verbatim in its ``rationale``.
+        """
+        if not isinstance(value, dict):
+            return value
+        if "decision" not in value:
             selected = value.get("selected_cwe_id")
             if isinstance(selected, str) and re.fullmatch(r"CWE-\d{1,5}", selected):
                 return {**value, "decision": "selected"}
+            return value
+        if value.get("decision") == "insufficient_evidence":
+            return {**value, "decision": "taxonomy_gap"}
         return value
 
     @field_validator("rejected_cwe_ids")

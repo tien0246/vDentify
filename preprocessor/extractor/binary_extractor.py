@@ -2,8 +2,8 @@ import logging
 import pathlib
 import shutil
 import tempfile
-from ida_domain import Database
 
+from ida_domain import Database
 from pipeline.binexport import generate_binexport
 from symbols.flirt import prepare_database_artifacts
 from symbols.pdb import pdb_symbol_environment
