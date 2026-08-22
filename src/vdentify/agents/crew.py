@@ -275,7 +275,10 @@ taxonomy_gap adjudication and no finding; do not reopen investigation.
 
 One-sided operation evidence remains one-sided. Do not use an after-only operation to
 classify a before-side weakness without an established before-side violated operation
-and effect. This candidate's valid identities are:
+and effect. Each pseudocode payload states its own role, so read that field rather than
+inferring the sides from which listing looks guarded or corrected. A finding's
+ordered_evidence must therefore include at least one before-side event, and one built
+only from after-side events is refused. This candidate's valid identities are:
 {scope_block}
 Copy the identity for the side the hypothesis describes.
 
@@ -570,8 +573,42 @@ def _parse_typed_output(raw: str, model: type[Any]) -> Any | None:
     return None
 
 
-def _investigation_output_check():
-    """Check repository procedure IDs and unresolved hypothesis shape."""
+def _candidate_own_selectors(evidence: Any) -> frozenset[str]:
+    """Return the decompiler names and addresses of the function under analysis.
+
+    Both sides, lowercased, so a selector found in prose can be compared against them.
+    """
+    own: set[str] = set()
+    for side in (getattr(evidence, "before", None), getattr(evidence, "after", None)):
+        if side is None:
+            continue
+        for value in (
+            getattr(side, "function_name", ""),
+            getattr(side, "function_address", ""),
+        ):
+            if value:
+                own.add(value.lower())
+    return frozenset(own)
+
+
+def _investigation_output_check(own_selectors: frozenset[str] = frozenset()):
+    """Check repository procedure IDs and unresolved hypothesis shape.
+
+    ``own_selectors`` names the function this session is already about, on both sides.
+    A missing item that names it is a settled negative about a body the session was
+    handed, not a request for one, and the body-evidence rule below must not read it as
+    a request. One measured candidate recorded that allocation provenance was "not
+    established by the available sub_5F70 body", was told to call get_pseudocode for
+    sub_5F70, had already read both sides of it twice, restated the same gap in the
+    same words, and lost the candidate on the exhausted retry. The provenance-aware
+    equivalent downstream, ``CandidatePipeline._unread_function_obligations``, has
+    always excluded the candidate's own sides for this reason; the rule here only ever
+    had a regex, so it could not tell a request from a result.
+
+    A helper the session never read is still caught: the same run elsewhere named two
+    helpers it had not fetched, read them on the retry, and then named a third, which
+    this rule reported each time.
+    """
 
     def check(typed: Any) -> str:
         from vdentify.agents.analysis_skill_selection import analysis_skill_catalog
@@ -591,11 +628,15 @@ def _investigation_output_check():
 
         for hypothesis in typed.weakness_hypotheses:
             for missing in hypothesis.missing:
-                selectors = re.findall(
-                    r"\bsub_[0-9a-f]+\b",
-                    missing,
-                    flags=re.IGNORECASE,
-                )
+                selectors = [
+                    selector
+                    for selector in re.findall(
+                        r"\bsub_[0-9a-f]+\b",
+                        missing,
+                        flags=re.IGNORECASE,
+                    )
+                    if selector.lower() not in own_selectors
+                ]
                 asks_for_body = re.search(
                     r"\b(?:body|pseudocode|decompil(?:e|ed|ation))\b",
                     missing,
@@ -775,6 +816,39 @@ def _classification_label_check(
                 "why no mappable record matches the recorded semantics."
             )
 
+        # A finding is a claim about the before binary, so its ordered evidence has to
+        # contain at least one before-side event. One measured run read the two
+        # role-labelled pseudocode payloads backwards -- it recorded that the before
+        # side kept cleanup inside the state guard when the tool had returned the
+        # opposite under role "before" -- and so reported the patched side as the
+        # weakness, every ordered_evidence entry carrying role "after". The task text
+        # already says an after-only operation does not classify a before-side
+        # weakness, and nothing checked it. The same candidate elsewhere, on byte-equal
+        # payloads, recorded two before events and one after, so this separates a
+        # reading of the roles from a misreading rather than refusing one-sided
+        # evidence as such.
+        after_only = sorted(
+            {
+                finding.cwe_id
+                for finding in typed.findings
+                if finding.ordered_evidence
+                and all(step.role == "after" for step in finding.ordered_evidence)
+            }
+        )
+        if after_only:
+            return (
+                f"These findings order only after-side events: {', '.join(after_only)}. "
+                "A finding states what the before binary carries, so its ordered "
+                "evidence has to include the before-side operation that violates the "
+                "invariant; after-side events describe what the patch adds and cannot "
+                "carry the claim on their own. Read the role field on each pseudocode "
+                "payload again rather than inferring the sides from which listing "
+                "looks guarded: the side whose events establish the violation is the "
+                "one the finding is about. If the before-side operation and its effect "
+                "are genuinely absent from the evidence, emit no finding for that "
+                "hypothesis instead of ordering the patch's own operations."
+            )
+
         # The deterministic validator requires every proposed record a selected
         # adjudication did not take to appear in rejected_cwe_ids, and failing it
         # fails the whole candidate with no second call. The run that produced this
@@ -856,7 +930,7 @@ def create_candidate_investigation_crew(
         output_pydantic=CandidateInvestigation,
         guardrail=_typed_output_guardrail(
             "CandidateInvestigation",
-            _investigation_output_check(),
+            _investigation_output_check(_candidate_own_selectors(evidence)),
             model=CandidateInvestigation,
             agent=analyst,
         ),

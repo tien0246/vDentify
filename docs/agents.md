@@ -127,6 +127,20 @@ helper must either have a tool result, be dynamic/outside static analysis, or re
 because the iteration budget is exhausted. A readable helper body is not an unresolved
 gap while `get_pseudocode` is still available.
 
+That rule reads a `missing` item naming a `sub_*` function together with the word *body*
+as a request for pseudocode, and it excludes the function the session is already about —
+its decompiler name and address on both sides. A missing item naming the candidate's own
+function is a settled negative about a body the session was handed, not a request for
+one. Without the exclusion the rule was a bare regex that could not tell the two apart:
+one measured candidate recorded that allocation provenance was *"not established by the
+available sub_5F70 body"*, was told to fetch pseudocode it had already read on both sides
+twice, restated the same gap in the same words, and lost the candidate on the exhausted
+retry. Helpers the session never read are still reported — another candidate named two
+unfetched helpers, read them on the retry, then named a third, and each was reported.
+The equivalent check downstream,
+`CandidatePipeline._unread_function_obligations`, has always excluded the candidate's own
+sides, and it records the gap as a proof obligation instead of failing the candidate.
+
 The task states the **patch direction** — `before` to `after` — as an ordering and
 nothing more. It does not say that `before` is vulnerable or that `after` is a fix:
 whether the change remediates a weakness, alters behaviour without security impact, or
@@ -259,6 +273,19 @@ reason reappeared through it — a record read as requiring proof of the witness
 than describing a mechanism. A repeated answer stands and is reported. A further rule
 that stated back a selection naming an ancestor of a proposed record was withdrawn: see
 [schemas.md](schemas.md#cweadjudication) for the measurement that removed it.
+
+A finding's `ordered_evidence` must include at least one `before`-role event, and the
+guardrail refuses one built only from `after`-role events. The task text already said an
+after-only operation cannot classify a before-side weakness; nothing checked it. One
+measured candidate received both pseudocode payloads with an explicit role field,
+recorded the before side as the one that kept cleanup inside its state guard when the
+tool had returned the opposite under role `before`, and reported the patched side as the
+weakness with all three ordered events carrying role `after` — a finding citing nothing
+from the binary it made a claim about. The same candidate elsewhere, on byte-equal
+payloads, ordered two `before` events and one `after`, so the check separates a
+misreading of the roles from a reading of them rather than refusing one-sided evidence
+as such. A finding with no `ordered_evidence` carries its support in `edge_evidence` and
+is left alone.
 
 Every record a hypothesis proposed in `candidate_cwe_ids` must end up as the selection,
 a retained `cwe_chain` layer, or an entry in `rejected_cwe_ids`, and the guardrail

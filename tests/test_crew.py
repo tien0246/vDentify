@@ -635,7 +635,9 @@ def test_classification_guardrail_rejects_a_finding_with_no_hypothesis_label():
     )
     output = SimpleNamespace(
         pydantic=SimpleNamespace(
-            findings=[SimpleNamespace(hypothesis_label="", cwe_id="CWE-787")],
+            findings=[
+                SimpleNamespace(hypothesis_label="", cwe_id="CWE-787", ordered_evidence=[]),
+            ],
             cwe_adjudications=[],
         ),
     )
@@ -1454,13 +1456,13 @@ def test_a_pillar_classification_is_rejected_before_it_costs_an_evidence_round()
     check = _classification_label_check({"H1": "hypothesis-1"})
     pillar = SimpleNamespace(
         findings=[
-            SimpleNamespace(hypothesis_label="H1", cwe_id="CWE-664"),
+            SimpleNamespace(hypothesis_label="H1", cwe_id="CWE-664", ordered_evidence=[]),
         ],
         cwe_adjudications=[SimpleNamespace(hypothesis_label="H1")],
     )
     reportable = SimpleNamespace(
         findings=[
-            SimpleNamespace(hypothesis_label="H1", cwe_id="CWE-416"),
+            SimpleNamespace(hypothesis_label="H1", cwe_id="CWE-416", ordered_evidence=[]),
         ],
         cwe_adjudications=[SimpleNamespace(hypothesis_label="H1")],
     )
@@ -1492,7 +1494,9 @@ def test_a_discouraged_mapping_is_rejected_before_it_costs_an_evidence_round():
     )
     output = SimpleNamespace(
         pydantic=SimpleNamespace(
-            findings=[SimpleNamespace(hypothesis_label="H1", cwe_id="CWE-119")],
+            findings=[
+                SimpleNamespace(hypothesis_label="H1", cwe_id="CWE-119", ordered_evidence=[]),
+            ],
             cwe_adjudications=[SimpleNamespace(hypothesis_label="H1", selected_cwe_id="CWE-119")],
         ),
     )
@@ -1534,7 +1538,9 @@ def test_a_classifiable_hypothesis_with_no_adjudication_is_refused():
     )
     output = SimpleNamespace(
         pydantic=SimpleNamespace(
-            findings=[SimpleNamespace(hypothesis_label="H1", cwe_id="CWE-1288")],
+            findings=[
+                SimpleNamespace(hypothesis_label="H1", cwe_id="CWE-1288", ordered_evidence=[]),
+            ],
             cwe_adjudications=[SimpleNamespace(hypothesis_label="H1", selected_cwe_id="CWE-1288")],
         ),
     )
@@ -1559,7 +1565,9 @@ def test_an_answered_hypothesis_passes_the_same_check():
     )
     output = SimpleNamespace(
         pydantic=SimpleNamespace(
-            findings=[SimpleNamespace(hypothesis_label="H1", cwe_id="CWE-787")],
+            findings=[
+                SimpleNamespace(hypothesis_label="H1", cwe_id="CWE-787", ordered_evidence=[]),
+            ],
             cwe_adjudications=[
                 SimpleNamespace(
                     hypothesis_label="H1",
@@ -1768,7 +1776,7 @@ def test_an_uncompared_proposed_record_is_refused_before_the_candidate_dies():
         {"H1": ("CWE-119", "CWE-125", "CWE-787")},
     )
     typed = SimpleNamespace(
-        findings=[SimpleNamespace(hypothesis_label="H1", cwe_id="CWE-805")],
+        findings=[SimpleNamespace(hypothesis_label="H1", cwe_id="CWE-805", ordered_evidence=[])],
         cwe_adjudications=[
             SimpleNamespace(
                 hypothesis_label="H1",
@@ -1799,7 +1807,7 @@ def test_a_retained_chain_layer_is_not_owed_a_rejection():
         {"H1": ("CWE-193", "CWE-787")},
     )
     typed = SimpleNamespace(
-        findings=[SimpleNamespace(hypothesis_label="H1", cwe_id="CWE-787")],
+        findings=[SimpleNamespace(hypothesis_label="H1", cwe_id="CWE-787", ordered_evidence=[])],
         cwe_adjudications=[
             SimpleNamespace(
                 hypothesis_label="H1",
@@ -1851,3 +1859,220 @@ def test_the_classification_prompt_states_the_rejection_contract():
 
     assert "Account for every record the hypothesis listed in candidate_cwe_ids" in template
     assert "left out of all three is not a decision" in template
+
+
+def _ordered_step(role: str, kind: str):
+    """One ordered evidence event, shaped as the classifier emits it."""
+    return SimpleNamespace(role=role, kind=kind, function_name="sub_5F70")
+
+
+def test_a_finding_built_only_from_after_side_events_is_refused():
+    """The measured misreading this check exists for.
+
+    One run received both pseudocode payloads with an explicit role field, recorded the
+    before side as the one that kept cleanup inside the state guard when the tool had
+    returned the opposite under role "before", and reported the patched side as the
+    weakness. Every ordered_evidence entry on the emitted finding carried role "after",
+    so the finding cited nothing from the binary it made a claim about.
+    """
+    from vdentify.agents.crew import _classification_label_check
+
+    check = _classification_label_check({"H1": "digest-a"}, {"H1": ("CWE-415",)})
+    typed = SimpleNamespace(
+        findings=[
+            SimpleNamespace(
+                hypothesis_label="H1",
+                cwe_id="CWE-415",
+                ordered_evidence=[
+                    _ordered_step("after", "state_transition"),
+                    _ordered_step("after", "cleanup"),
+                    _ordered_step("after", "cleanup"),
+                ],
+            ),
+        ],
+        cwe_adjudications=[
+            SimpleNamespace(
+                hypothesis_label="H1",
+                decision="selected",
+                selected_cwe_id="CWE-415",
+                cwe_chain=[],
+                rejected_cwe_ids=[],
+            ),
+        ],
+    )
+
+    feedback = check(typed)
+
+    assert "CWE-415" in feedback
+    assert "before-side" in feedback
+
+
+def test_the_same_candidate_read_the_right_way_round_passes():
+    """The discriminating case, from the same candidate on byte-equal payloads.
+
+    The check must separate a misreading of the roles from a correct reading, not
+    refuse one-sided evidence as such: a finding may legitimately order an after-side
+    event alongside the before-side operation that carries the claim.
+    """
+    from vdentify.agents.crew import _classification_label_check
+
+    check = _classification_label_check({"H1": "digest-a"}, {"H1": ("CWE-415",)})
+    typed = SimpleNamespace(
+        findings=[
+            SimpleNamespace(
+                hypothesis_label="H1",
+                cwe_id="CWE-415",
+                ordered_evidence=[
+                    _ordered_step("before", "state_transition"),
+                    _ordered_step("before", "cleanup"),
+                    _ordered_step("after", "cleanup"),
+                ],
+            ),
+        ],
+        cwe_adjudications=[
+            SimpleNamespace(
+                hypothesis_label="H1",
+                decision="selected",
+                selected_cwe_id="CWE-415",
+                cwe_chain=[],
+                rejected_cwe_ids=[],
+            ),
+        ],
+    )
+
+    assert check(typed) == ""
+
+
+def test_a_finding_with_no_ordered_evidence_is_not_touched_by_the_role_check():
+    """The field is optional; a flow-shaped finding carries edge evidence instead."""
+    from vdentify.agents.crew import _classification_label_check
+
+    check = _classification_label_check({"H1": "digest-a"}, {"H1": ("CWE-787",)})
+    typed = SimpleNamespace(
+        findings=[
+            SimpleNamespace(hypothesis_label="H1", cwe_id="CWE-787", ordered_evidence=[]),
+        ],
+        cwe_adjudications=[
+            SimpleNamespace(
+                hypothesis_label="H1",
+                decision="selected",
+                selected_cwe_id="CWE-787",
+                cwe_chain=[],
+                rejected_cwe_ids=[],
+            ),
+        ],
+    )
+
+    assert check(typed) == ""
+
+
+def test_the_classification_prompt_states_the_evidence_role_contract():
+    """The stage is told to read the role field, not infer the sides."""
+    from vdentify.agents.crew import CLASSIFICATION_TASK_TEMPLATE
+
+    template = " ".join(CLASSIFICATION_TASK_TEMPLATE.split())
+
+    assert "Each pseudocode payload states its own role" in template
+    assert "must therefore include at least one before-side event" in template
+
+
+def _side(name: str, address: str):
+    """One side of a candidate, as far as the selector helper reads it."""
+    return SimpleNamespace(function_name=name, function_address=address)
+
+
+def test_the_candidates_own_function_is_not_a_request_for_its_body():
+    """The measured false positive this exclusion exists for.
+
+    A candidate recorded that allocation provenance was not established by "the
+    available sub_5F70 body" -- a settled negative about the body the session was
+    handed and had read on both sides twice. The rule read the function name plus the
+    word "body" as a request for pseudocode, told the analyst to fetch what it already
+    had, and killed the candidate when the retry restated the same gap.
+    """
+    from vdentify.agents.crew import (
+        _candidate_own_selectors,
+        _investigation_output_check,
+    )
+
+    evidence = SimpleNamespace(
+        before=_side("sub_5F70", "0x0000000000005f70"),
+        after=_side("sub_5F70", "0x0000000000005f70"),
+    )
+    check = _investigation_output_check(_candidate_own_selectors(evidence))
+    typed = SimpleNamespace(
+        weakness_hypotheses=[
+            SimpleNamespace(
+                procedure_ids=["resource-release-accounting"],
+                evidence_status="unresolved",
+                claim="Repeated release on a recursive path.",
+                missing=[
+                    (
+                        "Allocation provenance and ownership responsibility for a1 are "
+                        "not established by the available sub_5F70 body; the "
+                        "release-accounting procedure requires release responsibility."
+                    ),
+                ],
+            ),
+        ],
+    )
+
+    assert check(typed) == ""
+
+
+def test_an_unread_helper_is_still_reported():
+    """The true positive the same run produced elsewhere, which must survive.
+
+    That candidate named two helpers it had not fetched, read them on the retry, then
+    named a third. Every one of those is a request for a body the session does not
+    hold, and excluding the candidate's own sides must not silence them.
+    """
+    from vdentify.agents.crew import (
+        _candidate_own_selectors,
+        _investigation_output_check,
+    )
+
+    evidence = SimpleNamespace(
+        before=_side("sub_41770", "0x0000000000041770"),
+        after=_side("sub_41770", "0x0000000000041770"),
+    )
+    check = _investigation_output_check(_candidate_own_selectors(evidence))
+    typed = SimpleNamespace(
+        weakness_hypotheses=[
+            SimpleNamespace(
+                procedure_ids=["bounds-capacity-guard"],
+                evidence_status="unresolved",
+                claim="A widened capacity comparison.",
+                missing=[
+                    (
+                        "The body or contract of sub_7D040 is needed to establish the "
+                        "returned count's range."
+                    ),
+                ],
+            ),
+        ],
+    )
+
+    feedback = check(typed)
+
+    assert "sub_7D040" in feedback
+    assert "get_pseudocode" in feedback
+
+
+def test_a_settled_unavailable_body_stays_settled():
+    """The pre-existing escape stays: a tool that reported failure is not a gap to close."""
+    from vdentify.agents.crew import _investigation_output_check
+
+    check = _investigation_output_check(frozenset())
+    typed = SimpleNamespace(
+        weakness_hypotheses=[
+            SimpleNamespace(
+                procedure_ids=["bounds-capacity-guard"],
+                evidence_status="unresolved",
+                claim="A widened capacity comparison.",
+                missing=["The body of sub_7D040 is unavailable; get_pseudocode failed."],
+            ),
+        ],
+    )
+
+    assert check(typed) == ""
