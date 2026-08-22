@@ -53,6 +53,11 @@ def hypothesis_labels(
 
 
 def finding_shape_ready(revision: HypothesisRevision) -> bool:
+    """Report whether a hypothesis carries the parts a finding is built from.
+
+    This asks about shape only. A hypothesis still holding open edges has a shape a
+    finding can be built from, so an unresolved status does not fail this.
+    """
     return bool(
         revision.claim
         and len(revision.claim) >= 10
@@ -60,6 +65,19 @@ def finding_shape_ready(revision: HypothesisRevision) -> bool:
         and revision.evidence
         and revision.identity_established
     )
+
+
+def awaits_classification(revision: HypothesisRevision) -> bool:
+    """Report whether taxonomy comparison still has a question to answer about this.
+
+    Shape is necessary but not sufficient. A refuted hypothesis is a settled answer:
+    the evidence read this round contradicts its claim, so there is no weakness left
+    for taxonomy to name. Offering it anyway asks the classifier which CWE a
+    disproved claim is, and its only truthful replies are to invent a classification
+    or to decline -- and declining on evidence it holds is what its own task forbids,
+    which turns one refuted rival into a rejected answer and a lost candidate.
+    """
+    return finding_shape_ready(revision) and revision.evidence_status != "refuted"
 
 
 def label_of(labels: dict[str, str], identifier: str) -> str:

@@ -2752,3 +2752,54 @@ def test_a_verified_transition_is_not_named_again():
     assert not [
         obligation for obligation in obligations if "verify_call_chain" in obligation
     ]
+
+
+def test_a_refuted_record_does_not_make_a_candidate_security_relevant():
+    """A record of what was ruled out is not a reason to keep the candidate open.
+
+    Retaining refuted hypotheses is what makes the rejection reviewable, but counting
+    them here sent a candidate the analyst positively ruled out down the unresolved
+    branch, where it was reported as a pipeline limitation -- an agent's correct
+    negative result attributed to a tool gap.
+    """
+    all_refuted = CandidateAssessment(
+        candidate_id="candidate-1",
+        analyses=[],
+        findings=[],
+        weakness_hypotheses=[
+            {
+                "evidence_status": "refuted",
+                "claim": "The replacement helper performs matching reclamation.",
+                "evidence": ["E1"],
+            },
+        ],
+        conclusion="rejected",
+        conclusion_reason="Both sides reclaim the same object exactly once.",
+    )
+
+    assert CandidatePipeline._candidate_disposition(all_refuted) == "non_security"
+
+
+def test_a_surviving_hypothesis_beside_a_refuted_one_stays_security_relevant():
+    mixed = CandidateAssessment(
+        candidate_id="candidate-1",
+        analyses=[],
+        findings=[],
+        weakness_hypotheses=[
+            {
+                "evidence_status": "unresolved",
+                "claim": "The destination extent is known only relatively.",
+                "evidence": ["E1"],
+                "missing": ["the caller-supplied extent"],
+            },
+            {
+                "evidence_status": "refuted",
+                "claim": "A rival reading in which the length is bounded upstream.",
+                "evidence": ["E2"],
+            },
+        ],
+        conclusion="unresolved",
+        conclusion_reason="One reading survives with an open extent.",
+    )
+
+    assert CandidatePipeline._candidate_disposition(mixed) == "security_relevant"

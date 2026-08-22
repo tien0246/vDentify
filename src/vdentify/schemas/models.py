@@ -282,7 +282,7 @@ class HypothesisRevision(BaseModel):
     """Shared evidence-derived weakness hypothesis contract."""
 
     hypothesis_id: str
-    evidence_status: Literal["supported", "unresolved"] = "unresolved"
+    evidence_status: Literal["supported", "unresolved", "refuted"] = "unresolved"
     claim: str = Field(min_length=10)
     candidate_cwe_ids: list[str] = Field(default_factory=list)
     evidence: list[str] = Field(default_factory=list)
@@ -419,17 +419,20 @@ class WeaknessHypothesis(HypothesisRevision):
 
     @model_validator(mode="before")
     @classmethod
-    def accept_a_lone_evidence_string(cls, value: Any) -> Any:
-        """Read a sole list entry sent bare, and a witness left unstated.
+    def accept_a_lone_list_entry_sent_bare(cls, value: Any) -> Any:
+        """Read a sole list entry sent as a bare string.
 
-        Both are shapes measured runs actually sent, and both cost a whole re-prompt
-        of the investigation to say something the payload already carried. A single
-        evidence line arrived as a string rather than a one-item list; a hypothesis
-        arrived without ``evidence_status`` at all. Rejecting the first discards the
-        line and everything reasoned from it over a bracket. For the second,
-        ``unresolved`` is the value that claims less -- the witness is open until the
-        hypothesis says otherwise -- so reading an absent one that way cannot promote
-        a claim the analyst did not make.
+        This is a shape measured runs actually send: a single evidence line arrives as
+        a string rather than a one-item list. Reading it costs nothing, because a
+        string and its one-item list carry the same content -- no claim is added or
+        weakened by the brackets -- while refusing it discards the line and everything
+        reasoned from it over punctuation.
+
+        Nothing semantic is filled in here. ``evidence_status`` is the analyst's
+        finding about its own evidence, so an absent one is a hypothesis that never
+        said what its evidence shows; reading it as ``unresolved`` would state a
+        conclusion on the analyst's behalf and attribute it to the analyst. It stays
+        required, and a payload without it is refused so the stage says what it found.
         """
         if not isinstance(value, dict):
             return value
@@ -438,16 +441,18 @@ class WeaknessHypothesis(HypothesisRevision):
             entry = repaired.get(field)
             if isinstance(entry, str):
                 repaired = {**repaired, field: [entry]}
-        if "evidence_status" not in repaired:
-            repaired = {**repaired, "evidence_status": "unresolved"}
         return repaired
 
     hypothesis_id: SkipJsonSchema[str] = ""
-    evidence_status: Literal["supported", "unresolved"] = Field(
+    evidence_status: Literal["supported", "unresolved", "refuted"] = Field(
         description=(
             "supported only when every semantic edge required by this hypothesis "
             "is established; unresolved when a concrete operation and invariant "
-            "relationship exist but a required semantic edge remains missing"
+            "relationship exist but a required semantic edge remains missing; "
+            "refuted when evidence read this round contradicts the claim, which is "
+            "a settled answer about this hypothesis and not a missing edge. State a "
+            "refutation here, never inside the claim of a hypothesis left supported "
+            "or unresolved"
         ),
     )
     claim: str = Field(
@@ -511,12 +516,6 @@ class WeaknessHypothesis(HypothesisRevision):
         return normalized
 
     @model_validator(mode="after")
-    def supported_status_requires_a_complete_claim(self) -> WeaknessHypothesis:
-        if self.evidence_status == "supported" and self.missing:
-            self.evidence_status = "unresolved"
-        return self
-
-    @model_validator(mode="after")
     def assign_hypothesis_id(self) -> WeaknessHypothesis:
         if not self.hypothesis_id:
             encoded = json.dumps(
@@ -540,13 +539,25 @@ class CandidateInvestigation(BaseModel):
 
     @model_validator(mode="after")
     def validate_conclusion(self) -> CandidateInvestigation:
-        if any(
-            h.evidence_status == "supported" for h in self.weakness_hypotheses
-        ):
+        """Derive the candidate conclusion from the states of its hypotheses.
+
+        The investigation task states this aggregate as a rule, so computing it is
+        reading the stage's own contract rather than overruling its answer.
+
+        A refuted hypothesis is a settled negative, not an open question, so a
+        candidate whose every hypothesis is refuted is rejected. Reporting it
+        unresolved would send a hypothesis the analyst disproved on to a stage whose
+        job is to name which weakness it is.
+        """
+        statuses = {h.evidence_status for h in self.weakness_hypotheses}
+        if "supported" in statuses:
             self.conclusion = "supported"
             return self
-        if self.weakness_hypotheses:
+        if "unresolved" in statuses:
             self.conclusion = "unresolved"
+            return self
+        if statuses == {"refuted"}:
+            self.conclusion = "rejected"
             return self
         if self.conclusion != "rejected":
             self.conclusion = "unresolved"

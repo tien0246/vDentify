@@ -754,16 +754,50 @@ def test_a_lone_evidence_string_is_read_as_one_item():
     ]
 
 
-def test_an_absent_evidence_status_reads_as_unresolved():
-    """The value that claims less, so reading an absent one promotes nothing."""
+def test_an_absent_evidence_status_is_refused_rather_than_invented():
+    """A finding about the evidence is the analyst's to make, not the schema's.
+
+    This used to read an absent status as ``unresolved`` on the reasoning that the
+    weaker value promotes nothing. It promotes nothing, but it still states a
+    conclusion about the evidence and attributes it to a stage that never reached one,
+    and every consumer downstream reads it as the analyst's own answer. Refusing costs
+    one re-prompt and gets the stage to say what it found.
+    """
+    import pytest
+    from pydantic import ValidationError
+
+    from vdentify.schemas.models import WeaknessHypothesis
+
+    with pytest.raises(ValidationError, match="evidence_status"):
+        WeaknessHypothesis.model_validate({
+            "claim": "The decoded length is not bounded by the destination extent.",
+            "evidence": ["line 31", "line 32"],
+        })
+
+
+def test_a_supported_hypothesis_keeps_its_status_while_naming_a_gap():
+    """An exploitability gap belongs in missing and does not unmake the finding.
+
+    The investigation task assigns runtime questions -- whether an extent is actually
+    exceeded, whether an attacker-reachable input drives the value -- to ``missing``
+    while leaving the hypothesis supported, because a procedure records them rather
+    than gating on them. A validator that downgraded any supported hypothesis naming a
+    gap contradicted that instruction and silently turned established weaknesses into
+    unresolved ones, which is the shape of a false negative rather than of caution.
+    """
     from vdentify.schemas.models import WeaknessHypothesis
 
     hypothesis = WeaknessHypothesis.model_validate({
         "claim": "The decoded length is not bounded by the destination extent.",
-        "evidence": ["line 31", "line 32"],
+        "evidence": ["line 31"],
+        "evidence_status": "supported",
+        "missing": ["no attacker-reachable input is shown to drive the length"],
     })
 
-    assert hypothesis.evidence_status == "unresolved"
+    assert hypothesis.evidence_status == "supported"
+    assert hypothesis.missing == [
+        "no attacker-reachable input is shown to drive the length",
+    ]
 
 
 def test_a_stated_evidence_status_is_not_overwritten():
@@ -794,3 +828,74 @@ def test_a_well_formed_hypothesis_passes_through_unchanged():
     assert hypothesis.candidate_cwe_ids == ["CWE-787"]
     assert hypothesis.missing == ["one open edge"]
     assert hypothesis.procedure_ids == ["bounds-capacity-guard"]
+
+
+def test_an_all_refuted_candidate_concludes_rejected():
+    """A settled negative is an answer, not an open question.
+
+    Concluding unresolved here would send a claim the analyst disproved to a stage
+    whose job is to name which weakness it is, and would report the candidate as an
+    unresolved proof obligation -- an agent's correct negative result recorded as a
+    tool gap.
+    """
+    from vdentify.schemas.models import CandidateInvestigation
+
+    investigation = CandidateInvestigation(
+        candidate_id="c1",
+        weakness_hypotheses=[
+            {
+                "evidence_status": "refuted",
+                "claim": "The replacement helper performs matching reclamation.",
+                "evidence": ["E1"],
+            },
+        ],
+    )
+
+    assert investigation.conclusion == "rejected"
+
+
+def test_one_surviving_hypothesis_outranks_its_refuted_rival():
+    """The measured xz shape: two rival readings, one of them ruled out."""
+    from vdentify.schemas.models import CandidateInvestigation
+
+    investigation = CandidateInvestigation(
+        candidate_id="c1",
+        weakness_hypotheses=[
+            {
+                "evidence_status": "supported",
+                "claim": "The freed node stays marked as already processed.",
+                "evidence": ["E1"],
+            },
+            {
+                "evidence_status": "refuted",
+                "claim": "A rival reading in which the freed node is read back later.",
+                "evidence": ["E2"],
+            },
+        ],
+    )
+
+    assert investigation.conclusion == "supported"
+
+
+def test_a_refuted_hypothesis_does_not_hold_a_candidate_open():
+    """An unresolved sibling decides the conclusion; a refuted one contributes none."""
+    from vdentify.schemas.models import CandidateInvestigation
+
+    investigation = CandidateInvestigation(
+        candidate_id="c1",
+        weakness_hypotheses=[
+            {
+                "evidence_status": "unresolved",
+                "claim": "The destination extent is known only relatively.",
+                "evidence": ["E1"],
+                "missing": ["the caller-supplied extent"],
+            },
+            {
+                "evidence_status": "refuted",
+                "claim": "A rival reading in which the length is bounded upstream.",
+                "evidence": ["E2"],
+            },
+        ],
+    )
+
+    assert investigation.conclusion == "unresolved"

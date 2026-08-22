@@ -242,24 +242,42 @@ direct machine-level transitions.
 `CandidateInvestigation.conclusion` is derived from per-hypothesis
 `evidence_status`. If any hypothesis is `supported`, the candidate conclusion is
 `supported`; hypotheses whose required semantic edge is still missing keep the
-conclusion `unresolved` even when no remaining tool can answer the gap. With no
-hypothesis, an outstanding request is `unresolved` and no request is `rejected`.
+conclusion `unresolved` even when no remaining tool can answer the gap. A candidate
+whose every hypothesis is `refuted` is `rejected`: a settled negative is an answer, and
+reporting it unresolved would record an agent's correct negative result as a tool gap.
+With no hypothesis, an outstanding request is `unresolved` and no request is `rejected`.
 An `absence_of_evidence` procedure record also keeps the conclusion `unresolved`:
 the round considered the procedure but did not close it. The analyst must emit an
 executable evidence request for a closable gap; the pipeline no longer invents a
 family-specific evidence frontier on its behalf. With no hypothesis, request, or open
 procedure gap, the conclusion is `rejected`.
 
-A hypothesis is `supported` only when every semantic edge it requires is closed, and
-`unresolved` while a required edge remains in `missing`. Absence of a request never
-upgrades it. The separate `invariant`, `causal_operation`, `exploitation_primitive`,
+A hypothesis is `supported` only when every semantic edge it requires is closed,
+`unresolved` while a required edge remains in `missing`, and `refuted` when evidence read
+this round contradicts the claim. Absence of a request never upgrades it. A gap the
+hypothesis' procedure assigns to exploitability rather than to its own obligations
+belongs in `missing` and leaves a supported hypothesis supported; a validator that
+downgraded any supported hypothesis naming a gap contradicted that instruction and
+turned established weaknesses into unresolved ones.
+
+`refuted` exists because refutation previously had no field to live in. The only way to
+express a negative was a candidate-level `rejected`, which requires an empty hypothesis
+set, so a round that opened two rival readings and disproved one had nowhere to record
+it. One measured candidate wrote "Refuted for this candidate: ..." into the claim of a
+hypothesis it left `supported`; the classifier was then asked which CWE a disproved
+claim is, answered `taxonomy_gap`, and the candidate was lost on the exhausted retry.
+A refuted hypothesis stays in `weakness_hypotheses` as the record of what was ruled out
+and is shown to the classifier as context with an empty label. The investigation
+guardrail requires it to cite the contradicting evidence, since refutation is the one
+status that asserts a negative and so the one that cannot rest on an empty record. The separate `invariant`, `causal_operation`, `exploitation_primitive`,
 `demonstrated_effect`, and `causal_chain` fields this used to require were collapsed
 into a single `claim`.
 
 The classification stage is offered a label only for a hypothesis that gives taxonomy
-something to compare — `vdentify.schemas.labels.finding_shape_ready`: a claim of real
-length, at least one retrieval CWE, at least one cited evidence record, and
-`identity_established`. Claim length alone was the whole gate, so a hypothesis reading
+something to compare and still has a question outstanding —
+`vdentify.schemas.labels.awaits_classification`, which is `finding_shape_ready` (a claim
+of real length, at least one retrieval CWE, at least one cited evidence record, and
+`identity_established`) plus `evidence_status != "refuted"`. Claim length alone was the whole gate, so a hypothesis reading
 "this may potentially be an out-of-bounds write", with no evidence and no established
 identity, consumed a classification call whose only available answer was
 `insufficient_evidence`.

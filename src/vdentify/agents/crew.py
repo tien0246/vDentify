@@ -37,7 +37,7 @@ from vdentify.runtime import (
     emit_event,
 )
 from vdentify.schemas.labels import (
-    finding_shape_ready,
+    awaits_classification,
     format_label_set,
     hypothesis_labels,
     label_of,
@@ -154,7 +154,15 @@ Return CandidateInvestigation according to its schema. In particular:
   its procedures to name a weakness family? Gaps about what happens at run time — an
   extent known only relatively, an unproven reachable input, an access not shown to
   execute — belong in missing and leave it true.
-- Every unresolved hypothesis must provide missing edges. A supported hypothesis must have every required semantic edge closed.
+- Every unresolved hypothesis must provide missing edges. A supported hypothesis must
+  have every required semantic edge closed; a gap its procedure assigns to
+  exploitability belongs in missing and leaves it supported.
+- Set evidence_status to refuted for a hypothesis this round's evidence contradicts,
+  citing that evidence. Refuted is settled, so it needs no missing edges. Keep it in
+  weakness_hypotheses as the record of what was ruled out: do not delete it, and do not
+  leave it supported or unresolved with the refutation written into its claim. Where
+  rival readings of one change are opened and evidence separates them, the loser is
+  refuted here.
 - A hypothesis that assigns a function a purpose, allocation behavior, or write contract
   requires body evidence for that function, obtained in this round or supplied above.
 - Cite only evidence each hypothesis actually uses. The pipeline resolves natural-key
@@ -166,11 +174,11 @@ Return CandidateInvestigation according to its schema. In particular:
   a final CWE or severity in this stage.
 
 Candidate conclusion is the aggregate of hypothesis evidence states: any supported
-hypothesis makes it supported; otherwise retained hypotheses, requests, or an open
-absence-of-evidence procedure make it unresolved; only positively refuted procedures
-with no hypothesis and no request make it rejected. Rejection requires cited evidence
-that establishes semantic equivalence, a non-security change, or that the claimed
-invariant is upheld.
+hypothesis makes it supported; otherwise any unresolved hypothesis, request, or open
+absence-of-evidence procedure makes it unresolved; a candidate whose every hypothesis
+is refuted, and one with no hypothesis and no request, is rejected. Rejection requires
+cited evidence that establishes semantic equivalence, a non-security change, or that
+the claimed invariant is upheld.
 """
 """Static investigation instructions.
 
@@ -207,9 +215,15 @@ match its claim.
 Do not prefer a child, parent, first candidate, or familiar operation shape without the
 condition that distinguishes it.
 
+A hypothesis carrying a label is one this stage owes an answer about. One listed with an
+empty label carries evidence_status refuted: the investigation read evidence
+contradicting it and ruled it out. It is shown only so you can see which reading of the
+change was eliminated. Emit no adjudication and no finding for it, and treat the records
+it proposed as out of contention.
+
 CWE identity and evidence completeness are separate decisions, and they belong to
 separate stages. Whether the evidence establishes the weakness was settled by the
-investigation, which held the evidence and the tools. Every hypothesis listed above
+investigation, which held the evidence and the tools. Every labelled hypothesis above
 already passed that gate: it carries cited evidence, proposed records, and
 identity_established. You have no tools and no access to the binary, so you cannot
 gather what would close an evidence gap and you do not re-decide that one exists. Your
@@ -282,7 +296,7 @@ side rests on that side's recorded events. This candidate's valid identities are
 Copy the identity for the side the hypothesis describes.
 
 Return CandidateClassification according to its schema. Emit exactly one CweAdjudication
-for each retained hypothesis, with decision selected or taxonomy_gap -- the schema offers
+for each labelled hypothesis, with decision selected or taxonomy_gap -- the schema offers
 no third answer, because the evidence judgement is not made here. A selected decision
 requires a CWE-NNN and one finding with the same hypothesis label. A taxonomy_gap decision
 requires selected_cwe_id=null, an empty cwe_chain, and no finding.
@@ -680,6 +694,24 @@ def _investigation_output_check(own_selectors: frozenset[str] = frozenset()):
                 "The first frontierless hypothesis begins: "
                 f"{frontierless[0][:160]}"
             )
+
+        # Refutation is the one status that asserts a negative, so it is the one that
+        # cannot rest on an empty record. Without this a hypothesis could be retired
+        # by declaration, which reads downstream exactly like evidence that ruled it
+        # out and is not reviewable as anything.
+        unevidenced_refutations = [
+            hypothesis.claim
+            for hypothesis in typed.weakness_hypotheses
+            if getattr(hypothesis, "evidence_status", "unresolved") == "refuted"
+            and not getattr(hypothesis, "evidence", ())
+        ]
+        if unevidenced_refutations:
+            return (
+                "A refuted hypothesis must cite the evidence that contradicts it. "
+                "Cite it, or hold the hypothesis unresolved with the edge that would "
+                "settle it in missing. The first uncited refutation begins: "
+                f"{unevidenced_refutations[0][:160]}"
+            )
         return ""
 
     return check
@@ -967,7 +999,7 @@ def create_candidate_classification_crew(
         [
             hypothesis
             for hypothesis in investigation.weakness_hypotheses
-            if finding_shape_ready(hypothesis)
+            if awaits_classification(hypothesis)
         ]
     )
     # What each retained hypothesis proposed, keyed by the label the task enumerates,
@@ -976,7 +1008,7 @@ def create_candidate_classification_crew(
     classifiable_records = {
         label: tuple(hypothesis.candidate_cwe_ids)
         for hypothesis in investigation.weakness_hypotheses
-        if finding_shape_ready(hypothesis)
+        if awaits_classification(hypothesis)
         for label, digest in recorded_labels.items()
         if digest == hypothesis.hypothesis_id
     }

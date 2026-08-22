@@ -1008,6 +1008,11 @@ class CandidatePipeline:
                         f"Finding CWE {finding.cwe_id} disagrees with adjudication "
                         f"{adjudication.selected_cwe_id}"
                     )
+                if finding_hypothesis.evidence_status == "refuted":
+                    return (
+                        f"Finding for hypothesis {finding.hypothesis_id} rests on a "
+                        f"hypothesis this round's evidence refuted"
+                    )
                 finding.analysis_status = finding_hypothesis.evidence_status
                 chain_cwe_ids = {link.cwe_id for link in adjudication.cwe_chain}
                 # Only a record the stage could actually have selected is a comparison
@@ -1147,7 +1152,10 @@ class CandidatePipeline:
                 key = CandidatePipeline._finding_key(finding)
                 selected = findings.get(key)
                 finding_hypothesis = hypotheses.get(finding.hypothesis_id)
-                if finding_hypothesis is not None:
+                if (
+                    finding_hypothesis is not None
+                    and finding_hypothesis.evidence_status != "refuted"
+                ):
                     finding.analysis_status = finding_hypothesis.evidence_status
                 if selected is None:
                     findings[key] = (
@@ -1241,7 +1249,14 @@ class CandidatePipeline:
     def _candidate_disposition(
         assessment: CandidateAssessment,
     ) -> CandidateDisposition:
-        if assessment.findings or assessment.weakness_hypotheses:
+        # A refuted hypothesis is a record of what this candidate is not, so it does
+        # not make the candidate security-relevant. Counting it does, which sends a
+        # candidate the analyst positively ruled out to the unresolved branch and
+        # reports an agent's correct negative result as a pipeline limitation.
+        if assessment.findings or any(
+            hypothesis.evidence_status != "refuted"
+            for hypothesis in assessment.weakness_hypotheses
+        ):
             return "security_relevant"
         if assessment.conclusion == "unresolved":
             return "unresolved"
@@ -1308,7 +1323,10 @@ class CandidatePipeline:
         for index, finding in enumerate(assessment.findings):
             revision = hypotheses.get(finding.hypothesis_id)
             adjudication = adjudications.get(finding.hypothesis_id)
-            if revision is not None:
+            # A finding is never refuted -- that status describes a hypothesis ruled
+            # out, and analysis_status has no such value -- so the copy is guarded and
+            # the finding is dropped below instead.
+            if revision is not None and revision.evidence_status != "refuted":
                 finding.analysis_status = revision.evidence_status
             if _names_taxonomy_pillar(finding.cwe_id):
                 dropped.append(
@@ -1323,6 +1341,11 @@ class CandidatePipeline:
                 )
             elif revision is None:
                 dropped.append(f"{_label(finding)}: no investigation hypothesis supports it")
+            elif revision.evidence_status == "refuted":
+                dropped.append(
+                    f"{_label(finding)}: its hypothesis was refuted by this round's "
+                    f"evidence, so there is no weakness for it to name",
+                )
             elif adjudication is None:
                 dropped.append(f"{_label(finding)}: hypothesis carries no CWE adjudication")
             elif adjudication.selected_cwe_id != finding.cwe_id:

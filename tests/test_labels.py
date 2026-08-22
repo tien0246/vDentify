@@ -10,6 +10,7 @@ from __future__ import annotations
 import pytest
 
 from vdentify.schemas.labels import (
+    awaits_classification,
     finding_shape_ready,
     format_label_set,
     hypothesis_labels,
@@ -201,3 +202,53 @@ def test_filtering_renumbers_labels_so_both_sides_must_use_one_list():
     assert hypothesis_labels(every)["H1"] == "incomplete-id"
     offered = [revision for revision in every if finding_shape_ready(revision)]
     assert hypothesis_labels(offered)["H1"] == "complete-id"
+
+
+def test_a_refuted_hypothesis_is_shape_ready_but_not_classifiable():
+    """Refutation is settled, so taxonomy has nothing left to answer about it.
+
+    Shape and standing are different questions. A refuted rival keeps every part a
+    finding is built from -- that is why it was worth investigating -- so the shape
+    gate passes it, and only the status says the round already answered it. Offering
+    it to the classifier asks which CWE a disproved claim is, whose truthful answers
+    are to invent one or to decline; declining on evidence it holds is what the
+    classification task forbids, so one refuted rival costs the whole candidate.
+    """
+    refuted = _revision("refuted-id").model_copy(
+        update={"evidence_status": "refuted"},
+    )
+
+    assert finding_shape_ready(refuted)
+    assert not awaits_classification(refuted)
+
+
+def test_awaits_classification_keeps_supported_and_unresolved_hypotheses():
+    """Only refutation withdraws a hypothesis; an open edge does not."""
+    supported = _revision("supported-id").model_copy(
+        update={"evidence_status": "supported"},
+    )
+    unresolved = _revision("unresolved-id").model_copy(
+        update={"evidence_status": "unresolved", "missing": ["caller extent"]},
+    )
+
+    assert awaits_classification(supported)
+    assert awaits_classification(unresolved)
+
+
+def test_a_refuted_rival_does_not_renumber_its_surviving_sibling():
+    """Both label sets must be built from the same predicate.
+
+    This is the measured xz shape: two rival readings of one change, one of which the
+    round refuted. Enumerating the prompt over survivors while resolving findings over
+    every hypothesis would attach the classifier's answer about H1 to the claim that
+    was ruled out.
+    """
+    survivor = _revision("survivor-id")
+    refuted = _revision("refuted-id").model_copy(
+        update={"evidence_status": "refuted", "claim": _DEFAULT_CLAIM + " Rival reading."},
+    )
+    every = [survivor, refuted]
+
+    offered = [revision for revision in every if awaits_classification(revision)]
+
+    assert hypothesis_labels(offered) == {"H1": "survivor-id"}

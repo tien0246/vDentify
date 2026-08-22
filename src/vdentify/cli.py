@@ -196,7 +196,7 @@ def _resolve_classification_labels(
     for finding in classification.findings:
         finding.hypothesis_id = recorded_labels.get(finding.hypothesis_label, "")
         hypothesis = hypotheses_by_id.get(finding.hypothesis_id)
-        if hypothesis is not None:
+        if hypothesis is not None and hypothesis.evidence_status != "refuted":
             finding.analysis_status = hypothesis.evidence_status
         finding.hypothesis_label = ""
     for adjudication in classification.cwe_adjudications:
@@ -1034,12 +1034,12 @@ def run_analysis(
             # the labels it offers and the list this resolves them against agree.
             # Labels are positional: filtering one side and not the other would attach
             # a finding to a different claim than the one named.
-            from vdentify.schemas.labels import finding_shape_ready
+            from vdentify.schemas.labels import awaits_classification
 
             classifiable_hypotheses = [
                 hypothesis
                 for hypothesis in investigation.weakness_hypotheses
-                if finding_shape_ready(hypothesis)
+                if awaits_classification(hypothesis)
             ]
             if not classifiable_hypotheses:
                 return (
