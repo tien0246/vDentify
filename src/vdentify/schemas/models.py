@@ -417,6 +417,31 @@ class SeverityLevel(StrEnum):
 class WeaknessHypothesis(HypothesisRevision):
     """Current evidence-derived weakness hypothesis awaiting taxonomy comparison."""
 
+    @model_validator(mode="before")
+    @classmethod
+    def accept_a_lone_evidence_string(cls, value: Any) -> Any:
+        """Read a sole list entry sent bare, and a witness left unstated.
+
+        Both are shapes measured runs actually sent, and both cost a whole re-prompt
+        of the investigation to say something the payload already carried. A single
+        evidence line arrived as a string rather than a one-item list; a hypothesis
+        arrived without ``evidence_status`` at all. Rejecting the first discards the
+        line and everything reasoned from it over a bracket. For the second,
+        ``unresolved`` is the value that claims less -- the witness is open until the
+        hypothesis says otherwise -- so reading an absent one that way cannot promote
+        a claim the analyst did not make.
+        """
+        if not isinstance(value, dict):
+            return value
+        repaired = value
+        for field in ("evidence", "missing", "candidate_cwe_ids", "procedure_ids"):
+            entry = repaired.get(field)
+            if isinstance(entry, str):
+                repaired = {**repaired, field: [entry]}
+        if "evidence_status" not in repaired:
+            repaired = {**repaired, "evidence_status": "unresolved"}
+        return repaired
+
     hypothesis_id: SkipJsonSchema[str] = ""
     evidence_status: Literal["supported", "unresolved"] = Field(
         description=(

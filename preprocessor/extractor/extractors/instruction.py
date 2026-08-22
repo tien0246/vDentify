@@ -91,8 +91,22 @@ class InstructionExtractor(BaseExtractor):
                             if is_address:
                                 op_address_id = self.address_id(value)
                                 callee_func = self.function_at(value)
+                                # A branch into the middle of a function names an
+                                # address inside it, not a reference to it, and
+                                # ``function_at`` answers with whatever function
+                                # contains the address. Without the entry check every
+                                # intra-function jump was recorded against its own
+                                # enclosing function, and a consumer that renders an
+                                # operand as its target function then replaced the
+                                # branch target with a name identical on both sides of
+                                # a diff. One measured pair differed in exactly one
+                                # byte -- the displacement of a jnz whose target moved
+                                # past two releases, which was the whole patch -- and
+                                # compared equal. The MEMORY branch below guards the
+                                # same relation with ``is_call_instruction``.
                                 if (
                                     callee_func
+                                    and callee_func.start_ea == value
                                     and callee_func.start_ea
                                     in self.context["function_addresses"]
                                 ):

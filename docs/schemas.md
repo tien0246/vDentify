@@ -363,7 +363,18 @@ Qualitative string enum used for both findings and report entries.
 | `low` | Low demonstrated impact |
 | `info` | Informational only |
 
-### `CweAdjudication`
+### `WeaknessHypothesis`
+
+Two payload shapes measured runs actually sent are read rather than refused, because
+rejecting either spends a whole re-prompt of the investigation to restate something the
+payload already carried. A sole list entry that arrives as a bare string is read as a
+one-item list — one run sent its single `evidence` line that way, and refusing it
+discarded the line and everything reasoned from it over a bracket. A hypothesis that
+arrives without `evidence_status` is read as `unresolved`, the value that claims less:
+the witness is open until the hypothesis says otherwise, so reading an absent one that
+way cannot promote a claim the analyst did not make.
+
+## `CweAdjudication`
 
 The taxonomy decision for one hypothesis: `hypothesis_label` (resolved to
 `hypothesis_id` in code), `selected_cwe_id`,

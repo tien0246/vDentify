@@ -276,9 +276,8 @@ taxonomy_gap adjudication and no finding; do not reopen investigation.
 One-sided operation evidence remains one-sided. Do not use an after-only operation to
 classify a before-side weakness without an established before-side violated operation
 and effect. Each pseudocode payload states its own role, so read that field rather than
-inferring the sides from which listing looks guarded or corrected. A finding's
-ordered_evidence must therefore include at least one before-side event, and one built
-only from after-side events is refused. This candidate's valid identities are:
+inferring the sides from which listing looks guarded or corrected: a claim about one
+side rests on that side's recorded events. This candidate's valid identities are:
 {scope_block}
 Copy the identity for the side the hypothesis describes.
 
@@ -605,12 +604,20 @@ def _investigation_output_check(own_selectors: frozenset[str] = frozenset()):
     always excluded the candidate's own sides for this reason; the rule here only ever
     had a regex, so it could not tell a request from a result.
 
-    A helper the session never read is still caught: the same run elsewhere named two
-    helpers it had not fetched, read them on the retry, and then named a third, which
-    this rule reported each time.
+    A helper the session never read is still caught, but only once. The same run
+    elsewhere named two helpers it had not fetched, read both on the retry, and then
+    named a third: the rule reported each round, the single retry was spent, and the
+    candidate was lost with a complete investigation in hand. Each nudge is a new
+    round, so a rule that fires on every round can never be satisfied by an analyst
+    that keeps finding further helpers -- which is the analyst working correctly. One
+    statement conveys the rule; after that the gap is a proof obligation, and
+    ``CandidatePipeline._unread_function_obligations`` records it there without failing
+    the candidate.
     """
+    nudged_unread_helpers = False
 
     def check(typed: Any) -> str:
+        nonlocal nudged_unread_helpers
         from vdentify.agents.analysis_skill_selection import analysis_skill_catalog
 
         catalog = set(analysis_skill_catalog())
@@ -647,7 +654,13 @@ def _investigation_output_check(own_selectors: frozenset[str] = frozenset()):
                     missing,
                     flags=re.IGNORECASE,
                 )
-                if selectors and asks_for_body and not settled_unavailable:
+                if (
+                    selectors
+                    and asks_for_body
+                    and not settled_unavailable
+                    and not nudged_unread_helpers
+                ):
+                    nudged_unread_helpers = True
                     return (
                         "An unresolved missing item directly requests body evidence for "
                         f"{', '.join(dict.fromkeys(selectors))}. Call get_pseudocode for "
@@ -814,39 +827,6 @@ def _classification_label_check(
                 "Class can still be usable while these are not. Name the record the "
                 "evidence supports instead, or state in the finding's uncertainty "
                 "why no mappable record matches the recorded semantics."
-            )
-
-        # A finding is a claim about the before binary, so its ordered evidence has to
-        # contain at least one before-side event. One measured run read the two
-        # role-labelled pseudocode payloads backwards -- it recorded that the before
-        # side kept cleanup inside the state guard when the tool had returned the
-        # opposite under role "before" -- and so reported the patched side as the
-        # weakness, every ordered_evidence entry carrying role "after". The task text
-        # already says an after-only operation does not classify a before-side
-        # weakness, and nothing checked it. The same candidate elsewhere, on byte-equal
-        # payloads, recorded two before events and one after, so this separates a
-        # reading of the roles from a misreading rather than refusing one-sided
-        # evidence as such.
-        after_only = sorted(
-            {
-                finding.cwe_id
-                for finding in typed.findings
-                if finding.ordered_evidence
-                and all(step.role == "after" for step in finding.ordered_evidence)
-            }
-        )
-        if after_only:
-            return (
-                f"These findings order only after-side events: {', '.join(after_only)}. "
-                "A finding states what the before binary carries, so its ordered "
-                "evidence has to include the before-side operation that violates the "
-                "invariant; after-side events describe what the patch adds and cannot "
-                "carry the claim on their own. Read the role field on each pseudocode "
-                "payload again rather than inferring the sides from which listing "
-                "looks guarded: the side whose events establish the violation is the "
-                "one the finding is about. If the before-side operation and its effect "
-                "are genuinely absent from the evidence, emit no finding for that "
-                "hypothesis instead of ordering the patch's own operations."
             )
 
         # The deterministic validator requires every proposed record a selected

@@ -141,6 +141,14 @@ The equivalent check downstream,
 `CandidatePipeline._unread_function_obligations`, has always excluded the candidate's own
 sides, and it records the gap as a proof obligation instead of failing the candidate.
 
+The rule also states itself only once per session. Each statement is a new round, so a
+rule that fires every round can never be satisfied by an analyst that keeps finding
+further helpers — which is the analyst working correctly. One measured candidate named
+two helpers it had not fetched, read both on the retry, then named a third: the rule
+fired again, the single retry was spent, and the candidate was lost with a complete
+investigation in hand. One statement conveys the rule, and the proof obligation
+downstream carries whatever gap is left.
+
 The task states the **patch direction** — `before` to `after` — as an ordering and
 nothing more. It does not say that `before` is vulnerable or that `after` is a fix:
 whether the change remediates a weakness, alters behaviour without security impact, or
@@ -274,18 +282,23 @@ than describing a mechanism. A repeated answer stands and is reported. A further
 that stated back a selection naming an ancestor of a proposed record was withdrawn: see
 [schemas.md](schemas.md#cweadjudication) for the measurement that removed it.
 
-A finding's `ordered_evidence` must include at least one `before`-role event, and the
-guardrail refuses one built only from `after`-role events. The task text already said an
-after-only operation cannot classify a before-side weakness; nothing checked it. One
-measured candidate received both pseudocode payloads with an explicit role field,
-recorded the before side as the one that kept cleanup inside its state guard when the
-tool had returned the opposite under role `before`, and reported the patched side as the
-weakness with all three ordered events carrying role `after` — a finding citing nothing
-from the binary it made a claim about. The same candidate elsewhere, on byte-equal
-payloads, ordered two `before` events and one `after`, so the check separates a
-misreading of the roles from a reading of them rather than refusing one-sided evidence
-as such. A finding with no `ordered_evidence` carries its support in `edge_evidence` and
-is left alone.
+A rule requiring a finding's `ordered_evidence` to include at least one `before`-role
+event was tried and withdrawn. It was added after a candidate received both pseudocode
+payloads with an explicit role field, recorded the before side as the one that kept
+cleanup inside its state guard when the tool had returned the opposite under role
+`before`, and reported the patched side as the weakness with all three ordered events
+carrying role `after`. That was a real misreading. The rule was still wrong: the
+investigation prompt states that *neither side is presumed vulnerable, fixed, or
+security-relevant*, and the classification task says to copy the identity for **the side
+the hypothesis describes**, so a weakness the `after` side carries is a permitted
+outcome. A measured run raised exactly one — a hypothesis opening *"In the after binary,
+the state dword is set to 2 before the frees"* — and had its evidence been one-sided the
+rule would have refused a finding the architecture allows. Nothing distinguishes the two
+structurally: the finding's own identity cannot say which side it is about, because a
+stripped pair whose layout did not move carries the same name and address on both sides
+(`sub_5F70` at `0x5f70`). What remains is the prompt telling the stage to read the `role`
+field rather than infer the sides from which listing looks guarded, which addresses the
+misreading without forbidding the shape.
 
 Every record a hypothesis proposed in `candidate_cwe_ids` must end up as the selection,
 a retained `cwe_chain` layer, or an entry in `rejected_cwe_ids`, and the guardrail

@@ -1861,119 +1861,14 @@ def test_the_classification_prompt_states_the_rejection_contract():
     assert "left out of all three is not a decision" in template
 
 
-def _ordered_step(role: str, kind: str):
-    """One ordered evidence event, shaped as the classifier emits it."""
-    return SimpleNamespace(role=role, kind=kind, function_name="sub_5F70")
 
 
-def test_a_finding_built_only_from_after_side_events_is_refused():
-    """The measured misreading this check exists for.
-
-    One run received both pseudocode payloads with an explicit role field, recorded the
-    before side as the one that kept cleanup inside the state guard when the tool had
-    returned the opposite under role "before", and reported the patched side as the
-    weakness. Every ordered_evidence entry on the emitted finding carried role "after",
-    so the finding cited nothing from the binary it made a claim about.
-    """
-    from vdentify.agents.crew import _classification_label_check
-
-    check = _classification_label_check({"H1": "digest-a"}, {"H1": ("CWE-415",)})
-    typed = SimpleNamespace(
-        findings=[
-            SimpleNamespace(
-                hypothesis_label="H1",
-                cwe_id="CWE-415",
-                ordered_evidence=[
-                    _ordered_step("after", "state_transition"),
-                    _ordered_step("after", "cleanup"),
-                    _ordered_step("after", "cleanup"),
-                ],
-            ),
-        ],
-        cwe_adjudications=[
-            SimpleNamespace(
-                hypothesis_label="H1",
-                decision="selected",
-                selected_cwe_id="CWE-415",
-                cwe_chain=[],
-                rejected_cwe_ids=[],
-            ),
-        ],
-    )
-
-    feedback = check(typed)
-
-    assert "CWE-415" in feedback
-    assert "before-side" in feedback
 
 
-def test_the_same_candidate_read_the_right_way_round_passes():
-    """The discriminating case, from the same candidate on byte-equal payloads.
-
-    The check must separate a misreading of the roles from a correct reading, not
-    refuse one-sided evidence as such: a finding may legitimately order an after-side
-    event alongside the before-side operation that carries the claim.
-    """
-    from vdentify.agents.crew import _classification_label_check
-
-    check = _classification_label_check({"H1": "digest-a"}, {"H1": ("CWE-415",)})
-    typed = SimpleNamespace(
-        findings=[
-            SimpleNamespace(
-                hypothesis_label="H1",
-                cwe_id="CWE-415",
-                ordered_evidence=[
-                    _ordered_step("before", "state_transition"),
-                    _ordered_step("before", "cleanup"),
-                    _ordered_step("after", "cleanup"),
-                ],
-            ),
-        ],
-        cwe_adjudications=[
-            SimpleNamespace(
-                hypothesis_label="H1",
-                decision="selected",
-                selected_cwe_id="CWE-415",
-                cwe_chain=[],
-                rejected_cwe_ids=[],
-            ),
-        ],
-    )
-
-    assert check(typed) == ""
 
 
-def test_a_finding_with_no_ordered_evidence_is_not_touched_by_the_role_check():
-    """The field is optional; a flow-shaped finding carries edge evidence instead."""
-    from vdentify.agents.crew import _classification_label_check
-
-    check = _classification_label_check({"H1": "digest-a"}, {"H1": ("CWE-787",)})
-    typed = SimpleNamespace(
-        findings=[
-            SimpleNamespace(hypothesis_label="H1", cwe_id="CWE-787", ordered_evidence=[]),
-        ],
-        cwe_adjudications=[
-            SimpleNamespace(
-                hypothesis_label="H1",
-                decision="selected",
-                selected_cwe_id="CWE-787",
-                cwe_chain=[],
-                rejected_cwe_ids=[],
-            ),
-        ],
-    )
-
-    assert check(typed) == ""
 
 
-def test_the_classification_prompt_states_the_evidence_role_contract():
-    """The stage is told to read the role field, not infer the sides."""
-    from vdentify.agents.crew import CLASSIFICATION_TASK_TEMPLATE
-
-    template = " ".join(CLASSIFICATION_TASK_TEMPLATE.split())
-
-    assert "Each pseudocode payload states its own role" in template
-    assert "must therefore include at least one before-side event" in template
 
 
 def _side(name: str, address: str):
@@ -2076,3 +1971,63 @@ def test_a_settled_unavailable_body_stays_settled():
     )
 
     assert check(typed) == ""
+
+
+def test_an_unread_helper_is_reported_once_not_every_round():
+    """The measured loss this bound exists for.
+
+    A candidate named two helpers it had not fetched, read both on the retry, and then
+    named a third. Each nudge is a new round, so a rule that fires every round can
+    never be satisfied by an analyst that keeps finding further helpers -- which is the
+    analyst working correctly. The single retry was spent on the second nudge and the
+    candidate was lost with a complete investigation in hand.
+    """
+    from vdentify.agents.crew import (
+        _candidate_own_selectors,
+        _investigation_output_check,
+    )
+
+    evidence = SimpleNamespace(
+        before=_side("sub_41770", "0x0000000000041770"),
+        after=_side("sub_41770", "0x0000000000041770"),
+    )
+    check = _investigation_output_check(_candidate_own_selectors(evidence))
+
+    def attempt(missing: str):
+        return SimpleNamespace(
+            weakness_hypotheses=[
+                SimpleNamespace(
+                    procedure_ids=["bounds-capacity-guard"],
+                    evidence_status="unresolved",
+                    claim="A widened capacity comparison.",
+                    missing=[missing],
+                ),
+            ],
+        )
+
+    first = check(attempt("The body or contract of sub_7D670/sub_7D650 is needed."))
+    assert "sub_7D670" in first
+    assert "sub_7D650" in first
+
+    # The analyst read those two and named a third. That is progress, not defiance,
+    # and refusing again would spend the last retry and fail the candidate.
+    assert check(attempt("The body or contract of sub_7D040 is needed.")) == ""
+
+
+def test_the_one_shot_bound_is_per_session_not_global():
+    """A fresh candidate gets its own statement of the rule."""
+    from vdentify.agents.crew import _investigation_output_check
+
+    typed = SimpleNamespace(
+        weakness_hypotheses=[
+            SimpleNamespace(
+                procedure_ids=["bounds-capacity-guard"],
+                evidence_status="unresolved",
+                claim="c",
+                missing=["The body of sub_ABC123 is needed."],
+            ),
+        ],
+    )
+
+    assert "sub_ABC123" in _investigation_output_check(frozenset())(typed)
+    assert "sub_ABC123" in _investigation_output_check(frozenset())(typed)

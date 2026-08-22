@@ -732,3 +732,65 @@ def test_an_adjudication_without_a_chain_stays_valid():
     )
 
     assert adjudication.cwe_chain == []
+
+
+def test_a_lone_evidence_string_is_read_as_one_item():
+    """A shape a measured run actually sent.
+
+    One investigation sent its single evidence line as a string rather than a one-item
+    list. Refusing it discarded the line and everything reasoned from it over a bracket,
+    and spent a whole re-prompt to restate what the payload already carried.
+    """
+    from vdentify.schemas.models import WeaknessHypothesis
+
+    hypothesis = WeaknessHypothesis.model_validate({
+        "claim": "Before pseudocode places both releases outside the state guard.",
+        "evidence": "Before sub_10890 lines 32-33 place both frees outside if (!v4).",
+        "evidence_status": "unresolved",
+    })
+
+    assert hypothesis.evidence == [
+        "Before sub_10890 lines 32-33 place both frees outside if (!v4).",
+    ]
+
+
+def test_an_absent_evidence_status_reads_as_unresolved():
+    """The value that claims less, so reading an absent one promotes nothing."""
+    from vdentify.schemas.models import WeaknessHypothesis
+
+    hypothesis = WeaknessHypothesis.model_validate({
+        "claim": "The decoded length is not bounded by the destination extent.",
+        "evidence": ["line 31", "line 32"],
+    })
+
+    assert hypothesis.evidence_status == "unresolved"
+
+
+def test_a_stated_evidence_status_is_not_overwritten():
+    from vdentify.schemas.models import WeaknessHypothesis
+
+    hypothesis = WeaknessHypothesis.model_validate({
+        "claim": "Every semantic edge this hypothesis requires is established.",
+        "evidence": ["a"],
+        "evidence_status": "supported",
+    })
+
+    assert hypothesis.evidence_status == "supported"
+
+
+def test_a_well_formed_hypothesis_passes_through_unchanged():
+    from vdentify.schemas.models import WeaknessHypothesis
+
+    hypothesis = WeaknessHypothesis.model_validate({
+        "claim": "A claim with every field present and already correctly shaped.",
+        "evidence": ["a", "b"],
+        "evidence_status": "supported",
+        "candidate_cwe_ids": ["CWE-787"],
+        "missing": ["one open edge"],
+        "procedure_ids": ["bounds-capacity-guard"],
+    })
+
+    assert hypothesis.evidence == ["a", "b"]
+    assert hypothesis.candidate_cwe_ids == ["CWE-787"]
+    assert hypothesis.missing == ["one open edge"]
+    assert hypothesis.procedure_ids == ["bounds-capacity-guard"]
