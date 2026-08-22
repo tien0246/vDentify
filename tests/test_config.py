@@ -1565,6 +1565,29 @@ class TestUnavailableToolCallProbe:
         assert probe_model_endpoint("some-openai-model") is (ModelProbeStatus.UNAVAILABLE)
 
 
+class _FakeStream:
+    """An iterator with no ``choices``, which is what identifies a stream.
+
+    A stand-in cannot play this part: it answers ``choices`` truthily and would be
+    classified as a completion, which is the confusion the classifier guards.
+    """
+
+    def __init__(self, chunks):
+        self._chunks = list(chunks)
+
+    def __iter__(self):
+        return iter(self._chunks)
+
+    def __next__(self):
+        raise StopIteration
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *details):
+        return False
+
+
 class TestReasoningCapture:
     """Reasoning text is recorded when the endpoint returns it.
 
@@ -1575,13 +1598,36 @@ class TestReasoningCapture:
     """
 
     @staticmethod
-    def _response(reasoning: str | None):
+    def _chunk(reasoning: str | None = None, content: str | None = None):
+        """One streamed chunk, carrying reasoning under the gateway's field name."""
+        delta = MagicMock()
+        delta.content = content
+        for name in ("reasoning_content", "reasoning"):
+            if reasoning is not None and name == "reasoning":
+                delta.reasoning = reasoning
+            else:
+                delattr(delta, name)
+        choice = MagicMock()
+        choice.delta = delta
+        chunk = MagicMock()
+        chunk.choices = [choice]
+        return chunk
+
+    @staticmethod
+    def _response(reasoning: str | None, field: str = "reasoning_content"):
+        """A completion carrying reasoning under one endpoint's field name, or none.
+
+        A stand-in answers every attribute with a truthy object, so the absent case
+        has to delete both names the capture reads; leaving one in place is a fake
+        that no endpoint produces.
+        """
         message = MagicMock()
         message.content = "the answer"
-        if reasoning is None:
-            del message.reasoning_content
-        else:
-            message.reasoning_content = reasoning
+        for name in ("reasoning_content", "reasoning"):
+            if reasoning is not None and name == field:
+                setattr(message, name, reasoning)
+            else:
+                delattr(message, name)
         choice = MagicMock()
         choice.message = message
         response = MagicMock()
@@ -1615,6 +1661,92 @@ class TestReasoningCapture:
         attach_reasoning_capture(client)
 
         client.chat.completions.create(model="m", messages=[])
+
+        assert take_last_reasoning() is None
+
+    def test_the_gateway_field_name_is_read_too(self):
+        """The measured miss this fallback exists for.
+
+        DeepSeek's own API names the field ``reasoning_content``; OpenRouter
+        normalizes the same text to ``reasoning``. Reading only the first left the
+        audit with ``reasoning: null`` on every call of a run against a reasoning
+        model whose text was present on every response.
+        """
+        from vdentify.config.compatible_llm import (
+            attach_reasoning_capture,
+            take_last_reasoning,
+        )
+
+        client = MagicMock()
+        client.chat.completions.create.return_value = self._response(
+            "counting the letters",
+            field="reasoning",
+        )
+        attach_reasoning_capture(client)
+
+        client.chat.completions.create(model="m", messages=[])
+
+        assert take_last_reasoning() == "counting the letters"
+
+    def test_a_streamed_call_accumulates_its_reasoning_deltas(self):
+        """A stream holds no choices, so reading it as a response recorded nothing.
+
+        Reasoning arrives one delta at a time and is complete only when iteration
+        ends. The chunks must reach the caller untouched.
+        """
+        from vdentify.config.compatible_llm import (
+            attach_reasoning_capture,
+            take_last_reasoning,
+        )
+
+        chunks = [
+            self._chunk(reasoning="count"),
+            self._chunk(reasoning=" the letters"),
+            self._chunk(content="three"),
+        ]
+        client = MagicMock()
+        client.chat.completions.create.return_value = _FakeStream(chunks)
+        attach_reasoning_capture(client)
+
+        stream = client.chat.completions.create(model="m", messages=[], stream=True)
+        seen = list(stream)
+
+        assert seen == chunks
+        assert take_last_reasoning() == "count the letters"
+
+    def test_a_consumed_stream_does_not_republish_its_trace(self):
+        """Reading clears the slot, so a second publish would resurrect the trace."""
+        from vdentify.config.compatible_llm import (
+            attach_reasoning_capture,
+            take_last_reasoning,
+        )
+
+        client = MagicMock()
+        client.chat.completions.create.return_value = _FakeStream(
+            [self._chunk(reasoning="once")],
+        )
+        attach_reasoning_capture(client)
+
+        stream = client.chat.completions.create(model="m", messages=[], stream=True)
+        with stream as opened:
+            list(opened)
+
+        assert take_last_reasoning() == "once"
+        assert take_last_reasoning() is None
+
+    def test_a_stream_with_no_reasoning_records_nothing(self):
+        from vdentify.config.compatible_llm import (
+            attach_reasoning_capture,
+            take_last_reasoning,
+        )
+
+        client = MagicMock()
+        client.chat.completions.create.return_value = _FakeStream(
+            [self._chunk(content="three")],
+        )
+        attach_reasoning_capture(client)
+
+        list(client.chat.completions.create(model="m", messages=[], stream=True))
 
         assert take_last_reasoning() is None
 

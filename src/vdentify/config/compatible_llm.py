@@ -153,6 +153,90 @@ def take_last_reasoning() -> str | None:
     return value
 
 
+#: Field names an OpenAI-compatible endpoint carries reasoning text under.
+#: DeepSeek's own API names it ``reasoning_content``; OpenRouter normalizes the same
+#: text to ``reasoning``. Both arrive as extras on the SDK's typed message model,
+#: which keeps them reachable by attribute, so reading only the first is what left
+#: the audit with ``reasoning: null`` for every call of a run whose reasoning text
+#: was present the whole time.
+_REASONING_FIELDS = ("reasoning_content", "reasoning")
+
+
+def _reasoning_text(holder: Any) -> str | None:
+    """Return the reasoning text a message or a streamed delta carries."""
+    for field in _REASONING_FIELDS:
+        value = getattr(holder, field, None)
+        if value:
+            return str(value)
+    return None
+
+
+class _ReasoningStream:
+    """Pass a streamed response through while accumulating its reasoning text.
+
+    A stream object carries no ``choices``, so the capture below read nothing from
+    one and recorded no reasoning for a streamed call at all -- silently, because
+    observation must not fail the request it observes. Reasoning arrives one delta
+    at a time and is complete only when iteration ends, which is also when the
+    caller holds the whole answer, so that is when the joined text is published.
+    Publishing happens once: ``take_last_reasoning`` clears the slot on read, and
+    a second publish would put a consumed trace back for the next call to claim.
+    """
+
+    def __init__(self, stream: Any) -> None:
+        self._stream = stream
+        self._parts: list[str] = []
+        self._published = False
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._stream, name)
+
+    def __iter__(self) -> Any:
+        for chunk in self._stream:
+            self._collect(chunk)
+            yield chunk
+        self._publish()
+
+    async def __aiter__(self) -> Any:
+        async for chunk in self._stream:
+            self._collect(chunk)
+            yield chunk
+        self._publish()
+
+    def __enter__(self) -> Any:
+        self._stream.__enter__()
+        return self
+
+    def __exit__(self, *details: object) -> Any:
+        self._publish()
+        return self._stream.__exit__(*details)
+
+    async def __aenter__(self) -> Any:
+        await self._stream.__aenter__()
+        return self
+
+    async def __aexit__(self, *details: object) -> Any:
+        self._publish()
+        return await self._stream.__aexit__(*details)
+
+    def _collect(self, chunk: Any) -> None:
+        # Observation must never be able to fail the request it observes.
+        try:
+            choices = getattr(chunk, "choices", None) or []
+            delta = getattr(choices[0], "delta", None) if choices else None
+            text = _reasoning_text(delta) if delta is not None else None
+            if text:
+                self._parts.append(text)
+        except Exception:
+            logger.debug("Could not capture streamed reasoning", exc_info=True)
+
+    def _publish(self) -> None:
+        if self._published:
+            return
+        self._published = True
+        _LAST_REASONING.set("".join(self._parts) or None)
+
+
 def attach_reasoning_capture(client: Any) -> None:
     """Record the reasoning text a chat completion carries, when it carries one.
 
@@ -176,8 +260,7 @@ def attach_reasoning_capture(client: Any) -> None:
         try:
             choices = getattr(response, "choices", None) or []
             message = getattr(choices[0], "message", None) if choices else None
-            reasoning = getattr(message, "reasoning_content", None)
-            _LAST_REASONING.set(str(reasoning) if reasoning else None)
+            _LAST_REASONING.set(_reasoning_text(message))
         except Exception:
             logger.debug("Could not capture reasoning content", exc_info=True)
             _LAST_REASONING.set(None)
@@ -189,6 +272,25 @@ def attach_reasoning_capture(client: Any) -> None:
         except Exception:
             logger.debug("Could not capture prompt usage", exc_info=True)
         return response
+
+    def observe(result: Any, model: str) -> Any:
+        # A stream holds neither choices nor usage until it has been consumed, so
+        # reading one as a response records nothing and still reports success.
+        # Absence of ``choices`` is what identifies it, and being an iterator alone
+        # is not: a stand-in answers every attribute with a truthy object, so a
+        # mocked completion reads as a stream and its reasoning is never recorded.
+        try:
+            streaming = not hasattr(result, "choices") and (
+                hasattr(result, "__next__") or hasattr(result, "__anext__")
+            )
+        except Exception:
+            # Reading the shape is already observation, and a response whose own
+            # attribute access raises must still reach the caller unchanged.
+            logger.debug("Could not classify the response shape", exc_info=True)
+            streaming = False
+        if streaming:
+            return _ReasoningStream(result)
+        return record(result, model)
 
     def create(*args: Any, **kwargs: Any) -> Any:
         # The request states which model it is for, and the correction is kept
@@ -202,10 +304,10 @@ def attach_reasoning_capture(client: Any) -> None:
         if inspect.isawaitable(result):
 
             async def awaited() -> Any:
-                return record(await result, model)
+                return observe(await result, model)
 
             return awaited()
-        return record(result, model)
+        return observe(result, model)
 
     setattr(create, _REASONING_CAPTURE_FLAG, True)
     completions.create = create

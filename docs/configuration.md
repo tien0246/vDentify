@@ -70,6 +70,26 @@ the body, and looking exactly like a transport fault. A structured reply cannot 
 consumed incrementally anyway, so it is requested whole; tool loops and free-text replies
 still stream.
 
+Reasoning text is captured out of the reply and written to the audit, under either field
+name an OpenAI-compatible endpoint uses: DeepSeek's own API names it
+`reasoning_content`, while OpenRouter normalizes the same text to `reasoning`. Both
+arrive as extras on the SDK's typed message model. Reading only the first name left
+`reasoning: null` on every call of a run against a reasoning model whose text was present
+on every response, so both are read. CrewAI itself extracts neither on the
+chat-completions path — its reasoning support is for the OpenAI Responses API — so this
+is the only place it is recorded. Token counts are separate and already handled:
+`LLM._usage_to_dict` flattens `prompt_tokens_details.cached_tokens` and
+`completion_tokens_details.reasoning_tokens` into the flat keys the pipeline reads. A
+model that returns reasoning text while reporting `reasoning_tokens: 0` is billing it as
+completion tokens, which is a property of the endpoint and not a gap in the record.
+
+A streamed reply carries no `choices`, so reading one as a response recorded nothing and
+still reported success. Reasoning arrives one delta at a time and is complete only when
+iteration ends, so a stream is passed through an accumulator that publishes the joined
+text once, when the caller has the whole answer. Absence of `choices` is what identifies
+a stream: being an iterator is not enough, because a stand-in answers every attribute
+truthily and a mocked completion would then be read as a stream.
+
 A structured response that arrives wrapped in prose — a preamble, a markdown fence, a
 leaked reasoning block — is read out rather than re-requested. Streaming validates the
 whole accumulated text, so one line before the object fails a response that is otherwise
