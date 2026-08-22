@@ -113,6 +113,29 @@ class Operand extends @operand {
   Files::Address getOperandAddress() { operand_addresses(this, result) }
   string getAddressOp() { result = this.getOperandAddress().getValue() }
   Function getTargetFunction() { operand_target_functions(this, result) }
+
+  /**
+   * The function this operand refers to, when the operand address is that
+   * function's entry.
+   *
+   * `getTargetFunction` reports the raw extracted relation, which resolves a
+   * target address to whatever function contains it. A branch into the middle of
+   * a function names an address inside that function, not a reference to it, so
+   * every intra-function jump is recorded against its own enclosing function.
+   * Requiring the entry address is what separates a call from a branch.
+   *
+   * Reading the raw relation erased the only thing a measured patch changed: one
+   * case differed in exactly one byte of one binary, the displacement of a `jnz`
+   * whose target moved past two `free` calls, and normalizing both sides to
+   * `function:<enclosing>` made the two functions compare equal. The assembly diff
+   * reported no hunks over 47 instructions and the instruction fingerprints
+   * matched, so the analysis was told a changed function was identical.
+   */
+  Function getReferencedFunction() {
+    result = this.getTargetFunction() and
+    result.getAddressStart() = this.getAddressOp()
+  }
+
   string toString() { result = this.getFormatted() }
 }
 

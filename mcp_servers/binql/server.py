@@ -271,15 +271,15 @@ def _query_instruction_fingerprints(
               op.getInstruction() = instruction and
               operandIndex = op.getIndex() and (
                 exists(Binary::Function target |
-                  target = op.getTargetFunction() and
+                  target = op.getReferencedFunction() and
                   operand = "function:" + target.getName())
                 or not exists(Binary::Function target |
-                    target = op.getTargetFunction()) and
+                    target = op.getReferencedFunction()) and
                   exists(Binary::String s |
                     op.getOperandAddress() = s.getStringAddress() and
                     operand = "string:" + s.getValue())
                 or not exists(Binary::Function target |
-                    target = op.getTargetFunction()) and
+                    target = op.getReferencedFunction()) and
                   not exists(Binary::String s |
                     op.getOperandAddress() = s.getStringAddress()) and
                   operand = op.getFormatted()
@@ -1528,22 +1528,22 @@ def _query_assembly(role: InputRole, selector: str) -> tuple[str, str, list[dict
             or exists(Binary::Operand op |
               op.getInstruction() = instruction and operandIndex = op.getIndex() and (
                 exists(Binary::Function target |
-                  target = op.getTargetFunction() and
+                  target = op.getReferencedFunction() and
                   operand = "function:" + target.getName())
                 or not exists(Binary::Function target |
-                    target = op.getTargetFunction()) and
+                    target = op.getReferencedFunction()) and
                   exists(Binary::String stringTarget |
                     stringTarget.getStringAddress() = op.getOperandAddress() and
                     operand = "string:" + stringTarget.getValue())
                 or not exists(Binary::Function target |
-                    target = op.getTargetFunction()) and
+                    target = op.getReferencedFunction()) and
                   not exists(Binary::String stringTarget |
                     stringTarget.getStringAddress() = op.getOperandAddress()) and
                   exists(Binary::Name namedTarget |
                     namedTarget.getNameAddress() = op.getOperandAddress() and
                     operand = "name:" + namedTarget.getValue())
                 or not exists(Binary::Function target |
-                    target = op.getTargetFunction()) and
+                    target = op.getReferencedFunction()) and
                   not exists(Binary::String stringTarget |
                     stringTarget.getStringAddress() = op.getOperandAddress()) and
                   not exists(Binary::Name namedTarget |

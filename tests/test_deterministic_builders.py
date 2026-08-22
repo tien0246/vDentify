@@ -1176,6 +1176,54 @@ class TestBoundedBinaryEvidenceTools:
         assert "after: 0x2000: mov x0, #2" in lines
         assert all(line.startswith(("before: ", "after: ", "both: ")) for line in lines)
 
+    def test_a_branch_target_change_is_a_hunk(self, binql_server, monkeypatch):
+        """The measured false negative this covers.
+
+        One case differed in exactly one byte of one binary: the displacement of a
+        jnz whose target moved past two free calls, which is the whole patch. Every
+        other instruction was byte-identical and both sides held 47 instructions, so
+        the branch operand is the only thing a diff can see.
+        """
+        before = [
+            {"address": "0x5f9d", "mnemonic": "jnz", "operands": ["0x5fea"]},
+            {"address": "0x5f9f", "mnemonic": "ret", "operands": []},
+        ]
+        after = [
+            {"address": "0x5f9d", "mnemonic": "jnz", "operands": ["0x5ffb"]},
+            {"address": "0x5f9f", "mnemonic": "ret", "operands": []},
+        ]
+
+        def query(role, selector):
+            return ("f", "0x5f70", before) if role == "before" else ("f", "0x5f70", after)
+
+        monkeypatch.setattr(binql_server, "_query_assembly", query)
+
+        result = json.loads(binql_server.get_assembly_diff("f", "f", 3, 10, 0))
+
+        assert result["total_hunks"] == 1
+        lines = result["hunks"][0]["lines"]
+        assert "before: 0x5f9d: jnz 0x5fea" in lines
+        assert "after: 0x5f9d: jnz 0x5ffb" in lines
+
+    def test_operand_resolution_requires_the_function_entry_address(self, binql_server):
+        """A branch into a function is not a reference to it.
+
+        The extracted operand_target_functions relation resolves a target address to
+        whatever function contains it, so every intra-function jump is recorded
+        against its own enclosing function. Rendering that as "function:<name>"
+        replaced the one operand a measured patch changed with a string identical on
+        both sides: the assembly diff reported no hunks over 47 instructions and the
+        instruction fingerprints matched, and the analysis was told a changed
+        function was unchanged. The queries are QL text that no other test reaches,
+        so the guard is asserted on the source that builds them.
+        """
+        source = inspect.getsource(binql_server)
+
+        assert "op.getReferencedFunction()" in source
+        # The raw relation must not be read directly: getReferencedFunction is the
+        # one that requires the operand address to be the function's entry.
+        assert "op.getTargetFunction()" not in source
+
     def test_assembly_diff_does_not_truncate_large_hunks(self, binql_server, monkeypatch):
         before = [
             {"address": hex(0x1000 + index), "mnemonic": "mov", "operands": [f"#{index}"]}

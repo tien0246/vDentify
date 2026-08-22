@@ -372,6 +372,21 @@ both instruction counts, `total_hunks`, `has_more`, and `hunks`, each with
 `operations` (difflib opcode ranges) and the `before` / `after` instructions
 (`index`, `address`, `mnemonic`, `operands`).
 
+Address independence comes from rendering an operand that names a function as
+`function:<name>`, so the same call compares equal across two binaries whose
+layouts differ. That resolution requires the operand address to *be* the
+function's entry (`Operand.getReferencedFunction`). The extracted
+`operand_target_functions` relation resolves a target address to whatever function
+contains it, so without that requirement every intra-function branch renders as
+`function:<enclosing>` and its target is erased. One measured case differed in
+exactly one byte of one binary — the displacement of a `jnz` whose target moved
+past two `free` calls, which was the entire patch — and both sides normalized to
+the same text: this tool reported `total_hunks: 0` over 47 instructions, the
+instruction fingerprints matched, and the analysis was told a changed function was
+identical and rejected the candidate. Branch targets now render as addresses and
+the hunk appears; calls keep the symbolic form. Only the queries changed, so
+existing databases are read correctly without re-extraction.
+
 #### `get_pseudocode`
 
 ```python
