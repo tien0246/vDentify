@@ -446,6 +446,30 @@ framework rather than pattern-matched out of an error string.
 """
 
 
+def _diagnostic_code(code: str | None, reason: str) -> str:
+    """Convert a framework-supplied failure code into the report's own contract.
+
+    ``AnalysisDiagnostic.code`` is snake_case by contract, and this is an external
+    boundary: ``ToolFailure.code`` is whatever the failing tool raised, so CrewAI hands
+    over values like ``"ValueError"``. One measured run carried that straight into
+    ``finalize_tool_provenance``, where it failed the field pattern and raised — after
+    every candidate had already finished, so the analysis was complete and the run still
+    exited with nothing. The code is descriptive text in a report field, not a decision
+    the pipeline reads, so converting it is enough; ``reason`` is the fallback because
+    CrewAI's own classification is always a valid code.
+    """
+    # Split CamelCase first: these codes are usually exception class names, and lowering
+    # ``ValueError`` in one step gives ``valueerror``. The second alternative keeps an
+    # acronym prefix readable, so ``JSONDecodeError`` becomes ``json_decode_error``.
+    spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", "_", code or "")
+    normalized = re.sub(r"[^a-z0-9]+", "_", spaced.lower()).strip("_")
+    # A code that begins with a digit cannot satisfy the pattern, and stripping the
+    # digits would rename the failure rather than describe it.
+    if not normalized or not normalized[0].isalpha():
+        return reason
+    return normalized
+
+
 def _record_diagnostic(diagnostic: tuple[str, str, str]) -> None:
     with _tool_state_lock:
         if diagnostic not in _tool_diagnostics:
@@ -936,7 +960,7 @@ class _EventLogger:
             )
             _record_diagnostic((
                 _TOOL_FAILURE_DIAGNOSTIC_KINDS.get(reason, "pipeline_limitation"),
-                failure.code or reason,
+                _diagnostic_code(failure.code, reason),
                 f"{tool_name} failed ({reason}"
                 + (", retryable" if failure.retryable else "")
                 + f"): {failure.message}",

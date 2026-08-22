@@ -45,6 +45,31 @@ def _oracle(case_id: str, function: str = "vulnerable") -> CaseOracle:
     )
 
 
+
+def _reported_finding(**overrides) -> SimpleNamespace:
+    """One report finding carrying every field the scorer reads.
+
+    ``_report_quality_score`` reads confidence, root cause, and the structured-evidence
+    fields alongside the identity ones, so a fixture naming only the identity fields
+    raised ``AttributeError`` from inside scoring. Defaults stand for "nothing recorded"
+    so each test states only what it is about.
+    """
+    fields = {
+        "function_name": "",
+        "function_address": "",
+        "cwe_id": "",
+        "confidence": None,
+        "root_cause": "",
+        "call_chain": [],
+        "edge_evidence": [],
+        "ordered_evidence": [],
+        "source_instruction_address": None,
+        "sink_instruction_address": None,
+    }
+    fields.update(overrides)
+    return SimpleNamespace(**fields)
+
+
 def _case(case_id: str = "1" * 16, kind: str = "vulnerability") -> BenchmarkCase:
     return BenchmarkCase(
         case_id=case_id,
@@ -77,7 +102,7 @@ def test_scoring_uses_function_and_cwe_evidence(monkeypatch, tmp_path: Path) -> 
     )
     report = SimpleNamespace(
         findings=[
-            SimpleNamespace(
+            _reported_finding(
                 function_name="vulnerable",
                 function_address="0x1000",
                 cwe_id="CWE-787",
@@ -164,7 +189,7 @@ def test_negative_case_counts_reported_finding_as_false_positive(
     )
     report = SimpleNamespace(
         findings=[
-            SimpleNamespace(
+            _reported_finding(
                 function_name="vulnerable",
                 function_address="0x1000",
                 cwe_id="",
@@ -200,7 +225,7 @@ def test_positive_case_uses_case_level_confusion_units(
     )
     report = SimpleNamespace(
         findings=[
-            SimpleNamespace(
+            _reported_finding(
                 function_name="unrelated",
                 function_address="",
                 cwe_id="CWE-787",

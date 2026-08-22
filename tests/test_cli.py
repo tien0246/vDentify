@@ -557,11 +557,15 @@ class TestDeterministicSeedParsing:
 class TestFinalFindingGate:
     @staticmethod
     def _finding(name: str):
+        # analysis_status is part of what the gate reads: an unresolved finding is
+        # checked against the hypotheses the run retained, a settled one against the
+        # candidate findings. Omitting it made every case raise from inside the gate.
         return SimpleNamespace(
             function_name=name,
             function_address="0x1000",
             vulnerability_type="Use-After-Free",
             cwe_id="CWE-416",
+            analysis_status="supported",
         )
 
     def test_accepts_preserved_candidate_findings(self):
@@ -569,7 +573,7 @@ class TestFinalFindingGate:
 
         finding = self._finding("parse")
         report = SimpleNamespace(findings=[finding])
-        assessments = [SimpleNamespace(findings=[finding])]
+        assessments = [SimpleNamespace(findings=[finding], weakness_hypotheses=[])]
 
         _validate_report_provenance(report, assessments)
 
@@ -582,7 +586,7 @@ class TestFinalFindingGate:
 
         _validate_report_provenance(
             SimpleNamespace(findings=[first, second]),
-            [SimpleNamespace(findings=[first, second])],
+            [SimpleNamespace(findings=[first, second], weakness_hypotheses=[])],
         )
 
     def test_accepts_the_same_address_spelled_with_different_padding(self):
@@ -603,7 +607,7 @@ class TestFinalFindingGate:
 
         _validate_report_provenance(
             SimpleNamespace(findings=[report_finding]),
-            [SimpleNamespace(findings=[candidate_finding])],
+            [SimpleNamespace(findings=[candidate_finding], weakness_hypotheses=[])],
         )
 
     def test_accepts_a_retyped_function_name_at_the_same_address(self):
@@ -664,13 +668,15 @@ class TestFinalFindingGate:
         with pytest.raises(RuntimeError, match="unexpected="):
             _validate_report_provenance(
                 SimpleNamespace(findings=[report_finding]),
-                [SimpleNamespace(findings=[candidate_finding])],
+                [SimpleNamespace(findings=[candidate_finding], weakness_hypotheses=[])],
             )
 
     def test_rejects_dropped_candidate_finding(self):
         from vdentify.cli import _validate_report_provenance
 
-        assessments = [SimpleNamespace(findings=[self._finding("parse")])]
+        assessments = [
+            SimpleNamespace(findings=[self._finding("parse")], weakness_hypotheses=[])
+        ]
 
         with pytest.raises(RuntimeError, match="missing="):
             _validate_report_provenance(
@@ -689,7 +695,7 @@ class TestFinalFindingGate:
         with pytest.raises(RuntimeError, match="missing="):
             _validate_report_provenance(
                 SimpleNamespace(findings=[report_finding]),
-                [SimpleNamespace(findings=[candidate_finding])],
+                [SimpleNamespace(findings=[candidate_finding], weakness_hypotheses=[])],
             )
 
 class TestReportWithoutFindings:
@@ -719,12 +725,14 @@ class TestReportWithoutFindings:
         from vdentify.cli import _build_report_without_findings
 
         assessment = SimpleNamespace(
+            candidate_id="",
             conclusion="unresolved",
             evidence_requests=[],
             weakness_hypotheses=[
                 SimpleNamespace(
                     evidence_status="unresolved",
-                    invariant="Managed object reachability remains unresolved.",
+                    claim="Managed object reachability remains unresolved.",
+                    candidate_cwe_ids=[],
                 ),
             ],
         )
@@ -739,8 +747,11 @@ class TestReportWithoutFindings:
             "Managed object reachability remains unresolved.",
         ]
         assert report.analysis_incomplete is True
-        assert "No reportable vulnerabilities" in report.executive_summary
+        # The summary has to deny a clean result in its own words. It used to open with
+        # "No reportable vulnerabilities"; it now says outright that nothing is reported
+        # as confirmed, which is the same claim and names the count as well.
         assert "1 unresolved security hypothesis" in report.executive_summary
+        assert "none is reported as a confirmed finding" in report.executive_summary
         assert {item.code for item in report.analysis_diagnostics} == {
             "unresolved_security_hypotheses",
         }
@@ -749,12 +760,19 @@ class TestReportWithoutFindings:
         from vdentify.cli import _build_report_without_findings
 
         assessment = SimpleNamespace(
+            candidate_id="",
             conclusion="unresolved",
             evidence_requests=[],
             weakness_hypotheses=[
-                SimpleNamespace(evidence_status="unresolved", invariant="First gap."),
-                SimpleNamespace(evidence_status="unresolved", invariant="Second gap."),
-                SimpleNamespace(evidence_status="unresolved", invariant="Third gap."),
+                SimpleNamespace(
+                    evidence_status="unresolved", claim="First gap.", candidate_cwe_ids=[],
+                ),
+                SimpleNamespace(
+                    evidence_status="unresolved", claim="Second gap.", candidate_cwe_ids=[],
+                ),
+                SimpleNamespace(
+                    evidence_status="unresolved", claim="Third gap.", candidate_cwe_ids=[],
+                ),
             ],
         )
 
@@ -765,6 +783,35 @@ class TestReportWithoutFindings:
 
         assert report.unresolved_hypotheses == 3
         assert "3 unresolved security hypothesis" in report.executive_summary
+
+    def test_an_unresolved_summary_names_the_record_it_points_at(self):
+        """The count alone said something remained without saying what."""
+        from vdentify.cli import _build_report_without_findings
+
+        assessment = SimpleNamespace(
+            candidate_id="",
+            conclusion="unresolved",
+            evidence_requests=[],
+            weakness_hypotheses=[
+                SimpleNamespace(
+                    evidence_status="unresolved",
+                    claim="The decoded length is not bounded by the destination extent.",
+                    candidate_cwe_ids=["CWE-787", "CWE-805"],
+                ),
+            ],
+        )
+
+        report = _build_report_without_findings(
+            SimpleNamespace(candidate_functions=[object()], summary="One changed function."),
+            [assessment],
+        )
+
+        assert report.unresolved_hypothesis_summaries == [
+            (
+                "CWE-787/CWE-805: The decoded length is not bounded by the "
+                "destination extent."
+            ),
+        ]
 
     def test_report_survives_a_diff_result_without_a_summary(self):
         from vdentify.cli import _build_report_without_findings
@@ -881,34 +928,25 @@ class TestTaxonomyReadiness:
 class TestLabelResolution:
     """The CLI is where an agent's labels become the identifiers the ledger keys on.
 
-    Nothing downstream of these two functions works in label space: the hypothesis
-    ledger, the finding gate, and the cross-round merge all key on digests. Getting
-    the translation wrong is indistinguishable from an agent hallucinating a digest,
-    which is exactly what the labels were introduced to prevent.
+    Nothing downstream works in label space: the finding gate and the report
+    reconciliation both key on digests. Getting the translation wrong is
+    indistinguishable from an agent hallucinating a digest, which is exactly what the
+    labels were introduced to prevent.
+
+    What the investigation side of that translation used to do -- carry ``refines``
+    across a refinement, split a candidate's change units among the claims that named
+    them, resolve a refutation's label -- is gone with the fields it operated on, so
+    only the classification side is exercised here.
     """
 
     @staticmethod
-    def _candidate(change_ids=("change-a", "change-b")):
-        from vdentify.schemas.models import (
-            FunctionEvidencePair,
-            SemanticChangeInstance,
-            SemanticChangeUnit,
-        )
+    def _candidate():
+        from vdentify.schemas.models import FunctionEvidencePair
 
         return FunctionEvidencePair(
             candidate_id="candidate-1",
             similarity=0.9,
             confidence=0.9,
-            change_units=[
-                SemanticChangeUnit(
-                    change_id=change_id,
-                    fingerprint=f"fingerprint-{change_id}",
-                    instances=[SemanticChangeInstance(candidate_id="candidate-1")],
-                    occurrence_count=1,
-                    provenance="normalized_ctree",
-                )
-                for change_id in change_ids
-            ],
         )
 
     @staticmethod
@@ -917,141 +955,35 @@ class TestLabelResolution:
 
         fields = {
             "evidence_status": "supported",
-            "invariant": "The destination must stay inside its allocated object.",
-            "causal_operation": "copies a caller-supplied length",
-            "demonstrated_effect": "writes past the destination object",
+            "claim": (
+                "The copy length is compared against a span the destination extent was "
+                "never derived from, so the copy stores outside that object."
+            ),
+            "evidence": ["before-code-evidence"],
             "candidate_cwe_ids": ["CWE-787"],
+            "identity_established": True,
         }
         fields.update(overrides)
         return WeaknessHypothesis(**fields)
 
-    @staticmethod
-    def _prior(hypothesis_id, action="support"):
-        from vdentify.schemas.models import HypothesisRevision
+    def test_the_scheduled_identity_is_stamped_on_investigation_output(self):
+        """All the investigation resolver still owes is the candidate it was run for.
 
-        return HypothesisRevision(
-            hypothesis_id=hypothesis_id,
-            action=action,
-            invariant="An earlier reading of the same change.",
-            causal_operation="reads a caller-supplied length",
-            demonstrated_effect="reads past the source object",
-            candidate_cwe_ids=["CWE-125"],
-        )
-
-    def test_refines_preserves_a_claim_identity_across_a_refinement(self):
-        """A refined claim keeps its identity; without this it forked in the ledger.
-
-        ``hypothesis_id`` is derived from the invariant, causal operation, and
-        demonstrated effect, so refining any of that wording yields a different
-        digest. The refined claim would then register as a second, competing
-        hypothesis while the original stayed in the ledger unrefuted.
+        The agent never sees ``candidate_id`` -- it is stripped from the prompt -- so
+        the stage that scheduled the candidate is the one that can state it.
         """
         from vdentify.cli import _resolve_investigation_labels
         from vdentify.schemas.models import CandidateInvestigation
 
-        candidate = self._candidate()
-        prior = self._prior("prior-digest")
-        refined = self._hypothesis(
-            refines="H1",
-            demonstrated_effect="writes past the destination object by four bytes",
-            change_labels=["C1"],
-        )
-        assert refined.hypothesis_id != "prior-digest"
-        investigation = CandidateInvestigation(
-            analyses=[], weakness_hypotheses=[refined],
-        )
+        hypothesis = self._hypothesis()
+        derived = hypothesis.hypothesis_id
+        investigation = CandidateInvestigation(weakness_hypotheses=[hypothesis])
 
-        _resolve_investigation_labels(candidate, investigation, (prior,))
+        _resolve_investigation_labels(self._candidate(), investigation)
 
-        assert investigation.weakness_hypotheses[0].hypothesis_id == "prior-digest"
         assert investigation.candidate_id == "candidate-1"
-
-    def test_a_new_claim_keeps_its_derived_identity(self):
-        from vdentify.cli import _resolve_investigation_labels
-        from vdentify.schemas.models import CandidateInvestigation
-
-        candidate = self._candidate()
-        fresh = self._hypothesis(change_labels=["C1"])
-        derived = fresh.hypothesis_id
-        investigation = CandidateInvestigation(
-            analyses=[], weakness_hypotheses=[fresh],
-        )
-
-        _resolve_investigation_labels(
-            candidate, investigation, (self._prior("prior-digest"),),
-        )
-
+        # The identity is derived from the claim's own content and is not reassigned.
         assert investigation.weakness_hypotheses[0].hypothesis_id == derived
-
-    def test_a_hypothesis_claims_only_the_changes_it_named(self):
-        """The fix for a collapse that could report at most one weakness per candidate.
-
-        Every hypothesis used to be handed the candidate's entire ``change_ids``
-        list, because nothing ever asked which change a claim explained.
-        ``_gate_findings`` reads that list as "the changes this finding claims" and
-        keeps one finding per change, so the first finding claimed every change and
-        every sibling was dropped as a competing reading of it.
-        """
-        from vdentify.cli import _resolve_investigation_labels
-        from vdentify.schemas.models import CandidateInvestigation
-
-        candidate = self._candidate()
-        investigation = CandidateInvestigation(
-            analyses=[],
-            weakness_hypotheses=[
-                self._hypothesis(change_labels=["C1"]),
-                self._hypothesis(
-                    causal_operation="frees the object before its last use",
-                    demonstrated_effect="dereferences a reclaimed object",
-                    change_labels=["C2"],
-                ),
-            ],
-        )
-
-        _resolve_investigation_labels(candidate, investigation, ())
-
-        claimed = [h.change_ids for h in investigation.weakness_hypotheses]
-        assert claimed == [["change-a"], ["change-b"]]
-        # Nothing is left in label space for a later stage to reinterpret.
-        assert all(h.change_labels == [] for h in investigation.weakness_hypotheses)
-        assert all(h.refines == "" for h in investigation.weakness_hypotheses)
-
-    def test_a_refutation_naming_no_known_claim_is_dropped_not_propagated(self):
-        """An unresolvable withdrawal must withdraw nothing.
-
-        The task guardrail rejects unknown labels first, so reaching here means the
-        analyst could not comply across every retry. Keeping the hypothesis is the
-        conservative outcome; propagating an empty target would have made
-        ``_merge_round_artifacts`` discard the whole round.
-        """
-        from vdentify.cli import _resolve_investigation_labels
-        from vdentify.schemas.models import (
-            CandidateInvestigation,
-            HypothesisRefutation,
-        )
-
-        candidate = self._candidate()
-        investigation = CandidateInvestigation(
-            analyses=[],
-            hypothesis_refutations=[
-                HypothesisRefutation(
-                    hypothesis_label="H1",
-                    reason="The microcode contradicts the recorded operation.",
-                ),
-                HypothesisRefutation(
-                    hypothesis_label="H9",
-                    reason="This label was never offered by the task.",
-                ),
-            ],
-        )
-
-        _resolve_investigation_labels(
-            candidate, investigation, (self._prior("prior-digest"),),
-        )
-
-        assert [r.hypothesis_id for r in investigation.hypothesis_refutations] == [
-            "prior-digest",
-        ]
 
     def test_classification_labels_resolve_to_the_recorded_hypotheses(self):
         from vdentify.cli import _resolve_classification_labels
@@ -1066,8 +998,8 @@ class TestLabelResolution:
         recorded = [
             self._hypothesis(),
             self._hypothesis(
-                causal_operation="frees the object before its last use",
-                demonstrated_effect="dereferences a reclaimed object",
+                claim="The object is reclaimed while the parser still holds it.",
+                candidate_cwe_ids=["CWE-416"],
             ),
         ]
         finding = VulnerabilityFinding(
@@ -1087,6 +1019,7 @@ class TestLabelResolution:
             cwe_adjudications=[
                 CweAdjudication(
                     hypothesis_label="H2",
+                    decision="selected",
                     selected_cwe_id="CWE-416",
                     rationale="The lifetime evidence matches this record exactly.",
                 ),

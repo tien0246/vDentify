@@ -2,6 +2,7 @@ import logging
 import pathlib
 import shutil
 import tempfile
+from ida_domain import Database
 
 from pipeline.binexport import generate_binexport
 from symbols.flirt import prepare_database_artifacts
@@ -52,7 +53,7 @@ class BinaryExtractor:
         self.role = role
         self.ordinal = ordinal
         self.signature_database_root = pathlib.Path(signature_database_root)
-        self.db = None
+        self.db: Database | None = None
         self.context: dict = {
             "function_addresses": set(),
             "executable_segments": [],

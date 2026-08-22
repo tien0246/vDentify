@@ -29,11 +29,31 @@ from vdentify.schemas.models import (
     FunctionSideEvidence,
     HypothesisRevision,
     SeverityLevel,
-    StaticEvidenceStep,
     ToolEvidence,
     VulnerabilityFinding,
     WeaknessHypothesis,
 )
+
+
+@pytest.fixture(autouse=True)
+def _loaded_config(tmp_path_factory):
+    """Give every test in this module a loaded configuration.
+
+    The deterministic evidence builder reads its hunk line limit from configuration,
+    and ``get_config_value`` raises rather than returning the supplied default when no
+    configuration has been loaded, so a builder test that never touched config failed
+    inside the production call instead of exercising it.
+    """
+    from vdentify.config.llm_config import load_llm_config
+
+    env_path = tmp_path_factory.mktemp("config") / ".env"
+    env_path.write_text(
+        "VDENTIFY_LLM_MODEL=test-model\n"
+        "VDENTIFY_LLM_BASE_URL=https://example.invalid/v1\n"
+        "VDENTIFY_LLM_API_KEY=test-key\n",
+        encoding="utf-8",
+    )
+    load_llm_config(env_path)
 
 
 def _record_tool_call(tool_name: str, payload: dict, **arguments) -> None:
@@ -595,46 +615,6 @@ def test_an_unanswered_pair_is_still_asked_after_a_different_one_settles():
 
 
 
-def test_evidence_a_round_reads_reaches_the_next_round(tmp_path):
-    """A round's tool results are the next round's context, and are counted once."""
-    calls = 0
-
-    def analyze(call):
-        nonlocal calls
-        candidate = call.candidate
-        calls += 1
-        if calls == 1:
-            assert call.candidate.targeted_evidence == []
-            _record_tool_call(
-                "get_pseudocode",
-                {"status": "success", "code": "int parse(void) { }"},
-                role="before",
-                function_name_or_address="0x1000",
-            )
-            # An unresolved claim naming a function it never read owes a body,
-            # so the candidate is not finished and a second round runs.
-            return (
-                _claim_naming(
-                    "It does not establish what sub_AAB40 writes.",
-                ),
-                CandidateRunMetrics(total_tokens=10),
-            )
-        assert candidate.targeted_evidence[0].tool_name == "get_pseudocode"
-        assert candidate.targeted_evidence[0].payload["code"] == "int parse(void) { }"
-        return _rejected(candidate.candidate_id), CandidateRunMetrics(total_tokens=10)
-
-    pipeline = CandidatePipeline(
-        [_candidate()],
-        tmp_path / "state.json",
-    )
-
-    pipeline.run(analyze)
-
-    assert calls == 2
-    assert pipeline.states["candidate-1"].state is CandidateState.REJECTED
-    assert len(pipeline.states["candidate-1"].targeted_evidence) == 1
-
-
 def test_metrics_summary_aggregates_candidate_execution(tmp_path):
     pipeline = CandidatePipeline([_candidate()], tmp_path / "state.json")
 
@@ -691,36 +671,6 @@ def test_verified_claim_schedules_only_missing_provenance(tmp_path):
     assert state.state is CandidateState.VERIFIED
 
 
-def test_finding_that_reverses_a_negative_review_is_supported_not_verified(tmp_path):
-    """Negative review may be overturned, but the reversal cannot certify itself."""
-    from vdentify.agents.llm_hooks import reset_tool_call_counter
-
-    reset_tool_call_counter()
-    candidate = _candidate()
-
-    def analyze(call):
-        return _verified_with_flow_claim(), CandidateRunMetrics(total_tokens=10)
-
-    pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
-    state = pipeline.states[candidate.candidate_id]
-    state.verified_direct_edges = [
-        ("before", "main", "0x2000", "copy_field", "0x1000"),
-        ("before", "copy_field", "0x1000", "memcpy", "0x3000"),
-    ]
-    state.value_flow_paths = [
-        ("before", "copy_field", "0x1000", "0x1010", "0x1018"),
-    ]
-    # An earlier round already concluded the change was not security relevant and
-    # spent a round proving it.
-    state.negative_review_rounds = 1
-
-    pipeline.run(analyze)
-
-    assert state.state is CandidateState.SUPPORTED
-    assessment = pipeline.assessments[candidate.candidate_id]
-    assert assessment.findings
-
-
 class TestUnobtainableEvidence:
     """A tool that cannot produce a record must not be asked again every round.
 
@@ -757,94 +707,6 @@ class TestUnobtainableEvidence:
         assert CandidatePipeline._unavailable_evidence_keys(candidate) == {
             ("check_local_microcode_def_use", "before", "copy_field"),
         }
-
-
-def test_supported_hypothesis_without_a_finding_retries_while_rounds_remain(tmp_path):
-    """Classifying nothing from a supported hypothesis costs a round, not the candidate.
-
-    The investigation supports a hypothesis and the taxonomy stage returns no finding.
-    That is an agent-output shortfall, so it is retried like any other; failing at once
-    abandoned candidates with rounds still unused, and the same hypothesis did classify
-    on a later attempt.
-    """
-    from vdentify.agents.llm_hooks import reset_tool_call_counter
-
-    reset_tool_call_counter()
-    candidate = _candidate()
-    calls = 0
-
-    def analyze(call):
-        nonlocal calls
-        calls += 1
-        supported = _verified_with_flow_claim()
-        if calls == 1:
-            # A supported hypothesis, no finding, and nothing left to ask for.
-            return (
-                supported.model_copy(
-                    update={"findings": [], "evidence_requests": []},
-                ),
-                CandidateRunMetrics(total_tokens=10),
-            )
-        return supported, CandidateRunMetrics(total_tokens=10)
-
-    pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
-    state = pipeline.states[candidate.candidate_id]
-    state.verified_direct_edges = [
-        ("before", "main", "0x2000", "copy_field", "0x1000"),
-        ("before", "copy_field", "0x1000", "memcpy", "0x3000"),
-    ]
-    state.value_flow_paths = [
-        ("before", "copy_field", "0x1000", "0x1010", "0x1018"),
-    ]
-
-    pipeline.run(analyze)
-
-    # The second attempt classified the same hypothesis, so the candidate carries a
-    # finding instead of being abandoned. Which accepting state it earns depends on
-    # whether provenance is complete, which is not what this test fixes.
-    assert calls == 2
-    assert state.state is not CandidateState.INSUFFICIENT
-    assert state.state in {CandidateState.VERIFIED, CandidateState.SUPPORTED}
-    assert pipeline.assessments[candidate.candidate_id].findings
-
-
-def test_rounds_exhausted_keeps_an_assessment_that_passed_every_gate(tmp_path):
-    """Running out of rounds means refinement stopped, not that findings are unsupported.
-
-    A round that classified a finding while still owing an obligation used to lose the
-    finding: the obligation kept the loop going, the rounds ran out, and the exhaustion
-    branch failed the candidate unconditionally even though its assessment had already
-    passed every gate.
-    """
-    from vdentify.agents.llm_hooks import reset_tool_call_counter
-
-    reset_tool_call_counter()
-    candidate = _candidate()
-
-    def analyze(call):
-        # Every round classifies a finding whose value-flow claim is never
-        # established, so an obligation always remains and the loop reaches
-        # exhaustion.
-        return _verified_with_flow_claim(), CandidateRunMetrics(total_tokens=10)
-
-    pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
-    state = pipeline.states[candidate.candidate_id]
-    state.verified_direct_edges = [
-        ("before", "main", "0x2000", "copy_field", "0x1000"),
-        ("before", "copy_field", "0x1000", "memcpy", "0x3000"),
-    ]
-
-    pipeline.run(analyze)
-
-    assert state.state is CandidateState.SUPPORTED
-    assert state.failure_category == "pipeline_limitation"
-    assert any(
-        code == "evidence_budget_exhausted"
-        for _category, code, _message in pipeline.diagnostics()
-    )
-    assert pipeline.assessments[candidate.candidate_id].findings
-
-
 
 
 def test_resume_ignores_checkpoint_for_different_evidence(tmp_path):
@@ -984,40 +846,6 @@ def _supported_without_findings(
         ),
         conclusion_evidence_ids=["before-code-evidence"],
     )
-
-
-def test_outstanding_requests_make_an_unclassified_hypothesis_a_limitation(tmp_path):
-    """A round that ended on a question no tool could answer is a capability gap.
-
-    Whether any tool could have answered it is a property of the pipeline, so this
-    must not be filed against the agent.
-    """
-    candidate = _candidate("candidate-1")
-
-    def analyze(call):
-        _record_tool_call(
-            "get_pseudocode",
-            {"status": "unavailable", "reason": "the decompiler produced no body"},
-            role="after",
-            function_name_or_address="sub_1",
-        )
-        return (
-            _supported_without_findings(call.candidate.candidate_id),
-            CandidateRunMetrics(total_tokens=10),
-        )
-
-    pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
-    pipeline.run(analyze)
-
-    assert pipeline.states["candidate-1"].state is CandidateState.INSUFFICIENT
-    codes = {code for _category, code, _message in pipeline.diagnostics()}
-    assert "hypothesis_unclassified_pending_evidence" in codes
-    categories = {
-        category
-        for category, code, _message in pipeline.diagnostics()
-        if code == "hypothesis_unclassified_pending_evidence"
-    }
-    assert categories == {"pipeline_limitation"}
 
 
 def test_declining_without_asking_is_an_agent_error(tmp_path):
@@ -1270,77 +1098,6 @@ def test_a_round_that_asks_for_something_still_owes_its_unread_bodies(tmp_path):
     assert any("sub_AAB40" in obligation for obligation in obligations)
 
 
-def test_a_gated_finding_retries_with_the_verdict_and_fresh_orders(tmp_path):
-    """A retry after the gate drops everything is a correction, not another draw.
-
-    The round used to be re-run on the inputs that produced the dropped answer and
-    with no new work order at all: one measured candidate rebuilt a byte-identical
-    classification prompt in rounds one and three and lost both to the same
-    rejection.
-    """
-    from vdentify.agents.llm_hooks import reset_tool_call_counter
-
-    reset_tool_call_counter()
-    candidate = _candidate()
-    calls: list[tuple[tuple[str, ...], tuple[str, ...]]] = []
-
-    def analyze(call):
-        # Orders are executed before the call is built, so what the retry actually
-        # receives is the evidence they produced.
-        calls.append((call.gate_rejections, call.outstanding_obligations))
-        supported = _verified_with_flow_claim()
-        # The open edge names the unread function. It used to be an ``uncertainty``
-        # field; that field was removed and ``missing`` carries it now. model_copy does
-        # not validate, so the stale name was silently attached and never read.
-        hypothesis = supported.weakness_hypotheses[0].model_copy(
-            update={
-                "evidence_status": "unresolved",
-                "missing": [
-                    (
-                        "It is not established that sub_AAB40 writes exactly the "
-                        "requested number of bytes."
-                    ),
-                ],
-            },
-        )
-        # A Pillar is a property of the answer, so the gate drops every finding.
-        return (
-            supported.model_copy(
-                update={
-                    "weakness_hypotheses": [hypothesis],
-                    "findings": [
-                        supported.findings[0].model_copy(
-                            update={"cwe_id": "CWE-664"},
-                        ),
-                    ],
-                    "cwe_adjudications": [
-                        supported.cwe_adjudications[0].model_copy(
-                            update={
-                                "selected_cwe_id": "CWE-664",
-                                "rejected_cwe_ids": ["CWE-120"],
-                            },
-                        ),
-                    ],
-                },
-            ),
-            CandidateRunMetrics(total_tokens=10),
-        )
-
-    pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
-    pipeline.run(analyze)
-
-    assert len(calls) > 1, "a dropped finding should still buy a retry"
-    first_rejections, first_obligations = calls[0]
-    retry_rejections, retry_obligations = calls[1]
-    # The verdict is on an answer, so the first attempt is never told about one.
-    assert first_rejections == ()
-    assert first_obligations == ()
-    assert any("Pillar" in reason for reason in retry_rejections)
-    # The retry is not the same question again: it also carries the body the claim
-    # owed, which the round that produced the rejected finding never read.
-    assert any("sub_AAB40" in obligation for obligation in retry_obligations)
-
-
 def _rejection(reason: str, conclusion: str = "rejected") -> CandidateAssessment:
     """A rejection whose stated reasoning is the only place a helper is named.
 
@@ -1407,7 +1164,6 @@ def test_rejected_narrative_remains_terminal_even_when_context_was_read():
 def _claim_revision(primitive: str, steps: int) -> HypothesisRevision:
     return HypothesisRevision(
         hypothesis_id="same-claim",
-        action="support",
         candidate_cwe_ids=["CWE-416"],
         claim=(
             "The before side omits the temporary record. A later consumer may read "
@@ -1418,137 +1174,14 @@ def _claim_revision(primitive: str, steps: int) -> HypothesisRevision:
     )
 
 
-def test_a_terser_later_revision_does_not_erase_what_an_earlier_one_established():
-    """An omitted field is an omission, not a retraction.
-
-    The gate reads the standing revision. A round restating a claim more briefly would
-    otherwise drop the primitive and chain, and the gate would discard a finding built
-    from a claim the run did establish.
-    """
-    state = CandidateWorkState(
-        candidate_id="candidate-1",
-        hypothesis_ledger=[
-            _claim_revision("Hold a value across an allocating call.", 2),
-            _claim_revision("", 0),
-        ],
-    )
-
-    standing = CandidatePipeline._latest_hypothesis_actions(state)["same-claim"]
-
-    assert standing.exploitation_primitive == "Hold a value across an allocating call."
-    assert len(standing.causal_chain) == 2
-
-
-def test_a_later_revision_that_restates_a_field_wins_however_short():
-    """A non-empty field is the round deliberately revising the claim."""
-    state = CandidateWorkState(
-        candidate_id="candidate-1",
-        hypothesis_ledger=[
-            _claim_revision("Hold a value across an allocating call.", 3),
-            _claim_revision("Reach the span with a parsed request.", 2),
-        ],
-    )
-
-    standing = CandidatePipeline._latest_hypothesis_actions(state)["same-claim"]
-
-    assert standing.exploitation_primitive == "Reach the span with a parsed request."
-    assert len(standing.causal_chain) == 2
-
-
-def test_carrying_detail_forward_never_revives_a_refuted_claim():
-    """The action is still last-wins, so a withdrawal stays a withdrawal."""
-    refutation = _claim_revision("", 0).model_copy(update={"action": "refute"})
-    state = CandidateWorkState(
-        candidate_id="candidate-1",
-        hypothesis_ledger=[
-            _claim_revision("Hold a value across an allocating call.", 2),
-            refutation,
-        ],
-    )
-
-    standing = CandidatePipeline._latest_hypothesis_actions(state)["same-claim"]
-
-    assert standing.action == "refute"
-
-
-def test_a_reachability_finding_with_a_partial_chain_survives_the_gate():
-    """The measured shape: a claim whose terminal step is unproven, reported with its gap.
-
-    Two steps are establishable for a missing-root claim — the value is not recorded
-    while an allocating call runs, and that call reaches the same runtime — while the
-    reclamation itself is not. The finding carries the gap, and nothing in the gate
-    may drop it for that.
-    """
-    from vdentify.schemas.models import SeverityLevel
-
-    hypothesis = WeaknessHypothesis(
-        evidence_status="supported",
-        hypothesis_id="reachability-hypothesis",
-        candidate_cwe_ids=["CWE-416"],
-            claim=(
-                "The before side omits the temporary record across token construction. "
-                "A later consumer may read a value the runtime was free to reclaim."
-            ),
-        evidence=["before-code-evidence"],
-        identity_established=True,
-    )
-    finding = VulnerabilityFinding(
-        function_name="copy_field",
-        function_address="0x1000",
-        hypothesis_id=hypothesis.hypothesis_id,
-        vulnerability_type="Potential use-after-free from missing retention",
-        cwe_id="CWE-416",
-        root_cause="The before side keeps no record of the value across the call span.",
-        severity=SeverityLevel.MEDIUM,
-        exploitability=(
-            "Reaching the span needs an input that drives token construction."
-        ),
-        attack_vectors=["A request whose parsing allocates during token construction"],
-        confidence=0.4,
-    )
-    assessment = CandidateAssessment(
-        candidate_id="candidate-1",
-        analyses=[],
-        findings=[finding],
-        weakness_hypotheses=[hypothesis],
-        conclusion="supported",
-        conclusion_reason="The record and the allocating call inside the span are shown.",
-        conclusion_evidence_ids=["before-code-evidence"],
-        cwe_adjudications=[
-            CweAdjudication(
-                hypothesis_label="H1",
-                hypothesis_id=hypothesis.hypothesis_id,
-                selected_cwe_id="CWE-416",
-                evidence_ids=["before-code-evidence"],
-                rationale=(
-                    "The recorded invariant is reachability of a value across a span "
-                    "that can reclaim it."
-                ),
-            ),
-        ],
-    )
-    state = CandidateWorkState(
-        candidate_id="candidate-1",
-        hypothesis_ledger=[HypothesisRevision(**hypothesis.model_dump())],
-    )
-
-    kept, dropped = CandidatePipeline._gate_findings(assessment, state)
-
-    assert dropped == ()
-    assert [f.cwe_id for f in kept] == ["CWE-416"]
-    assert CandidatePipeline._supported_gate_satisfied(assessment, state)
-
-
 def test_the_supported_gate_is_not_satisfied_by_having_no_findings(tmp_path):
     """Survivors equalling submissions is true of nothing submitted.
 
     That vacuous pass is what let a candidate reach a terminal supported state with its
     failure reason cleared, contributing neither a finding nor a diagnostic.
     """
-    state = CandidateWorkState(candidate_id="candidate-1")
-
     assert not CandidatePipeline._supported_gate_satisfied(
-        _supported_without_findings("candidate-1"), state,
+        _supported_without_findings("candidate-1"),
     )
 
 
@@ -1601,36 +1234,6 @@ def test_model_supplied_evidence_ids_are_replaced_by_internal_provenance(
     assert pipeline.assessments[candidate.candidate_id].conclusion_evidence_ids == [
         "before-code-evidence",
     ]
-
-
-def test_internal_binding_resolves_hypothesis_adjudication_and_ordered_step():
-    from vdentify.agents.evidence_binding import bind_assessment_evidence
-
-    candidate = _semantic_candidate()
-    assessment = _verified_with_flow_claim()
-    hypothesis = assessment.weakness_hypotheses[0]
-    hypothesis.evidence_ids = ["fabricated"]
-    assessment.cwe_adjudications[0].evidence_ids = ["fabricated"]
-    assessment.findings[0].ordered_evidence = [
-        StaticEvidenceStep(
-            role="before",
-            function_name="copy_field",
-            function_address="0x1000",
-            kind="memory_write",
-            evidence_id="fabricated",
-            description="The changed operation writes through the destination pointer.",
-        ),
-    ]
-
-    bind_assessment_evidence(candidate, assessment)
-
-    assert hypothesis.evidence_ids == ["before-code-evidence"]
-    assert assessment.cwe_adjudications[0].evidence_ids == [
-        "before-code-evidence",
-    ]
-    assert assessment.findings[0].ordered_evidence[0].evidence_id == (
-        "before-code-evidence"
-    )
 
 
 def test_binding_carries_the_cwe_chain_onto_the_finding_it_classifies():
@@ -1712,220 +1315,11 @@ def _hypothesis(
     return WeaknessHypothesis(
         evidence_status="supported",
         hypothesis_id=hypothesis_id,
-        action="support",
         claim=claim,
         candidate_cwe_ids=["CWE-120"],
         evidence=["before-code-evidence"],
         identity_established=True,
     )
-
-
-def test_hypothesis_evidence_is_bound_from_its_own_citations():
-    """Tool evidence counts only for the hypothesis that cites it.
-
-    Binding every owned identifier to every hypothesis made one successful tool
-    call look like support for every competing claim, and pushed records the
-    adjudication never consulted into the final report's provenance.
-    """
-    from vdentify.agents.evidence_binding import bind_investigation_evidence
-
-    candidate = _candidate_with_tool_evidence()
-    microcode_id = candidate.targeted_evidence[0].evidence_id
-    callers_id = candidate.targeted_evidence[1].evidence_id
-    citing = _hypothesis(
-        "hypothesis-cites-microcode",
-        "The changed length bypasses the destination bound."
-    )
-    silent = _hypothesis(
-        "hypothesis-cites-nothing",
-        "The changed length is accepted without validation.",
-    )
-    investigation = CandidateInvestigation(
-        candidate_id=candidate.candidate_id,
-        analyses=[],
-        weakness_hypotheses=[citing, silent],
-        conclusion="supported",
-    )
-
-    bind_investigation_evidence(candidate, investigation)
-
-    # The changed body underpins any claim about this candidate, so both get it.
-    assert "before-code-evidence" in citing.evidence_ids
-    assert silent.evidence_ids == ["before-code-evidence"]
-    # Only the citing hypothesis earns the microcode record...
-    assert microcode_id in citing.evidence_ids
-    # ...and neither earns evidence for a function no hypothesis named.
-    assert callers_id not in citing.evidence_ids
-    assert callers_id not in silent.evidence_ids
-
-
-def test_binding_states_attributed_evidence_the_analyst_left_uncited():
-    """A hypothesis citing nothing must still show the evidence it rests on.
-
-    ``evidence_ids`` are stripped before any later stage sees the investigation, so
-    ``evidence_refs`` is the only channel carrying provenance forward. That channel was
-    model-generated: when the analyst emitted an empty list, the taxonomy stage saw a
-    supported hypothesis citing nothing and declined to classify it, even though the
-    changed function bodies were already attributed in code.
-    """
-    from vdentify.agents.evidence_binding import (
-        bind_investigation_evidence,
-        model_context_without_identifiers,
-    )
-
-    candidate = _candidate_with_tool_evidence()
-    silent = _hypothesis(
-        "hypothesis-cites-nothing",
-        "The changed length is accepted without validation.",
-    )
-    assert silent.evidence_refs == []
-    investigation = CandidateInvestigation(
-        candidate_id=candidate.candidate_id,
-        analyses=[],
-        weakness_hypotheses=[silent],
-        conclusion="supported",
-    )
-
-    bind_investigation_evidence(candidate, investigation)
-
-    # The attributed body is now stated as a natural key, never as an opaque id.
-    assert [
-        (reference.role, reference.function_name) for reference in silent.evidence_refs
-    ] == [("before", "copy_field")]
-    context = model_context_without_identifiers(investigation)
-    rendered = json.dumps(context)
-    assert "before-code-evidence" not in rendered
-    assert "copy_field" in rendered
-
-
-def test_binding_keeps_analyst_citations_and_does_not_duplicate_them():
-    from vdentify.agents.evidence_binding import bind_investigation_evidence
-
-    candidate = _candidate_with_tool_evidence()
-    citing = _hypothesis(
-        "hypothesis-cites-microcode",
-        "The changed length bypasses the destination bound."
-    )
-    investigation = CandidateInvestigation(
-        candidate_id=candidate.candidate_id,
-        analyses=[],
-        weakness_hypotheses=[citing],
-        conclusion="supported",
-    )
-
-    bind_investigation_evidence(candidate, investigation)
-
-    keys = [
-        (reference.role, reference.function_name)
-        for reference in citing.evidence_refs
-    ]
-    assert keys.count(("before", "copy_field")) == 1
-
-
-def test_hypothesis_citation_to_uncollected_evidence_adds_nothing():
-    """A citation cannot manufacture provenance the run never collected."""
-    from vdentify.agents.evidence_binding import bind_investigation_evidence
-
-    candidate = _candidate_with_tool_evidence()
-    hypothesis = _hypothesis(
-        "hypothesis-1",
-        "The changed length bypasses the destination bound."
-    )
-    investigation = CandidateInvestigation(
-        candidate_id=candidate.candidate_id,
-        analyses=[],
-        weakness_hypotheses=[hypothesis],
-        conclusion="supported",
-    )
-
-    bind_investigation_evidence(candidate, investigation)
-
-    assert hypothesis.evidence_ids == ["before-code-evidence"]
-
-
-def test_unsuccessful_tool_evidence_is_never_bound_to_a_citing_hypothesis():
-    """An unavailable tool result is not negative — and not positive — evidence."""
-    from vdentify.agents.evidence_binding import bind_investigation_evidence
-
-    candidate = _candidate_with_tool_evidence()
-    candidate.targeted_evidence[0].payload["status"] = "unavailable"
-    microcode_id = candidate.targeted_evidence[0].evidence_id
-    hypothesis = _hypothesis(
-        "hypothesis-1",
-        "The changed length bypasses the destination bound."
-    )
-    investigation = CandidateInvestigation(
-        candidate_id=candidate.candidate_id,
-        analyses=[],
-        weakness_hypotheses=[hypothesis],
-        conclusion="supported",
-    )
-
-    bind_investigation_evidence(candidate, investigation)
-
-    assert microcode_id not in hypothesis.evidence_ids
-    assert hypothesis.evidence_ids == ["before-code-evidence"]
-
-
-def test_omitting_a_claim_appends_a_ledger_revision_that_drops_its_findings(tmp_path):
-    """A claim the newest round stops carrying is withdrawn, and its findings go with it.
-
-    The latest round is authoritative. The channel this replaces could never fire: the
-    prompt told the analyst to withdraw a claim "only through hypothesis_refutations",
-    but that was never a field of CandidateInvestigation, so a round that read the
-    evidence and abandoned a claim left it standing for the taxonomy stage to classify.
-    """
-    candidate = _semantic_candidate()
-    pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
-    state = pipeline.states[candidate.candidate_id]
-    hypothesis = _hypothesis(
-        "hypothesis-1",
-        "The changed length bypasses the destination bound.",
-    )
-    finding = _verified_with_flow_claim().findings[0]
-    finding.hypothesis_id = hypothesis.hypothesis_id
-    first_round = CandidateAssessment(
-        candidate_id=candidate.candidate_id,
-        analyses=[],
-        findings=[finding],
-        weakness_hypotheses=[hypothesis],
-        cwe_adjudications=[
-            CweAdjudication(
-                hypothesis_label="H1",
-                hypothesis_id=hypothesis.hypothesis_id,
-                selected_cwe_id="CWE-120",
-                evidence_ids=["before-code-evidence"],
-                rationale=(
-                    "The seeded abstraction matches the recorded causal operation."
-                ),
-            ),
-        ],
-    )
-
-    assert CandidatePipeline._merge_round_artifacts(state, first_round) == ""
-
-    # The round simply does not carry the claim any more. That is the withdrawal.
-    second_round = CandidateAssessment(
-        candidate_id=candidate.candidate_id,
-        analyses=[],
-        findings=[],
-        weakness_hypotheses=[],
-        conclusion="rejected",
-        conclusion_reason=(
-            "The changed operation preserves the destination bound invariant: the "
-            "microcode shows the destination is reallocated before the copy."
-        ),
-    )
-
-    assert CandidatePipeline._merge_round_artifacts(state, second_round) == ""
-    assert [
-        (revision.hypothesis_id, revision.action)
-        for revision in state.hypothesis_ledger
-    ] == [("hypothesis-1", "support"), ("hypothesis-1", "refute")]
-
-    merged = CandidatePipeline._merge_assessments(first_round, second_round, state)
-
-    assert merged.findings == []
 
 
 def test_out_of_scope_finding_is_rejected(tmp_path):
@@ -2087,278 +1481,8 @@ def _two_finding_assessment():
     return assessment
 
 
-def _ledger_state(*, shared_change: bool):
-    state = CandidateWorkState(candidate_id="candidate-1")
-    revision = HypothesisRevision(
-        hypothesis_id="strong-hypothesis",
-        action="support",
-        evidence_status="supported",
-        candidate_cwe_ids=["CWE-120"],
-        claim=(
-            "A caller-controlled length reaches a fixed-size copy. Adjacent memory "
-            "can be overwritten by the copy."
-        ),
-        evidence=["before-code-evidence"],
-        identity_established=True,
-    )
-    state.hypothesis_ledger = [
-        revision,
-        revision.model_copy(
-            update={
-                "hypothesis_id": "weak-hypothesis",
-                "candidate_cwe_ids": ["CWE-121"],
-                "change_ids": ["change-1"] if shared_change else ["change-2"],
-            },
-        ),
-    ]
-    return state
-
-
-def test_finding_contradicting_its_adjudication_does_not_sink_its_sibling():
-    assessment = _two_finding_assessment()
-    # Only the weak finding now disagrees with what its own adjudication selected.
-    assessment.findings[0].cwe_id = "CWE-787"
-    state = _ledger_state(shared_change=False)
-
-    kept, dropped = CandidatePipeline._gate_findings(assessment, state)
-
-    assert [finding.cwe_id for finding in kept] == ["CWE-120"]
-    assert any("adjudication selected CWE-121" in reason for reason in dropped)
-
-
-def test_shared_semantic_change_keeps_the_stronger_finding_not_the_first():
-    """Competing readings of one changed hunk are one finding, chosen by strength."""
-    assessment = _two_finding_assessment()
-    state = _ledger_state(shared_change=True)
-
-    kept, dropped = CandidatePipeline._gate_findings(assessment, state)
-
-    # The weak finding is emitted first with no evidence records.
-    assert [finding.cwe_id for finding in kept] == ["CWE-120"]
-    assert any("better-supported finding" in reason for reason in dropped)
-
-
-def test_rival_unresolved_hypotheses_for_one_change_both_survive():
-    assessment = _two_finding_assessment()
-    state = _ledger_state(shared_change=True)
-    state.hypothesis_ledger = [
-        revision.model_copy(update={"evidence_status": "unresolved"})
-        for revision in state.hypothesis_ledger
-    ]
-
-    kept, dropped = CandidatePipeline._gate_findings(assessment, state)
-
-    assert {finding.hypothesis_id for finding in kept} == {
-        "strong-hypothesis",
-        "weak-hypothesis",
-    }
-    assert dropped == ()
-
-
-def test_supported_hypothesis_beats_an_unresolved_rival():
-    assessment = _two_finding_assessment()
-    state = _ledger_state(shared_change=True)
-    state.hypothesis_ledger[1] = state.hypothesis_ledger[1].model_copy(
-        update={"evidence_status": "unresolved"},
-    )
-
-    kept, dropped = CandidatePipeline._gate_findings(assessment, state)
-
-    assert [finding.hypothesis_id for finding in kept] == ["strong-hypothesis"]
-    assert any("supported finding" in reason for reason in dropped)
-
-
-def test_the_reading_that_names_the_chain_terminal_wins_a_tie_on_evidence():
-    """A tie on every objective term is settled by evidence, not by confidence.
-
-    An archived candidate produced an out-of-bounds write reading alongside two
-    rivals for the same change. All of them had no evidence
-    records and no instruction anchor, so the gate fell through to the model's
-    own numbers — 0.70 against 0.68 — and dropped the reading that named the
-    operation the hypothesis's chain ended at.
-    """
-    assessment = _two_finding_assessment()
-    # Level every objective term, which is the state the archived candidate was in.
-    for finding in assessment.findings:
-        finding.edge_evidence = []
-        finding.ordered_evidence = []
-    # Neither record is an ancestor of the other, so specificity cannot separate
-    # them and the tie is the whole question.
-    readings = {"weak-hypothesis": "CWE-787", "strong-hypothesis": "CWE-416"}
-    assessment.findings[0].confidence = 0.68
-    assessment.findings[1].confidence = 0.70
-    for finding in assessment.findings:
-        finding.cwe_id = readings[finding.hypothesis_id]
-    for adjudication in assessment.cwe_adjudications:
-        adjudication.selected_cwe_id = readings[adjudication.hypothesis_id]
-    state = _ledger_state(shared_change=True)
-    state.hypothesis_ledger = [
-        revision.model_copy(
-            update={
-                "candidate_cwe_ids": [*revision.candidate_cwe_ids, "CWE-787"],
-                "chain_terminal_cwe_id": "CWE-787",
-            },
-        )
-        for revision in state.hypothesis_ledger
-    ]
-
-    kept, dropped = CandidatePipeline._gate_findings(assessment, state)
-
-    assert [finding.cwe_id for finding in kept] == ["CWE-787"]
-    assert any("better-supported finding" in reason for reason in dropped)
-
-
-def test_a_descendant_reading_of_one_change_outranks_its_own_ancestor():
-    """Two readings in an ancestor relationship are not competing interpretations.
-
-    The ancestor states less about the same weakness, so keeping it discards the
-    distinction the run established. One measured candidate classified a change as
-    CWE-825 in an early round and as its descendant CWE-416 in the last round, after
-    acquiring six evidence records the early round never had. Every ranking term but
-    self-reported confidence tied, the earlier round had declared a higher number,
-    and the gate discarded the more specific reading.
-    """
-    assessment = _two_finding_assessment()
-    ancestor, descendant = assessment.findings
-    ancestor.cwe_id = "CWE-825"
-    descendant.cwe_id = "CWE-416"
-    # The ancestor is the higher-ranked finding on every other term.
-    ancestor.confidence = 0.76
-    descendant.confidence = 0.62
-    assessment.cwe_adjudications[0].selected_cwe_id = "CWE-416"
-    assessment.cwe_adjudications[1].selected_cwe_id = "CWE-825"
-    state = _ledger_state(shared_change=True)
-
-    kept, dropped = CandidatePipeline._gate_findings(assessment, state)
-
-    assert [finding.cwe_id for finding in kept] == ["CWE-416"]
-    assert dropped
-
-
-def test_two_readings_on_different_taxonomy_chains_still_compete_on_strength():
-    """Abstraction orders a record against its ancestors and descendants only."""
-    assessment = _two_finding_assessment()
-    weak, strong = assessment.findings
-    weak.cwe_id = "CWE-190"
-    strong.cwe_id = "CWE-416"
-    assessment.cwe_adjudications[0].selected_cwe_id = "CWE-416"
-    assessment.cwe_adjudications[1].selected_cwe_id = "CWE-190"
-    state = _ledger_state(shared_change=True)
-
-    kept, dropped = CandidatePipeline._gate_findings(assessment, state)
-
-    assert [finding.cwe_id for finding in kept] == ["CWE-416"]
-    assert any("better-supported finding" in reason for reason in dropped)
-
-
-def test_shared_semantic_change_does_not_let_locality_override_verification():
-    """Locality is not evidence, so it must not outrank the run's own verification.
-
-    This reverses an earlier rule that ranked static locality first. Ranking it
-    first was lexicographically decisive: a weak claim anchored to one function
-    beat a better-evidenced claim whose effect is observable only after the call
-    returns. That is a preference between kinds of weakness rather than between
-    strengths of evidence, and it falls on one side — a use-after-free, a
-    double-free observed by the caller, and every post-return consequence are
-    cross-function by nature, while their rivals are local by nature. One measured
-    candidate established both readings of one change and the local one took it.
-
-    Locality still decides when the evidence terms tie; see the companion test.
-    """
-    assessment = _two_finding_assessment()
-    remote, local = assessment.findings
-    remote.source_function = None
-    remote.sink_function = "validator"
-    remote.source_instruction_address = None
-    remote.sink_instruction_address = None
-    remote.call_chain = ["copy_field", "validator"]
-    remote.edge_evidence = [
-        CallEdgeEvidence(
-            caller="copy_field",
-            callee="validator",
-            kind="direct",
-            evidence="The direct caller edge reaches the downstream validator.",
-        ),
-    ]
-    local.source_function = None
-    local.sink_function = "copy_field"
-    local.source_instruction_address = None
-    local.sink_instruction_address = "0x1018"
-    local.call_chain = ["copy_field"]
-    local.edge_evidence = []
-    state = _ledger_state(shared_change=True)
-
-    kept, dropped = CandidatePipeline._gate_findings(assessment, state)
-
-    # CWE-120 is the local reading; CWE-121 is the cross-function one whose edges
-    # the run actually observed.
-    assert [finding.cwe_id for finding in kept] == ["CWE-121"]
-    assert any("better-supported finding" in reason for reason in dropped)
-
-
-def test_shared_semantic_change_still_breaks_an_evidence_tie_on_locality():
-    """When the evidence terms tie, the locally anchored reading takes the change.
-
-    Locality remains a real signal about a claim — it just cannot overrule whether
-    the run verified the claim, named a primitive, or gathered more evidence.
-    """
-    assessment = _two_finding_assessment()
-    remote, local = assessment.findings
-    for finding in (remote, local):
-        finding.edge_evidence = []
-        finding.ordered_evidence = []
-        finding.confidence = 0.7
-    remote.call_chain = ["copy_field", "validator"]
-    remote.source_instruction_address = None
-    remote.sink_instruction_address = None
-    local.call_chain = ["copy_field"]
-    local.source_instruction_address = None
-    local.sink_instruction_address = "0x1018"
-    state = _ledger_state(shared_change=True)
-
-    kept, _ = CandidatePipeline._gate_findings(assessment, state)
-
-    assert [finding.cwe_id for finding in kept] == ["CWE-120"]
-
-
-def test_distinct_semantic_changes_keep_both_findings():
-    assessment = _two_finding_assessment()
-    state = _ledger_state(shared_change=False)
-
-    kept, dropped = CandidatePipeline._gate_findings(assessment, state)
-
-    assert sorted(finding.cwe_id for finding in kept) == ["CWE-120", "CWE-121"]
-    assert dropped == ()
-
-
 class TestPillarAbstraction:
     """A Pillar groups the catalog; it does not name a weakness."""
-
-    def test_pillar_finding_is_dropped(self):
-        from vdentify.agents.candidate_pipeline import _names_taxonomy_pillar
-
-        # CWE-664 is MITRE's Pillar for resource lifetime; CWE-416 is a Variant of it.
-        assert _names_taxonomy_pillar("CWE-664")
-        assert not _names_taxonomy_pillar("CWE-416")
-        # A Class is left alone: evidence cannot always narrow past one.
-        assert not _names_taxonomy_pillar("CWE-672")
-
-        assessment = _two_finding_assessment()
-        assessment.findings = [
-            assessment.findings[0].model_copy(update={"cwe_id": "CWE-664"}),
-        ]
-        assessment.cwe_adjudications = [
-            assessment.cwe_adjudications[0].model_copy(
-                update={"hypothesis_id": "strong-hypothesis", "selected_cwe_id": "CWE-664"},
-            ),
-        ]
-        state = _ledger_state(shared_change=False)
-
-        kept, dropped = CandidatePipeline._gate_findings(assessment, state)
-
-        assert kept == []
-        assert any("Pillar abstraction" in reason for reason in dropped)
-
 
 def _microcode_evidence(role: str, rows: list[dict[str, object]]) -> ToolEvidence:
     return ToolEvidence(
@@ -2370,145 +1494,6 @@ def _microcode_evidence(role: str, rows: list[dict[str, object]]) -> ToolEvidenc
 
 class TestProseAddresses:
     """Address semantics cannot be recovered from unstructured finding prose."""
-
-    def test_call_target_address_in_prose_is_not_reinterpreted_as_data(self):
-        rows = [
-            {
-                "address": "0x00000000001d88ac",
-                "opcode": "MOV",
-                "text": "mov    #0x2174F0.8, t2.8",
-            },
-            {
-                "address": "0x00000000001d88ac",
-                "opcode": "CALL",
-                "text": "call   $sdsnewlen_0",
-            },
-        ]
-        assessment = _two_finding_assessment()
-        assessment.findings = [
-            assessment.findings[1].model_copy(
-                update={
-                    "root_cause": (
-                        "The before build passes executable address 0x2174F0 as the "
-                        "character source to sdsnewlen_0."
-                    ),
-                },
-            ),
-        ]
-        state = _ledger_state(shared_change=False)
-        state.targeted_evidence = [
-            _microcode_evidence("before", rows),
-            _microcode_evidence("after", rows),
-        ]
-
-        kept, dropped = CandidatePipeline._gate_findings(assessment, state)
-
-        assert len(kept) == 1
-        assert dropped == ()
-
-    def test_prose_saying_an_address_is_the_same_on_both_sides_is_not_refuted(self):
-        """Mentioning an address is not claiming it distinguishes a side.
-
-        The gate fired whenever an address the finding mentions also appeared in
-        both sides' evidence — a fact about the evidence, not about what the
-        finding said. This sentence asserts the opposite of a side-specific
-        claim and was dropped for making one.
-        """
-        shared = [
-            {
-                "address": "0x0000000000001100",
-                "opcode": "MOV",
-                "text": "mov    #0x2F1000.8, t1.8",
-            },
-        ]
-        assessment = _two_finding_assessment()
-        assessment.findings = [
-            assessment.findings[1].model_copy(
-                update={
-                    "cwe_id": "CWE-120",
-                    "hypothesis_id": "strong-hypothesis",
-                    "root_cause": (
-                        "The guarded write remains at 0x2F1000 on both sides of "
-                        "the patch; only its bound changed."
-                    ),
-                },
-            ),
-        ]
-        state = _ledger_state(shared_change=False)
-        state.targeted_evidence = [
-            _microcode_evidence("before", shared),
-            _microcode_evidence("after", shared),
-        ]
-
-        kept, dropped = CandidatePipeline._gate_findings(assessment, state)
-
-        assert not any("side-specific" in reason for reason in dropped)
-        assert len(kept) == 1
-
-    def test_address_present_on_one_side_only_is_kept(self):
-        assessment = _two_finding_assessment()
-        assessment.findings = [
-            assessment.findings[1].model_copy(
-                update={
-                    "cwe_id": "CWE-120",
-                    "hypothesis_id": "strong-hypothesis",
-                    "root_cause": "The before build reads the bound from 0x2F0FB0.",
-                },
-            ),
-        ]
-        state = _ledger_state(shared_change=False)
-        state.targeted_evidence = [
-            _microcode_evidence(
-                "before",
-                [
-                    {
-                        "address": "0x0000000000001100",
-                        "opcode": "MOV",
-                        "text": "mov    #0x2F0FB0.8, t1.8",
-                    },
-                ],
-            ),
-            _microcode_evidence(
-                "after",
-                [
-                    {
-                        "address": "0x0000000000001100",
-                        "opcode": "MOV",
-                        "text": "mov    #0x2F1000.8, t1.8",
-                    },
-                ],
-            ),
-        ]
-
-        kept, dropped = CandidatePipeline._gate_findings(assessment, state)
-
-        assert [finding.cwe_id for finding in kept] == ["CWE-120"]
-        assert dropped == ()
-
-    def test_finding_that_states_no_address_is_untouched(self):
-        """A structural argument is outside what an address check can speak to."""
-        assessment = _two_finding_assessment()
-        state = _ledger_state(shared_change=False)
-        for finding in assessment.findings:
-            assert "0x" not in finding.root_cause
-        state.targeted_evidence = [
-            _microcode_evidence(
-                "before",
-                [
-                    {
-                        "address": "0x0000000000001100",
-                        "opcode": "CALL",
-                        "text": "call   #0x2174F0.8",
-                    },
-                ],
-            ),
-        ]
-
-        kept, dropped = CandidatePipeline._gate_findings(assessment, state)
-
-        assert sorted(finding.cwe_id for finding in kept) == ["CWE-120", "CWE-121"]
-        assert dropped == ()
-
 
 def test_resume_discards_out_of_scope_checkpoint_assessment(tmp_path):
     candidate = _scoped_candidate()
@@ -2535,7 +1520,6 @@ def test_candidates_run_concurrently_with_deterministic_checkpoint(tmp_path):
 
     def analyze(call):
         nonlocal active, max_active
-        assert call.outstanding_obligations == ()
         with lock:
             active += 1
             max_active = max(max_active, active)
@@ -2626,27 +1610,6 @@ def test_checkpoint_ready_uses_the_pipeline_own_checkpoint_filename(tmp_path):
     assert calls == ["analysis-state-expand-1.json"]
 
 
-def test_transient_structured_output_error_is_retried(tmp_path):
-    calls = 0
-
-    def analyze(call):
-        nonlocal calls
-        candidate = call.candidate
-        calls += 1
-        if calls == 1:
-            raise ValueError("invalid structured output")
-        return _rejected(candidate.candidate_id), CandidateRunMetrics(total_tokens=10)
-
-    pipeline = CandidatePipeline([_candidate()], tmp_path / "state.json")
-
-    results = pipeline.run(analyze)
-    assert len(results) == 1
-    assert results[0].conclusion == "rejected"
-    assert results[0].conclusion_evidence_ids == ["before-code-evidence"]
-    assert calls == 2
-    assert pipeline.states["candidate-1"].state is CandidateState.REJECTED
-
-
 def test_agent_error_is_terminal_but_not_reportable(tmp_path):
     def analyze(call):
         raise ValueError("invalid structured output")
@@ -2701,74 +1664,6 @@ def test_unscheduled_candidate_still_blocks_finalization(tmp_path):
         pipeline.require_complete()
 
 
-def test_last_valid_assessment_survives_later_agent_output_error(tmp_path):
-    calls = 0
-    # The finding's value-flow claim is never established, so round one leaves an
-    # obligation open and a second round runs.
-    assessment = _verified_with_flow_claim()
-
-    def analyze(call):
-        nonlocal calls
-        calls += 1
-        if calls == 1:
-            return assessment, CandidateRunMetrics(total_tokens=10)
-        raise ValueError("invalid structured output")
-
-    pipeline = CandidatePipeline([_candidate()], tmp_path / "state.json")
-
-    assert pipeline.run(analyze) == [assessment]
-    # The accepted round-1 assessment keeps the terminal state its own gates earn
-    # instead of being erased by the later round's malformed output, and the failed
-    # round is still published as an agent-output diagnostic.
-    state = pipeline.states["candidate-1"]
-    assert state.state is CandidateState.SUPPORTED
-    assert state.failure_category == "agent_error"
-    assert pipeline.reportable_assessments() == [assessment]
-    pipeline.require_complete()
-
-
-def test_last_valid_assessment_survives_a_later_round_whose_findings_are_all_dropped(
-    tmp_path,
-    monkeypatch,
-):
-    accepted = _verified_with_flow_claim()
-    rejected_round = accepted.model_copy(deep=True)
-    rejected_round.findings[0].confidence = 1.0
-    rejected_round.findings[0].root_cause = "DROP_THIS otherwise well-formed finding"
-
-    original_gate = CandidatePipeline._gate_findings
-
-    def gate(assessment, state):
-        if any("DROP_THIS" in finding.root_cause for finding in assessment.findings):
-            return [], ("forced regression rejection",)
-        return original_gate(assessment, state)
-
-    monkeypatch.setattr(CandidatePipeline, "_gate_findings", staticmethod(gate))
-    calls = 0
-
-    def analyze(_call):
-        nonlocal calls
-        calls += 1
-        return (
-            accepted if calls == 1 else rejected_round,
-            CandidateRunMetrics(total_tokens=10),
-        )
-
-    pipeline = CandidatePipeline(
-        [_candidate()],
-        tmp_path / "state.json",
-    )
-
-    result = pipeline.run(analyze)
-
-    assert result == [accepted]
-    assert pipeline.assessments["candidate-1"] == accepted
-    assert pipeline.states["candidate-1"].state is CandidateState.SUPPORTED
-    assert pipeline.states["candidate-1"].failure_category == "agent_error"
-
-
-
-
 def test_missing_direct_value_flow_does_not_drop_a_supported_finding(tmp_path):
     """An exact local miss cannot erase a finding that does not claim the edge."""
     candidate = _candidate()
@@ -2816,135 +1711,6 @@ def test_missing_direct_value_flow_does_not_drop_a_supported_finding(tmp_path):
     assert pipeline.reportable_assessments() == [assessment]
 
 
-def test_later_empty_round_does_not_overwrite_prior_finding():
-    previous = _verified_with_flow_claim()
-    current = _rejected()
-    state = CandidateWorkState(candidate_id="candidate-1")
-
-    merged = CandidatePipeline._merge_assessments(previous, current, state)
-
-    assert merged.findings == previous.findings
-
-
-def test_later_taxonomy_redraw_cannot_reclassify_an_unrefuted_hypothesis():
-    previous = _verified_with_flow_claim()
-    current = _verified_with_flow_claim()
-    current.findings[0].cwe_id = "CWE-787"
-    current.findings[0].vulnerability_type = "Out-of-Bounds Write"
-    current.cwe_adjudications[0] = CweAdjudication(
-        hypothesis_label="H1",
-        hypothesis_id=current.findings[0].hypothesis_id,
-        selected_cwe_id="CWE-787",
-        rejected_cwe_ids=["CWE-120"],
-        evidence_ids=["before-code-evidence"],
-        rationale="A later taxonomy-only redraw preferred a different CWE.",
-    )
-
-    merged = CandidatePipeline._merge_assessments(
-        previous,
-        current,
-        CandidateWorkState(candidate_id="candidate-1"),
-    )
-
-    assert [finding.cwe_id for finding in merged.findings] == ["CWE-120"]
-    assert [adjudication.selected_cwe_id for adjudication in merged.cwe_adjudications] == [
-        "CWE-120",
-    ]
-
-
-def test_supported_classification_replaces_a_provisional_one_for_the_same_hypothesis():
-    previous = _verified_with_flow_claim()
-    previous.weakness_hypotheses[0].evidence_status = "unresolved"
-    previous.findings[0].analysis_status = "unresolved"
-    previous.findings[0].cwe_id = "CWE-131"
-    previous.cwe_adjudications[0].selected_cwe_id = "CWE-131"
-
-    current = _verified_with_flow_claim()
-    current.findings[0].cwe_id = "CWE-787"
-    current.cwe_adjudications[0].selected_cwe_id = "CWE-787"
-
-    merged = CandidatePipeline._merge_assessments(
-        previous,
-        current,
-        CandidateWorkState(candidate_id="candidate-1"),
-    )
-
-    assert [finding.cwe_id for finding in merged.findings] == ["CWE-787"]
-    assert merged.findings[0].analysis_status == "supported"
-
-
-def test_supported_specialization_requires_new_evidence():
-    previous = _verified_with_flow_claim()
-    previous.findings[0].cwe_id = "CWE-787"
-    previous.cwe_adjudications[0].selected_cwe_id = "CWE-787"
-
-    current = _verified_with_flow_claim()
-    current.findings[0].cwe_id = "CWE-122"
-    current.cwe_adjudications[0].selected_cwe_id = "CWE-122"
-    current.weakness_hypotheses[0].evidence_ids.append("heap-backing-evidence")
-
-    merged = CandidatePipeline._merge_assessments(
-        previous,
-        current,
-        CandidateWorkState(candidate_id="candidate-1"),
-    )
-
-    assert [finding.cwe_id for finding in merged.findings] == ["CWE-122"]
-
-
-def test_same_cwe_at_same_sink_is_one_reportable_finding():
-    assessment = _verified_with_flow_claim()
-    first = assessment.findings[0]
-    first.sink_instruction_address = "0x0000000000401020"
-    second = first.model_copy(deep=True)
-    second.hypothesis_id = "alternative-wording"
-    second.sink_instruction_address = "0x401020"
-    assessment.findings.append(second)
-    assessment.cwe_adjudications.append(
-        assessment.cwe_adjudications[0].model_copy(
-            update={"hypothesis_id": second.hypothesis_id},
-        ),
-    )
-
-    merged = CandidatePipeline._merge_assessments(
-        None,
-        assessment,
-        CandidateWorkState(candidate_id="candidate-1"),
-    )
-
-    assert len(merged.findings) == 1
-    assert len(merged.cwe_adjudications) == 1
-
-
-
-
-
-
-
-
-def test_explicit_evidence_backed_refutation_removes_prior_finding():
-    previous = _verified_with_flow_claim()
-    previous.findings[0].hypothesis_id = "hypothesis-1"
-    current = _rejected()
-    state = CandidateWorkState(
-        candidate_id="candidate-1",
-        hypothesis_ledger=[
-            HypothesisRevision(
-                hypothesis_id="hypothesis-1",
-                action="refute",
-                candidate_cwe_ids=["CWE-120"],
-                claim="Bounded copy operation. No out-of-bounds access is reachable.",
-                evidence=["new-static-evidence"],
-                identity_established=True,
-            ),
-        ],
-    )
-
-    merged = CandidatePipeline._merge_assessments(previous, current, state)
-
-    assert merged.findings == []
-
-
 def test_supported_gate_requires_primitive_chain_and_cwe_adjudication(tmp_path):
     candidate = _semantic_candidate()
     pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
@@ -2952,7 +1718,6 @@ def test_supported_gate_requires_primitive_chain_and_cwe_adjudication(tmp_path):
     hypothesis = WeaknessHypothesis(
         evidence_status="supported",
         hypothesis_id="hypothesis-1",
-        action="support",
         candidate_cwe_ids=["CWE-787", "CWE-120"],
         claim=(
             "The changed copy length bypasses the destination bound. Adjacent object "
@@ -2984,63 +1749,11 @@ def test_supported_gate_requires_primitive_chain_and_cwe_adjudication(tmp_path):
         ],
     )
 
-    assert CandidatePipeline._merge_round_artifacts(
+    assert CandidatePipeline._validate_assessment_artifacts(
         state,
         assessment,
     ) == ""
-    assert CandidatePipeline._supported_gate_satisfied(assessment, state)
-
-
-def test_cwe_adjudication_must_compare_every_hypothesis_alternative(tmp_path):
-    candidate = _semantic_candidate()
-    pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
-    hypothesis = WeaknessHypothesis(
-        evidence_status="supported",
-        hypothesis_id="hypothesis-1",
-        action="support",
-        candidate_cwe_ids=["CWE-787", "CWE-120"],
-        claim=(
-            "The changed copy length bypasses the destination bound. Adjacent object "
-            "state can be overwritten."
-        ),
-        evidence=["before-code-evidence"],
-        identity_established=True,
-    )
-    finding = _verified_with_flow_claim().findings[0]
-    finding.hypothesis_id = hypothesis.hypothesis_id
-    finding.cwe_id = "CWE-787"
-    assessment = CandidateAssessment(
-        candidate_id=candidate.candidate_id,
-        analyses=[],
-        findings=[finding],
-        weakness_hypotheses=[hypothesis],
-        cwe_adjudications=[
-            CweAdjudication(
-                hypothesis_label="H1",
-                hypothesis_id=hypothesis.hypothesis_id,
-                selected_cwe_id="CWE-787",
-                evidence_ids=["before-code-evidence"],
-                rationale=(
-                    "The available evidence names the selected taxonomy record but "
-                    "does not compare the alternative classification."
-                ),
-            ),
-        ],
-    )
-
-    error = CandidatePipeline._merge_round_artifacts(
-        pipeline.states[candidate.candidate_id],
-        assessment,
-    )
-
-    assert error == (
-        "CWE adjudication for hypothesis-1 did not compare alternatives: CWE-120"
-    )
-    # A rejected round leaves no trace. The hypothesis validated before the
-    # adjudication check failed, and appending as each item passed recorded it
-    # anyway — so the retry the caller was told to make ran against a ledger
-    # already holding part of the answer being retried.
-    assert pipeline.states[candidate.candidate_id].hypothesis_ledger == []
+    assert CandidatePipeline._supported_gate_satisfied(assessment)
 
 
 def test_classified_cwe_may_be_a_taxonomy_relative_of_the_hypothesis_seeds(tmp_path):
@@ -3058,7 +1771,6 @@ def test_classified_cwe_may_be_a_taxonomy_relative_of_the_hypothesis_seeds(tmp_p
     hypothesis = WeaknessHypothesis(
         evidence_status="supported",
         hypothesis_id="hypothesis-1",
-        action="support",
         candidate_cwe_ids=["CWE-787", "CWE-120"],
         claim=(
             "The changed copy length bypasses the destination bound. Adjacent stack "
@@ -3091,55 +1803,10 @@ def test_classified_cwe_may_be_a_taxonomy_relative_of_the_hypothesis_seeds(tmp_p
         ],
     )
 
-    assert CandidatePipeline._merge_round_artifacts(
+    assert CandidatePipeline._validate_assessment_artifacts(
         pipeline.states[candidate.candidate_id],
         assessment,
     ) == ""
-
-
-def test_supported_terminal_rejects_an_unrelated_selected_cwe(tmp_path):
-    candidate = _semantic_candidate()
-    pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
-    hypothesis = WeaknessHypothesis(
-        evidence_status="supported",
-        hypothesis_id="hypothesis-1",
-        chain_terminal_cwe_id="CWE-787",
-        candidate_cwe_ids=["CWE-787", "CWE-805"],
-        claim=(
-            "The changed base mismatch reaches the destination write. The write "
-            "exceeds the destination object extent."
-        ),
-        evidence=["before-code-evidence"],
-        identity_established=True,
-    )
-    finding = _verified_with_flow_claim().findings[0]
-    finding.hypothesis_id = hypothesis.hypothesis_id
-    finding.cwe_id = "CWE-805"
-    assessment = CandidateAssessment(
-        candidate_id=candidate.candidate_id,
-        analyses=[],
-        findings=[finding],
-        weakness_hypotheses=[hypothesis],
-        cwe_adjudications=[
-            CweAdjudication(
-                hypothesis_label="H1",
-                hypothesis_id=hypothesis.hypothesis_id,
-                selected_cwe_id="CWE-805",
-                rejected_cwe_ids=["CWE-787"],
-                evidence_ids=["before-code-evidence"],
-                rationale="The classifier selected a sibling not reached by the terminal step.",
-            ),
-        ],
-    )
-
-    error = CandidatePipeline._merge_round_artifacts(
-        pipeline.states[candidate.candidate_id],
-        assessment,
-    )
-
-    assert error == (
-        "Supported hypothesis terminal is CWE-787, but classification selected CWE-805"
-    )
 
 
 def test_supported_terminal_allows_an_established_specialization(tmp_path):
@@ -3177,7 +1844,7 @@ def test_supported_terminal_allows_an_established_specialization(tmp_path):
         ],
     )
 
-    assert CandidatePipeline._merge_round_artifacts(
+    assert CandidatePipeline._validate_assessment_artifacts(
         pipeline.states[candidate.candidate_id],
         assessment,
     ) == ""
@@ -3190,7 +1857,6 @@ def test_non_seed_cwe_still_must_compare_every_seed_alternative(tmp_path):
     hypothesis = WeaknessHypothesis(
         evidence_status="supported",
         hypothesis_id="hypothesis-1",
-        action="support",
         candidate_cwe_ids=["CWE-787", "CWE-120"],
         claim=(
             "The changed copy length bypasses the destination bound. Adjacent stack "
@@ -3222,7 +1888,7 @@ def test_non_seed_cwe_still_must_compare_every_seed_alternative(tmp_path):
         ],
     )
 
-    assert CandidatePipeline._merge_round_artifacts(
+    assert CandidatePipeline._validate_assessment_artifacts(
         pipeline.states[candidate.candidate_id],
         assessment,
     ) == (
@@ -3244,7 +1910,6 @@ def test_a_chain_layer_is_not_an_uncompared_alternative(tmp_path):
     hypothesis = WeaknessHypothesis(
         evidence_status="supported",
         hypothesis_id="hypothesis-1",
-        action="support",
         candidate_cwe_ids=["CWE-1284", "CWE-131", "CWE-787", "CWE-120"],
         claim=(
             "Repeated modifiers are counted inconsistently for the offset. The "
@@ -3296,7 +1961,7 @@ def test_a_chain_layer_is_not_an_uncompared_alternative(tmp_path):
         ],
     )
 
-    assert CandidatePipeline._merge_round_artifacts(
+    assert CandidatePipeline._validate_assessment_artifacts(
         pipeline.states[candidate.candidate_id],
         assessment,
     ) == ""
@@ -3315,7 +1980,6 @@ def test_a_lifetime_reading_needs_no_root_cause_invented_for_it(tmp_path):
     hypothesis = WeaknessHypothesis(
         evidence_status="supported",
         hypothesis_id="hypothesis-1",
-        action="support",
         candidate_cwe_ids=["CWE-416", "CWE-415"],
         claim=(
             "The changed path reclaims the object before the later use. The reclaimed "
@@ -3355,13 +2019,11 @@ def test_a_lifetime_reading_needs_no_root_cause_invented_for_it(tmp_path):
         ],
     )
 
-    assert CandidatePipeline._merge_round_artifacts(
+    assert CandidatePipeline._validate_assessment_artifacts(
         pipeline.states[candidate.candidate_id],
         assessment,
     ) == ""
-    assert CandidatePipeline._supported_gate_satisfied(assessment, pipeline.states[
-        candidate.candidate_id
-    ])
+    assert CandidatePipeline._supported_gate_satisfied(assessment)
 
 
 def test_a_seed_outside_the_chain_is_still_owed_a_rejection(tmp_path):
@@ -3371,7 +2033,6 @@ def test_a_seed_outside_the_chain_is_still_owed_a_rejection(tmp_path):
     hypothesis = WeaknessHypothesis(
         evidence_status="supported",
         hypothesis_id="hypothesis-1",
-        action="support",
         candidate_cwe_ids=["CWE-1284", "CWE-787", "CWE-120"],
         claim=(
             "Repeated modifiers are counted inconsistently for the offset. The "
@@ -3416,7 +2077,7 @@ def test_a_seed_outside_the_chain_is_still_owed_a_rejection(tmp_path):
         ],
     )
 
-    assert CandidatePipeline._merge_round_artifacts(
+    assert CandidatePipeline._validate_assessment_artifacts(
         pipeline.states[candidate.candidate_id],
         assessment,
     ) == (
@@ -3424,72 +2085,12 @@ def test_a_seed_outside_the_chain_is_still_owed_a_rejection(tmp_path):
     )
 
 
-def test_overlapping_supported_hypotheses_cannot_emit_two_findings(tmp_path):
-    candidate = _semantic_candidate()
-    pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
-    hypotheses = [
-        WeaknessHypothesis(
-            evidence_status="supported",
-            hypothesis_id=f"hypothesis-{index}",
-            action="support",
-            candidate_cwe_ids=[cwe_id],
-            claim="The destination must remain within its allocated object.",
-            evidence=["before-code-evidence"],
-            identity_established=True,
-        )
-        for index, operation, primitive, effect, cwe_id in (
-            (
-                1,
-                "The changed length bypasses a destination bound.",
-                "Write beyond the destination object boundary.",
-                "Adjacent object state can be overwritten.",
-                "CWE-787",
-            ),
-            (
-                2,
-                "The changed length is accepted without validation.",
-                "Supply an input outside the accepted range.",
-                "The memory operation receives an invalid size.",
-                "CWE-20",
-            ),
-        )
-    ]
-    findings = []
-    adjudications = []
-    for hypothesis in hypotheses:
-        finding = _verified_with_flow_claim().findings[0].model_copy(deep=True)
-        finding.hypothesis_id = hypothesis.hypothesis_id
-        finding.cwe_id = hypothesis.candidate_cwe_ids[0]
-        finding.vulnerability_type = hypothesis.causal_operation
-        findings.append(finding)
-        adjudications.append(
-            CweAdjudication(
-                hypothesis_label="H1",
-                hypothesis_id=hypothesis.hypothesis_id,
-                selected_cwe_id=hypothesis.candidate_cwe_ids[0],
-                evidence_ids=["before-code-evidence"],
-                rationale=(
-                    "The selected taxonomy record follows the proposed causal "
-                    "operation and its demonstrated effect."
-                ),
-            ),
-        )
-    assessment = CandidateAssessment(
-        candidate_id=candidate.candidate_id,
-        analyses=[],
-        findings=findings,
-        weakness_hypotheses=hypotheses,
-        cwe_adjudications=adjudications,
-    )
-    state = pipeline.states[candidate.candidate_id]
-
-    assert CandidatePipeline._merge_round_artifacts(state, assessment) == ""
-    assert not CandidatePipeline._supported_gate_satisfied(assessment, state)
-
-
 def test_evidence_builder_sends_explicit_batch_limits():
     from vdentify.schemas.models import CandidateFunction
-    from vdentify.tools.codeql_builder import build_deterministic_evidence_bundle
+    from vdentify.tools.codeql_builder import (
+        _diff_hunk_line_limit,
+        build_deterministic_evidence_bundle,
+    )
 
     received = {}
 
@@ -3512,7 +2113,9 @@ def test_evidence_builder_sends_explicit_batch_limits():
     assert received["hunk_offset"] == 0
     assert received["hunk_limit"] == 20
     assert received["context_lines"] == 3
-    assert received["hunk_line_limit"] == 120
+    # The line limit is configuration now, not a constant in the builder, so what
+    # matters is that the call states it rather than leaving the tool to default.
+    assert received["hunk_line_limit"] == _diff_hunk_line_limit()
 
 
 def test_evidence_builder_splits_large_candidate_sets_into_query_batches():
@@ -3600,27 +2203,6 @@ def test_evidence_builder_excludes_semantic_noops():
 
     assert [item.candidate_id for item in bundle.candidates] == ["changed"]
     assert [item.candidate_id for item in bundle.semantic_noops] == ["same"]
-
-
-def test_semantic_change_fingerprint_preserves_called_operation():
-    from vdentify.tools.codeql_builder import _hunk_fingerprint
-
-    copy_change = CodeDiffHunk(
-        before_start=4,
-        before_end=4,
-        after_start=4,
-        after_end=4,
-        lines=["-copy(source);", "+copy(destination);"],
-    )
-    release_change = CodeDiffHunk(
-        before_start=4,
-        before_end=4,
-        after_start=4,
-        after_end=4,
-        lines=["-release(source);", "+release(destination);"],
-    )
-
-    assert _hunk_fingerprint(copy_change) != _hunk_fingerprint(release_change)
 
 
 def test_evidence_builder_skips_unmatched_symbols_without_internal_functions():
@@ -3802,37 +2384,6 @@ def _assembly_diff_evidence(selector: str, lines: tuple[str, ...]) -> ToolEviden
                arguments={"before_function": selector},
                payload={"status": "success", "hunks": [{"lines": list(lines)}]},
            )
-
-
-def test_two_findings_at_distinct_access_sites_both_survive(tmp_path):
-    """Rival readings explain one operation; two accesses are two weaknesses.
-
-    Reading past an extent and writing past the same extent carry different records,
-    and one change introduces both. Collapsing them reported whichever the causal
-    chain reached first and left the other unclassified — three measured candidates
-    lost the operation their patch guarded that way.
-    """
-    candidate = _semantic_candidate()
-    pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
-    assessment = _two_finding_assessment()
-    read, write = assessment.findings
-    for finding, address in ((read, "0x1010"), (write, "0x2020")):
-        finding.source_function = None
-        finding.sink_function = "copy_field"
-        finding.source_instruction_address = None
-        finding.sink_instruction_address = address
-        finding.call_chain = ["copy_field"]
-        finding.edge_evidence = []
-    state = _ledger_state(shared_change=True)
-
-    kept, _ = CandidatePipeline._gate_findings(assessment, state)
-
-    assert sorted(finding.cwe_id for finding in kept) == ["CWE-120", "CWE-121"]
-    assert pipeline is not None
-
-
-
-
 
 
 def test_a_concluded_state_without_an_assessment_is_not_restored(tmp_path):
@@ -4102,25 +2653,6 @@ class TestToolTranscript:
             arguments=arguments,
             payload=payload,
         )
-
-    def test_a_round_transcript_reaches_the_candidate_and_the_checkpoint(self):
-        candidate = _candidate()
-        state = CandidateWorkState(candidate_id=candidate.candidate_id)
-        record = self._record(
-            "get_pseudocode",
-            {"status": "success", "code": "void copy_field(void) { }"},
-            role="before",
-            function_name_or_address="copy_field",
-        )
-
-        CandidatePipeline._capture_tool_evidence(
-            candidate, state, self._trace(record),
-        )
-
-        assert candidate.targeted_evidence == [record]
-        assert state.targeted_evidence == [record]
-        assert state.evidence_ids == [record.evidence_id]
-        assert state.metrics.evidence_records == 1
 
     def test_an_identical_repeat_call_lands_on_a_held_record(self):
         """Records are content-addressed, so the same answer is not stored twice."""

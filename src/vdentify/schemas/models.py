@@ -715,7 +715,19 @@ class CweAdjudication(BaseModel):
     # already consumed. An adjudication that arrives without a label is refused by
     # the classification guardrail, where the retry can name the valid labels.
     hypothesis_id: SkipJsonSchema[str] = ""
-    decision: Literal["selected", "insufficient_evidence", "taxonomy_gap"]
+    # ``insufficient_evidence`` is a judgement about the evidence, and the stage that
+    # emits an adjudication has neither tools nor the binary. Whether the evidence
+    # establishes the weakness is settled upstream, by the investigation that gathered
+    # it; a hypothesis reaching classification at all has already passed that gate. The
+    # value stays in the type because checkpoints written before the classification
+    # guardrail refused it still have to load.
+    decision: Literal["selected", "insufficient_evidence", "taxonomy_gap"] = Field(
+        description=(
+            "selected when a supplied record matches the established weakness "
+            "semantics, taxonomy_gap when none does. Whether the evidence establishes "
+            "the weakness is not decided here"
+        ),
+    )
     selected_cwe_id: str | None = Field(
         default=None,
         description=(

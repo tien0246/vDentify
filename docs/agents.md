@@ -246,6 +246,17 @@ identity, consumed a classification call whose only available answer was
 mechanism is established but whose runtime reachability is not still has a CWE identity,
 and the incompleteness is carried into the finding's `analysis_status` instead.
 
+Because that gate runs first, `insufficient_evidence` is not an answer the classification
+stage may give for a hypothesis it was offered: the guardrail refuses it and re-prompts.
+The stage has no tools and no access to the binary, so it cannot gather what would close
+an evidence gap, and the evidence judgement is the investigation's. Its choices are the
+record the established mechanism matches, or `taxonomy_gap` when no supplied record
+covers those semantics.
+
+`taxonomy_gap` is stated back once rather than refused, because the same declining
+reason reappeared through it — a record read as requiring proof of the witness rather
+than describing a mechanism. A repeated answer stands and is reported.
+
 The label set is closed, so withholding the label is what prevents a finding the gate
 would discard. The prompt's enumeration and the resolution back to digests read the same
 The single investigation result is authoritative for which claims stand. Hypothesis

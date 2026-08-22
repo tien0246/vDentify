@@ -207,37 +207,47 @@ match its claim.
 Do not prefer a child, parent, first candidate, or familiar operation shape without the
 condition that distinguishes it.
 
-CWE identity and evidence completeness are separate decisions. Select a CWE when the
-retained hypothesis establishes a distinctive weakness mechanism sufficient to identify
-that CWE, even if an execution witness needed to fully support the vulnerability remains
-unresolved. The pipeline preserves that incompleteness in analysis_status. Use
-decision=insufficient_evidence when the missing condition prevents distinguishing whether
-that weakness exists at all, rather than merely preventing full execution proof.
+CWE identity and evidence completeness are separate decisions, and they belong to
+separate stages. Whether the evidence establishes the weakness was settled by the
+investigation, which held the evidence and the tools. Every hypothesis listed above
+already passed that gate: it carries cited evidence, proposed records, and
+identity_established. You have no tools and no access to the binary, so you cannot
+gather what would close an evidence gap and you do not re-decide that one exists. Your
+decision is the taxonomy question alone.
 
-The investigation's identity_established records whether it considers the weakness family
-named. Read it as the analyst's own assessment, not as an instruction: it does not settle
-whether the evidence establishes that the weakness exists. Select a record when the
-recorded evidence establishes the weakness itself and only its runtime trigger, attacker
-reachability, or impact remain open. Where the evidence leaves it open whether the
-weakness exists at all — a constraint added on one side with no unsafe operation
-established on the other, two operations whose difference is not established to change
-behavior — the answer is insufficient_evidence however the field is set, and the claim
-stays an unresolved hypothesis rather than becoming a finding.
+That leaves two answers. Select a CWE when the retained hypothesis establishes a
+distinctive weakness mechanism sufficient to identify that CWE, even if an execution
+witness needed to fully support the vulnerability remains unresolved; the pipeline
+preserves that incompleteness in analysis_status. Use decision=taxonomy_gap only when the
+established weakness semantics match no supplied reportable record. Never use an empty
+string as selected_cwe_id.
 
-Separate the two by what the missing condition is about. A condition about the changed
-operations themselves — which object or value they act on, their ordering, which side
-performs them — is an identity condition: without it no weakness family can be named, and
-the decision is insufficient_evidence. A condition about what happens at run time around
-operations the investigation already identified — that an object's extent is actually
-exceeded, that reclamation actually occurs during a span, that a later operation actually
-consumes the value, that an attacker-reachable input actually drives it — is an execution
-witness. A retained hypothesis whose identity conditions are established and whose
-remaining gaps are execution witnesses names its weakness distinctly: choose selected and
-let the pipeline record the incompleteness in analysis_status, because a finding carrying
-its unresolved state is what the report is built to hold, while a dismissal discards the
-mechanism the investigation did establish. Use
-decision=taxonomy_gap only when the established weakness semantics do not match any
-supplied reportable CWE. Never use an empty string as selected_cwe_id.
+Select even while an execution witness remains open. A condition about what happens at
+run time around operations the investigation already identified — that an object's extent
+is actually exceeded, that reclamation actually occurs during a span, that a later
+operation actually consumes the value, that an attacker-reachable input actually drives
+it — is an execution witness, not a reason the weakness cannot be named. A retained
+hypothesis whose remaining gaps are execution witnesses names its weakness distinctly:
+choose selected and let the pipeline record the incompleteness in analysis_status,
+because a finding carrying its unresolved state is what the report is built to hold,
+while a dismissal discards the mechanism the investigation did establish. Restating such
+a gap — "the extent is not established", "reclamation is not shown to occur" — is not
+grounds for declining, and neither is relabelling it as a missing identity condition.
+
+That applies to taxonomy_gap as well. A supplied record's definition describes a
+weakness, not a proof obligation: a record about referencing memory after it is
+released, or about an access leaving an object's extent, describes that mechanism, and
+it is not disqualified because the release, the access, or the input driving it was not
+demonstrated. taxonomy_gap is for established semantics no supplied record covers at
+all — a mechanism outside the reference — never for one whose witness is open.
+
+It applies to abstraction too, which is the same choice made quietly. Abstraction is
+decided by the established mechanism, never by how much of it was witnessed. Selecting
+the parent of a proposed record because the narrower one "would require" a release, an
+access, or a reachable input that was not demonstrated reports less than the
+investigation established, and the incompleteness had a field of its own. Keep the
+broader record only when a condition its specialization's definition requires is
+genuinely absent from the evidence rather than merely undemonstrated, and say which.
 
 A record naming the faulty quantity or the operation's mechanism — an incorrect length,
 a wrong index computation, a missing check — sits upstream of the record naming the access
@@ -273,10 +283,12 @@ and effect. This candidate's valid identities are:
 Copy the identity for the side the hypothesis describes.
 
 Return CandidateClassification according to its schema. Emit exactly one CweAdjudication
-for each retained hypothesis, with decision selected, insufficient_evidence, or
-taxonomy_gap. A selected decision requires a CWE-NNN and one finding with the same
-hypothesis label. A non-selected decision requires selected_cwe_id=null, an empty
-cwe_chain, and no finding. Compare all proposed alternatives not retained in cwe_chain:
+for each retained hypothesis, with decision selected or taxonomy_gap. A selected decision
+requires a CWE-NNN and one finding with the same hypothesis label. A taxonomy_gap
+decision requires selected_cwe_id=null, an empty cwe_chain, and no finding.
+decision=insufficient_evidence is refused for every hypothesis listed here, because that
+is the evidence judgement the investigation already made.
+Compare all proposed alternatives not retained in cwe_chain:
 {hypothesis_label_line}
 The pipeline attaches evidence provenance and analysis_status. Assign severity only
 from demonstrated impact and recorded uncertainty; do not infer deployment conditions,
@@ -623,11 +635,35 @@ def _investigation_output_check():
     return check
 
 
+def _is_strict_descendant(candidate_cwe: str, incumbent_cwe: str | None) -> bool:
+    """Whether one record sits strictly below another in the taxonomy.
+
+    The same rule the classification stage is given, and the same one
+    ``CandidatePipeline._is_more_specific_cwe`` applies to competing findings:
+    abstraction orders a record only against its own ancestors and descendants, so two
+    records on different chains are not ordered by it at all.
+    """
+    from vdentify.knowledge_loader import most_specific_cwe_ids
+
+    if not candidate_cwe or not incumbent_cwe or candidate_cwe == incumbent_cwe:
+        return False
+    return most_specific_cwe_ids([candidate_cwe, incumbent_cwe]) == [candidate_cwe]
+
+
 def _classification_label_check(
     hypothesis_labels: dict[str, str],
     classifiable_labels: dict[str, tuple[str, ...]] | None = None,
 ):
-    """Check that every finding and adjudication names a recorded hypothesis."""
+    """Check that every finding and adjudication names a recorded hypothesis.
+
+    One check below is stated back rather than refused, so it remembers which labels it
+    has already stated it for. ``taxonomy_gap`` is a real answer about the supplied
+    reference, and refusing it outright would turn a legitimate one into an exhausted
+    retry and a failed candidate. Restating the rule costs one call; a stage that
+    answers the same way again has answered, and the diagnostic records it.
+    """
+    restated_taxonomy_gaps: set[str] = set()
+    restated_generalizations: set[str] = set()
 
     def check(typed: Any) -> str:
         unknown = unknown_labels(
@@ -666,7 +702,143 @@ def _classification_label_check(
                 return (
                     "These hypotheses were retained for taxonomy consideration but "
                     f"have no adjudication: {'; '.join(silent)}. Emit exactly one "
-                    "selected, insufficient_evidence, or taxonomy_gap decision for each."
+                    "selected or taxonomy_gap decision for each."
+                )
+            # Whether the evidence establishes the weakness is settled before this
+            # stage runs. Only a hypothesis the investigation marked identity-
+            # established, with cited evidence and proposed records, is offered here at
+            # all, and this stage has no tools and no access to the binary: it cannot
+            # gather what would close an evidence gap, so it is not the stage that
+            # decides one exists.
+            #
+            # It decided anyway. Two measured candidates recorded an established
+            # mechanism -- a changed copy-capacity comparison, a missing reachability
+            # record -- proposed the matching records, and were declined on rationales
+            # naming only what happens at run time: the destination extent "not
+            # established", reclamation "not shown to occur during the span". Both runs
+            # reported nothing for work they had already done. Supplying the procedure
+            # obligations as prose did not change it, and neither did asking the
+            # decision to name which identity element it found missing: the retry
+            # named one and repeated the same extent rationale underneath it.
+            #
+            # So the decision itself is refused. What remains is the choice this stage
+            # is equipped to make: a supplied record matches the established semantics,
+            # or none does. A finding whose runtime witness is still open travels with
+            # analysis_status set from its hypothesis, which is what the report is built
+            # to carry.
+            declined = sorted(
+                adjudication.hypothesis_label
+                for adjudication in typed.cwe_adjudications
+                if adjudication.hypothesis_label in classifiable_labels
+                and adjudication.decision == "insufficient_evidence"
+            )
+            if declined:
+                return (
+                    f"These decisions answered a retained hypothesis with "
+                    f"insufficient_evidence: {', '.join(declined)}. That decision is "
+                    "not available here. Every hypothesis offered above was already "
+                    "found identity-established by the investigation, which held the "
+                    "evidence and the tools; this stage has neither, so it does not "
+                    "re-decide whether the weakness exists. A gap about what happens "
+                    "at run time — an extent actually exceeded, reclamation actually "
+                    "occurring during a span, a value actually consumed later, an "
+                    "input actually reaching it — is an execution witness, and a "
+                    "hypothesis whose remaining gaps are execution witnesses names "
+                    "its weakness distinctly. Decide each again on the taxonomy "
+                    "question only: emit decision=selected with the supplied record "
+                    "whose definition the established mechanism matches, and let the "
+                    "pipeline record the remaining incompleteness in analysis_status; "
+                    "or emit decision=taxonomy_gap and say which established semantics "
+                    "no supplied record covers."
+                )
+            # The same refusal came back wearing the other non-selected decision. With
+            # insufficient_evidence unavailable, one measured candidate answered
+            # taxonomy_gap and gave the same reason underneath it: "CWE-416 requires
+            # demonstrated reuse or reference after memory has been freed", therefore
+            # "neither supplied record matches". That reads a record's definition as a
+            # proof obligation. A CWE record describes a weakness; whether it executes
+            # is the witness, and the witness travels in analysis_status.
+            #
+            # This one is stated back, not refused. The established semantics really can
+            # match no supplied record, and that answer has to stay reachable, so a
+            # repeated one is accepted and reported as the taxonomy decision it is.
+            unstated_gaps = sorted(
+                adjudication.hypothesis_label
+                for adjudication in typed.cwe_adjudications
+                if adjudication.hypothesis_label in classifiable_labels
+                and adjudication.decision == "taxonomy_gap"
+                and adjudication.hypothesis_label not in restated_taxonomy_gaps
+            )
+            if unstated_gaps:
+                restated_taxonomy_gaps.update(unstated_gaps)
+                return (
+                    f"These decisions answered a retained hypothesis with taxonomy_gap: "
+                    f"{', '.join(unstated_gaps)}. Read the supplied records once more "
+                    "before repeating it. A record's definition describes a weakness, "
+                    "not a proof obligation: a record about referencing memory after it "
+                    "is released, or about an access leaving an object's extent, "
+                    "describes that mechanism, and it is not disqualified because the "
+                    "release, the access, or the reachable input driving it was not "
+                    "demonstrated. Such a gap is an execution witness, which this "
+                    "pipeline records in analysis_status rather than in the taxonomy "
+                    "decision. taxonomy_gap is for established semantics no supplied "
+                    "record covers at all — a mechanism outside the reference, not one "
+                    "whose witness is open. If a supplied record does describe the "
+                    "established mechanism, emit decision=selected with it. If none "
+                    "does, answer taxonomy_gap again and name the established semantics "
+                    "that no supplied record covers."
+                )
+            # And a third time, now as an abstraction-level choice. One measured
+            # candidate selected CWE-825 over the proposed CWE-416 and said why:
+            # "CWE-825 is the broader supplied match because actual freeing, reuse, and
+            # a post-release dereference are not established". CWE-825 is CWE-416's
+            # parent, so the open witness moved the answer up the taxonomy instead of
+            # into analysis_status. Declining, gapping, and generalizing are three ways
+            # to spend the same reason, and the report loses the established
+            # specialization to the last one as surely as to the first.
+            #
+            # Stated back once, not refused: an ancestor is the right answer when a
+            # condition the descendant's own definition requires is genuinely absent
+            # rather than merely undemonstrated, and only the stage reading the records
+            # can tell those apart.
+            generalized = sorted(
+                {
+                    adjudication.hypothesis_label
+                    for adjudication in typed.cwe_adjudications
+                    if adjudication.hypothesis_label in classifiable_labels
+                    and adjudication.decision == "selected"
+                    and adjudication.hypothesis_label not in restated_generalizations
+                    and any(
+                        _is_strict_descendant(proposal, adjudication.selected_cwe_id)
+                        for proposal in classifiable_labels[adjudication.hypothesis_label]
+                    )
+                },
+            )
+            if generalized:
+                descendants = sorted(
+                    {
+                        proposal
+                        for adjudication in typed.cwe_adjudications
+                        if adjudication.hypothesis_label in generalized
+                        for proposal in classifiable_labels[adjudication.hypothesis_label]
+                        if _is_strict_descendant(proposal, adjudication.selected_cwe_id)
+                    },
+                )
+                restated_generalizations.update(generalized)
+                return (
+                    f"These decisions chose an ancestor of a record the "
+                    f"investigation proposed: {', '.join(generalized)}. The proposed "
+                    f"specialization is in the supplied reference: "
+                    f"{', '.join(descendants)}. Abstraction is decided by the "
+                    "established mechanism, never by how much of it was witnessed. That "
+                    "a release, an access, or the input driving it was not demonstrated "
+                    "is an execution witness, and this pipeline records that in "
+                    "analysis_status; moving up the taxonomy instead reports less than "
+                    "the investigation established. Choose the specialization when its "
+                    "own definition describes the established mechanism. Keep the "
+                    "broader record only when a condition that definition requires is "
+                    "genuinely unavailable in the evidence rather than merely "
+                    "undemonstrated, and say which condition that is."
                 )
 
         unlabelled = [
@@ -852,7 +1024,12 @@ def create_candidate_classification_crew(
             model=CandidateClassification,
             agent=classifier,
         ),
-        guardrail_max_retries=1,
+        # Two of this stage's rules can each cost a restatement, and they compose: a
+        # decision refused as insufficient_evidence can come back as a taxonomy_gap that
+        # is itself stated back once. One retry exhausted the budget on the first of
+        # them and raised on the second, turning a contract correction into a failed
+        # candidate.
+        guardrail_max_retries=2,
     )
     crew = Crew(
         agents=[classifier],

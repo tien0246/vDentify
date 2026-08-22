@@ -150,13 +150,6 @@ class TestModelContract:
             "properties"
         ]
 
-    def test_refines_must_name_a_label_or_stay_empty(self):
-        assert _hypothesis(refines="").refines == ""
-        assert _hypothesis(refines="H2").refines == "H2"
-        with pytest.raises(ValueError):
-            _hypothesis(refines="digest-a")
-
-
 def test_finding_shape_ready_requires_a_substantive_claim():
     """The finding gate needs a claim of real length; a stub cannot be classified."""
     assert finding_shape_ready(_revision("complete-id"))

@@ -1010,11 +1010,21 @@ class CandidatePipeline:
                     )
                 finding.analysis_status = finding_hypothesis.evidence_status
                 chain_cwe_ids = {link.cwe_id for link in adjudication.cwe_chain}
-                expected_rejections = (
-                    set(finding_hypothesis.candidate_cwe_ids)
-                    - {adjudication.selected_cwe_id}
-                    - chain_cwe_ids
-                )
+                # Only a record the stage could actually have selected is a comparison
+                # it owes. The reference it chooses from is built by ``mappable_cwe_ids``,
+                # which substitutes a Discouraged proposal with the reportable records on
+                # the same branch, and ``_gate_findings`` discards a Pillar or a
+                # Discouraged record that is selected anyway. Demanding an explicit
+                # rejection of one therefore asked for a decision about something the
+                # pipeline withheld and would have refused: one measured run established
+                # the out-of-bounds write, selected CWE-787, and lost the candidate to an
+                # agent output error for not rejecting CWE-119.
+                expected_rejections = {
+                    cwe_id
+                    for cwe_id in finding_hypothesis.candidate_cwe_ids
+                    if not _names_taxonomy_pillar(cwe_id)
+                    and not _names_discouraged_mapping(cwe_id)
+                } - {adjudication.selected_cwe_id} - chain_cwe_ids
                 missing_rejections = sorted(
                     expected_rejections - set(adjudication.rejected_cwe_ids),
                 )

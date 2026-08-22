@@ -416,3 +416,62 @@ class TestAuditSecrecy:
         audit_dir = tmp_path / "audit"
         assert audit_dir.stat().st_mode & 0o077 == 0
         assert (audit_dir / "api.jsonl").stat().st_mode & 0o077 == 0
+
+
+def test_a_framework_failure_code_is_normalized_into_the_diagnostic_contract() -> None:
+    """A tool failure must not be able to abort the run at report finalization.
+
+    ``AnalysisDiagnostic.code`` is snake_case by contract, and CrewAI's
+    ``ToolFailure.code`` is whatever the failing tool raised -- one measured run got
+    ``"ValueError"``, which reached ``finalize_tool_provenance``, failed that pattern,
+    and took the whole analysis down with it after every candidate had finished. The
+    code is an external value, so it is converted at this boundary rather than trusted.
+    """
+    from crewai.events.event_bus import crewai_event_bus
+    from crewai.events.types.tool_usage_events import ToolFailureDetectedEvent
+    from crewai.tools.tool_failure import (
+        ToolFailure,
+        ToolFailurePolicy,
+        ToolFailureReason,
+    )
+
+    from vdentify.schemas.models import AnalysisDiagnostic, DiagnosticCategory
+
+    llm_hooks.reset_tool_call_counter()
+    llm_hooks.register_llm_logging_hooks()
+
+    crewai_event_bus.emit(
+        None,
+        ToolFailureDetectedEvent(
+            tool_name="get_pseudocode",
+            tool_args={"role": "before"},
+            policy=ToolFailurePolicy.WARN,
+            failure=ToolFailure(
+                message="invalid literal for int() with base 16",
+                reason=ToolFailureReason.EXCEPTION,
+                code="ValueError",
+                retryable=False,
+                details={},
+            ),
+        ),
+    )
+    crewai_event_bus.flush()
+
+    diagnostics = llm_hooks.get_tool_diagnostics()
+    assert len(diagnostics) == 1
+    category, code, message = diagnostics[0]
+    assert code == "value_error"
+    # The whole point: the tuple this returns has to construct.
+    AnalysisDiagnostic(
+        category=DiagnosticCategory(category),
+        code=code,
+        message=message,
+    )
+
+
+def test_a_framework_code_with_nothing_usable_falls_back_to_the_reason() -> None:
+    """An unusable code still has to yield a contract-valid one."""
+    assert llm_hooks._diagnostic_code("!!!", "mcp_error") == "mcp_error"
+    assert llm_hooks._diagnostic_code("", "mcp_error") == "mcp_error"
+    assert llm_hooks._diagnostic_code("HTTP-503 Retry", "mcp_error") == "http_503_retry"
+    assert llm_hooks._diagnostic_code("503", "mcp_error") == "mcp_error"

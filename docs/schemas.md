@@ -374,6 +374,30 @@ The taxonomy decision for one hypothesis: `hypothesis_label` (resolved to
 optional semantic positions and may each appear at most once. The final link, or the
 impact link when present, must carry `selected_cwe_id`.
 
+`decision` is `selected` or `taxonomy_gap`. `insufficient_evidence` remains in the type
+so checkpoints written before this rule still load, but the classification guardrail
+refuses it for every hypothesis the task offered and re-prompts the stage. Whether the
+evidence establishes the weakness is decided upstream, by the investigation that held
+the evidence and the tools; a hypothesis reaching classification has already passed
+`finding_shape_ready`, and this stage has no tools and no access to the binary, so it
+cannot gather what would close an evidence gap and does not re-decide that one exists.
+
+What it decides is the taxonomy question: a supplied record matches the established
+semantics (`selected`), or none does (`taxonomy_gap`). A gap about what happens at run
+time — an extent actually exceeded, reclamation actually occurring during a span, a
+value actually consumed later, an input actually reaching it — is an execution witness,
+not grounds for declining; a hypothesis whose remaining gaps are all execution witnesses
+still names its weakness distinctly, and the incompleteness travels in the finding's
+`analysis_status`.
+
+`taxonomy_gap` is not refused, because the established semantics genuinely may match no
+supplied record. It is **stated back once** per hypothesis: a record's definition
+describes a weakness rather than a proof obligation, so a record about referencing
+released memory or about an access leaving an extent is not disqualified because the
+release or the access was undemonstrated. A stage that answers `taxonomy_gap` again has
+answered, and the decision is recorded. The classification task therefore allows two
+guardrail retries — the two rules compose, and one budget was exhausted by the first.
+
 ### `CallEdgeEvidence`
 
 Evidence for one call-chain transition: `caller`, `callee`, optional
