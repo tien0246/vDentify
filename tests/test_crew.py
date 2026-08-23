@@ -140,15 +140,13 @@ def test_static_task_prompts_stay_within_their_context_budgets():
         INVESTIGATION_TASK_TEMPLATE,
     )
 
-    # These ceilings were 900/600/250, then 1300/1100/400. Every one grew past the
-    # first pair as the stage instructions took on work the deleted round protocol used
-    # to do -- the procedure catalog, the evidence-witness rules, the refused
-    # decisions -- and past the second when the refuted evidence state gave each stage
-    # a third answer to describe. The guard is a ceiling against runaway growth, not a
-    # record of one measurement, so it is raised to sit just above the current text
-    # rather than removed.
-    assert len(INVESTIGATION_TASK_TEMPLATE.split()) <= 1360
-    assert len(CLASSIFICATION_TASK_TEMPLATE.split()) <= 1110
+    # These ceilings were 900/600/250. Every one of the three grew past them as the
+    # stage instructions took on work the deleted round protocol used to do -- the
+    # procedure catalog, the evidence-witness rules, the refused decisions. The guard
+    # is a ceiling against runaway growth, not a record of one measurement, so it is
+    # raised to sit just above the current text rather than removed.
+    assert len(INVESTIGATION_TASK_TEMPLATE.split()) <= 1300
+    assert len(CLASSIFICATION_TASK_TEMPLATE.split()) <= 1100
     assert len(CANDIDATE_ANALYST_BACKSTORY.split()) <= 400
 
 
@@ -1015,7 +1013,7 @@ def test_investigation_task_permits_an_empty_hypothesis_list():
 
     assert "return candidateinvestigation according to its schema" in template
     assert (
-        "one with no hypothesis and no request, is rejected"
+        "only positively refuted procedures with no hypothesis and no request make it rejected"
         in template
     )
     assert (
@@ -2180,97 +2178,3 @@ def test_sequential_violations_are_not_merged_by_this():
         ),
     ]))
     assert "taxonomy_gap" in second
-
-
-def test_investigation_guardrail_requires_evidence_for_a_refutation():
-    """Refutation is the one status that asserts a negative, so it must be cited.
-
-    Without this a hypothesis could be retired by declaration, which reads downstream
-    exactly like evidence that ruled it out and is reviewable as nothing.
-    """
-    from types import SimpleNamespace
-
-    from vdentify.agents.crew import _investigation_output_check
-
-    check = _investigation_output_check()
-    output = SimpleNamespace(
-        weakness_hypotheses=[
-            SimpleNamespace(
-                procedure_ids=["managed-reachability-root"],
-                evidence_status="refuted",
-                claim="A rival reading in which the freed node is read back later.",
-                missing=[],
-                evidence=[],
-            ),
-        ],
-    )
-
-    feedback = check(output)
-
-    assert "must cite the evidence that contradicts it" in feedback
-
-
-def test_investigation_guardrail_accepts_a_cited_refutation_without_missing_edges():
-    """A settled negative owes no frontier, so the unresolved rule must not catch it.
-
-    This is the measured xz shape. The round refuted its second reading and had only
-    ``supported`` and ``unresolved`` to record it under, so the refutation was written
-    into the claim of a hypothesis left supported and the classifier was then asked
-    which CWE a disproved claim is.
-    """
-    from types import SimpleNamespace
-
-    from vdentify.agents.crew import _investigation_output_check
-
-    check = _investigation_output_check()
-    output = SimpleNamespace(
-        weakness_hypotheses=[
-            SimpleNamespace(
-                procedure_ids=["managed-reachability-root"],
-                evidence_status="refuted",
-                claim="A rival reading in which the freed node is read back later.",
-                missing=[],
-                evidence=["the call site receives the child pointer directly"],
-            ),
-        ],
-    )
-
-    assert check(output) == ""
-
-
-def test_classification_task_omits_a_refuted_hypothesis_from_its_label_set(monkeypatch):
-    """The classifier is asked about survivors and shown refutations as context."""
-    from vdentify.agents.crew import create_candidate_classification_crew
-
-    _stub_agent_construction(monkeypatch)
-    from vdentify.schemas.models import CandidateInvestigation
-
-    investigation = CandidateInvestigation(
-        candidate_id="c1",
-        weakness_hypotheses=[
-            {
-                "evidence_status": "supported",
-                "claim": "The freed node stays marked as already processed.",
-                "candidate_cwe_ids": ["CWE-415"],
-                "evidence": ["E1"],
-                "identity_established": True,
-            },
-            {
-                "evidence_status": "refuted",
-                "claim": "A rival reading in which the freed node is read back later.",
-                "candidate_cwe_ids": ["CWE-416"],
-                "evidence": ["E2"],
-                "identity_established": True,
-            },
-        ],
-    )
-
-    _crew, task = create_candidate_classification_crew(
-        evidence=_plain_candidate(),
-        investigation=investigation,
-        cwe_reference="CWE-415: Double Free",
-    )
-
-    assert "H1" in task.description
-    assert "H2" not in task.description
-    assert "rival reading" in task.description.lower()

@@ -240,10 +240,8 @@ The stage's `output_pydantic`.
 | `conclusion_reason` | `str` | `""` | Rationale; `min_length=20` when `rejected` |
 
 `validate_conclusion` aggregates `WeaknessHypothesis.evidence_status`: any supported
-hypothesis makes the conclusion supported; otherwise any unresolved hypothesis keeps it
-unresolved; a candidate whose every hypothesis is `refuted`, and one with no hypotheses
-at all, is rejected. Refuted records are retained so the rejection is reviewable, but
-they contribute no open question and do not hold the candidate open.
+hypothesis makes the conclusion supported; otherwise retained hypotheses keep it
+unresolved. Only an empty hypothesis set can remain rejected.
 
 `candidate_id` is not echoed by the analyst. The digest of two addresses carries
 nothing the analyst has, and cannot detect a mis-scoped answer: an analyst can copy it
@@ -258,11 +256,11 @@ A candidate weakness awaiting taxonomy comparison. Subclass of `HypothesisRevisi
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `hypothesis_id` | `str` | `""` (derived) | `SkipJsonSchema`; filled by `assign_hypothesis_id` |
-| `evidence_status` | `Literal["supported","unresolved","refuted"]` | required | Whether every required semantic edge is established, an edge remains open, or this round's evidence contradicts the claim |
+| `evidence_status` | `Literal["supported","unresolved"]` | required | Whether every required semantic edge is established |
 | `claim` | `str` | required, `min_length=10` | What the weakness is, its effect, and the causal chain, as one statement |
 | `candidate_cwe_ids` | `list[str]` | `[]` | Retrieval keys, not classifications |
 | `evidence` | `list[str]` | `[]` | Records this hypothesis relies on |
-| `missing` | `list[str]` | `[]` | Gaps still open. A required semantic edge here means `unresolved`; a gap the hypothesis' procedure assigns to exploitability leaves a `supported` hypothesis supported |
+| `missing` | `list[str]` | `[]` | Semantic edges still open; non-empty forces `unresolved` |
 | `identity_established` | `bool` | `False` | Whether the changed operations and the object they act on are pinned well enough for a procedure to name a weakness family. An assessment, not an instruction: it does not oblige the classifier to select a CWE |
 | `procedure_ids` | `list[str]` | `[]` | Analysis procedures whose obligations this hypothesis evaluates |
 
@@ -271,29 +269,19 @@ Validators:
 - `validate_candidate_cwe_ids` (field validator) accepts `CWE-<digits>` case-insensitively,
   strips leading zeros so `CWE-0416` normalises to `CWE-416`, deduplicates while
   preserving order, and raises `ValueError` on anything else.
+- `supported_status_requires_a_complete_claim` downgrades `supported` to `unresolved`
+  whenever `missing` is non-empty: a claim cannot be complete and have an open edge.
 - `assign_hypothesis_id` (model validator) sets `hypothesis_id` to the first 24 hex
   characters of the sha256 of the canonical JSON of `{claim}`. The digest is internal;
   the classifier receives positional `H<n>` labels.
 
-Classification eligibility is `vdentify.schemas.labels.awaits_classification`, which is
-`finding_shape_ready` plus `evidence_status != "refuted"`.
-
-`finding_shape_ready` asks about shape: a claim of real length, at least one
-`candidate_cwe_ids` entry, at least one `evidence` entry, and `identity_established`.
-Claim length alone was the whole gate, which let a speculative claim with no evidence
-consume a classification call whose only available answer was `insufficient_evidence`.
-`evidence_status == "supported"` is deliberately not required — an established mechanism
-with open runtime questions still has a CWE identity, and the incompleteness travels in
-the finding's `analysis_status`.
-
-The status check asks about standing. A refuted hypothesis keeps every part a finding is
-built from, so the shape gate passes it; only the status records that the round already
-answered it. Offering it anyway asks the classifier which CWE a disproved claim is, and
-its truthful replies are to invent a classification or to decline — and declining on
-evidence it holds is what its own task forbids, so one refuted rival costs the whole
-candidate. Both label sets, in `cli.py` and in `create_candidate_classification_crew`,
-are built from this same predicate: labels are positional, so filtering one side and not
-the other would attach a finding to a different claim than the one named.
+Classification eligibility is `vdentify.schemas.labels.finding_shape_ready`: a claim of
+real length, at least one `candidate_cwe_ids` entry, at least one `evidence` entry, and
+`identity_established`. Claim length alone was the whole gate, which let a speculative
+claim with no evidence consume a classification call whose only available answer was
+`insufficient_evidence`. `evidence_status == "supported"` is deliberately not required —
+an established mechanism with open runtime questions still has a CWE identity, and the
+incompleteness travels in the finding's `analysis_status`.
 
 ## Stage ② — Classification Output
 
@@ -377,18 +365,14 @@ Qualitative string enum used for both findings and report entries.
 
 ### `WeaknessHypothesis`
 
-One payload shape measured runs actually sent is read rather than refused: a sole list
-entry that arrives as a bare string is read as a one-item list. One run sent its single
-`evidence` line that way, and refusing it discarded the line and everything reasoned
-from it over a bracket. A string and its one-item list carry the same content, so no
-claim is added or weakened by the brackets.
-
-Nothing semantic is filled in. `evidence_status` was briefly defaulted to `unresolved`
-when absent, on the reasoning that the weaker value promotes nothing. It promotes
-nothing, but it still states a conclusion about the evidence and attributes it to a
-stage that never reached one, and every consumer downstream reads it as the analyst's
-own answer. It is required, and a payload without it is refused so the stage says what
-it found.
+Two payload shapes measured runs actually sent are read rather than refused, because
+rejecting either spends a whole re-prompt of the investigation to restate something the
+payload already carried. A sole list entry that arrives as a bare string is read as a
+one-item list — one run sent its single `evidence` line that way, and refusing it
+discarded the line and everything reasoned from it over a bracket. A hypothesis that
+arrives without `evidence_status` is read as `unresolved`, the value that claims less:
+the witness is open until the hypothesis says otherwise, so reading an absent one that
+way cannot promote a claim the analyst did not make.
 
 ## `CweAdjudication`
 
@@ -409,7 +393,7 @@ gone from the type; a checkpoint or a model response still carrying it is read a
 keeps the old reason verbatim in `rationale`. Whether the
 evidence establishes the weakness is decided upstream, by the investigation that held
 the evidence and the tools; a hypothesis reaching classification has already passed
-`awaits_classification`, and this stage has no tools and no access to the binary, so it
+`finding_shape_ready`, and this stage has no tools and no access to the binary, so it
 cannot gather what would close an evidence gap and does not re-decide that one exists.
 
 What it decides is the taxonomy question: a supplied record matches the established
