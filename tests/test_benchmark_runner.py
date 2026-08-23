@@ -556,3 +556,52 @@ def test_run_case_preprocesses_when_artifacts_are_incomplete(
 
     assert record.status == "complete"
     assert "--skip-preprocessing" not in commands[0]
+
+
+def test_preprocess_only_stops_before_analysis_without_reporting_failure(
+    monkeypatch, tmp_path: Path,
+) -> None:
+    workspace = BenchmarkWorkspace(tmp_path)
+    workspace.ensure()
+    case = _case()
+    build_dir = workspace.case_build_dir(case.case_id)
+    build_dir.mkdir(parents=True)
+    (build_dir / "before").write_bytes(b"before")
+    (build_dir / "after").write_bytes(b"after")
+    (build_dir / "oracle.json").write_text("{}", encoding="utf-8")
+    (build_dir / "build.json").write_text(
+        BuildRecord(case_id=case.case_id, ok=True).model_dump_json(),
+        encoding="utf-8",
+    )
+    run_dir = workspace.case_run_dir(case.case_id)
+    commands: list[list[str]] = []
+    completeness = iter([False, True])
+
+    def fake_subprocess(command, **kwargs):
+        commands.append(command)
+        # A --preprocess-only pass exits before analysis, so it writes the diff
+        # but no report. Requiring one would call every such case a failure.
+        (run_dir / "diff.BinDiff").write_bytes(b"diff")
+        return __import__("subprocess").CompletedProcess(command, 0)
+
+    monkeypatch.setattr("vdentify.benchmark.runner.subprocess.run", fake_subprocess)
+    monkeypatch.setattr(
+        "vdentify.benchmark.runner.PreprocessingArtifacts.is_complete",
+        lambda _self: next(completeness),
+    )
+
+    record = run_case(workspace, case, preprocess_only=True)
+
+    assert record.status == "preprocessed"
+    assert record.preprocessing_success
+    assert not (run_dir / "report.json").is_file()
+    assert "--preprocess-only" in commands[0]
+
+
+def test_preprocess_only_rejects_skip_preprocessing(tmp_path: Path) -> None:
+    workspace = BenchmarkWorkspace(tmp_path)
+    workspace.ensure()
+    with pytest.raises(ValueError, match="preprocess_only and skip_preprocessing"):
+        run_case(
+            workspace, _case(), preprocess_only=True, skip_preprocessing=True,
+        )

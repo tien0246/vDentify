@@ -22,6 +22,7 @@ from vdentify.benchmark.models import (
     BuildRecord,
     PerformanceRecord,
     RunRecord,
+    RunStatus,
 )
 from vdentify.benchmark.workspace import BenchmarkWorkspace
 from vdentify.preprocessing.artifacts import PreprocessingArtifacts
@@ -226,6 +227,7 @@ def run_case(
     force: bool = False,
     skip_preprocessing: bool = False,
     rerun_analysis: bool = False,
+    preprocess_only: bool = False,
     runtime: CaseRuntime | None = None,
 ) -> RunRecord:
     """Run one case using the model and endpoint configured in ``.env``."""
@@ -237,6 +239,9 @@ def run_case(
         raise ValueError(
             msg,
         )
+    if preprocess_only and skip_preprocessing:
+        msg = "preprocess_only and skip_preprocessing cannot be used together"
+        raise ValueError(msg)
     build_dir = workspace.case_build_dir(case.case_id)
     before = build_dir / "before"
     after = build_dir / "after"
@@ -395,6 +400,11 @@ def run_case(
         command.append("--skip-preprocessing")
         if preprocessing_ready:
             logger.info("Reusing preprocessing artifacts for case %s", case.case_id)
+    if preprocess_only:
+        # Build artifacts and stop. Combined with --skip-preprocessing above -- which
+        # happens when the artifacts are already complete -- vDentify does neither
+        # half and exits, which is the correct no-op for an already-preprocessed case.
+        command.append("--preprocess-only")
     process_env = os.environ.copy()
     if runtime is not None:
         command.extend([
@@ -448,14 +458,18 @@ def run_case(
     binary_diff_success = (
         artifacts.diff_file.is_file() and artifacts.diff_file.stat().st_size > 0
     )
-    ok = (
-        completed.returncode == 0
-        and report_path.is_file()
-        and preprocessing_success
-    )
+    # A preprocess-only pass exits before analysis, so it writes no report and
+    # requiring one would report every such case as a failure.
+    ok = completed.returncode == 0 and preprocessing_success
+    if not preprocess_only:
+        ok = ok and report_path.is_file()
+    if ok:
+        status: RunStatus = "preprocessed" if preprocess_only else "complete"
+    else:
+        status = "pipeline_error"
     record = RunRecord(
         case_id=case.case_id,
-        status="complete" if ok else "pipeline_error",
+        status=status,
         exit_code=completed.returncode,
         model=model,
         duration_seconds=duration,
@@ -482,6 +496,7 @@ def run_cases(
     force: bool = False,
     skip_preprocessing: bool = False,
     rerun_analysis: bool = False,
+    preprocess_only: bool = False,
     case_memory_mb: int = 0,
 ) -> tuple[RunRecord, ...]:
     """Run cases concurrently with isolated Compose projects and MCP ports."""
@@ -545,6 +560,7 @@ def run_cases(
                 vdentify_command=vdentify_command,
                 force=force,
                 skip_preprocessing=skip_preprocessing,
+                preprocess_only=preprocess_only,
                 rerun_analysis=rerun_analysis,
                 runtime=runtime,
             )

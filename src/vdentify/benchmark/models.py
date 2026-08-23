@@ -13,7 +13,16 @@ GIT_SHA_PATTERN = r"^[0-9a-f]{40}$"
 
 ChallengeType = Literal["full", "delta"]
 CaseKind = Literal["vulnerability", "negative"]
-RunStatus = Literal["complete", "pipeline_error", "missing_build"]
+RunStatus = Literal[
+    "complete",
+    # A --preprocess-only pass built artifacts and stopped before analysis.
+    # Distinct from "complete" so scoring still counts the case as not
+    # analysed, and from "pipeline_error" so a deliberate stop is not a
+    # failure.
+    "preprocessed",
+    "pipeline_error",
+    "missing_build",
+]
 
 
 class SourceLocation(BaseModel):

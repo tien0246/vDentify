@@ -102,6 +102,14 @@ def build_parser() -> argparse.ArgumentParser:
             "artifacts and rebuild incomplete ones"
         ),
     )
+    run_modes.add_argument(
+        "--preprocess-only",
+        action="store_true",
+        help=(
+            "Build preprocessing artifacts for every case and stop before "
+            "analysis, so the LLM phase can be run separately afterwards"
+        ),
+    )
     run.add_argument(
         "--vdentify-command",
         default="vdentify",
@@ -153,13 +161,16 @@ def execute(args: argparse.Namespace) -> int:
             force=args.force,
             skip_preprocessing=args.skip_preprocessing,
             rerun_analysis=args.rerun_analysis,
+            preprocess_only=args.preprocess_only,
             case_memory_mb=config.benchmark_case_memory_mb,
         )
+        expected = "preprocessed" if args.preprocess_only else "complete"
         run_failures = [
-            record for record in run_records if record.status != "complete"
+            record for record in run_records if record.status != expected
         ]
+        verb = "Preprocessed" if args.preprocess_only else "Completed"
         print(
-            f"Completed {len(run_records) - len(run_failures)}/{len(run_records)} cases",
+            f"{verb} {len(run_records) - len(run_failures)}/{len(run_records)} cases",
         )
         for run_failure in run_failures:
             print(
