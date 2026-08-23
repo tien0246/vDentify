@@ -172,6 +172,35 @@ def is_cached(
         return False
 
 
+def manifest_matches_binaries(
+    output_dir: Path,
+    before_path: Path,
+    after_path: Path,
+) -> bool:
+    """Report whether the manifest in ``output_dir`` describes these binaries.
+
+    :func:`is_cached` also compares the preprocessing contract fingerprint, which
+    needs the tool versions and config that only the preprocessing layer knows. A
+    caller that merely has to decide whether existing artifacts still describe a
+    given pair of binaries can answer from the recorded hashes alone.
+
+    A missing or unreadable manifest reports ``False``: without one there is no
+    evidence the artifacts belong to these binaries, and treating that as a match
+    is what silently reuses another build's output.
+    """
+    manifest = _manifest_path(output_dir)
+    if not manifest.exists():
+        return False
+    try:
+        data = json.loads(manifest.read_text())
+        return bool(
+            data.get("before_hash") == compute_binary_hash(before_path)
+            and data.get("after_hash") == compute_binary_hash(after_path),
+        )
+    except (json.JSONDecodeError, OSError, KeyError, ValueError):
+        return False
+
+
 def write_cache_manifest(
     output_dir: Path,
     before_path: Path,

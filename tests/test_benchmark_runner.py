@@ -13,6 +13,18 @@ from vdentify.benchmark.runner import (
     run_cases,
 )
 from vdentify.benchmark.workspace import BenchmarkWorkspace
+from vdentify.preprocessing.cache import write_cache_manifest
+
+
+def _write_cache_manifest(run_dir: Path, before: Path, after: Path) -> None:
+    """Record the manifest a real preprocessing pass leaves behind.
+
+    run_case reuses artifacts only when this says they describe the binaries on
+    disk, so a test asserting reuse has to have one -- otherwise it passes on the
+    absence of evidence rather than on the behaviour it names.
+    """
+    write_cache_manifest(run_dir, before, after)
+
 
 
 def _case() -> BenchmarkCase:
@@ -243,6 +255,7 @@ def test_run_case_skips_completed_analysis_by_default(
     preserved = run_dir / "codeql-db" / "sentinel"
     preserved.parent.mkdir()
     preserved.write_text("keep", encoding="utf-8")
+    _write_cache_manifest(run_dir, build_dir / "before", build_dir / "after")
     monkeypatch.setattr(
         "vdentify.benchmark.runner.PreprocessingArtifacts.is_complete",
         lambda _self: True,
@@ -282,6 +295,7 @@ def test_run_case_reruns_completed_analysis_with_skip_preprocessing(
     preserved = run_dir / "codeql-db" / "sentinel"
     preserved.parent.mkdir()
     preserved.write_text("keep", encoding="utf-8")
+    _write_cache_manifest(run_dir, build_dir / "before", build_dir / "after")
     commands: list[list[str]] = []
 
     def fake_subprocess(command, **kwargs):
@@ -605,3 +619,62 @@ def test_preprocess_only_rejects_skip_preprocessing(tmp_path: Path) -> None:
         run_case(
             workspace, _case(), preprocess_only=True, skip_preprocessing=True,
         )
+
+
+def test_rebuilt_binaries_are_not_analysed_with_the_previous_artifacts(
+    monkeypatch, tmp_path: Path,
+) -> None:
+    """A completed case whose binaries changed must not be skipped.
+
+    Preprocessing artifacts describe the pair they were produced from and nothing
+    in their names says which pair that was, so a rebuild leaves a directory that
+    reads as complete while describing binaries that no longer exist.
+    """
+    workspace = BenchmarkWorkspace(tmp_path)
+    workspace.ensure()
+    case = _case()
+    build_dir = workspace.case_build_dir(case.case_id)
+    build_dir.mkdir(parents=True)
+    before = build_dir / "before"
+    after = build_dir / "after"
+    before.write_bytes(b"before")
+    after.write_bytes(b"after")
+    (build_dir / "oracle.json").write_text("{}", encoding="utf-8")
+    (build_dir / "build.json").write_text(
+        BuildRecord(case_id=case.case_id, ok=True).model_dump_json(),
+        encoding="utf-8",
+    )
+    run_dir = workspace.case_run_dir(case.case_id)
+    run_dir.mkdir(parents=True)
+    (run_dir / "run.json").write_text(
+        RunRecord(
+            case_id=case.case_id, status="complete", exit_code=0,
+        ).model_dump_json(),
+        encoding="utf-8",
+    )
+    write_cache_manifest(run_dir, before, after)
+    # The rebuild: same paths, different contents.
+    before.write_bytes(b"before-rebuilt")
+    after.write_bytes(b"after-rebuilt")
+
+    commands: list[list[str]] = []
+
+    def fake_subprocess(command, **kwargs):
+        commands.append(command)
+        (run_dir / "report.json").write_text("{}", encoding="utf-8")
+        (run_dir / "diff.BinDiff").write_bytes(b"diff")
+        return __import__("subprocess").CompletedProcess(command, 0)
+
+    monkeypatch.setattr("vdentify.benchmark.runner.subprocess.run", fake_subprocess)
+    monkeypatch.setattr(
+        "vdentify.benchmark.runner.PreprocessingArtifacts.is_complete",
+        lambda _self: True,
+    )
+
+    record = run_case(workspace, case)
+
+    # It ran rather than returning the recorded result, and it preprocessed
+    # rather than reusing artifacts belonging to the previous binaries.
+    assert commands, "a rebuilt case was skipped as already complete"
+    assert "--skip-preprocessing" not in commands[0]
+    assert record.status == "complete"

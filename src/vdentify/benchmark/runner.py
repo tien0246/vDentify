@@ -26,6 +26,7 @@ from vdentify.benchmark.models import (
 )
 from vdentify.benchmark.workspace import BenchmarkWorkspace
 from vdentify.preprocessing.artifacts import PreprocessingArtifacts
+from vdentify.preprocessing.cache import manifest_matches_binaries
 from vdentify.preprocessing.docker import (
     stop_mcp_servers,
     stop_preprocess_containers,
@@ -300,6 +301,19 @@ def run_case(
             existing_record.model,
             configured_model,
         )
+    # The same reasoning applies to the binaries themselves. Preprocessing
+    # artifacts describe the pair they were produced from, and nothing in their
+    # file names says which pair that was, so rebuilding the binaries leaves a
+    # directory that reads as complete while describing binaries that no longer
+    # exist. Measured: after one rebuild, seven of ten cases carried artifacts
+    # whose recorded input hashes no longer matched their built binaries. The
+    # manifest already records those hashes; this consults them.
+    binaries_match = manifest_matches_binaries(run_dir, before, after)
+    if not binaries_match and record_path.is_file():
+        logger.info(
+            "Re-preprocessing %s: artifacts do not describe the built binaries",
+            case.case_id,
+        )
     if (
         existing_record is not None
         and existing_record.status == "complete"
@@ -307,6 +321,7 @@ def run_case(
         and not skip_preprocessing
         and not rerun_analysis
         and not model_changed
+        and binaries_match
     ):
         logger.info("Skipping completed case %s", case.case_id)
         return existing_record
@@ -343,7 +358,7 @@ def run_case(
         preprocessing_ready = False
     else:
         try:
-            preprocessing_ready = artifacts.is_complete()
+            preprocessing_ready = artifacts.is_complete() and binaries_match
         except RuntimeError as error:
             logger.warning(
                 "Cannot reuse preprocessing artifacts for %s: %s",
