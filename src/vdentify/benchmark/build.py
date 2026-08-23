@@ -70,13 +70,16 @@ _IMAGE_LOCKS_GUARD = threading.Lock()
 #:   defines ``SANITIZER_FLAGS_address`` and friends but no
 #:   ``SANITIZER_FLAGS_none``.
 #: * ``COVERAGE_FLAGS=`` clears the image default ``-fsanitize=fuzzer-no-link``.
-#: * ``SANITIZER_FLAGS=-pthread`` puts back the one thing the sanitizer was
-#:   carrying that is not instrumentation. ``-fsanitize=address`` and
-#:   ``-fsanitize=fuzzer`` both make clang link ``libpthread``, and a harness
+#: * ``SANITIZER_FLAGS=-pthread`` puts back the one *compiler* flag the
+#:   sanitizer was carrying that is not instrumentation. ``-fsanitize=address``
+#:   and ``-fsanitize=fuzzer`` both make clang link ``libpthread``, and a harness
 #:   Makefile that links a thread-using static library without naming
 #:   ``-lpthread`` itself was relying on that. ``compile`` only falls back to
 #:   ``SANITIZER_FLAGS_${SANITIZER}`` when ``SANITIZER_FLAGS`` is unset, so
 #:   setting it here replaces an empty default rather than dropping any flag.
+#:   The *libraries* the sanitizer runtime pulled in are restored through
+#:   :data:`_STANDALONE_DRIVER_ARCHIVE` instead, not through this variable --
+#:   see there for why ``CFLAGS`` is the wrong channel for them.
 #:
 #: The fourth route is the engine itself, and it is why the engine is ``none``.
 #: ``compile`` sources ``compile_${FUZZING_ENGINE}``, and every engine
@@ -119,6 +122,36 @@ _STANDALONE_DRIVER_SOURCE = Path(__file__).with_name("standalone_driver.c")
 #: both systemd ones to ``cannot find -lFuzzingEngine``.
 _STANDALONE_DRIVER_ARCHIVE = "/usr/lib/libFuzzingEngine.a"
 
+#: The archive holding the compiled driver, which
+#: :data:`_STANDALONE_DRIVER_ARCHIVE` names rather than contains.
+_STANDALONE_DRIVER_LIBRARY = "/usr/lib/libVDentifyStandaloneDriver.a"
+
+#: The libraries clang links on a sanitizer runtime's behalf, which
+#: ``--sanitizer none`` therefore takes away.
+#:
+#: Dropping them breaks any ``build.sh`` that links a static library needing one
+#: without naming it, because clang was supplying it. shadowsocks is the case
+#: that shows it: its harness link is ``$CC $CFLAGS $LIB_FUZZING_ENGINE ...``
+#: with no ``-lm``, so ``libbloom`` and the bundled JSON parser lost ``pow``,
+#: ``log`` and ``ceil`` and the case failed to link.
+#:
+#: These cannot travel through ``CFLAGS``. ``CFLAGS`` reaches every compile-only
+#: step of every build system, where a ``-l`` argument is unused: measured,
+#: shadowsocks fails with ``-lm: 'linker' input unused`` under its own
+#: ``-Werror``, and systemd fails the same way inside meson's "does the compiler
+#: support this argument" probes, which append their own ``-Werror`` after
+#: anything a suppression could be placed in. ``$LIB_FUZZING_ENGINE`` is the only
+#: input that appears on link lines and nowhere else, which is why the list is
+#: attached to it.
+#:
+#: ``--as-needed`` is deliberately absent. A ``build.sh`` may name the engine
+#: before the objects that reference these symbols, and a library the linker sees
+#: before its first reference is dropped as unused -- measured, the link then
+#: fails on the same three symbols. The cost is a ``DT_NEEDED`` entry for a
+#: library a given target does not use, which adds no code for the decompiler to
+#: read.
+_SANITIZER_RUNTIME_LIBRARIES: tuple[str, ...] = ("-lm", "-lrt", "-ldl")
+
 _UNINSTRUMENTED_BUILD_ARGUMENTS: tuple[str, ...] = (
     "--engine",
     "none",
@@ -142,7 +175,9 @@ def _standalone_driver_digest() -> str:
     """
     return hashlib.sha256(
         _STANDALONE_DRIVER_SOURCE.read_bytes()
-        + _STANDALONE_DRIVER_ARCHIVE.encode(),
+        + _STANDALONE_DRIVER_ARCHIVE.encode()
+        + _STANDALONE_DRIVER_LIBRARY.encode()
+        + " ".join(_SANITIZER_RUNTIME_LIBRARIES).encode(),
     ).hexdigest()[:16]
 
 
@@ -190,7 +225,11 @@ def _add_standalone_driver(base_image: str, log_path: Path) -> None:
             "RUN cd /usr/local/src"
             " && $CC -O1 -gline-tables-only -c vdentify_standalone_driver.c"
             " -o vdentify_standalone_driver.o"
-            f" && ar rcs {_STANDALONE_DRIVER_ARCHIVE} vdentify_standalone_driver.o"
+            f" && ar rcs {_STANDALONE_DRIVER_LIBRARY}"
+            " vdentify_standalone_driver.o"
+            f" && printf '%s\\n' 'INPUT( {_STANDALONE_DRIVER_LIBRARY}"
+            f" {" ".join(_SANITIZER_RUNTIME_LIBRARIES)} )'"
+            f" > {_STANDALONE_DRIVER_ARCHIVE}"
             " && rm vdentify_standalone_driver.o vdentify_standalone_driver.c\n",
             encoding="utf-8",
         )
@@ -216,7 +255,10 @@ def _add_standalone_driver(base_image: str, log_path: Path) -> None:
             log_path=log_path.with_suffix(".driver.log"),
         )
     # Fail here rather than inside the project's own link step, where a missing
-    # $LIB_FUZZING_ENGINE reads as the project's build being broken.
+    # $LIB_FUZZING_ENGINE reads as the project's build being broken. Both paths
+    # are checked: the engine path is only a linker script, so on its own it
+    # would still be present after a failed ``ar`` and the missing archive would
+    # surface as an unresolved symbol in the project instead.
     _run(
         [
             "docker",
@@ -229,6 +271,9 @@ def _add_standalone_driver(base_image: str, log_path: Path) -> None:
             base_image,
             "-f",
             _STANDALONE_DRIVER_ARCHIVE,
+            "-a",
+            "-f",
+            _STANDALONE_DRIVER_LIBRARY,
         ],
         cwd=Path.cwd(),
         log_path=log_path.with_suffix(".driver-check.log"),

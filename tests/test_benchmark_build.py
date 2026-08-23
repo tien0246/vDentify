@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from vdentify.benchmark.build import (
+    _SANITIZER_RUNTIME_LIBRARIES,
     _STANDALONE_DRIVER_ARCHIVE,
     BuildError,
     SourceMappingUnsupported,
@@ -285,11 +286,20 @@ def test_harness_build_drops_instrumentation_without_touching_compiler_flags(
     assert "--sanitizer" in build_command
     assert build_command[build_command.index("--sanitizer") + 1] == "none"
     assert "COVERAGE_FLAGS=" in build_command
-    # -pthread is the one thing the sanitizer carried that is not
+    # -pthread is the one compiler flag the sanitizer carried that is not
     # instrumentation: -fsanitize=address and -fsanitize=fuzzer both link
     # libpthread, and a harness Makefile can be relying on that to resolve a
     # thread-using static library it links without naming -lpthread itself.
     assert "SANITIZER_FLAGS=-pthread" in build_command
+    # The sanitizer's runtime *libraries* must not travel through CFLAGS, which
+    # reaches every compile-only step: a -l argument is unused there, and both
+    # shadowsocks' own -Werror and meson's argument-support probes turn that into
+    # an error. They belong on the engine path, which is link-only.
+    sanitizer_flags = next(
+        flag for flag in build_command if flag.startswith("SANITIZER_FLAGS=")
+    )
+    for library in _SANITIZER_RUNTIME_LIBRARIES:
+        assert library not in sanitizer_flags
     # No engine at all. Every engine base-builder ships contributes more than an
     # entry point: libfuzzer leaves -fsanitize=fuzzer in $LIB_FUZZING_ENGINE,
     # honggfuzz puts -fsanitize-coverage= back into COVERAGE_FLAGS, and afl
