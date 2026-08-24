@@ -32,6 +32,14 @@ AIXCC_ORGANIZATION = "AIxCyberChallenge"
 AIXCC_REPOSITORY_PREFIX = "afc-"
 AIXCC_API_URL = f"https://api.github.com/orgs/{AIXCC_ORGANIZATION}/repos"
 
+#: Projects left out of the benchmark.
+#:
+#: Preprocessing decompiles every function in the binary, so its cost tracks
+#: function count rather than size. Measured on this dataset: most cases take
+#: 8-75 minutes, while wireshark has 100,020 functions and needs about 19 hours
+#: per case -- twelve of them held every lane for a day and starved the other 45.
+EXCLUDED_PROJECTS = frozenset({"wireshark"})
+
 logger = logging.getLogger(__name__)
 
 
@@ -89,7 +97,7 @@ def load_cases(workspace: BenchmarkWorkspace) -> tuple[BenchmarkCase, ...]:
             "run 'vdentify-benchmark sync' to import the AIxCC manifest"
         )
         raise DatasetError(msg)
-    return cases
+    return tuple(case for case in cases if case.project not in EXCLUDED_PROJECTS)
 
 
 class _Client:

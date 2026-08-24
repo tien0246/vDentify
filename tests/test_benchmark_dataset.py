@@ -1,13 +1,17 @@
 from pathlib import Path
 
 from vdentify.benchmark.dataset import (
+    EXCLUDED_PROJECTS,
     _cases_for_challenge,
     _patch_path,
     _repository_names,
     digest_bytes,
+    load_cases,
     stable_id,
+    write_jsonl,
 )
 from vdentify.benchmark.models import (
+    BenchmarkCase,
     ChallengeMetadata,
     SourceLocation,
     VulnerabilityMetadata,
@@ -135,3 +139,34 @@ def test_patch_path_resolves_nested_blob_without_case_specific_rules() -> None:
         prefix=".aixcc/vulns/example",
         patch_name="good_patch.diff",
     ) == ".aixcc/vulns/example/patches/good_patch.diff"
+
+
+def _benchmark_case(project: str) -> BenchmarkCase:
+    return BenchmarkCase(
+        case_id=stable_id(project),
+        challenge_id="a" * 16,
+        kind="vulnerability",
+        project=project,
+        challenge_name=project,
+        repository_url=f"https://github.com/AIxCyberChallenge/afc-{project}.git",
+        challenge_commit="b" * 40,
+        harness="fuzz",
+        fuzz_tooling_url="https://github.com/aixcc-finals/oss-fuzz-aixcc.git",
+        fuzz_tooling_ref="challenge-state/ex-01",
+    )
+
+
+def test_excluded_projects_never_reach_a_stage(tmp_path: Path) -> None:
+    """Filtering in load_cases covers evaluate and report, which read it directly.
+
+    An excluded project left in the set would be scored as a case that never
+    completed, which reads as a failure rather than an absence.
+    """
+    workspace = BenchmarkWorkspace(tmp_path)
+    workspace.ensure()
+    write_jsonl(
+        workspace.cases_path,
+        [_benchmark_case("curl"), _benchmark_case(next(iter(EXCLUDED_PROJECTS)))],
+    )
+
+    assert [case.project for case in load_cases(workspace)] == ["curl"]
