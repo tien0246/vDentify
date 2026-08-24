@@ -1816,6 +1816,37 @@ Examples:
     return parser
 
 
+def _record_preprocessing_seconds(output_dir: Path, seconds: float) -> None:
+    """Merge a preprocessing duration into the run's metrics file.
+
+    The single-phase path writes the phase timings once analysis finishes, so a
+    --preprocess-only run returns before recording anything. Splitting the two
+    phases would then lose the preprocessing cost of every case: the analysis
+    pass skips preprocessing, so the only number it could report is the near-zero
+    cost of skipping it.
+    """
+    metrics_path = output_dir / "analysis-metrics.json"
+    try:
+        metrics = (
+            json.loads(metrics_path.read_text(encoding="utf-8"))
+            if metrics_path.is_file()
+            else {}
+        )
+    except (OSError, ValueError):
+        metrics = {}
+    if not isinstance(metrics, dict):
+        metrics = {}
+    phases = metrics.get("phases")
+    if not isinstance(phases, dict):
+        phases = {}
+    phases["preprocessing_seconds"] = seconds
+    metrics["phases"] = phases
+    output_dir.mkdir(parents=True, exist_ok=True)
+    metrics_path.write_text(
+        json.dumps(metrics, indent=2, sort_keys=True), encoding="utf-8",
+    )
+
+
 def execute(
     args: argparse.Namespace,
     runtime: RuntimeOptions | None = None,
@@ -1885,6 +1916,7 @@ def execute(
     phase1_elapsed = time.time() - phase1_start
     logger.info("[Phase 1] Complete (%.2fs)", phase1_elapsed)
     if args.preprocess_only:
+        _record_preprocessing_seconds(args.output, phase1_elapsed)
         return ExecutionResult(
             result=None,
             elapsed_seconds=time.time() - total_start,
@@ -1956,8 +1988,21 @@ def execute(
                 get_tool_call_count,
             )
 
+            # A run that skipped preprocessing measured the skip, not the work.
+            # If an earlier --preprocess-only pass recorded the real cost, that is
+            # the number this case actually paid.
+            preprocessing_seconds = phase1_elapsed
+            recorded = (execution_metrics.get("phases") or {}).get(
+                "preprocessing_seconds",
+            )
+            if (
+                args.skip_preprocessing
+                and isinstance(recorded, int | float)
+                and recorded > phase1_elapsed
+            ):
+                preprocessing_seconds = float(recorded)
             execution_metrics["phases"] = {
-                "preprocessing_seconds": phase1_elapsed,
+                "preprocessing_seconds": preprocessing_seconds,
                 "mcp_startup_seconds": mcp_startup_elapsed,
                 "analysis_seconds": phase2_elapsed,
                 "total_seconds": total_elapsed,

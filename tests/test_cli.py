@@ -1089,3 +1089,62 @@ class TestLabelResolution:
         schema = CweAdjudication.model_json_schema()
 
         assert "hypothesis_label" in schema["required"]
+
+
+def test_preprocess_only_records_the_preprocessing_duration(tmp_path: Path) -> None:
+    """The split-phase workflow must not lose what the single-phase one recorded.
+
+    A --preprocess-only run returns before the end-of-run metrics write, and the
+    analysis pass that follows skips preprocessing -- so without this the
+    preprocessing cost of every case would be reported as the cost of skipping it.
+    """
+    import json
+
+    from vdentify.cli import _record_preprocessing_seconds
+
+    output = tmp_path / "analysis"
+    _record_preprocessing_seconds(output, 793.47)
+
+    metrics = json.loads((output / "analysis-metrics.json").read_text())
+    assert metrics["phases"]["preprocessing_seconds"] == 793.47
+
+
+def test_recording_preprocessing_keeps_the_rest_of_the_metrics(
+    tmp_path: Path,
+) -> None:
+    """Merging must not discard metrics an earlier pass already wrote."""
+    import json
+
+    from vdentify.cli import _record_preprocessing_seconds
+
+    output = tmp_path / "analysis"
+    output.mkdir()
+    (output / "analysis-metrics.json").write_text(
+        json.dumps({"model": "m", "phases": {"analysis_seconds": 12.0}}),
+        encoding="utf-8",
+    )
+
+    _record_preprocessing_seconds(output, 5.0)
+
+    metrics = json.loads((output / "analysis-metrics.json").read_text())
+    assert metrics["model"] == "m"
+    assert metrics["phases"]["analysis_seconds"] == 12.0
+    assert metrics["phases"]["preprocessing_seconds"] == 5.0
+
+
+def test_recording_preprocessing_survives_an_unreadable_metrics_file(
+    tmp_path: Path,
+) -> None:
+    """A corrupt file is replaced rather than raised, so preprocessing still reports."""
+    import json
+
+    from vdentify.cli import _record_preprocessing_seconds
+
+    output = tmp_path / "analysis"
+    output.mkdir()
+    (output / "analysis-metrics.json").write_text("{not json", encoding="utf-8")
+
+    _record_preprocessing_seconds(output, 1.5)
+
+    metrics = json.loads((output / "analysis-metrics.json").read_text())
+    assert metrics["phases"]["preprocessing_seconds"] == 1.5
