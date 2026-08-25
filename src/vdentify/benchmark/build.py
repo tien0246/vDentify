@@ -48,6 +48,8 @@ _REPOSITORY_LOCKS: dict[str, threading.Lock] = {}
 _REPOSITORY_LOCKS_GUARD = threading.Lock()
 _IMAGE_LOCKS: dict[str, threading.Lock] = {}
 _IMAGE_LOCKS_GUARD = threading.Lock()
+_BASE_IMAGE_LOCKS: dict[str, threading.Lock] = {}
+_BASE_IMAGE_LOCKS_GUARD = threading.Lock()
 
 
 #: Extra ``build_fuzzers`` arguments that drop fuzzing instrumentation.
@@ -429,6 +431,14 @@ def _image_lock(project: str) -> threading.Lock:
         return _IMAGE_LOCKS.setdefault(project, threading.Lock())
 
 
+def _base_image_lock(base_image: str) -> threading.Lock:
+    # Two projects on different tooling checkouts can share one upstream base
+    # image, so the per-checkout build lock does not serialise the driver
+    # install: one lane would probe the tag while the other was re-pointing it.
+    with _BASE_IMAGE_LOCKS_GUARD:
+        return _BASE_IMAGE_LOCKS.setdefault(base_image, threading.Lock())
+
+
 def _helper_supports_option(helper: Path, command: str, option: str) -> bool:
     completed = subprocess.run(
         ["python3", str(helper), command, "--help"],
@@ -742,13 +752,14 @@ def _build_harness(
             f"{base_image.replace('/', '_').replace(':', '_')}-"
             f"{_standalone_driver_digest()}"
         )
-        if not driver_marker.is_file() or not _image_has_standalone_driver(
-            base_image,
-        ):
-            # Before build_image, which derives from this base -- and before
-            # build_fuzzers, which rebuilds the project image again.
-            _add_standalone_driver(base_image, log_path)
-            driver_marker.touch()
+        with _base_image_lock(base_image):
+            if not driver_marker.is_file() or not _image_has_standalone_driver(
+                base_image,
+            ):
+                # Before build_image, which derives from this base -- and before
+                # build_fuzzers, which rebuilds the project image again.
+                _add_standalone_driver(base_image, log_path)
+                driver_marker.touch()
         marker = tooling / f".vdentify-image-{case.project}-{image_tag}"
         if not marker.is_file():
             _run(
