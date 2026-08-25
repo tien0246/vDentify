@@ -18,7 +18,7 @@ from vdentify.benchmark.build import (
     build_case,
 )
 from vdentify.benchmark.models import BenchmarkCase, BuildRecord, SourceLocation
-from vdentify.benchmark.oracle import BinaryOracle, SectionDigest
+from vdentify.benchmark.oracle import BinaryOracle, FunctionRange, SectionDigest
 from vdentify.benchmark.workspace import BenchmarkWorkspace
 
 
@@ -599,3 +599,91 @@ def test_the_driver_supplies_main_and_nothing_else() -> None:
     assert "__afl" not in driver
     assert "sanitizer_cov" not in driver
     assert "-fsanitize" not in driver
+
+
+def _section() -> SectionDigest:
+    return SectionDigest(
+        name=".text", address=0x1000, size=16, sha256="sha256:" + "1" * 64,
+    )
+
+
+def test_a_deletion_only_patch_maps_one_side_and_is_accepted() -> None:
+    """A patch that only deletes lines has no after-side line to map to.
+
+    curl-006 and curl-008 delete their injected branch: before maps cleanly,
+    after has nothing to map, and the pair was rejected. One side carries the
+    pair because the function it names is present on the other side too.
+    """
+    before = BinaryOracle(
+        role="before",
+        unstripped_sha256="sha256:" + "2" * 64,
+        text=_section(),
+        line_map_size=10,
+        function_covered_path_count=1,
+        changed_functions=("vulnerable_fn",),
+        source_language="c",
+    )
+    after = BinaryOracle(
+        role="after",
+        unstripped_sha256="sha256:" + "3" * 64,
+        text=_section(),
+        line_map_size=10,
+        function_covered_path_count=0,
+        source_language="unknown",
+        functions=(FunctionRange(name="vulnerable_fn", start=0x1000, end=0x1010),),
+    )
+
+    _validate_oracle_pair_provenance(before, after)
+
+
+def test_an_addition_only_patch_maps_the_after_side_and_is_accepted() -> None:
+    """The mirror case: freerdp/vuln_004 adds a bounds check, so only after maps."""
+    before = BinaryOracle(
+        role="before",
+        unstripped_sha256="sha256:" + "2" * 64,
+        text=_section(),
+        line_map_size=10,
+        function_covered_path_count=0,
+        source_language="unknown",
+        functions=(FunctionRange(name="patched_fn", start=0x1000, end=0x1010),),
+    )
+    after = BinaryOracle(
+        role="after",
+        unstripped_sha256="sha256:" + "3" * 64,
+        text=_section(),
+        line_map_size=10,
+        function_covered_path_count=1,
+        changed_functions=("patched_fn",),
+        source_language="c",
+    )
+
+    _validate_oracle_pair_provenance(before, after)
+
+
+def test_one_sided_mapping_is_rejected_when_the_function_is_absent_opposite() -> None:
+    """Without the function on both sides the pair describes different code.
+
+    This is what requiring both sides was protecting against, so relaxing to one
+    side must not accept it.
+    """
+    before = BinaryOracle(
+        role="before",
+        unstripped_sha256="sha256:" + "2" * 64,
+        text=_section(),
+        line_map_size=10,
+        function_covered_path_count=1,
+        changed_functions=("vulnerable_fn",),
+        source_language="c",
+    )
+    after = BinaryOracle(
+        role="after",
+        unstripped_sha256="sha256:" + "3" * 64,
+        text=_section(),
+        line_map_size=10,
+        function_covered_path_count=0,
+        source_language="unknown",
+        functions=(FunctionRange(name="something_else", start=0x1000, end=0x1010),),
+    )
+
+    with pytest.raises(SourceMappingUnsupported, match="provenance is incomplete"):
+        _validate_oracle_pair_provenance(before, after)

@@ -812,7 +812,19 @@ def _validate_oracle_pair_provenance(
     before: BinaryOracle,
     after: BinaryOracle,
 ) -> None:
-    """Require source lines or one exact hunk symbol on each side of a pair."""
+    """Require the pair to identify the patched function on at least one side.
+
+    A patch that only deletes lines has no after-side line to map to, and one
+    that only adds has no before-side line, so demanding that both sides map
+    rejects those patches outright. Measured on this dataset: curl-006 and
+    curl-008 delete their injected branch and mapped ``before`` alone, while
+    freerdp/vuln_004 adds a bounds check and mapped ``after`` alone.
+
+    One side carries the pair only when the function it names also exists on the
+    other side. Without that the two sides describe different code and pairing
+    them says nothing, which is what requiring both sides was protecting
+    against.
+    """
     before_native = (
         before.function_covered_path_count > 0
         and is_native_source_language(before.source_language)
@@ -831,6 +843,16 @@ def _validate_oracle_pair_provenance(
         after_native or shared_symbol_hints
     ):
         return
+    for mapped, other, mapped_native in (
+        (before, after, before_native),
+        (after, before, after_native),
+    ):
+        if not mapped_native:
+            continue
+        if set(mapped.changed_functions) & {
+            function.name for function in other.functions
+        }:
+            return
     msg = (
         "oracle provenance is incomplete: "
         f"before_language={before.source_language}, "

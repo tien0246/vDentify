@@ -765,10 +765,18 @@ def run_analysis(
             "Building compact evidence",
             data=compact_evidence_data,
         ):
+            # Unmatched functions are normally an audit-only extra, but when no
+            # matched function qualifies they are the only signal BinDiff found.
+            # Measured on this dataset: six cases had every matched pair at
+            # similarity 1.0 while carrying one or two unmatched functions, and
+            # discarding those left nothing to analyse at all.
+            audit_unmatched = (
+                audit_all or not prebuilt_diff_result.candidate_functions
+            )
             evidence = build_deterministic_evidence_bundle(
                 mcp.binql_tools,
                 prebuilt_diff_result.candidate_functions,
-                prebuilt_diff_result.unmatched_functions if audit_all else [],
+                prebuilt_diff_result.unmatched_functions if audit_unmatched else [],
                 function_name_map=function_name_map,
             )
             compact_evidence_data.update({

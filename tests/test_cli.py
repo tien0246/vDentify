@@ -460,6 +460,82 @@ class TestRunAnalysisFailFast:
     @patch("vdentify.tools.mcp.create_mcp_connection")
     @patch("vdentify.config.llm_config.load_llm_config")
     @patch("vdentify.config.llm_config.get_config_value", side_effect=_mock_get_config_value)
+    def test_unmatched_functions_are_used_when_nothing_matched_qualifies(
+        self,
+        mock_cfg,
+        mock_load,
+        mock_mcp,
+        mock_diff_build,
+        mock_get_config,
+        mock_probe_tools,
+        mock_evidence_build,
+        tmp_path,
+    ):
+        """Unmatched functions are audit-only until there is nothing else.
+
+        Measured on the benchmark: six cases had every matched pair at similarity
+        1.0 while carrying one or two unmatched functions. Passing those only
+        under --audit-all discarded the single piece of evidence BinDiff found and
+        left the run with no candidate at all.
+        """
+        from vdentify.cli import run_analysis
+        from vdentify.schemas.models import (
+            DiffCheckResult,
+            EvidenceBundle,
+            UnmatchedFunction,
+        )
+
+        (tmp_path / "vuln").mkdir()
+        (tmp_path / "patched").mkdir()
+
+        mock_conn = MagicMock()
+        mock_conn.diff_tools = [
+            SimpleNamespace(name="get_diff_summary"),
+            SimpleNamespace(name="list_matched_functions"),
+            SimpleNamespace(name="list_unmatched_functions"),
+        ]
+        mock_conn.binql_tools = [
+            *_binql_tools(),
+            SimpleNamespace(name="get_callers"),
+            SimpleNamespace(name="get_callees"),
+        ]
+        mock_conn.__enter__ = MagicMock(return_value=mock_conn)
+        mock_conn.__exit__ = MagicMock(return_value=False)
+        mock_mcp.return_value = mock_conn
+
+        unmatched = [
+            UnmatchedFunction(name="only_in_after", address="0x9000", binary="patched"),
+        ]
+        mock_diff_build.return_value = (
+            DiffCheckResult(
+                total_functions=1420,
+                candidate_functions=[],
+                unmatched_functions=unmatched,
+                summary="every matched pair scored 1.0",
+            ),
+            {},
+        )
+        mock_get_config.return_value.llm.resolve_model.return_value = "test-model"
+        mock_evidence_build.return_value = EvidenceBundle(
+            candidates=[], semantic_noops=[],
+        )
+
+        with pytest.raises(RuntimeError):
+            run_analysis(tmp_path)
+
+        # Third positional argument is the unmatched list handed to the bundler.
+        assert mock_evidence_build.call_args.args[2] == unmatched
+
+    @patch("vdentify.tools.codeql_builder.build_deterministic_evidence_bundle")
+    @patch(
+        "vdentify.config.llm_config.probe_model_endpoint",
+        return_value=ModelProbeStatus.REACHABLE,
+    )
+    @patch("vdentify.config.llm_config.get_config")
+    @patch("vdentify.cli.build_deterministic_diff_result_with_name_map_from_mcp")
+    @patch("vdentify.tools.mcp.create_mcp_connection")
+    @patch("vdentify.config.llm_config.load_llm_config")
+    @patch("vdentify.config.llm_config.get_config_value", side_effect=_mock_get_config_value)
     def test_compact_evidence_progress_event_does_not_require_a_scope(
         self,
         mock_cfg,
