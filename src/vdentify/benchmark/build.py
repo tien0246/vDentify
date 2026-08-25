@@ -204,6 +204,40 @@ def _project_base_image(tooling: Path, project: str) -> str:
     raise BuildError(msg)
 
 
+def _image_has_standalone_driver(base_image: str) -> bool:
+    """Report whether ``base_image`` already carries the driver and its script.
+
+    The marker file next to the tooling records that the driver was added, but
+    what it describes lives in Docker: deleting the image -- ``docker image
+    prune`` is enough -- leaves the marker claiming a driver that is gone, and
+    the next build links against a missing $LIB_FUZZING_ENGINE. Measured: three
+    projects failed with "no such file or directory:
+    /usr/lib/libFuzzingEngine.a" after unrelated images were reclaimed. Asking
+    the image costs one short container run and cannot go stale.
+    """
+    probe = subprocess.run(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "--platform",
+            "linux/amd64",
+            "--entrypoint",
+            "test",
+            base_image,
+            "-f",
+            _STANDALONE_DRIVER_ARCHIVE,
+            "-a",
+            "-f",
+            _STANDALONE_DRIVER_LIBRARY,
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return probe.returncode == 0
+
+
 def _add_standalone_driver(base_image: str, log_path: Path) -> None:
     """Compile the standalone entry point into ``base_image``, keeping its tag.
 
@@ -708,7 +742,9 @@ def _build_harness(
             f"{base_image.replace('/', '_').replace(':', '_')}-"
             f"{_standalone_driver_digest()}"
         )
-        if not driver_marker.is_file():
+        if not driver_marker.is_file() or not _image_has_standalone_driver(
+            base_image,
+        ):
             # Before build_image, which derives from this base -- and before
             # build_fuzzers, which rebuilds the project image again.
             _add_standalone_driver(base_image, log_path)

@@ -687,3 +687,85 @@ def test_one_sided_mapping_is_rejected_when_the_function_is_absent_opposite() ->
 
     with pytest.raises(SourceMappingUnsupported, match="provenance is incomplete"):
         _validate_oracle_pair_provenance(before, after)
+
+
+def test_driver_is_re_added_when_the_marker_outlives_the_image(
+    monkeypatch, tmp_path: Path,
+) -> None:
+    """A marker cannot vouch for an image that no longer exists.
+
+    The marker records that the driver was added, but what it describes lives in
+    Docker: `docker image prune` removes the image and leaves the marker behind,
+    and the next build links against a missing $LIB_FUZZING_ENGINE. Three
+    projects failed exactly that way after unrelated images were reclaimed.
+    """
+    workspace = BenchmarkWorkspace(tmp_path / "workspace")
+    workspace.ensure()
+    tooling = tmp_path / "tooling"
+    helper = tooling / "infra" / "helper.py"
+    helper.parent.mkdir(parents=True)
+    helper.touch()
+    dockerfile = tooling / "projects" / "example" / "Dockerfile"
+    dockerfile.parent.mkdir(parents=True)
+    dockerfile.write_text(
+        "FROM ghcr.io/aixcc-finals/base-builder:v1.3.0\nRUN true\n", encoding="utf-8",
+    )
+    source = tmp_path / "source"
+    source.mkdir()
+    case = BenchmarkCase(
+        case_id="a" * 16,
+        challenge_id="b" * 16,
+        kind="vulnerability",
+        project="example",
+        challenge_name="example",
+        repository_url="https://example.invalid/repo.git",
+        challenge_commit="c" * 40,
+        harness="fuzz",
+        fuzz_tooling_url="https://example.invalid/tooling.git",
+        fuzz_tooling_ref="main",
+    )
+
+    # The marker claims the driver is present; the image says otherwise.
+    from vdentify.benchmark import build as build_module
+
+    marker = tooling / (
+        ".vdentify-driver-ghcr.io_aixcc-finals_base-builder_v1.3.0-"
+        f"{build_module._standalone_driver_digest()}"
+    )
+    marker.touch()
+
+    added: list[str] = []
+
+    def run(command, **_kwargs):
+        command_list = list(command)
+        if "build_fuzzers" in command_list:
+            produced = tooling / "build" / "out" / case.project / case.harness
+            produced.parent.mkdir(parents=True, exist_ok=True)
+            produced.write_bytes(b"binary")
+        return SimpleNamespace(stdout="", stderr="", returncode=0)
+
+    monkeypatch.setattr(
+        "vdentify.benchmark.build._ensure_tooling", lambda *_args: tooling,
+    )
+    monkeypatch.setattr(
+        "vdentify.benchmark.build._helper_supports_option", lambda *_args: True,
+    )
+    monkeypatch.setattr("vdentify.benchmark.build._run", run)
+    monkeypatch.setattr(
+        "vdentify.benchmark.build._image_has_standalone_driver", lambda _image: False,
+    )
+    monkeypatch.setattr(
+        "vdentify.benchmark.build._add_standalone_driver",
+        lambda image, _log: added.append(image),
+    )
+
+    _build_harness(
+        workspace,
+        case,
+        source=source,
+        source_key="source",
+        destination=tmp_path / "binary",
+        log_path=tmp_path / "build.log",
+    )
+
+    assert added == ["ghcr.io/aixcc-finals/base-builder:v1.3.0"]
