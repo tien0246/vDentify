@@ -668,12 +668,22 @@ def _select_artifact(
             or oracle.symbol_mapped_functions
         ):
             return artifact
+        # Name the gap the oracle actually found. "functions=0" alone reads the
+        # same whether the file is absent from the binary or present with no
+        # code on the changed lines, and those call for opposite responses.
         failures.append(
             f"{artifact.name}: language={oracle.source_language}, "
             f"functions={len(oracle.changed_functions)}, "
-            f"symbol_hints={len(oracle.symbol_mapped_functions)}",
+            f"symbol_hints={len(oracle.symbol_mapped_functions)}, "
+            f"absent_from_binary={list(oracle.unresolved_paths)}, "
+            f"no_code_on_changed_lines={list(oracle.uncovered_paths)}",
         )
     detail = "; ".join(failures[-8:])
+    if not failures:
+        detail = (
+            f"no ELF artifact found for harness {case.harness!r} "
+            f"in {tooling / 'build' / 'out' / case.project}"
+        )
     raise SourceMappingUnsupported(
         "source locations do not map to a C-family ELF artifact"
         + (f": {detail}" if detail else ""),
