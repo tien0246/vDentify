@@ -31,7 +31,7 @@ data/
 # Benchmark workspace: pinned dataset, built case binaries, oracles, trials
 benchmark-workspace/
 
-# IDA Pro assets (large binaries, symlinked from idapro-docker)
+# IDA installer and licence consumed by the preprocessing image build
 preprocessor/assets
 input/
 

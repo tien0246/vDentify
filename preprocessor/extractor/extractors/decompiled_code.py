@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 
 
 class DecompiledCodeExtractor(BaseExtractor):
-    """Extracts decompiled text, ctree structure, types, and local variables."""
+    """Extracts decompiled text structure, types, and local variables."""
 
     LOCATION_KINDS: ClassVar[dict[int, str]] = {
         ALOC_NONE: "none",

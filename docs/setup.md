@@ -7,7 +7,7 @@
 | Python | ≥ 3.12 (`requires-python`); local dev pins 3.13 via `.python-version` | Runtime |
 | Docker | ≥ 24.0 | Preprocessing container |
 | Docker Compose | ≥ 2.0 | Service orchestration |
-| IDA Pro | 9.3+ | Binary analysis (inside Docker) |
+| IDA | 9.4 Classroom Free, or IDA Pro 9.4 | Binary analysis (inside Docker) |
 | uv | Latest | Python package manager |
 | Bun | 1.3.x (`@types/bun` pins 1.3.9; not enforced at runtime) | OpenTUI runtime, dependency manager, and frontend build |
 
@@ -70,21 +70,25 @@ VDENTIFY_LLM_BASE_URL=https://opencode.ai/zen/go/v1
 VDENTIFY_LLM_API_KEY=replace-with-your-key
 ```
 
-### 5. Set Up IDA Pro Assets
+### 5. Set Up IDA Assets
 
-The Docker preprocessing container requires IDA Pro installation files:
+The Docker preprocessing container installs IDA during the build, so
+`preprocessor/assets/` must hold the Linux installer and the licence that goes
+with it:
 
-```bash
-# Link to your idapro-docker assets directory
-ln -s /path/to/idapro-docker/assets preprocessor/assets
-```
+- `ida-classroom-free_94_x64linux.run` - the Linux installer, under the name it
+  was downloaded under: `hcli` reads the product and version out of the
+  filename, and rejects a renamed installer
+- `idapro.hexlic` - the licence downloaded from your Hex-Rays portal, renamed
+  to exactly this name because that is the name IDA looks for
 
-The `preprocessor/assets/` directory must contain:
-- `ida-pro_93_x64linux.run` - IDA Pro 9.3 Linux installer
-- `keygen.py` - License key generator
+The licence needs the Hex-Rays decompiler add-ons (`HEXCX86`, `HEXCX64`,
+`HEXCARM`, `HEXCARM64` on a Classroom Free licence): pseudocode extraction fails
+without them. IDA Classroom Free carries them and is enough for the pipeline.
 
-> **Note:** The `preprocessor/assets` symlink is gitignored. The image runs
-> `keygen.py` during build and does not mount or copy a host license file.
+> **Note:** `preprocessor/assets` is gitignored, so the installer and the
+> licence stay out of the repository. The build installs IDA unattended, and the
+> licence is baked into the image rather than mounted from the host at run time.
 
 ### 6. Build Docker Images
 
@@ -171,7 +175,7 @@ Three Docker images are used:
 
 ```
 Stage 1: base              → python:3.13-slim + system deps
-Stage 2: ida-installer     → IDA Pro 9.3 via hcli from preprocessor/assets
+Stage 2: ida-installer     → IDA 9.4 unattended install via hcli from preprocessor/assets
 Stage 3: bindiff-installer → BinDiff 8 CLI (.deb)
 Stage 4: codeql-installer  → CodeQL CLI v2.25.0 (alpine)
 Stage 5: final             → Combines all tools + pipeline code

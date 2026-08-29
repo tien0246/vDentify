@@ -118,12 +118,6 @@ def test_investigation_task_keeps_ambiguous_families_evidence_driven():
 
 
 def test_investigation_task_starts_with_the_changed_pseudocode():
-    """The seed is a paired pseudocode diff, and another representation is earned.
-
-    It used to be a ctree operation list under ``structured_diff_hunks``. The field and
-    the representation both changed; what has to survive is that the task starts from
-    the changed lines and asks for anything further only to close a named gap.
-    """
     from vdentify.agents.crew import INVESTIGATION_TASK_TEMPLATE
 
     template = " ".join(INVESTIGATION_TASK_TEMPLATE.lower().split())
@@ -1629,6 +1623,32 @@ def test_the_investigation_analyst_receives_the_binql_tools(monkeypatch):
         "invoke_function",
         "load_analysis_procedure",
     ]
+
+
+def test_the_classifier_is_given_no_tools_at_all(monkeypatch):
+    """The stage that must not acquire evidence is given nothing to call.
+
+    It briefly carried the typed finalization channel, which is not an evidence tool
+    but is still a tool: it put a tool-calling surface on an agent whose whole reason
+    for existing is that it has none, and the separation then needed a paragraph
+    explaining that the one tool did not count. The typed answer arrives through the
+    task's ``output_pydantic``, and the guardrail transcribes or re-prompts one that
+    does not parse, which is how the report writer has always worked.
+    """
+    from vdentify.agents.crew import create_candidate_classification_crew
+    from vdentify.schemas.models import CandidateInvestigation
+
+    _stub_agent_construction(monkeypatch)
+
+    crew, task = create_candidate_classification_crew(
+        _plain_candidate(),
+        CandidateInvestigation(conclusion="unresolved"),
+        cwe_reference="CWE-787: Out-of-bounds Write",
+    )
+
+    assert crew.agents[0].tools == []
+    assert task.output_pydantic.__name__ == "CandidateClassification"
+    assert task.guardrail is not None
 
 
 def test_structured_finalization_tool_returns_the_typed_answer_directly():

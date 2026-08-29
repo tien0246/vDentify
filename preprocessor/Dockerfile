@@ -17,22 +17,28 @@ RUN apt-get update && \
     libmagic1 \
     && rm -rf /var/lib/apt/lists/*
 
-# ─── Stage 1: Install IDA Pro via hcli ──────────────────────────────────
+# ─── Stage 1: Install IDA ──────────────────────────────────────────────
 FROM base AS ida-installer
 
 ARG IDA_INSTALL_DIR=/opt/ida
 
-RUN curl -LsSf https://hcli.docs.hex-rays.com/install | sh
-RUN mv /root/.local/bin/hcli /usr/local/bin/
+RUN curl -LsSf https://hcli.docs.hex-rays.com/install | sh && \
+    mv /root/.local/bin/hcli /usr/local/bin/
 
-WORKDIR /tmp
-COPY preprocessor/assets ./
+# hcli drives the installer unattended, activates idalib so `import idapro`
+# binds to this install, and records acceptance of the licence terms in the IDA
+# registry -- IDA refuses to start headless until that entry is there, and the
+# prompt that writes it cannot be answered during a build. hcli reads the
+# version out of the installer's own filename, so the asset keeps the name it
+# was downloaded under. IDA reads the licence itself from the IDA user
+# directory, which the final stage copies alongside the install.
+COPY preprocessor/assets/ida-classroom-free_94_x64linux.run /tmp/
+COPY preprocessor/assets/idapro.hexlic /root/.idapro/idapro.hexlic
 RUN hcli --disable-updates ida install \
     --install-dir ${IDA_INSTALL_DIR} \
-    --yes /tmp/ida-pro_93_x64linux.run && \
-    mkdir -p /root/.idapro && cp /tmp/keygen.py ${IDA_INSTALL_DIR}/keygen.py && \
-    rm -rf /tmp/* /root/.cache/* && \
-    cd ${IDA_INSTALL_DIR} && python3 keygen.py && rm keygen.py
+    --accept-eula \
+    --yes /tmp/ida-classroom-free_94_x64linux.run && \
+    rm -rf /tmp/* /root/.cache/*
 
 # ─── Stage 2: Install BinDiff CLI ──────────────────────────────────────
 FROM base AS bindiff-installer
@@ -61,11 +67,11 @@ FROM base AS final
 
 ARG IDA_INSTALL_DIR=/opt/ida
 
-# Copy IDA Pro installation + license
+# Copy the IDA install and the licence that activates it
 COPY --from=ida-installer ${IDA_INSTALL_DIR} ${IDA_INSTALL_DIR}
 COPY --from=ida-installer /root/.idapro /root/.idapro
 
-# Install the BinExport plugin built for the bundled IDA 9.3 SDK.
+# Install the BinExport plugin built for the bundled IDA SDK.
 COPY preprocessor/plugins/binexport/binexport12_ida64.so \
     ${IDA_INSTALL_DIR}/plugins/binexport12_ida64.so
 
@@ -83,7 +89,9 @@ ENV TVHEADLESS=1
 
 # Install the native IDA Python bindings required by ida-domain. TRAP extraction
 # and the BinExport plugin share one active IDA database session per input.
-RUN cd ${IDA_INSTALL_DIR}/idalib/python && pip install --no-cache-dir . && \
+# hcli already pointed the bindings at this install, so only the wheel IDA
+# ships still has to be installed.
+RUN pip install --no-cache-dir ${IDA_INSTALL_DIR}/idalib/python/idapro-*.whl && \
     pip install --no-cache-dir packaging typing-extensions && \
     pip install --no-cache-dir --no-deps ida-domain==0.5.0
 

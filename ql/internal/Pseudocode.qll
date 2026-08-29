@@ -1,5 +1,3 @@
-/** Decompiled ctree nodes, types, variables, and structural relations. */
-
 private import internal.Files as Files
 private import internal.Assembly as Assembly
 

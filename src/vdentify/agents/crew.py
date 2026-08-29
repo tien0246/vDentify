@@ -958,11 +958,23 @@ def create_candidate_classification_crew(
     from vdentify.agents.candidate_analyst import create_candidate_classifier
     from vdentify.schemas.models import CandidateClassification
 
+    # No tools at all, not even the typed finalization channel. That channel exists
+    # for an agent that is already tool-calling, where a provider may submit the task
+    # result as a native call and CrewAI would otherwise answer "Tool not found" and
+    # spend a turn asking again. This stage has nothing to call, so advertising one
+    # tool creates the tool-calling surface the channel was compensating for. The
+    # report writer has run this way from the start: the typed answer arrives through
+    # the task's output_pydantic, and the guardrail below transcribes or re-prompts an
+    # answer that does not parse.
+    #
+    # It also removes a discrepancy a reader would have to be talked out of. The
+    # separation this stage rests on is that it cannot acquire evidence, and "no tools"
+    # states that without a footnote explaining that the one tool is not an evidence
+    # tool.
     classifier = create_candidate_classifier(
         max_iter=_agent_max_iterations(),
         verbose=_agent_verbose(),
     )
-    classifier.tools = [_structured_finalization_tool(CandidateClassification)]
     recorded_labels = hypothesis_labels(
         [
             hypothesis

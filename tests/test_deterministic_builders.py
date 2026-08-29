@@ -327,10 +327,6 @@ class TestCompactEvidenceBatch:
 
         assert calls == 1
         assert result["status"] == "success"
-        # The rendered-pseudocode diff is no longer produced. It restated the same
-        # delta as the CTree diff in twice the lines while carrying the decompiler's
-        # unstable variable spelling, which a structural comparison can normalize
-        # and a text comparison cannot.
         assert "diff_hunks" not in result["candidates"][0]
         assert "has_more_diff_hunks" not in result["candidates"][0]
         assert "decompiled_code" not in result["candidates"][0]["before"]
@@ -1882,8 +1878,6 @@ class TestAssemblyDiffRequestBound:
 
 
 class TestStructuredDiffLocalRenaming:
-    """The CTree diff must survive the decompiler renumbering its locals."""
-
     @staticmethod
     def _operation(index: int, address: str, locals_: list[str], shape: str) -> dict:
         """Build one operation whose canonical form carries the given local indices."""

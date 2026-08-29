@@ -21,7 +21,7 @@ The preprocessor uses a **5-stage multi-stage build** to minimize the final imag
 | Stage | Base | Purpose |
 |-------|------|---------|
 | `base` | `python:3.13-slim` | System dependencies |
-| `ida-installer` | `base` | IDA Pro 9.3 installation |
+| `ida-installer` | `base` | IDA 9.4 installation |
 | `bindiff-installer` | `base` | BinDiff installation |
 | `codeql-installer` | `alpine` | CodeQL CLI v2.25.0 download |
 | `final` | `base` | Combines IDA + BinDiff + CodeQL + Python pipeline |
@@ -45,12 +45,14 @@ Place in `preprocessor/assets/`:
 
 | File | Description |
 |------|-------------|
-| `ida-pro_93_x64linux.run` | IDA Pro 9.3 Linux installer |
-| `keygen.py` | License key generator |
+| `ida-classroom-free_94_x64linux.run` | IDA 9.4 Linux installer, under its downloaded name |
+| `idapro.hexlic` | Hex-Rays licence, under the name IDA looks for |
 
-> Typically `preprocessor/assets` is a symlink to `../idapro-docker/assets`.
-> The redistributable BinExport plugin is tracked separately under
-> `preprocessor/plugins/binexport/` with its license and build provenance.
+> `preprocessor/assets` is gitignored, so neither file is tracked. The licence
+> must include the Hex-Rays decompiler add-ons, since pseudocode extraction
+> depends on them. The redistributable BinExport plugin is tracked separately
+> under `preprocessor/plugins/binexport/` with its license and build
+> provenance.
 
 ---
 

@@ -11,7 +11,7 @@ Application code lives in `src/vdentify/`; extraction is in `preprocessor/`, and
 - Prefer explicit typed APIs and concrete contracts. Do not add `hasattr`/`isinstance` fallback chains unless handling an unavoidable external boundary; document why when used.
 - Do not create schema entities, QL classes, fields, or `toString()` methods without extracted data and a query use case. Keep identities unique, normalize relationships, avoid duplicate keys, and hide internal state.
 - Update extractor code, TRAP output, `binary.dbscheme`, `Binary.qll`, queries, and tests together when changing the database contract.
-- Preserve the Docker `keygen.py` flow. Do not copy, mount, or require host IDA licenses. Do not add filename-specific artifact skips; clean unwanted files separately.
+- Install IDA and its licence inside the preprocessing image from `preprocessor/assets/`. Do not mount or require a host IDA installation at run time. Do not add filename-specific artifact skips; clean unwanted files separately.
 - Keep runtime settings and credentials in the ignored `.env` file; update `.env.example` when adding a setting.
 - Distinguish agent output errors from pipeline limitations. Static call edges do not prove taint flow, exploitability, or runtime impact.
 - Avoid overengineering, solve the immediate, concrete requirement without building speculative abstractions, unnecessary wrapper layers, generic plugin architectures, or premature performance optimizations.
