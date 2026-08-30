@@ -1,5 +1,5 @@
 import type { FindingView } from "../report"
-import { confidenceColor, severityColor, theme } from "../theme"
+import { analysisStatusColor, confidenceColor, theme } from "../theme"
 
 export interface FindingCardProps {
   index: number
@@ -14,24 +14,16 @@ function callChainLine(finding: FindingView): string {
   return finding.callChain.join("  →  ")
 }
 
-function sourceSinkLine(finding: FindingView): string {
-  const parts: string[] = []
-  if (finding.sourceFunction) parts.push(`source: ${finding.sourceFunction}`)
-  if (finding.sinkFunction) parts.push(`sink: ${finding.sinkFunction}`)
-  return parts.join("   ")
-}
-
 function vectorsLine(finding: FindingView): string {
   return finding.attackVectors.join(", ")
 }
 
 export function FindingCard(props: FindingCardProps) {
-  const color = () => severityColor(props.finding.severity)
+  const color = () => analysisStatusColor(props.finding.analysisStatus)
   const identity = () => identityPrefix(props.finding)
   const hasFeature = () => Boolean(props.finding.featureContext)
   const hasRootCause = () => Boolean(props.finding.rootCause)
   const chain = () => callChainLine(props.finding)
-  const sourceSink = () => sourceSinkLine(props.finding)
   const hasExploit = () => Boolean(props.finding.exploitability) || props.finding.attackVectors.length > 0
   const vectors = () => vectorsLine(props.finding)
   const patch = () => props.finding.patchDescription
@@ -55,7 +47,7 @@ export function FindingCard(props: FindingCardProps) {
           }`}
         </text>
         <text fg={color()}>
-          {`${props.finding.severity.toUpperCase()} · ${props.finding.analysisStatus}`}
+          {props.finding.analysisStatus}
         </text>
       </box>
       <box flexDirection="row" visible={identity().length > 0}>
@@ -79,9 +71,6 @@ export function FindingCard(props: FindingCardProps) {
       </text>
       <text visible={chain().length > 0} fg={theme.info}>
         {chain()}
-      </text>
-      <text visible={sourceSink().length > 0} fg={theme.textMuted}>
-        {sourceSink()}
       </text>
 
       <text visible={hasExploit()} fg={theme.accent}>

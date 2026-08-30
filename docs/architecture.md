@@ -58,7 +58,7 @@ INPUT: V_vuln + V_patched (ELF x86_64 binaries)
 │     Output: CandidateInvestigation                   │
 │         │                                            │
 │  ④ Classification Agent (LLM, scoped CWE) ──────→    │
-│     Findings + CWE + qualitative severity            │
+│     Findings + CWE, ranked by evidence               │
 │     Output: CandidateAssessment                      │
 │                                                      │
 │  OPTIONAL FRONTIER EXPANSION (default 0):            │

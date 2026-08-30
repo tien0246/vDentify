@@ -13,7 +13,6 @@ from vdentify.schemas.models import (
     CandidateFunction,
     DiffCheckResult,
     PatchDescription,
-    SeverityLevel,
     VulnAnalysisResult,
     VulnerabilityFinding,
     VulnerabilityReport,
@@ -66,7 +65,6 @@ class TestModelChain:
                         "Parser allows unbounded recursion depth when "
                         "processing nested expressions"
                     ),
-                    severity=SeverityLevel.HIGH,
                     exploitability="Remote DoS via crafted Lua script with deep nesting",
                     attack_vectors=["Lua EVAL command", "Script file upload"],
                     confidence=0.85,
@@ -108,7 +106,6 @@ class TestModelChain:
                         what_changed="Added depth limit check in parser loop",
                         how_it_fixes="Prevents stack overflow by limiting recursion to 200 levels",
                     ),
-                    severity=finding.severity,
                     exploitability=finding.exploitability,
                     attack_vectors=finding.attack_vectors,
                     call_chain=finding.call_chain,

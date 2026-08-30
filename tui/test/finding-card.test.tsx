@@ -13,8 +13,7 @@ afterEach(() => {
 
 function baseFinding(confidence: number): FindingView {
   return {
-    severity: "high",
-    verified: true,
+    analysisStatus: "supported",
     functionName: "parse_packet",
     callChain: [],
     attackVectors: [],

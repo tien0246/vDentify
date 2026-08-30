@@ -26,7 +26,7 @@ INPUT ARTIFACTS:
 {diff_check_json}
 
 CONSTRAINTS:
-• Never invent findings, addresses, CWE IDs, severity, or attack vectors.
+• Never invent findings, addresses, CWE IDs, or attack vectors.
 • Preserve the classified values from VulnAnalysisResult. Candidate-level CWE and
   vulnerability wording may have been refined by that classification stage.
 • If uncertainty exists, phrase it explicitly in assessment and risk text.
@@ -39,7 +39,7 @@ REPORT STRUCTURE:
 1. EXECUTIVE SUMMARY (executive_summary):
    Write 3-5 sentences covering:
    • How many functions were analyzed and how many security-relevant changes found
-   • The most severe vulnerability type and qualitative severity
+   • The most consequential vulnerability type found
    • Overall risk level (Critical/High/Medium/Low)
    • One-sentence recommendation
 
@@ -71,7 +71,7 @@ so never describe it as demonstrated taint.
 
 4. RISK ASSESSMENT (overall_risk_assessment):
    Provide a holistic risk evaluation:
-   • Aggregate severity from analysis_status=supported findings
+   • Aggregate impact across analysis_status=supported findings
    • Discuss analysis_status=unresolved findings and their evidence gaps separately
    • Assess whether vulnerabilities can be chained for greater impact
    • Consider the attack surface (remote vs local, authenticated vs unauth)
@@ -91,7 +91,7 @@ so never describe it as demonstrated taint.
 
 DATA INTEGRITY RULES:
 • NEVER fabricate data that wasn't provided by upstream agents
-• Function names, addresses, CWE IDs, severity, and analysis_status MUST exactly \
+• Function names, addresses, CWE IDs, and analysis_status MUST exactly \
   match the VulnAnalysisResult findings
 • If the Vuln Analysis Agent found 0 vulnerabilities, the report should reflect \
   that with total_findings=0 and an appropriate executive summary

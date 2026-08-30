@@ -126,8 +126,8 @@ host. Do not commit `tui/dist/` or a platform-specific compiled executable.
 ### Writing New Tests
 
 `vdentify.schemas.models` imports nothing beyond Pydantic, so schema tests need no
-agent or MCP setup. Construct findings with an explicit qualitative `severity` and
-assert the field whose contract the test exercises.
+agent or MCP setup. Construct a finding with only its required fields and assert the
+field whose contract the test exercises.
 
 
 ---

@@ -9,7 +9,6 @@ from vdentify.schemas.models import (
     CandidateState,
     DiffCheckResult,
     PatchDescription,
-    SeverityLevel,
     StaticEvidenceStep,
     VulnAnalysisResult,
     VulnerabilityFinding,
@@ -218,15 +217,6 @@ class TestDiffCheckResult:
         assert result.unmatched_functions[1].binary == "vulnerable"
 
 
-class TestSeverityLevel:
-    def test_values(self):
-        assert SeverityLevel.CRITICAL == "critical"
-        assert SeverityLevel.HIGH == "high"
-        assert SeverityLevel.MEDIUM == "medium"
-        assert SeverityLevel.LOW == "low"
-        assert SeverityLevel.INFO == "info"
-
-
 class TestVulnerabilityFinding:
     def test_valid_finding(self):
         finding = VulnerabilityFinding(
@@ -235,12 +225,10 @@ class TestVulnerabilityFinding:
             vulnerability_type="Buffer Overflow",
             cwe_id="CWE-120",
             root_cause="Missing length validation on user input",
-            severity=SeverityLevel.HIGH,
             exploitability="Remote code execution via crafted network packet",
             attack_vectors=["Network", "Adjacent Network"],
             confidence=0.92,
         )
-        assert finding.severity == SeverityLevel.HIGH
         assert len(finding.attack_vectors) == 2
 
 
@@ -251,7 +239,6 @@ class TestVulnerabilityFinding:
             vulnerability_type="Use-After-Free",
             cwe_id="CWE-416",
             root_cause="The object is not rooted while allocation can trigger collection.",
-            severity=SeverityLevel.HIGH,
             exploitability="A collected object can be dereferenced by the parser.",
             attack_vectors=["Crafted parser input"],
             confidence=0.9,
@@ -292,6 +279,21 @@ class TestVulnerabilityFinding:
         } & set(VulnerabilityFinding.model_fields)
         assert "call_chain" in VulnerabilityFinding.model_fields
 
+    def test_no_field_ranks_a_finding_on_an_axis_the_run_never_measures(self):
+        """Severity was a free-text guess the model made with no rubric.
+
+        Nothing downstream read it: benchmark scoring never referenced it, no gate
+        branched on it, and the terminal formatter folded ``info`` into ``low``.
+        ``analysis_status`` carries the finding-level judgement instead. It copies
+        the hypothesis's ``evidence_status``, which
+        :meth:`WeaknessHypothesis.supported_status_requires_a_complete_claim` forces
+        to "unresolved" whenever the hypothesis still lists something missing, so it
+        is tied to stated evidence gaps rather than to an unanchored ranking.
+        """
+        assert "severity" not in VulnerabilityFinding.model_fields
+        assert "severity" not in VulnerabilityReportEntry.model_fields
+        assert "analysis_status" in VulnerabilityFinding.model_fields
+
     def test_confidence_bounds(self):
         with pytest.raises(ValidationError):
             VulnerabilityFinding(
@@ -300,7 +302,6 @@ class TestVulnerabilityFinding:
                 vulnerability_type="t",
                 cwe_id="CWE-0",
                 root_cause="r",
-                severity=SeverityLevel.LOW,
                 exploitability="e",
                 attack_vectors=[],
                 confidence=1.5,  # out of range
@@ -330,7 +331,6 @@ class TestVulnerabilityReport:
                         what_changed="Added length validation before memcpy",
                         how_it_fixes="Ensures copy size never exceeds buffer capacity",
                     ),
-                    severity=SeverityLevel.HIGH,
                     exploitability="Remote code execution via crafted packet",
                     attack_vectors=["Network"],
                 ),
@@ -380,7 +380,6 @@ class TestVulnAnalysisResult:
                     vulnerability_type="Use-After-Free",
                     cwe_id="CWE-416",
                     root_cause="Object freed then accessed via dangling pointer",
-                    severity=SeverityLevel.CRITICAL,
                     exploitability="Remote code execution",
                     attack_vectors=["Network"],
                     confidence=0.95,
@@ -388,7 +387,7 @@ class TestVulnAnalysisResult:
             ],
         )
         assert len(result.findings) == 1
-        assert result.findings[0].severity == SeverityLevel.CRITICAL
+        assert result.findings[0].cwe_id == "CWE-416"
 
 
 class TestPatchDescription:
@@ -417,11 +416,10 @@ class TestVulnerabilityReportEntry:
                 what_changed="Added overflow check",
                 how_it_fixes="Returns error on overflow",
             ),
-            severity=SeverityLevel.MEDIUM,
             exploitability="DoS via crafted input",
             attack_vectors=["Local"],
         )
-        assert entry.severity == SeverityLevel.MEDIUM
+        assert entry.cwe_id == "CWE-190"
 
 
 class TestFieldValidation:
@@ -436,7 +434,6 @@ class TestFieldValidation:
                 vulnerability_type="Buffer Overflow",
                 cwe_id="120",  # missing CWE- prefix
                 root_cause="Missing bounds check on buffer input",
-                severity=SeverityLevel.HIGH,
                 exploitability="Remote code execution possible",
                 attack_vectors=["Network"],
                 confidence=0.9,
@@ -450,7 +447,6 @@ class TestFieldValidation:
                 vulnerability_type="Buffer Overflow",
                 cwe_id="CWE-abc",  # non-numeric
                 root_cause="Missing bounds check on buffer input",
-                severity=SeverityLevel.HIGH,
                 exploitability="Remote code execution possible",
                 attack_vectors=["Network"],
                 confidence=0.9,
@@ -465,7 +461,6 @@ class TestFieldValidation:
                 vulnerability_type="Buffer Overflow",
                 cwe_id=cwe,
                 root_cause="Missing bounds check on buffer input",
-                severity=SeverityLevel.LOW,
                 exploitability="Denial of service via crash",
                 attack_vectors=["Local"],
                 confidence=0.5,
@@ -480,7 +475,6 @@ class TestFieldValidation:
                 vulnerability_type="Buffer Overflow",
                 cwe_id="CWE-120",
                 root_cause="short",  # < 10 chars
-                severity=SeverityLevel.HIGH,
                 exploitability="Remote code execution possible",
                 attack_vectors=["Network"],
                 confidence=0.9,
@@ -493,7 +487,6 @@ class TestFieldValidation:
             vulnerability_type="Buffer Overflow",
             cwe_id="CWE-120",
             root_cause="Missing bounds check on buffer input",
-            severity=SeverityLevel.HIGH,
             exploitability="Not established from available static evidence.",
             attack_vectors=[],
             confidence=0.9,
@@ -524,7 +517,6 @@ class TestFieldValidation:
                     what_changed="Added check",
                     how_it_fixes="Prevents overflow",
                 ),
-                severity=SeverityLevel.HIGH,
                 exploitability="Remote code execution possible",
                 attack_vectors=["Network"],
             )

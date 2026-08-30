@@ -13,34 +13,32 @@ from rich.text import Text
 
 # ── Colour palette ──────────────────────────────────────────────────────
 
-SEVERITY_COLORS = {
-    "critical": "bold bright_red",
-    "high": "red",
-    "medium": "yellow",
-    "low": "green",
-    "info": "bright_blue",
+# ``analysis_status`` copies the classified hypothesis's ``evidence_status``, which
+# a validator forces to "unresolved" whenever the hypothesis still lists anything
+# missing. It is the finding-level judgement tied to stated evidence gaps, so it
+# drives the colour channel.
+STATUS_COLORS = {
+    "supported": "green",
+    "unresolved": "yellow",
 }
 
-SEVERITY_ICONS = {
-    "critical": "🔴",
-    "high": "🟠",
-    "medium": "🟡",
-    "low": "🟢",
-    "info": "🔵",
+STATUS_ICONS = {
+    "supported": "🟢",
+    "unresolved": "🟡",
 }
 
 
-def _sev(raw: str | dict) -> str:
-    """Normalise severity to a lowercase string."""
+def _status(raw: str | dict) -> str:
+    """Normalise an analysis status to a lowercase string."""
     if isinstance(raw, dict):
-        return str(raw.get("value", "info")).lower()
+        return str(raw.get("value", "unresolved")).lower()
     return str(raw).lower()
 
 
-def _badge(severity: str) -> Text:
-    style = SEVERITY_COLORS.get(severity, "white")
-    icon = SEVERITY_ICONS.get(severity, "⚪")
-    return Text(f" {icon} {severity.upper()} ", style=f"{style} reverse")
+def _badge(status: str) -> Text:
+    style = STATUS_COLORS.get(status, "white")
+    icon = STATUS_ICONS.get(status, "⚪")
+    return Text(f" {icon} {status.upper()} ", style=f"{style} reverse")
 
 
 def _confidence_bar(value: float, width: int = 10) -> Text:
@@ -133,22 +131,6 @@ def _render_header(console: Console, data: dict, elapsed: float | None) -> None:
         )
         if dropped := data.get("unrenderable_findings", 0):
             meta_cols.append(f"[red]{dropped} not displayable[/red]")
-        sevs = [_sev(f.get("severity", "info")) for f in supported]
-        crit = sevs.count("critical")
-        high = sevs.count("high")
-        med = sevs.count("medium")
-        low = sevs.count("low") + sevs.count("info")
-        parts = []
-        if crit:
-            parts.append(f"[bold bright_red]{crit} critical[/bold bright_red]")
-        if high:
-            parts.append(f"[red]{high} high[/red]")
-        if med:
-            parts.append(f"[yellow]{med} medium[/yellow]")
-        if low:
-            parts.append(f"[green]{low} low[/green]")
-        if parts:
-            meta_cols.append(" · ".join(parts))
     if elapsed:
         meta_cols.append(f"[dim]{elapsed:.1f}s[/dim]")
 
@@ -217,15 +199,14 @@ def _render_findings_table(console: Console, findings: list[dict], title: str) -
         padding=(0, 1),
     )
     table.add_column("#", style="dim", width=3, justify="center")
-    table.add_column("Severity", width=12, justify="center")
+    table.add_column("Status", width=14, justify="center")
     table.add_column("Function", style="bright_cyan", min_width=18)
     table.add_column("Vulnerability", min_width=18)
     table.add_column("CWE", width=10, justify="center")
     table.add_column("Confidence", width=16, justify="center")
 
     for i, f in enumerate(findings, 1):
-        sev = _sev(f.get("severity", "info"))
-        badge = _badge(sev)
+        badge = _badge(_status(f.get("analysis_status", "unresolved")))
 
         conf = f.get("confidence")
         if isinstance(conf, (int, float)):
@@ -276,9 +257,9 @@ def _cwe_chain_row(chain: Any) -> str:
 
 
 def _render_finding_detail(console: Console, i: int, f: dict) -> None:
-    sev = _sev(f.get("severity", "info"))
-    color = SEVERITY_COLORS.get(sev, "white")
-    icon = SEVERITY_ICONS.get(sev, "⚪")
+    status = _status(f.get("analysis_status", "unresolved"))
+    color = STATUS_COLORS.get(status, "white")
+    icon = STATUS_ICONS.get(status, "⚪")
     func = f.get("function_name", "?")
     vuln = f.get("vulnerability_type", "")
     addr = f.get("function_address", "")

@@ -368,19 +368,6 @@ class StaticEvidenceStep(BaseModel):
 # --- Vulnerability Analysis Agent Output ---
 
 
-class SeverityLevel(StrEnum):
-    """Qualitative severity levels for an evidence-backed finding."""
-
-    CRITICAL = "critical"
-    HIGH = "high"
-    MEDIUM = "medium"
-    LOW = "low"
-    INFO = "info"
-
-    def __str__(self) -> str:
-        return self.value
-
-
 class WeaknessHypothesis(HypothesisRevision):
     """Current evidence-derived weakness hypothesis awaiting taxonomy comparison."""
 
@@ -545,7 +532,6 @@ class VulnerabilityFinding(BaseModel):
         min_length=10,
         description="Specific coding error enabling the vulnerability",
     )
-    severity: SeverityLevel
     exploitability: str = Field(
         min_length=5,
         description="Demonstrated effect, feasible primitive, and remaining uncertainty",
@@ -887,7 +873,6 @@ class VulnerabilityReportEntry(BaseModel):
     cwe_id: str
     root_cause: str = Field(min_length=10)
     patch_description: PatchDescription
-    severity: SeverityLevel
     exploitability: str = Field(min_length=5)
     attack_vectors: list[str] = Field(default_factory=list)
     call_chain: list[str] = Field(

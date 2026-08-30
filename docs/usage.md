@@ -259,12 +259,11 @@ When `--output-json` is specified, the report is written as structured JSON:
         "what_changed": "Added recursive normalization loop...",
         "how_it_fixes": "Ensures all /../ sequences are resolved..."
       },
-      "severity": "critical",
       "exploitability": "Remote code execution via crafted URI",
       "attack_vectors": ["HTTP request with path traversal"]
     }
   ],
-  "overall_risk_assessment": "Critical severity...",
+  "overall_risk_assessment": "Critical risk...",
   "recommendations": ["Update to patched version immediately"]
 }
 ```

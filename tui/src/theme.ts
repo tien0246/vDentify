@@ -119,18 +119,8 @@ export function statusMark(status: string): string {
   return "○"
 }
 
-export function severityColor(severity: string): string {
-  switch (severity) {
-    case "critical":
-    case "high":
-      return theme.error
-    case "medium":
-      return theme.warning
-    case "low":
-      return theme.success
-    default:
-      return theme.info
-  }
+export function analysisStatusColor(status: string): string {
+  return status === "supported" ? theme.success : theme.warning
 }
 
 export function confidenceColor(value: number): string {

@@ -30,11 +30,8 @@ test("renders a full VulnerabilityReport as formatted panels, not raw JSON", asy
                   cwe_id: "CWE-787",
                   root_cause: "Missing length check before memcpy.",
                   patch_description: { what_changed: "Added bounds check", how_it_fixes: "Prevents overflow" },
-                  severity: "critical",
                   exploitability: "Remotely exploitable via crafted input.",
                   attack_vectors: ["network"],
-                  source_function: "recv_packet",
-                  sink_function: "memcpy",
                   call_chain: ["recv_packet", "parse_record", "memcpy"],
                   confidence: 0.9,
                   feature_context: "packet parsing",
@@ -53,14 +50,14 @@ test("renders a full VulnerabilityReport as formatted panels, not raw JSON", asy
   expect(frame).toContain("Executive Summary")
   expect(frame).toContain("parse_record")
   expect(frame).toContain("Buffer Overflow")
-  expect(frame).toContain("CRITICAL")
+  expect(frame).toContain("unresolved")
   expect(frame).toContain("Root cause")
   expect(frame).toContain("Call chain")
   expect(frame).toContain("Patch description")
   expect(frame).not.toContain('{"executive_summary"')
 })
 
-test("shows finding and severity counts", async () => {
+test("shows finding counts by analysis status", async () => {
   const setup = await testRender(
     () => (
       <OutputView
@@ -72,7 +69,6 @@ test("shows finding and severity counts", async () => {
               findings: [
                 {
                   function_name: "parse_record",
-                  severity: "high",
                   call_chain: [],
                   attack_vectors: [],
                 },
@@ -89,7 +85,6 @@ test("shows finding and severity counts", async () => {
   const frame = setup.captureCharFrame()
   expect(frame).toContain("0 supported")
   expect(frame).toContain("1 unresolved")
-  expect(frame).toContain("1 high")
 })
 
 test("does not present unresolved hypotheses as a clean result", async () => {
@@ -128,8 +123,8 @@ test("extracts only the selected candidate's findings from the shared checkpoint
             path: "analysis-state.json",
             value: {
               assessments: {
-                "candidate-a": { findings: [{ function_name: "fn_a", severity: "high" }] },
-                "candidate-b": { findings: [{ function_name: "fn_b", severity: "low" }] },
+                "candidate-a": { findings: [{ function_name: "fn_a" }] },
+                "candidate-b": { findings: [{ function_name: "fn_b" }] },
               },
             },
           },
@@ -149,7 +144,7 @@ test("extracts only the selected candidate's findings from the shared checkpoint
 test("renders the candidate's investigation conclusion as formatted panels, not raw JSON", async () => {
   // Matches a real investigation-state.json: entries keyed by contract digest
   // (not candidate id), each holding the LLM's own per-function analysis
-  // before classification assigns a CWE/severity.
+  // before classification assigns a CWE.
   const setup = await testRender(
     () => (
       <OutputView

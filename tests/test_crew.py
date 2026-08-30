@@ -888,7 +888,6 @@ class TestTaskCompletionCallback:
 
 def _report_finding(function_name: str, function_address: str):
     from vdentify.schemas.models import (
-        SeverityLevel,
         VulnerabilityFinding,
     )
 
@@ -899,7 +898,6 @@ def _report_finding(function_name: str, function_address: str):
         vulnerability_type="Buffer Overflow",
         cwe_id="CWE-120",
         root_cause="A caller-controlled length reaches a fixed-size copy.",
-        severity=SeverityLevel.MEDIUM,
         exploitability="An oversized argument terminates the process.",
         attack_vectors=["Oversized command-line argument"],
         confidence=0.8,

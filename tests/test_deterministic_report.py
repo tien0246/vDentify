@@ -6,7 +6,6 @@ from vdentify.cli import _build_report_without_findings, _reconcile_report_findi
 from vdentify.schemas.models import (
     CandidateAssessment,
     PatchDescription,
-    SeverityLevel,
     VulnerabilityFinding,
     VulnerabilityReportEntry,
 )
@@ -19,7 +18,6 @@ def test_reconciliation_builds_findings_from_classified_values() -> None:
         vulnerability_type="Out-of-bounds write",
         cwe_id="CWE-787",
         root_cause="A boundary check permits a write beyond the destination extent.",
-        severity=SeverityLevel.HIGH,
         exploitability="Runtime delivery is not established by static evidence.",
         confidence=0.91,
         analysis_status="supported",

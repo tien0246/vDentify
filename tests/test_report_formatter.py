@@ -20,11 +20,8 @@ def _make_finding(**overrides) -> dict:
         "vulnerability_type": "Stack-based Buffer Overflow",
         "cwe_id": "CWE-121",
         "root_cause": "memcpy without bounds check",
-        "severity": "critical",
         "exploitability": "Remote Code Execution",
         "attack_vectors": ["Crafted input exceeding buffer size"],
-        "source_function": "readInput",
-        "sink_function": "memcpy",
         "call_chain": ["readInput", "processCommand", "memcpy"],
         "patch_description": {
             "what_changed": "Added length check",
@@ -65,30 +62,18 @@ def _capture_report(result, **kwargs) -> str:
 
 # ── Tests ────────────────────────────────────────────────────────────
 
-class TestSeverityBadge:
+class TestAnalysisStatusBadge:
     """Tests for _badge()."""
 
-    def test_critical(self):
-        badge = _badge("critical")
-        assert "CRITICAL" in badge.plain
+    def test_supported(self):
+        badge = _badge("supported")
+        assert "SUPPORTED" in badge.plain
 
-    def test_high(self):
-        badge = _badge("high")
-        assert "HIGH" in badge.plain
+    def test_unresolved(self):
+        badge = _badge("unresolved")
+        assert "UNRESOLVED" in badge.plain
 
-    def test_medium(self):
-        badge = _badge("medium")
-        assert "MEDIUM" in badge.plain
-
-    def test_low(self):
-        badge = _badge("low")
-        assert "LOW" in badge.plain
-
-    def test_info(self):
-        badge = _badge("info")
-        assert "INFO" in badge.plain
-
-    def test_unknown_severity(self):
+    def test_unknown_status(self):
         badge = _badge("unknown")
         assert "UNKNOWN" in badge.plain
 
@@ -131,7 +116,7 @@ class TestFormatReportWithPydantic:
         output = _capture_report(result)
         assert "processCommand" in output
         assert "CWE-121" in output
-        assert "CRITICAL" in output
+        assert "UNRESOLVED" in output
 
     def test_renders_call_chain(self):
         data = _make_report_data()
@@ -219,16 +204,14 @@ class TestFormatReportEdgeCases:
         assert "Analysis gaps remain" in output
         assert "No vulnerabilities found" not in output
 
-    def test_severity_as_dict(self):
-        finding = _make_finding(severity={"value": "high"})
+    def test_analysis_status_as_dict(self):
+        finding = _make_finding(analysis_status={"value": "supported"})
         data = _make_report_data(findings=[finding])
         output = _capture_report(data)
-        assert "HIGH" in output
+        assert "SUPPORTED" in output
 
     def test_missing_optional_fields(self):
         finding = _make_finding(
-            source_function=None,
-            sink_function=None,
             call_chain=[],
             patch_description={},
         )
@@ -285,9 +268,9 @@ class TestFormatReportEdgeCases:
 
     def test_multiple_findings(self):
         findings = [
-            _make_finding(function_name="func_a", severity="critical"),
-            _make_finding(function_name="func_b", severity="medium"),
-            _make_finding(function_name="func_c", severity="low"),
+            _make_finding(function_name="func_a"),
+            _make_finding(function_name="func_b"),
+            _make_finding(function_name="func_c"),
         ]
         data = _make_report_data(findings=findings, total_findings=3)
         output = _capture_report(data)

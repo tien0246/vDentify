@@ -163,7 +163,7 @@ Return CandidateInvestigation according to its schema. In particular:
   Rival unresolved hypotheses may share a change; distinct established layers of one
   causal chain belong in one hypothesis.
 - candidate_cwe_ids are retrieval hypotheses, not final classifications. Do not assign
-  a final CWE or severity in this stage.
+  a final CWE in this stage.
 
 Candidate conclusion is the aggregate of hypothesis evidence states: any supported
 hypothesis makes it supported; otherwise retained hypotheses, requests, or an open
@@ -288,8 +288,8 @@ requires a CWE-NNN and one finding with the same hypothesis label. A taxonomy_ga
 requires selected_cwe_id=null, an empty cwe_chain, and no finding.
 Compare all proposed alternatives not retained in cwe_chain:
 {hypothesis_label_line}
-The pipeline attaches evidence provenance and analysis_status. Assign severity only
-from demonstrated impact and recorded uncertainty; do not infer deployment conditions,
+The pipeline attaches evidence provenance and analysis_status. Describe impact only
+from demonstrated effect and recorded uncertainty; do not infer deployment conditions,
 attacker control, or stronger runtime outcomes.
 
 """

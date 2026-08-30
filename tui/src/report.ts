@@ -5,17 +5,12 @@
  * the caller can fall back to a generic JSON view instead of guessing at
  * an unfamiliar structure. */
 
-export type Severity = "critical" | "high" | "medium" | "low" | "info"
-
-const SEVERITIES: readonly Severity[] = ["critical", "high", "medium", "low", "info"]
-
 export interface PatchDescriptionView {
   whatChanged?: string
   howItFixes?: string
 }
 
 export interface FindingView {
-  severity: Severity
   analysisStatus: "supported" | "unresolved"
   functionName: string
   functionAddress?: string
@@ -24,8 +19,6 @@ export interface FindingView {
   confidence?: number
   featureContext?: string
   rootCause?: string
-  sourceFunction?: string
-  sinkFunction?: string
   callChain: string[]
   exploitability?: string
   attackVectors: string[]
@@ -69,20 +62,11 @@ function strArray(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []
 }
 
-function severityOf(value: unknown): Severity {
-  // `severity` is usually a plain string, but some payloads carry it as an
-  // enum-like `{ value: "high" }` wrapper.
-  const raw = str(value) ?? str(record(value)?.value) ?? "info"
-  const normalized = raw.toLowerCase()
-  return (SEVERITIES as readonly string[]).includes(normalized) ? (normalized as Severity) : "info"
-}
-
 function normalizeFinding(value: unknown): FindingView | undefined {
   const finding = record(value)
   if (!finding) return undefined
   const patch = record(finding.patch_description)
   return {
-    severity: severityOf(finding.severity),
     analysisStatus: finding.analysis_status === "supported" ? "supported" : "unresolved",
     functionName: str(finding.function_name) ?? "?",
     functionAddress: str(finding.function_address),
@@ -91,8 +75,6 @@ function normalizeFinding(value: unknown): FindingView | undefined {
     confidence: num(finding.confidence),
     featureContext: str(finding.feature_context),
     rootCause: str(finding.root_cause),
-    sourceFunction: str(finding.source_function),
-    sinkFunction: str(finding.sink_function),
     callChain: strArray(finding.call_chain),
     exploitability: str(finding.exploitability),
     attackVectors: strArray(finding.attack_vectors),
@@ -192,7 +174,7 @@ function candidateDisposition(value: unknown): CandidateDisposition {
  * evidence-backed conclusion inside the shared `candidate_investigation`
  * checkpoint wrapper (`{ entries: { <digest>: CandidateInvestigation } }`,
  * keyed by contract digest, not candidate id) — before classification has
- * assigned a CWE/severity. Returns null for anything else, or when the
+ * assigned a CWE. Returns null for anything else, or when the
  * current candidate has no investigation entry yet. */
 export function detectInvestigation(
   value: unknown,

@@ -10,7 +10,6 @@
       "function_address": "0x401000",
       "vulnerability_type": "Improper Input Validation",
       "cwe_id": "CWE-20",
-      "severity": "medium",
       "confidence": 0.91,
       "root_cause": "The vulnerable path accepts a length before the patched guard.",
       "patch_description": "The patched binary rejects lengths outside the accepted range.",

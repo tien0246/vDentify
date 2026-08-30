@@ -365,7 +365,7 @@ that operation could have. A static call or value-flow edge is provenance for a 
 not proof of taint, exploitability, or runtime impact, and no finding is returned only
 when two candidates describe the same point and the evidence cannot separate them.
 
-**Output:** `CandidateAssessment` (findings with CWE and qualitative severity).
+**Output:** `CandidateAssessment` (findings with CWE and cited evidence).
 
 
 Before a disposition is accepted, `_gate_findings` keeps only findings supported by

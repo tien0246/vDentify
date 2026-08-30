@@ -18,12 +18,9 @@ describe("detectReport", () => {
           cwe_id: "CWE-787",
           root_cause: "Missing length check before memcpy.",
           patch_description: { what_changed: "Added bounds check", how_it_fixes: "Prevents overflow" },
-          severity: "critical",
           analysis_status: "supported",
           exploitability: "Remotely exploitable via crafted input.",
           attack_vectors: ["network"],
-          source_function: "recv_packet",
-          sink_function: "memcpy",
           call_chain: ["recv_packet", "parse_record", "memcpy"],
           confidence: 0.9,
           feature_context: "packet parsing",
@@ -36,7 +33,6 @@ describe("detectReport", () => {
     expect(report!.qualityScore).toBe(0.82)
     expect(report!.findings).toHaveLength(1)
     const finding = report!.findings[0]!
-    expect(finding.severity).toBe("critical")
     expect(finding.analysisStatus).toBe("supported")
     expect(finding.functionName).toBe("parse_record")
     expect(finding.cweId).toBe("CWE-787")
@@ -59,7 +55,6 @@ describe("detectReport", () => {
           findings: [
             {
               function_name: "candidate_a_fn",
-              severity: "high",
               call_chain: [],
               attack_vectors: [],
             },
@@ -70,7 +65,7 @@ describe("detectReport", () => {
           candidate_id: "candidate-b",
           analyses: [],
           findings: [
-            { function_name: "candidate_b_fn", severity: "low", call_chain: [], attack_vectors: [] },
+            { function_name: "candidate_b_fn", call_chain: [], attack_vectors: [] },
           ],
           evidence_requests: [],
         },
@@ -80,7 +75,6 @@ describe("detectReport", () => {
     expect(report).not.toBeNull()
     expect(report!.findings).toHaveLength(1)
     expect(report!.findings[0]!.functionName).toBe("candidate_a_fn")
-    expect(report!.findings[0]!.severity).toBe("high")
   })
 
   test("returns null when the wrapper has no assessment for the selected candidate", () => {
@@ -98,14 +92,6 @@ describe("detectReport", () => {
     expect(detectReport(["a", "b"])).toBeNull()
     expect(detectReport(null)).toBeNull()
     expect(detectReport(undefined)).toBeNull()
-  })
-
-  test("defaults an unrecognized severity to info", () => {
-    const report = detectReport({
-      executive_summary: "x",
-      findings: [{ function_name: "f", severity: "unknown-thing", call_chain: [], attack_vectors: [] }],
-    })
-    expect(report!.findings[0]!.severity).toBe("info")
   })
 })
 

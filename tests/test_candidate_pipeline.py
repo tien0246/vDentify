@@ -27,7 +27,6 @@ from vdentify.schemas.models import (
     FunctionEvidencePair,
     FunctionSideEvidence,
     HypothesisRevision,
-    SeverityLevel,
     ToolEvidence,
     VulnerabilityFinding,
     WeaknessHypothesis,
@@ -196,14 +195,9 @@ def _verified_with_flow_claim(
                 vulnerability_type="Buffer Overflow",
                 cwe_id="CWE-120",
                 root_cause="A caller-controlled length reaches a fixed-size copy.",
-                severity=SeverityLevel.MEDIUM,
                 exploitability="A long argument terminates the process.",
                 attack_vectors=["Oversized command-line argument"],
                 confidence=0.9,
-                source_function="main",
-                sink_function="memcpy",
-                source_instruction_address="0x1010",
-                sink_instruction_address="0x1018",
                 call_chain=["main", "copy_field", "memcpy"],
                 edge_evidence=[
                     CallEdgeEvidence(

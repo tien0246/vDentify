@@ -8,22 +8,9 @@ export interface ReportPanelProps {
   report: ReportView
 }
 
-function severityCounts(report: ReportView): string {
-  const counts: Record<string, number> = { critical: 0, high: 0, medium: 0, low: 0, info: 0 }
-  for (const finding of report.findings) counts[finding.severity] = (counts[finding.severity] ?? 0) + 1
-  const parts = [
-    counts.critical ? `${counts.critical} critical` : undefined,
-    counts.high ? `${counts.high} high` : undefined,
-    counts.medium ? `${counts.medium} medium` : undefined,
-    counts.low || counts.info ? `${(counts.low ?? 0) + (counts.info ?? 0)} low` : undefined,
-  ].filter(Boolean)
-  return parts.join("  ·  ")
-}
-
 export function ReportPanel(props: ReportPanelProps) {
   const supported = () => props.report.findings.filter((finding) => finding.analysisStatus === "supported")
   const unresolved = () => props.report.findings.filter((finding) => finding.analysisStatus === "unresolved")
-  const counts = () => severityCounts(props.report)
   const noFindings = () => props.report.findings.length === 0
   const emptyMessage = () => {
     if (props.report.unresolvedHypotheses > 0) {
@@ -39,9 +26,7 @@ export function ReportPanel(props: ReportPanelProps) {
     <box flexDirection="column" flexShrink={0}>
       <box flexDirection="column" flexShrink={0} marginBottom={1} border borderColor={theme.accent} padding={1}>
         <text visible={!noFindings()} fg={theme.textMuted}>
-          {`${supported().length} supported  ·  ${unresolved().length} unresolved${
-            counts().length > 0 ? `   (${counts()})` : ""
-          }`}
+          {`${supported().length} supported  ·  ${unresolved().length} unresolved`}
         </text>
         <text
           visible={noFindings()}

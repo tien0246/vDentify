@@ -338,7 +338,6 @@ _PRESERVED_REPORT_FIELDS = (
     "cwe_id",
     "cwe_chain",
     "root_cause",
-    "severity",
     "exploitability",
     "attack_vectors",
     "call_chain",

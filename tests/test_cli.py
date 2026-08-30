@@ -798,11 +798,8 @@ class TestReconcileReportFindings:
             "vulnerability_type": "Use-After-Free",
             "cwe_id": "CWE-416",
             "root_cause": "original root cause",
-            "severity": "high",
             "exploitability": "Denial of service",
             "attack_vectors": ["network"],
-            "source_function": None,
-            "sink_function": None,
             "call_chain": [],
             "edge_evidence": [],
             "ordered_evidence": [],
@@ -819,7 +816,6 @@ class TestReconcileReportFindings:
         from vdentify.cli import _reconcile_report_findings
         from vdentify.schemas.models import (
             PatchDescription,
-            SeverityLevel,
             VulnerabilityFinding,
             VulnerabilityReportEntry,
         )
@@ -830,7 +826,6 @@ class TestReconcileReportFindings:
             vulnerability_type="Use-After-Free",
             cwe_id="CWE-416",
             root_cause="TRUE code-derived cause",
-            severity=SeverityLevel.HIGH,
             exploitability="Runtime reachability is not established.",
             confidence=0.7,
             analysis_status="supported",
@@ -936,7 +931,6 @@ class TestLabelResolution:
         from vdentify.schemas.models import (
             CandidateClassification,
             CweAdjudication,
-            SeverityLevel,
             VulnerabilityFinding,
         )
 
@@ -955,7 +949,6 @@ class TestLabelResolution:
             vulnerability_type="use after free",
             cwe_id="CWE-416",
             root_cause="The object is reclaimed before its last use.",
-            severity=SeverityLevel.HIGH,
             exploitability="Reclaimed object state is reachable.",
             attack_vectors=["network"],
             confidence=0.8,

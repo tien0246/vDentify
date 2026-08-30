@@ -330,38 +330,21 @@ A classified finding.
 | `vulnerability_type` | `str` | required, `min_length=3` | Evidence-derived weakness class |
 | `cwe_id` | `str` | required | CWE chosen after taxonomy comparison |
 | `root_cause` | `str` | required, `min_length=10` | Specific coding error |
-| `severity` | `SeverityLevel` | required | Severity classification |
 | `exploitability` | `str` | required, `min_length=5` | Effect, primitive, remaining uncertainty |
 | `attack_vectors` | `list[str]` | `[]` | Evidence-supported vectors; empty when static evidence does not establish one |
 | `confidence` | `float` | required, `0.0 ≤ x ≤ 1.0` | Agent confidence |
 | `analysis_status` | `Literal["supported","unresolved"]` | `"unresolved"` | `SkipJsonSchema`; copied from the classified hypothesis in Python |
-| `source_function` | `str \| None` | `None` | External influence entry point |
-| `sink_function` | `str \| None` | `None` | Operation where the effect occurs |
 | `call_chain` | `list[str]` | `[]` | Ordered reachability chain; not value-flow evidence |
 | `edge_evidence` | `list[CallEdgeEvidence]` | `[]` | One record per adjacent `call_chain` pair |
 | `ordered_evidence` | `list[StaticEvidenceStep]` | `[]` | Ordered events for local / temporal / lifetime bugs |
 | `feature_context` | `str` | `""` | Affected subsystem |
 | `trigger_analysis` | `str` | `""` | Entry point, prerequisite state, minimum input |
 | `cwe_chain` | `list[str]` | `[]` | Taxonomy chain the adjudication recorded |
-| `source_instruction_address` | `str \| None` | `None` | Exact local source for a value-flow claim |
-| `sink_instruction_address` | `str \| None` | `None` | Exact local sink for a value-flow claim |
 
 Validators:
 
 - `validate_cwe_format` requires `CWE-NNN` (1–5 digits); unlike
   `WeaknessHypothesis.validate_candidate_cwe_ids` it does not normalise.
-
-### `SeverityLevel`
-
-Qualitative string enum used for both findings and report entries.
-
-| Value | Description |
-|-------|-------------|
-| `critical` | Critical demonstrated impact |
-| `high` | High demonstrated impact |
-| `medium` | Medium demonstrated impact |
-| `low` | Low demonstrated impact |
-| `info` | Informational only |
 
 ### `WeaknessHypothesis`
 
@@ -464,8 +447,8 @@ stronger repair mechanism than the classified static evidence supports.
 
 ### `VulnerabilityReportEntry`
 
-One vulnerability in the final report. Classification, root-cause, severity, call-chain,
-ordered-evidence, source/sink, confidence, and CWE fields are copied from the source
+One vulnerability in the final report. Classification, root-cause, call-chain,
+ordered-evidence, confidence, and CWE fields are copied from the source
 `VulnerabilityFinding`; `patch_description` is added by the deterministic report builder.
 
 ### `VulnerabilityReport`
@@ -486,8 +469,7 @@ The final structured output of the pipeline.
 | `analysis_incomplete` | `SkipJsonSchema[bool]` | `False` | Whether unresolved hypotheses or pipeline gaps remain |
 
 `sync_total_findings` always overwrites `total_findings` with `len(findings)`. Finalization
-then validates that report findings match the reportable candidate findings exactly and
-removes unsupported source/sink claims that lack same-run local value-flow provenance.
+then validates that report findings match the reportable candidate findings exactly.
 
 An empty `findings` list is not a clean verdict by itself. Renderers use
 `unresolved_hypotheses` and `analysis_incomplete` to distinguish “No reportable
@@ -507,7 +489,7 @@ not gate or mutate production analysis.
 ## Example: Creating Models Programmatically
 
 ```python
-from vdentify.schemas.models import SeverityLevel, VulnerabilityFinding
+from vdentify.schemas.models import VulnerabilityFinding
 
 finding = VulnerabilityFinding(
     function_name="parse_record",
@@ -515,7 +497,6 @@ finding = VulnerabilityFinding(
     vulnerability_type="Out-of-bounds write",
     cwe_id="CWE-787",
     root_cause="A caller-controlled length reaches a fixed-size destination.",
-    severity=SeverityLevel.HIGH,
     exploitability="The write can exceed the destination object extent.",
     attack_vectors=["Crafted input"],
     confidence=0.9,

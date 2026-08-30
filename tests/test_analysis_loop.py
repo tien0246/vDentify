@@ -10,7 +10,6 @@ from vdentify.agents.analysis_loop import (
 from vdentify.schemas.models import (
     CallEdgeEvidence,
     PatchDescription,
-    SeverityLevel,
     VulnerabilityReport,
     VulnerabilityReportEntry,
 )
@@ -43,7 +42,6 @@ def _make_entry(
             what_changed="Added length check",
             how_it_fixes="Prevents overflow",
         ),
-        severity=SeverityLevel.HIGH,
         exploitability="Crafted input can exceed the destination extent",
         attack_vectors=["network"],
         call_chain=chain,
