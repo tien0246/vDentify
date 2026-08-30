@@ -132,8 +132,6 @@ _stream_lock = threading.Lock()
 # Global counter of tool calls made by agents during a crew run.
 # Reset before each crew.kickoff() via reset_tool_call_counter().
 _agent_tool_call_count: int = 0
-_verified_direct_edges: set[tuple[str, str, str, str, str]] = set()
-_value_flow_paths: set[tuple[str, str, str, str, str]] = set()
 _tool_diagnostics: list[tuple[str, str, str]] = []
 _tool_state_lock = threading.Lock()
 
@@ -170,10 +168,6 @@ class ToolTrace:
     during CrewAI startup and must not pull the schema package in with it; every
     element is a :class:`vdentify.schemas.models.ToolEvidence`.
     """
-    verified_direct_edges: set[tuple[str, str, str, str, str]] = field(
-        default_factory=set,
-    )
-    value_flow_paths: set[tuple[str, str, str, str, str]] = field(default_factory=set)
     diagnostics: list[tuple[str, str, str]] = field(default_factory=list)
     lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
@@ -354,8 +348,6 @@ def reset_tool_call_counter() -> None:
     global _agent_tool_call_count
     with _tool_state_lock:
         _agent_tool_call_count = 0
-        _verified_direct_edges.clear()
-        _value_flow_paths.clear()
         _tool_diagnostics.clear()
 
 
@@ -406,18 +398,6 @@ def get_tool_call_count() -> int:
     """Return the number of tool calls agents made since the last reset."""
     with _tool_state_lock:
         return _agent_tool_call_count
-
-
-def get_verified_direct_edges() -> frozenset[tuple[str, str, str, str, str]]:
-    """Return direct call edges observed from bounded verification tools."""
-    with _tool_state_lock:
-        return frozenset(_verified_direct_edges)
-
-
-def get_value_flow_paths() -> frozenset[tuple[str, str, str, str, str]]:
-    """Return exact local source/sink paths with successful value-flow evidence."""
-    with _tool_state_lock:
-        return frozenset(_value_flow_paths)
 
 
 def get_tool_diagnostics() -> tuple[tuple[str, str, str], ...]:
@@ -478,22 +458,6 @@ def _record_diagnostic(diagnostic: tuple[str, str, str]) -> None:
         with trace.lock:
             if diagnostic not in trace.diagnostics:
                 trace.diagnostics.append(diagnostic)
-
-
-def _record_direct_edge(edge: tuple[str, str, str, str, str]) -> None:
-    with _tool_state_lock:
-        _verified_direct_edges.add(edge)
-    if trace := _tool_trace_context.get():
-        with trace.lock:
-            trace.verified_direct_edges.add(edge)
-
-
-def _record_value_flow(value_flow: tuple[str, str, str, str, str]) -> None:
-    with _tool_state_lock:
-        _value_flow_paths.add(value_flow)
-    if trace := _tool_trace_context.get():
-        with trace.lock:
-            trace.value_flow_paths.add(value_flow)
 
 
 def _record_invalid_input_role(tool_name: str, tool_args: dict | str) -> None:
@@ -605,75 +569,6 @@ def _record_tool_evidence(
     )
     with trace.lock:
         trace.records.append(record)
-
-
-def _record_verified_direct_edges(tool_name: str, output: Any) -> None:
-    """Record direct edges from the bounded CodeQL edge-verification tool."""
-    if not tool_name.endswith("verify_call_chain"):
-        return
-
-    match output:
-        case str() as encoded_output:
-            try:
-                payload = json.loads(encoded_output)
-            except json.JSONDecodeError:
-                return
-        case dict() as payload:
-            pass
-        case _:
-            return
-
-    if payload.get("status") != "success":
-        return
-    role = payload.get("role")
-    if role not in {"before", "after"}:
-        return
-    for edge in payload.get("edges", []):
-        match edge:
-            case {
-                "caller": str() as caller,
-                "caller_address": str() as caller_address,
-                "callee": str() as callee,
-                "callee_address": str() as callee_address,
-                "verified": True,
-            }:
-                _record_direct_edge(
-                    (role, caller, caller_address, callee, callee_address),
-                )
-
-
-def _record_value_flow_evidence(tool_name: str, output: Any) -> None:
-    if not tool_name.endswith("check_local_microcode_def_use"):
-        return
-    match output:
-        case str() as encoded_output:
-            try:
-                payload = json.loads(encoded_output)
-            except json.JSONDecodeError:
-                return
-        case dict() as payload:
-            pass
-        case _:
-            return
-    match payload:
-        case {
-            "status": "success",
-            "role": str() as role,
-            "function_name": str() as function_name,
-            "function_address": str() as function_address,
-            "source_instruction_address": str() as source_instruction_address,
-            "sink_instruction_address": str() as sink_instruction_address,
-            "edges": [_, *_],
-        }:
-            _record_value_flow(
-                (
-                    role,
-                    function_name,
-                    function_address,
-                    source_instruction_address,
-                    sink_instruction_address,
-                ),
-            )
 
 
 def _events_enabled() -> bool:
@@ -872,8 +767,6 @@ class _EventLogger:
 
         def _on_tool_finished(event: ToolUsageFinishedEvent) -> None:
             tool_name = event.tool_name or "?"
-            _record_verified_direct_edges(tool_name, event.output)
-            _record_value_flow_evidence(tool_name, event.output)
             _record_tool_evidence(tool_name, event.tool_args, event.output)
             elapsed = (event.finished_at - event.started_at).total_seconds()
             _write_audit(

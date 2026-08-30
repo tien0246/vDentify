@@ -6,6 +6,7 @@ from pydantic import ValidationError
 from vdentify.schemas.models import (
     CandidateFunction,
     CandidateInvestigation,
+    CandidateState,
     DiffCheckResult,
     PatchDescription,
     SeverityLevel,
@@ -276,24 +277,20 @@ class TestVulnerabilityFinding:
 
         assert finding.call_chain == []
 
-    def test_source_and_sink_are_not_forced_to_call_chain_endpoints(self):
-        finding = VulnerabilityFinding(
-            function_name="parse_object",
-            function_address="0x401500",
-            vulnerability_type="Use-After-Free",
-            cwe_id="CWE-416",
-            root_cause="A managed object can be collected while parsing continues.",
-            severity=SeverityLevel.HIGH,
-            exploitability="A later parser dereference can access released storage.",
-            attack_vectors=["Crafted parser input"],
-            confidence=0.7,
-            source_function="load_buffer",
-            sink_function="collector",
-            call_chain=["protected_parse", "parse_object"],
-        )
+    def test_no_field_claims_a_value_flow_the_run_cannot_establish(self):
+        """Source and sink were reported without any query that could confirm them.
 
-        assert finding.source_function == "load_buffer"
-        assert finding.sink_function == "collector"
+        Nothing in the pipeline verifies a value flow, so a field naming one states
+        more than the evidence supports. Reachability is still expressible through
+        call_chain, which is what a static edge does establish.
+        """
+        assert not {
+            "source_function",
+            "sink_function",
+            "source_instruction_address",
+            "sink_instruction_address",
+        } & set(VulnerabilityFinding.model_fields)
+        assert "call_chain" in VulnerabilityFinding.model_fields
 
     def test_confidence_bounds(self):
         with pytest.raises(ValidationError):
@@ -794,3 +791,23 @@ def test_a_well_formed_hypothesis_passes_through_unchanged():
     assert hypothesis.candidate_cwe_ids == ["CWE-787"]
     assert hypothesis.missing == ["one open edge"]
     assert hypothesis.procedure_ids == ["bounds-capacity-guard"]
+
+
+class TestCandidateState:
+    def test_the_machine_has_no_state_the_pipeline_cannot_reach(self):
+        """``verified`` was unreachable: nothing verified a value flow.
+
+        Reaching it required proof obligations discharged by tools the analyst was
+        never given another turn to call, so every candidate that produced a finding
+        settled on ``supported``. A state no run can enter is not a rank, it is a
+        claim the report cannot honour.
+        """
+        assert {state.value for state in CandidateState} == {
+            "pending",
+            "context_ready",
+            "investigating",
+            "supported",
+            "rejected",
+            "insufficient",
+            "agent_error",
+        }

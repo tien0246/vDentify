@@ -21,7 +21,6 @@ class EventContext:
     group: EventGroup | None = None
     candidate_id: str | None = None
     frontier_round: int | None = None
-    analysis_round: int | None = None
     stage: str | None = None
     agent_role: str | None = None
 
@@ -33,7 +32,6 @@ class EventScopeFields(TypedDict):
     group: NotRequired[EventGroup | None]
     candidate_id: NotRequired[str | None]
     frontier_round: NotRequired[int | None]
-    analysis_round: NotRequired[int | None]
     stage: NotRequired[str | None]
     agent_role: NotRequired[str | None]
 

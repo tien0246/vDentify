@@ -64,11 +64,10 @@ a right one.
      - what_changed: describe the code modification from DiffCheckResult and the
        classified finding without inventing details absent from those artifacts.
      - how_it_fixes: explain the evidence-backed security mechanism
-   Two cautions about fields you are copying rather than choosing, because the \
-narrative sections below must not overstate them. call_chain is an ordered \
-reachability path, not value flow. source_function and sink_function record where \
-external influence enters and where the relevant operation occurs; a static edge is \
-not proof of attacker control, so never describe either as demonstrated taint.
+   One caution about a field you are copying rather than choosing, because the \
+narrative sections below must not overstate it. call_chain is an ordered \
+reachability path, not value flow: a static edge is not proof of attacker control, \
+so never describe it as demonstrated taint.
 
 4. RISK ASSESSMENT (overall_risk_assessment):
    Provide a holistic risk evaluation:

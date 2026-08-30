@@ -32,20 +32,6 @@ def available_evidence_ids(candidate: FunctionEvidencePair) -> list[str]:
     return sorted(identifiers)
 
 
-def body_evidence_ids(candidate: FunctionEvidencePair) -> list[str]:
-    """Return the changed function bodies both sides of the comparison provide.
-
-    Every hypothesis about a candidate is derived from these bodies, so they are
-    attributed to each one automatically. Tool evidence is not: it counts only
-    for the hypothesis that cites it.
-    """
-    return sorted({
-        side.code_reference.evidence_id
-        for side in (candidate.before, candidate.after)
-        if side is not None and side.code_reference is not None
-    })
-
-
 def supporting_evidence_ids(candidate: FunctionEvidencePair) -> list[str]:
     """Return evidence records that contain successfully materialized analysis data."""
     identifiers = {

@@ -37,16 +37,11 @@ class EventCandidatePipelineObserver:
             EventGroup.FRONTIER if frontier_round is not None else EventGroup.INITIAL
         )
         self._created_scopes: set[str] = set()
-        self._rounds: dict[str, int] = {}
         self._lock = threading.Lock()
 
 
-    def scope_id(
-        self, candidate_id: str, stage: str, round_number: int,
-    ) -> str:
-        candidate_scope = build_scope_id(
-            "candidate", candidate_id, stage, f"r{round_number}",
-        )
+    def scope_id(self, candidate_id: str, stage: str) -> str:
+        candidate_scope = build_scope_id("candidate", candidate_id, stage)
         if self.frontier_round is None:
             return candidate_scope
         return build_scope_id(
@@ -55,40 +50,33 @@ class EventCandidatePipelineObserver:
             "candidate",
             candidate_id,
             stage,
-            f"r{round_number}",
         )
 
-    def _scope(
-        self, candidate: FunctionEvidencePair, stage: str, round_number: int,
-    ):
+    def _scope(self, candidate: FunctionEvidencePair, stage: str):
         return event_scope(
             run_id=self.run_id,
-            scope_id=self.scope_id(candidate.candidate_id, stage, round_number),
+            scope_id=self.scope_id(candidate.candidate_id, stage),
             parent_scope_id=None,
             group=self.group,
             candidate_id=candidate.candidate_id,
             frontier_round=self.frontier_round,
-            analysis_round=round_number,
             stage=stage,
         )
 
-    def _ensure_created(
-        self, candidate: FunctionEvidencePair, stage: str, round_number: int,
-    ) -> None:
-        scope_id = self.scope_id(candidate.candidate_id, stage, round_number)
+    def _ensure_created(self, candidate: FunctionEvidencePair, stage: str) -> None:
+        scope_id = self.scope_id(candidate.candidate_id, stage)
         with self._lock:
             if scope_id in self._created_scopes:
                 return
             self._created_scopes.add(scope_id)
-        with self._scope(candidate, stage, round_number):
+        with self._scope(candidate, stage):
             emit_event(
                 category=EventCategory.LIFECYCLE,
                 name="scope.created",
                 status=EventStatus.PENDING,
-                message=f"{stage.replace('_', ' ').title()} R{round_number}",
+                message=stage.replace("_", " ").title(),
                 data={
                     "stage": stage,
-                    "round": round_number,
                     "frontier_round": self.frontier_round,
                     "pipeline_group": self.pipeline_group,
                 },
@@ -98,40 +86,31 @@ class EventCandidatePipelineObserver:
         self,
         candidate: FunctionEvidencePair,
         state: CandidateWorkState,
-        round_number: int,
     ) -> None:
-        with self._lock:
-            self._rounds[candidate.candidate_id] = round_number
-        self._ensure_created(candidate, "investigation", round_number)
+        self._ensure_created(candidate, "investigation")
 
 
-
-
-
-    def analysis_started(
-        self, candidate: FunctionEvidencePair, round_number: int,
-    ) -> None:
-        self._ensure_created(candidate, "investigation", round_number)
-        with self._scope(candidate, "investigation", round_number):
+    def analysis_started(self, candidate: FunctionEvidencePair) -> None:
+        self._ensure_created(candidate, "investigation")
+        with self._scope(candidate, "investigation"):
             emit_event(
                 category=EventCategory.LIFECYCLE,
                 name="scope.started",
                 status=EventStatus.RUNNING,
-                message=f"Analyzing candidate R{round_number}",
+                message="Analyzing candidate",
             )
 
     def analysis_completed(
         self,
         candidate: FunctionEvidencePair,
         assessment: CandidateAssessment,
-        round_number: int,
     ) -> None:
-        with self._scope(candidate, "investigation", round_number):
+        with self._scope(candidate, "investigation"):
             emit_event(
                 category=EventCategory.LIFECYCLE,
                 name="scope.completed",
                 status=EventStatus.COMPLETED,
-                message=f"Candidate analysis R{round_number} completed",
+                message="Candidate analysis completed",
                 data={"finding_count": len(assessment.findings)},
             )
 
@@ -141,11 +120,9 @@ class EventCandidatePipelineObserver:
         old_state: CandidateState,
         new_state: CandidateState,
     ) -> None:
-        with self._lock:
-            round_number = self._rounds.get(candidate.candidate_id, 1)
         with event_scope(
             run_id=self.run_id,
-            scope_id=self.scope_id(candidate.candidate_id, "investigation", round_number),
+            scope_id=self.scope_id(candidate.candidate_id, "investigation"),
             parent_scope_id=None,
             group=self.group,
             candidate_id=candidate.candidate_id,
@@ -161,7 +138,7 @@ class EventCandidatePipelineObserver:
                     else EventStatus.COMPLETED
                     if new_state
                     in {
-                        CandidateState.VERIFIED,
+                        CandidateState.SUPPORTED,
                         CandidateState.REJECTED,
                         CandidateState.INSUFFICIENT,
                     }
@@ -174,11 +151,9 @@ class EventCandidatePipelineObserver:
     def candidate_failed(
         self, candidate: FunctionEvidencePair, category: str, reason: str,
     ) -> None:
-        with self._lock:
-            round_number = self._rounds.get(candidate.candidate_id, 1)
         with event_scope(
             run_id=self.run_id,
-            scope_id=self.scope_id(candidate.candidate_id, "investigation", round_number),
+            scope_id=self.scope_id(candidate.candidate_id, "investigation"),
             parent_scope_id=None,
             group=self.group,
             candidate_id=candidate.candidate_id,
@@ -194,11 +169,11 @@ class EventCandidatePipelineObserver:
             )
 
     def checkpoint_ready(
-        self, candidate: FunctionEvidencePair, round_number: int, assessment_path: str,
+        self, candidate: FunctionEvidencePair, assessment_path: str,
     ) -> None:
         """Tell the frontend this candidate's own checkpoint files are ready.
 
-        Fired once per candidate, right as it reaches VERIFIED/REJECTED/
+        Fired once per candidate, right as it reaches SUPPORTED/REJECTED/
         INSUFFICIENT/AGENT_ERROR — not batched until every candidate in the
         run finishes, so the Result tab can show whichever candidates are
         already done instead of waiting for the slowest one in the batch.
@@ -206,7 +181,7 @@ class EventCandidatePipelineObserver:
         initial pipeline writes "analysis-state.json", but each frontier
         expansion round writes its own "analysis-state-expand-N.json".
         """
-        with self._scope(candidate, "classification", round_number):
+        with self._scope(candidate, "classification"):
             emit_event(
                 category=EventCategory.ARTIFACT,
                 name="artifact.ready",

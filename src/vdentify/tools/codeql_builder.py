@@ -37,7 +37,7 @@ def _diff_hunk_line_limit() -> int:
     """Lines of paired pseudocode to keep per diff hunk."""
     from vdentify.config.llm_config import get_config_value
 
-    return int(get_config_value("diff_hunk_line_limit", 600))
+    return int(get_config_value("diff_hunk_line_limit"))
 
 
 def _request_has_selector(

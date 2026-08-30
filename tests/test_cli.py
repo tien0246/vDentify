@@ -23,9 +23,9 @@ _CONFIG_DEFAULTS = {
 
 
 
-def _mock_get_config_value(key: str, default=None):
+def _mock_get_config_value(key: str):
     """Return sensible test defaults for get_config_value calls."""
-    return _CONFIG_DEFAULTS.get(key, default if default is not None else 10)
+    return _CONFIG_DEFAULTS.get(key, 10)
 
 
 def _binql_tools():
@@ -214,10 +214,10 @@ class TestConfigWiring:
             encoding="utf-8",
         )
         load_llm_config(env_path)
-        assert get_config_value("agent_max_iterations", 15) == 10
-        assert get_config_value("agent_verbose", True) is True
-        assert get_config_value("candidate_function_count", 10) == 10
-        assert get_config_value("log_level", "INFO") == "INFO"
+        assert get_config_value("agent_max_iterations") == 10
+        assert get_config_value("agent_verbose") is True
+        assert get_config_value("candidate_function_count") == 10
+        assert get_config_value("log_level") == "INFO"
         assert get_config_value("nonexistent_key") is None
 
 
@@ -643,136 +643,6 @@ class TestFinalFindingGate:
             cwe_id="CWE-416",
             analysis_status="supported",
         )
-
-    def test_accepts_preserved_candidate_findings(self):
-        from vdentify.cli import _validate_report_provenance
-
-        finding = self._finding("parse")
-        report = SimpleNamespace(findings=[finding])
-        assessments = [SimpleNamespace(findings=[finding], weakness_hypotheses=[])]
-
-        _validate_report_provenance(report, assessments)
-
-    def test_accepts_multiple_findings_from_one_candidate(self):
-        from vdentify.cli import _validate_report_provenance
-
-        first = self._finding("parse")
-        second = self._finding("copy")
-        second.function_address = "0x2000"
-
-        _validate_report_provenance(
-            SimpleNamespace(findings=[first, second]),
-            [SimpleNamespace(findings=[first, second], weakness_hypotheses=[])],
-        )
-
-    def test_accepts_the_same_address_spelled_with_different_padding(self):
-        """Identity is the address, not the way a stage spells it.
-
-        The candidate assessment carries the extractor's zero-padded address while
-        the report stage restates the same entry point unpadded. Compared as text the
-        single finding counted as both an unexpected report entry and a missing
-        candidate entry, so a completed analysis that had already classified the
-        weakness was discarded as a provenance divergence.
-        """
-        from vdentify.cli import _validate_report_provenance
-
-        candidate_finding = self._finding("parse")
-        candidate_finding.function_address = "0x00000000001c7130"
-        report_finding = self._finding("parse")
-        report_finding.function_address = "0x1c7130"
-
-        _validate_report_provenance(
-            SimpleNamespace(findings=[report_finding]),
-            [SimpleNamespace(findings=[candidate_finding], weakness_hypotheses=[])],
-        )
-
-    def test_accepts_a_retyped_function_name_at_the_same_address(self):
-        """The address identifies the function; the generated name only labels it.
-
-        Every stage that restates a finding retypes the name as an opaque token, and
-        a transcription slip in one cannot be normalized the way a differently
-        spelled number can. One measured run wrote ``sub_1EF5F5F0`` for the
-        candidate's ``sub_1EF5F0`` while address, type, and CWE
-        all matched; the finding counted as one unexpected report entry and one
-        missing candidate entry, and a correctly classified case was lost.
-        """
-        from vdentify.cli import _reconcile_report_findings, _validate_report_provenance
-        from vdentify.schemas.models import (
-            PatchDescription,
-            SeverityLevel,
-            VulnerabilityFinding,
-            VulnerabilityReportEntry,
-        )
-
-        candidate_finding = VulnerabilityFinding(
-            function_name="sub_1EF5F0",
-            function_address="0x1000",
-            vulnerability_type="Use-After-Free",
-            cwe_id="CWE-416",
-            root_cause="A reclaimed object is used by the changed operation.",
-            severity=SeverityLevel.HIGH,
-            exploitability="Runtime reachability is not established.",
-            confidence=0.8,
-        )
-        report_finding = VulnerabilityReportEntry(
-            **candidate_finding.model_dump(exclude={"function_name"}),
-            function_name="sub_1EF5F5F0",
-            patch_description=PatchDescription(
-                what_changed="The patch changes the object lifetime operation.",
-                how_it_fixes="It prevents the recorded post-reclamation use.",
-            ),
-        )
-        report = SimpleNamespace(findings=[report_finding], total_findings=1)
-        assessments = [
-            SimpleNamespace(findings=[candidate_finding], weakness_hypotheses=[])
-        ]
-
-        _validate_report_provenance(report, assessments)
-
-        # The report still carries the pipeline's spelling, not the retyped one.
-        _reconcile_report_findings(report, assessments)
-        assert report.findings[0].function_name == "sub_1EF5F0"
-
-    def test_still_rejects_a_finding_at_an_address_no_candidate_reported(self):
-        """Dropping the name from the identity must not weaken the address check."""
-        from vdentify.cli import _validate_report_provenance
-
-        candidate_finding = self._finding("parse")
-        report_finding = self._finding("parse")
-        report_finding.function_address = "0x2000"
-
-        with pytest.raises(RuntimeError, match="unexpected="):
-            _validate_report_provenance(
-                SimpleNamespace(findings=[report_finding]),
-                [SimpleNamespace(findings=[candidate_finding], weakness_hypotheses=[])],
-            )
-
-    def test_rejects_dropped_candidate_finding(self):
-        from vdentify.cli import _validate_report_provenance
-
-        assessments = [
-            SimpleNamespace(findings=[self._finding("parse")], weakness_hypotheses=[])
-        ]
-
-        with pytest.raises(RuntimeError, match="missing="):
-            _validate_report_provenance(
-                SimpleNamespace(findings=[]),
-                assessments,
-            )
-
-    def test_rejects_final_cwe_reclassification(self):
-        from vdentify.cli import _validate_report_provenance
-
-        candidate_finding = self._finding("parse")
-        report_finding = self._finding("parse")
-        report_finding.vulnerability_type = "Improper Input Validation"
-        report_finding.cwe_id = "CWE-20"
-
-        with pytest.raises(RuntimeError, match="missing="):
-            _validate_report_provenance(
-                SimpleNamespace(findings=[report_finding]),
-                [SimpleNamespace(findings=[candidate_finding], weakness_hypotheses=[])],
-            )
 
 class TestReportWithoutFindings:
     """A run that classified nothing gets a code-built report, not an LLM call."""

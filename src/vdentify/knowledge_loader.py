@@ -3,34 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from pathlib import Path
 
 from vdentify.cwe_taxonomy import (
     CweRecord,
     canonical_cwe_id,
     get_cwe_taxonomy,
 )
-
-
-def _find_knowledge_root() -> Path:
-    """Locate the catalog directory, packaged or in a source checkout.
-
-    The walk starts at the package directory, so the copy the wheel ships beside
-    the package is found on the first step and a checkout's repository-root copy
-    a few steps later. Without the packaged copy the walk left site-packages
-    entirely and returned a path that does not exist, which is a failure at
-    import time on every installed wheel.
-    """
-    current = Path(__file__).resolve().parent
-    for _ in range(5):
-        candidate = current / "knowledge"
-        if candidate.is_dir():
-            return candidate
-        current = current.parent
-    return Path(__file__).resolve().parents[2] / "knowledge"
-
-
-_KNOWLEDGE_ROOT = _find_knowledge_root()
 
 
 def _sort_key(cwe_id: str) -> int:

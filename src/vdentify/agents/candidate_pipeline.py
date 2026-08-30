@@ -8,7 +8,7 @@ import logging
 import re
 import threading
 import time
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
@@ -63,24 +63,6 @@ def _identity_address_tokens(value: str) -> set[str]:
     return {_canonical_address(match) for match in _IDENTITY_HEX_ADDRESS.findall(value)}
 
 
-def _tool_reported_status(payload: Mapping[str, Any]) -> str:
-    """Return the status the tool itself gave, before the failure wrapper.
-
-    Every payload that is not a success is rewritten before this stage sees it:
-    the tool's own status moves to ``tool_status`` and ``status`` becomes
-    ``"failure"``, carrying the code, reason, and remediation the analyst is
-    expected to act on. Reading ``status`` alone therefore cannot tell a tool
-    that could not run from one that ran and reported what it found — and the
-    def-use query reporting no same-block edge for a pair is the second: an
-    answer about the pair, not a failure to produce one.
-    """
-    wrapped = payload.get("tool_status")
-    if isinstance(wrapped, str) and wrapped:
-        return wrapped
-    reported = payload.get("status")
-    return reported if isinstance(reported, str) else ""
-
-
 # A finding's prose asserts addresses as fact. Four or more hex digits keeps small
 # structure offsets and field indices out of the scan; those are not addresses and
 # comparing them against evidence would only produce noise.
@@ -106,38 +88,11 @@ def _evidence_unobtainable(payload: dict[str, Any]) -> bool:
     return payload.get("status") in _UNOBTAINABLE_TOOL_STATUS
 
 
-_DIFF_LINE_ADDRESS = re.compile(r"^(both|before|after):\s*(0x[0-9A-Fa-f]+)")
-
-
 #: Statuses that mean the tool answered the question it was asked. A body it
 #: could not generate and a pair it found no edge for are both answers: asking
 #: again returns the same one. Anything else is a call that produced no answer,
 #: and treating those as answers is what let a transient failure count as
 #: evidence read.
-_ANSWERED_TOOL_STATUSES = frozenset(
-    {
-        "success",
-        "not_found",
-        "unavailable",
-        "unsupported",
-    }
-)
-
-
-def _evidence_answered(evidence: ToolEvidence, *tool_names: str) -> bool:
-    """Whether this transcript entry is an answer from one of the named tools.
-
-    A call that was made is not a question that was answered. A ``get_pseudocode``
-    that failed is not a body that was read, and counting it as one is what let a
-    transient failure satisfy the obligation to read a function before assigning it
-    behaviour.
-    """
-    if evidence.tool_name not in tool_names:
-        return False
-    payload = evidence.payload
-    if not isinstance(payload, dict):
-        return False
-    return _tool_reported_status(payload) in _ANSWERED_TOOL_STATUSES
 
 
 def _evidence_selector(evidence: ToolEvidence) -> str:
@@ -203,10 +158,6 @@ def _names_discouraged_mapping(cwe_id: str) -> bool:
     return is_discouraged_taxonomy_mapping(cwe_id)
 
 
-UNREAD_FUNCTION_ORDER_LIMIT = 3
-"""Bound on unread function gaps reported from one analyst session."""
-
-
 def _prose_function_selectors(
     text: str,
     known_names: Collection[str] = (),
@@ -239,19 +190,6 @@ def _prose_function_selectors(
     return seen
 
 
-def _candidate_known_functions(candidate: FunctionEvidencePair) -> frozenset[str]:
-    """Function names this candidate's own deterministic evidence mentions."""
-    names: set[str] = set()
-    for side in (candidate.before, candidate.after):
-        if side is None:
-            continue
-        names.update(side.callers)
-        names.update(side.callees)
-    names.update(candidate.added_callees)
-    names.update(candidate.removed_callees)
-    return frozenset(names)
-
-
 
 
 @dataclass(frozen=True)
@@ -259,7 +197,6 @@ class CandidateAnalysisCall:
     """One deterministic analyzer invocation and its pipeline coordinates."""
 
     candidate: FunctionEvidencePair
-    round_number: int
     pipeline_group: str
     frontier_round: int | None
 
@@ -294,16 +231,14 @@ class CandidatePipelineObserver(Protocol):
         self,
         candidate: FunctionEvidencePair,
         state: CandidateWorkState,
-        round_number: int,
     ) -> None: ...
 
-    def analysis_started(self, candidate: FunctionEvidencePair, round_number: int) -> None: ...
+    def analysis_started(self, candidate: FunctionEvidencePair) -> None: ...
 
     def analysis_completed(
         self,
         candidate: FunctionEvidencePair,
         assessment: CandidateAssessment,
-        round_number: int,
     ) -> None: ...
 
     def candidate_state_changed(
@@ -323,7 +258,6 @@ class CandidatePipelineObserver(Protocol):
     def checkpoint_ready(
         self,
         candidate: FunctionEvidencePair,
-        round_number: int,
         assessment_path: str,
     ) -> None: ...
 
@@ -335,21 +269,19 @@ class NullCandidatePipelineObserver:
         self,
         candidate: FunctionEvidencePair,
         state: CandidateWorkState,
-        round_number: int,
     ) -> None:
         pass
 
 
 
 
-    def analysis_started(self, candidate: FunctionEvidencePair, round_number: int) -> None:
+    def analysis_started(self, candidate: FunctionEvidencePair) -> None:
         pass
 
     def analysis_completed(
         self,
         candidate: FunctionEvidencePair,
         assessment: CandidateAssessment,
-        round_number: int,
     ) -> None:
         pass
 
@@ -372,7 +304,6 @@ class NullCandidatePipelineObserver:
     def checkpoint_ready(
         self,
         candidate: FunctionEvidencePair,
-        round_number: int,
         assessment_path: str,
     ) -> None:
         pass
@@ -383,7 +314,6 @@ class NullCandidatePipelineObserver:
 #: without a usable assessment is not resumable.
 _CONCLUDED_STATES = frozenset(
     {
-        CandidateState.VERIFIED,
         CandidateState.SUPPORTED,
         CandidateState.REJECTED,
     }
@@ -586,7 +516,6 @@ class CandidatePipeline:
             for candidate in self.candidates
             if self.states[candidate.candidate_id].state
             not in {
-                CandidateState.VERIFIED,
                 CandidateState.SUPPORTED,
                 CandidateState.REJECTED,
                 CandidateState.INSUFFICIENT,
@@ -672,9 +601,8 @@ class CandidatePipeline:
             self._set_state(candidate, state, CandidateState.INVESTIGATING)
             self._checkpoint_unlocked()
 
-        round_number = 1
-        self.observer.candidate_started(candidate, state, round_number)
-        self.observer.analysis_started(candidate, round_number)
+        self.observer.candidate_started(candidate, state)
+        self.observer.analysis_started(candidate)
         from vdentify.agents.llm_hooks import capture_tool_trace
 
         started = time.monotonic()
@@ -685,7 +613,6 @@ class CandidatePipeline:
                 assessment, token_metrics = analyzer(
                     CandidateAnalysisCall(
                         candidate=candidate,
-                        round_number=round_number,
                         pipeline_group=self.pipeline_group,
                         frontier_round=self.frontier_round,
                     ),
@@ -695,7 +622,6 @@ class CandidatePipeline:
                     state.metrics.sessions = 1
                     state.metrics.elapsed_seconds += time.monotonic() - started
                     state.metrics.tool_calls += trace.tool_calls
-                    self._capture_hook_provenance(state, trace)
                     self._capture_tool_evidence(candidate, state, trace)
                     self._fail_candidate(
                         candidate,
@@ -707,13 +633,12 @@ class CandidatePipeline:
                     self._checkpoint_unlocked()
 
         if assessment is not None:
-            self.observer.analysis_completed(candidate, assessment, round_number)
+            self.observer.analysis_completed(candidate, assessment)
         with self._state_lock:
             if state.state is not CandidateState.AGENT_ERROR:
                 state.metrics.sessions = 1
                 state.metrics.elapsed_seconds += time.monotonic() - started
                 state.metrics.tool_calls += trace.tool_calls
-                self._capture_hook_provenance(state, trace)
                 self._capture_tool_evidence(candidate, state, trace)
                 if assessment is None or token_metrics is None:
                     self._fail_candidate(
@@ -734,17 +659,12 @@ class CandidatePipeline:
         # notifying per-candidate as each one finishes, rather than the
         # caller batching this after every candidate in the run completes.
         if state.state in {
-            CandidateState.VERIFIED,
             CandidateState.SUPPORTED,
             CandidateState.REJECTED,
             CandidateState.INSUFFICIENT,
             CandidateState.AGENT_ERROR,
         }:
-            self.observer.checkpoint_ready(
-                candidate,
-                max(1, state.metrics.sessions),
-                self.checkpoint_path.name,
-            )
+            self.observer.checkpoint_ready(candidate, self.checkpoint_path.name)
 
     def _finalize_single_assessment(
         self,
@@ -821,35 +741,17 @@ class CandidatePipeline:
                 )
             return
 
-        obligations = self._unresolved_proof_gaps(candidate, assessment, state)
-        if not self._supported_gate_satisfied(assessment):
-            self._fail_candidate(
-                candidate,
-                state,
-                CandidateState.INSUFFICIENT,
-                "pipeline_limitation",
-                "Proof obligations for this claim remain unresolved",
-            )
-            return
-
-        remains_unresolved = (
-            bool(obligations)
-            or any(
-                hypothesis.evidence_status == "unresolved"
-                for hypothesis in assessment.weakness_hypotheses
-            )
-            or bool(self._refuted_flow_findings(assessment, state))
-            or bool(self._unprovable_transitions(assessment))
-        )
-        if remains_unresolved:
-            self._set_state(candidate, state, CandidateState.SUPPORTED)
-            if obligations:
-                state.failure_category = "pipeline_limitation"
-                state.failure_reason = (
-                    "Unresolved proof obligations: " + "; ".join(obligations)
-                )[:1000]
-            return
-        self._set_state(candidate, state, CandidateState.VERIFIED)
+        # A candidate that kept an admissible finding is supported. Evidence strength
+        # is carried per finding in ``analysis_status``, which the classification stage
+        # copies from the hypothesis, so it does not also need a candidate-level rank.
+        self._set_state(candidate, state, CandidateState.SUPPORTED)
+        unprovable = self._unprovable_transitions(assessment)
+        if unprovable:
+            state.failure_category = "pipeline_limitation"
+            state.failure_reason = (
+                "Chain transitions no static query can establish: "
+                + "; ".join(unprovable)
+            )[:1000]
 
     def diagnostics(self) -> tuple[tuple[str, str, str], ...]:
         """Return deterministic diagnostics for candidate execution failures."""
@@ -940,7 +842,6 @@ class CandidatePipeline:
             state = self.states[candidate.candidate_id]
             assessment = self.assessments.get(candidate.candidate_id)
             if assessment is None or state.state not in {
-                CandidateState.VERIFIED,
                 CandidateState.SUPPORTED,
                 CandidateState.REJECTED,
             }:
@@ -1065,62 +966,32 @@ class CandidatePipeline:
         )
 
     @staticmethod
-    def _finding_sink_key(finding: VulnerabilityFinding) -> tuple[str, ...] | None:
-        """Return the report identity for findings at one concrete sink.
-
-        Distinct hypotheses remain separate ledger entries, but two classifications
-        of the same function, CWE, and instruction describe one reportable weakness.
-        Findings without an instruction anchor are left separate because prose alone
-        is not a deterministic semantic identity.
-        """
-        if not finding.sink_instruction_address:
-            return None
-        return (
-            finding.function_name,
-            _canonical_address(finding.function_address),
-            finding.cwe_id,
-            _canonical_address(finding.sink_instruction_address),
-        )
-
-    @staticmethod
     def _finding_rank(
         finding: VulnerabilityFinding,
         chain_terminal_cwe_id: str = "",
-    ) -> tuple[int, int, int, int, float]:
+    ) -> tuple[int, int, int, float]:
         """Order competing readings of one change by how well each is established.
 
-        Locality used to lead this tuple, which made it lexicographically decisive:
-        a claim anchored to one function's instructions outranked every claim whose
-        effect is only observable after the call returns, no matter how much better
-        established the second one was. That is a preference between *kinds of
-        weakness*, not between strengths of evidence — where a weakness manifests
-        says nothing about whether the run established it — and it falls entirely on
-        one side, because a use-after-free, a double-free seen by the caller, and any
-        post-return consequence are cross-function by nature while their local rivals
-        are not. One measured candidate produced both readings of one change and the
-        locally anchored one took it.
+        The evidence terms lead: whether the hypothesis behind the reading was
+        supported, and how much evidence the reading carries.
 
-        The evidence terms lead instead: whether it named an exploitation primitive
-        and how much evidence it carries.
-        Locality stays as a tie-breaker ahead of self-reported confidence, since an
-        objective structural property settles a tie better than the model's own
-        number.
+        A locality term used to sit between them and confidence, scoring a claim
+        anchored to one function's own instructions. It read the finding's
+        source and sink instruction addresses, which no query in this pipeline
+        could confirm, so it ranked readings by a claim rather than by evidence
+        and went with those fields.
 
-        ``chain_terminal_cwe_id`` is another such property and sits just above
+        ``chain_terminal_cwe_id`` is an objective property and sits just above
         confidence: a reading that classifies the operation its own chain ends at is
         anchored to a step already written down. One archived candidate tied every
         objective term at zero against a rival on an unrelated chain, so 0.70 against
         0.68 decided which operation the report described. Against an ancestor or
         descendant this only changes arrival order; specificity still decides.
         """
-        local_instruction_anchor = len(finding.call_chain) <= 1 and bool(
-            finding.source_instruction_address or finding.sink_instruction_address,
-        )
         terminal = chain_terminal_cwe_id.strip()
         return (
             int(finding.analysis_status == "supported"),
             len(finding.ordered_evidence) + len(finding.edge_evidence),
-            int(local_instruction_anchor),
             int(bool(terminal) and finding.cwe_id == terminal),
             finding.confidence,
         )
@@ -1202,23 +1073,7 @@ class CandidatePipeline:
                         finding_hypothesis,
                     )
 
-        reportable: list[
-            tuple[VulnerabilityFinding, CweAdjudication | None, WeaknessHypothesis | None]
-        ] = []
-        sink_positions: dict[tuple[str, ...], int] = {}
-        for finding, adjudication, hypothesis in findings.values():
-            sink_key = CandidatePipeline._finding_sink_key(finding)
-            if sink_key is None or sink_key not in sink_positions:
-                if sink_key is not None:
-                    sink_positions[sink_key] = len(reportable)
-                reportable.append((finding, adjudication, hypothesis))
-                continue
-            position = sink_positions[sink_key]
-            sink_selected, _selected_adjudication, _selected_hypothesis = reportable[position]
-            if CandidatePipeline._finding_rank(finding) > CandidatePipeline._finding_rank(
-                sink_selected,
-            ):
-                reportable[position] = (finding, adjudication, hypothesis)
+        reportable = list(findings.values())
 
         merged_findings = [finding for finding, _adjudication, _hypothesis in reportable]
         merged_adjudications = [
@@ -1250,23 +1105,6 @@ class CandidatePipeline:
         if assessment.conclusion == "rejected":
             return "non_security"
         return "unresolved"
-
-    @staticmethod
-    def _supported_gate_satisfied(
-        assessment: CandidateAssessment,
-    ) -> bool:
-        if not assessment.weakness_hypotheses:
-            return False
-        if not assessment.findings:
-            # Comparing survivors against submissions passes vacuously when nothing was
-            # submitted, so a candidate whose classification returned no finding used to
-            # reach a terminal supported state with its failure reason cleared. It then
-            # contributed no finding and no diagnostic, and the report said only that
-            # nothing was established — for a run that had established a hypothesis and
-            # failed to name it.
-            return False
-        kept, _ = CandidatePipeline._gate_findings(assessment)
-        return len(kept) == len(assessment.findings)
 
     @staticmethod
     def _gate_findings(
@@ -1447,19 +1285,6 @@ class CandidatePipeline:
         )
 
     @staticmethod
-    def _capture_hook_provenance(
-        state: CandidateWorkState,
-        trace,
-    ) -> None:
-        """Persist tool provenance even when structured output conversion fails."""
-        state.verified_direct_edges = sorted(
-            set(state.verified_direct_edges) | trace.verified_direct_edges,
-        )
-        state.value_flow_paths = sorted(
-            set(state.value_flow_paths) | trace.value_flow_paths,
-        )
-
-    @staticmethod
     def _capture_tool_evidence(
         candidate: FunctionEvidencePair,
         state: CandidateWorkState,
@@ -1480,155 +1305,8 @@ class CandidatePipeline:
             held.add(record.evidence_id)
             state.targeted_evidence.append(record)
             candidate.targeted_evidence.append(record)
-            # A def-use pair the query answered by reporting no same-block edge is
-            # settled: the query is deterministic over a database that does not change
-            # during the run, so the same pair asked again returns the same answer.
-            # The gate reads these so a claim is not held open on a question that has
-            # already been answered against it.
-            payload = record.payload
-            if (
-                record.tool_name == "check_local_microcode_def_use"
-                and _tool_reported_status(payload) == "not_found"
-                and isinstance(payload.get("function_address"), str)
-                and isinstance(payload.get("source_instruction_address"), str)
-                and isinstance(payload.get("sink_instruction_address"), str)
-            ):
-                absence = (
-                    _evidence_role(record) or "before",
-                    _canonical_address(payload["function_address"]),
-                    _canonical_address(payload["source_instruction_address"]),
-                    _canonical_address(payload["sink_instruction_address"]),
-                )
-                if absence not in state.value_flow_absences:
-                    state.value_flow_absences.append(absence)
         state.evidence_ids = sorted(held)
         state.metrics.evidence_records = len(state.evidence_ids)
-
-    @staticmethod
-    def _unresolved_proof_gaps(
-        candidate: FunctionEvidencePair,
-        assessment: CandidateAssessment,
-        state: CandidateWorkState,
-    ) -> tuple[str, ...]:
-        """Return proof gaps that prevent a finding from reaching VERIFIED.
-
-        The analyst decides which evidence to gather. The pipeline determines whether
-        the resulting finding has the provenance it claims. Each sentence names the
-        missing relation for diagnostics; it does not schedule another investigation.
-
-        Three obligations, each of which was previously a work order the pipeline
-        issued on the analyst's behalf:
-
-        * a call transition a finding asserts that no verified edge covers,
-        * a source/sink pair with no direct local value-flow result and no settled
-          negative for that exact pair,
-        * a function the claim assigns behaviour to whose body was never read.
-        """
-        obligations: list[str] = []
-        observed_flows = set(state.value_flow_paths)
-        settled_flows = set(state.value_flow_absences)
-
-        for finding in assessment.findings:
-            for caller, callee in sorted(
-                CandidatePipeline._unmatched_direct_edges(finding, state),
-            ):
-                obligations.append(
-                    f"The finding on {finding.function_name} asserts a direct call from "
-                    f"{caller} to {callee} that no verified edge covers. Call "
-                    f"verify_call_chain with function_names=['{caller}', '{callee}'] on "
-                    "the before side, or drop the transition from the claim."
-                )
-            if not (finding.source_function or finding.sink_function):
-                continue
-            source = finding.source_instruction_address or ""
-            sink = finding.sink_instruction_address or ""
-            if not source or not sink:
-                obligations.append(
-                    f"The finding on {finding.function_name} claims a source/sink "
-                    "relation without naming both instruction addresses. Use "
-                    "get_microcode_slice, or summarize_local_def_use_edges followed by "
-                    "list_local_def_use_edges, to identify the exact local pair."
-                )
-                continue
-            if (
-                "before",
-                finding.function_name,
-                finding.function_address,
-                source,
-                sink,
-            ) in observed_flows:
-                continue
-            if (
-                "before",
-                _canonical_address(finding.function_address),
-                _canonical_address(source),
-                _canonical_address(sink),
-            ) in settled_flows:
-                # Answered, and answered against the claim. Asking again returns the
-                # same answer, so the gap belongs in the finding's uncertainty.
-                continue
-            obligations.append(
-                f"The source/sink claim on {finding.function_name} has no value-flow "
-                f"result for {source} -> {sink}. Call "
-                "check_local_microcode_def_use on the before side for that exact pair, "
-                "or record the unproven step in the hypothesis' missing edges."
-            )
-
-        obligations.extend(
-            CandidatePipeline._unread_function_obligations(candidate, assessment, state),
-        )
-        # Order is deterministic and duplicates are dropped; the same session must
-        # produce the same prompt.
-        return tuple(dict.fromkeys(obligations))
-
-    @staticmethod
-    def _unread_function_obligations(
-        candidate: FunctionEvidencePair,
-        assessment: CandidateAssessment,
-        state: CandidateWorkState,
-    ) -> list[str]:
-        """Name functions a claim assigns behaviour to without reading their bodies.
-
-        A claim may not assign a function a purpose, an allocation behaviour, or a
-        write contract without body evidence for that function. The analyst is told so
-        in its backstory; this is what holds it to it. One measured candidate reached a
-        supported conclusion whose own uncertainty named two callees, said their memory
-        contract was not established, and never read either, so the session that could
-        have settled whether the wrapped offset leaves the allocation never ran.
-
-        Only retained hypotheses create follow-up evidence obligations. A rejected
-        candidate with no hypotheses is terminal: incidental function names in its
-        narrative do not restart a complete native-tool investigation session.
-
-        Only decompiler-generated names in hypothesis text are used, and only for
-        functions no answered pseudocode result already covers.
-        """
-        already: set[str] = set()
-        for evidence in state.targeted_evidence:
-            if _evidence_answered(evidence, "get_pseudocode"):
-                already.add(_evidence_selector(evidence).lower())
-        for side in (candidate.before, candidate.after):
-            if side is not None:
-                already.add(side.function_name.lower())
-                already.add(side.function_address.lower())
-
-        claim_texts = [
-            " ".join([hypothesis.claim, *hypothesis.missing])
-            for hypothesis in assessment.weakness_hypotheses
-        ]
-
-        named: list[str] = []
-        known_functions = _candidate_known_functions(candidate)
-        for text in claim_texts:
-            for selector in _prose_function_selectors(text, known_functions):
-                if selector.lower() not in already and selector not in named:
-                    named.append(selector)
-        return [
-            f"The claim assigns behaviour to {selector} without body evidence for that "
-            f"function. Call get_pseudocode on {selector}, or withdraw the part of the "
-            "claim that rests on what it does."
-            for selector in named[:UNREAD_FUNCTION_ORDER_LIMIT]
-        ]
 
     @staticmethod
     def _invalid_static_evidence_reference(
@@ -1715,19 +1393,6 @@ class CandidatePipeline:
                 f"out-of-scope function {function_name}@{function_address}"
             )
         return ""
-
-
-    def verified_direct_edges(self) -> frozenset[tuple[str, str, str, str, str]]:
-        """Return persisted direct-edge provenance across all candidates."""
-        return frozenset(
-            edge for state in self.states.values() for edge in state.verified_direct_edges
-        )
-
-    def value_flow_paths(self) -> frozenset[tuple[str, str, str, str, str]]:
-        """Return persisted exact value-flow provenance across all candidates."""
-        return frozenset(
-            evidence for state in self.states.values() for evidence in state.value_flow_paths
-        )
 
     def frontier_seed_addresses(self) -> tuple[str, ...]:
         """Return before-side functions whose investigation reached past the candidate.
@@ -1915,95 +1580,6 @@ class CandidatePipeline:
             for edge in finding.edge_evidence
             if edge.kind != "direct"
         ]
-
-    @staticmethod
-    def _unmatched_direct_edges(
-        finding: VulnerabilityFinding,
-        state: CandidateWorkState,
-    ) -> set[tuple[str, str]]:
-        """Direct transitions the recorded provenance does not already establish.
-
-        Provenance records each edge with both endpoints' addresses, and the
-        comparison discarded them, keeping only the two names. Two functions
-        sharing a name at different addresses were therefore one edge: a claim
-        about ``dup@0x2000`` was satisfied by provenance recorded for
-        ``dup@0x3000``, and the finding passed on an edge the tools had not observed.
-
-        A claim carrying addresses must agree with them. A claim without them is
-        accepted only when the names resolve to exactly one recorded edge —
-        where several match, the claim does not say which, and an ambiguous
-        identity is not an established one.
-        """
-        observed = [
-            (caller, caller_address, callee, callee_address)
-            for role, caller, caller_address, callee, callee_address in (
-                state.verified_direct_edges
-            )
-            if role == "before"
-        ]
-        unmatched: set[tuple[str, str]] = set()
-        for edge in finding.edge_evidence:
-            if edge.kind != "direct":
-                continue
-            matches = [
-                recorded
-                for recorded in observed
-                if recorded[0] == edge.caller and recorded[2] == edge.callee
-            ]
-            if edge.caller_address:
-                matches = [
-                    recorded
-                    for recorded in matches
-                    if _canonical_address(recorded[1]) == _canonical_address(edge.caller_address)
-                ]
-            if edge.callee_address:
-                matches = [
-                    recorded
-                    for recorded in matches
-                    if _canonical_address(recorded[3]) == _canonical_address(edge.callee_address)
-                ]
-            if len(matches) != 1:
-                unmatched.add((edge.caller, edge.callee))
-        return unmatched
-
-    @staticmethod
-    def _refuted_flow_findings(
-        assessment: CandidateAssessment,
-        state: CandidateWorkState,
-    ) -> list[str]:
-        """Findings whose named instruction pair the query answered against.
-
-        The answer is a real one and settles the order, but it settles it in the
-        claim's disfavour: the pair has no direct same-block edge. It remains
-        silent about longer or cross-block flow, so it neither proves nor
-        disproves the finding.
-        """
-        observed = set(state.value_flow_paths)
-        settled = set(state.value_flow_absences)
-        refuted: list[str] = []
-        for finding in assessment.findings:
-            if not (finding.source_function or finding.sink_function):
-                continue
-            source = finding.source_instruction_address or ""
-            sink = finding.sink_instruction_address or ""
-            if not source or not sink:
-                continue
-            if (
-                "before",
-                finding.function_name,
-                finding.function_address,
-                source,
-                sink,
-            ) in observed:
-                continue
-            if (
-                "before",
-                _canonical_address(finding.function_address),
-                _canonical_address(source),
-                _canonical_address(sink),
-            ) in settled:
-                refuted.append(finding.function_address)
-        return refuted
 
 
     @staticmethod

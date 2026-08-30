@@ -360,7 +360,7 @@ def candidate_scope_block(evidence: Any) -> str:
 
 def _agent_max_iterations() -> int:
     """Return CrewAI's iteration value, treating zero as unbounded."""
-    configured = get_config_value("agent_max_iterations", 0)
+    configured = get_config_value("agent_max_iterations")
     return sys.maxsize if configured == 0 else configured
 
 
@@ -368,7 +368,7 @@ def _agent_verbose() -> bool:
     """Disable CrewAI console rendering in the dedicated structured process."""
     if os.environ.get("VDENTIFY_STRUCTURED_RUNTIME") == "1":
         return False
-    return bool(get_config_value("agent_verbose", True))
+    return bool(get_config_value("agent_verbose"))
 
 
 def _task_completion_callback(output: Any) -> None:

@@ -48,12 +48,26 @@ def test_llm_context_strips_internal_evidence_identifiers():
     assert context == {"nested": {"reasoning": "retained"}}
 
 
+#: ``get_config_value`` resolves every declared key from the loaded config, so a stub
+#: takes the key alone and answers with the value the field declares.
+_STUB_CONFIG = {
+    "agent_max_iterations": 15,
+    "agent_verbose": False,
+    "candidate_function_count": 10,
+    "diff_hunk_line_limit": 600,
+}
+
+
+def _stub_config_value(key):
+    return _STUB_CONFIG.get(key)
+
+
 def test_zero_agent_iterations_means_unbounded(monkeypatch):
     import sys
 
     from vdentify.agents import crew
 
-    monkeypatch.setattr(crew, "get_config_value", lambda name, default: 0)
+    monkeypatch.setattr(crew, "get_config_value", lambda _name: 0)
 
     assert crew._agent_max_iterations() == sys.maxsize
 
@@ -294,7 +308,7 @@ def _stub_agent_construction(monkeypatch):
     from vdentify.agents import candidate_analyst, crew
 
     monkeypatch.setattr(candidate_analyst, "get_llm", lambda _name: None)
-    monkeypatch.setattr(crew, "get_config_value", lambda _name, default=None: default)
+    monkeypatch.setattr(crew, "get_config_value", _stub_config_value)
 
 
 def test_classification_picks_the_record_a_established_condition_matches():
@@ -918,7 +932,7 @@ def _report_crew():
         ),
     ]
     with (
-        patch.object(crew_module, "get_config_value", lambda key, default=None: default),
+        patch.object(crew_module, "get_config_value", _stub_config_value),
         patch("vdentify.agents.report_writer.get_llm", return_value=None),
     ):
         return crew_module.create_evidence_report_crew(diff_result, assessments)

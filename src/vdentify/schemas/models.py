@@ -20,23 +20,6 @@ from vdentify.schemas.labels import (
     OPTIONAL_HYPOTHESIS_LABEL_PATTERN,
 )
 
-REJECTION_RATIONALE_MIN_CHARS = 20
-"""Shortest ``conclusion_reason`` that can justify dismissing a candidate.
-
-Dismissal is terminal for a candidate, so it has to state why the change is
-safe rather than assert it. A reason below this length names no operation and
-no reason, and the investigation is asked for another round instead.
-"""
-
-CAUSAL_CHAIN_MIN_STEPS = 2
-"""Ordered steps a hypothesis needs before a finding may be classified from it.
-
-One step is the claim restated. The gate in
-:meth:`~vdentify.agents.candidate_pipeline.CandidatePipeline._gate_findings` reads the
-same constant, so the conclusion a run reaches and the findings it keeps cannot drift.
-"""
-
-
 # --- Diff Check Agent Output ---
 
 
@@ -295,7 +278,6 @@ class CandidateState(StrEnum):
     PENDING = "pending"
     CONTEXT_READY = "context_ready"
     INVESTIGATING = "investigating"
-    VERIFIED = "verified"
     SUPPORTED = "supported"
     REJECTED = "rejected"
     INSUFFICIENT = "insufficient"
@@ -328,21 +310,6 @@ class CandidateWorkState(BaseModel):
     targeted_evidence: list[ToolEvidence] = Field(default_factory=list)
     failure_reason: str = ""
     metrics: CandidateRunMetrics = Field(default_factory=CandidateRunMetrics)
-    verified_direct_edges: list[tuple[str, str, str, str, str]] = Field(
-        default_factory=list,
-    )
-    value_flow_paths: list[tuple[str, str, str, str, str]] = Field(
-        default_factory=list,
-    )
-    value_flow_absences: list[tuple[str, str, str, str]] = Field(
-        default_factory=list,
-        description=(
-            "Instruction pairs the def-use query answered by reporting no direct "
-            "same-block edge, keyed by role, function address, source, and sink. "
-            "The query is deterministic over a fixed database, so asking again "
-            "returns the same answer: the pair is settled, not still open"
-        ),
-    )
     failure_category: Literal["", "agent_error", "pipeline_limitation"] = ""
     evidence_ids: list[str] = Field(default_factory=list)
 
@@ -594,34 +561,11 @@ class VulnerabilityFinding(BaseModel):
         ge=0.0, le=1.0, description="Agent confidence in this classification",
     )
     analysis_status: SkipJsonSchema[Literal["supported", "unresolved"]] = "unresolved"
-    source_function: str | None = Field(
-        default=None,
-        description="Evidence-backed external influence entry point",
-    )
-    sink_function: str | None = Field(
-        default=None,
-        description="Evidence-backed operation where the relevant effect occurs",
-    )
-    source_instruction_address: str | None = Field(
-        default=None,
-        description=(
-            "Instruction address for the local value-flow source inside this finding's "
-            "function"
-        ),
-    )
-    sink_instruction_address: str | None = Field(
-        default=None,
-        description=(
-            "Instruction address for the local value-flow sink inside this finding's "
-            "function"
-        ),
-    )
     call_chain: list[str] = Field(
         default_factory=list,
         description=(
-            "Ordered reachability chain relevant to the finding. This is not a "
-            "substitute for value-flow evidence and need not begin at source_function "
-            "or end at sink_function"
+            "Ordered reachability chain relevant to the finding. Reachability is "
+            "not proof that a value flows along it"
         ),
     )
     edge_evidence: list[CallEdgeEvidence] = Field(
@@ -946,29 +890,11 @@ class VulnerabilityReportEntry(BaseModel):
     severity: SeverityLevel
     exploitability: str = Field(min_length=5)
     attack_vectors: list[str] = Field(default_factory=list)
-    # Worded as on VulnerabilityFinding, which these are copied from: a static edge is
-    # provenance for a step, not proof of attacker control.
-    source_function: str | None = Field(
-        default=None,
-        description="Evidence-backed external influence entry point",
-    )
-    sink_function: str | None = Field(
-        default=None,
-        description="Evidence-backed operation where the relevant effect occurs",
-    )
-    source_instruction_address: str | None = Field(
-        default=None,
-        description="Instruction address for the local value-flow source",
-    )
-    sink_instruction_address: str | None = Field(
-        default=None,
-        description="Instruction address for the local value-flow sink",
-    )
     call_chain: list[str] = Field(
         default_factory=list,
         description=(
-            "Ordered reachability chain relevant to the finding; source/sink "
-            "semantics are established separately by value-flow evidence"
+            "Ordered reachability chain relevant to the finding. Reachability is "
+            "not proof that a value flows along it"
         ),
     )
     edge_evidence: list[CallEdgeEvidence] = Field(

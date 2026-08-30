@@ -295,17 +295,12 @@ class TestFormatReportEdgeCases:
         assert "func_b" in output
         assert "func_c" in output
 
-    def test_data_flow_without_call_chain(self):
-        """When call_chain is empty but source/sink exist, show Data Flow."""
-        finding = _make_finding(
-            call_chain=[],
-            source_function="recvInput",
-            sink_function="strcpy",
-        )
+    def test_an_empty_call_chain_renders_no_chain_section(self):
+        """Reachability is the only flow the report claims, so absence prints nothing."""
+        finding = _make_finding(call_chain=[])
         data = _make_report_data(findings=[finding])
         output = _capture_report(data)
-        assert "recvInput" in output
-        assert "strcpy" in output
+        assert "Call Chain" not in output
 
     def test_confidence_displayed_as_percentage(self):
         """Confidence float should render as a percentage with label."""

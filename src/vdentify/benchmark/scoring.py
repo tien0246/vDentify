@@ -47,7 +47,6 @@ def _has_structured_static_evidence(finding: VulnerabilityReportEntry) -> bool:
     return bool(
         _has_supported_call_chain(finding)
         or len(finding.ordered_evidence) >= 2
-        or (finding.source_instruction_address and finding.sink_instruction_address)
     )
 
 

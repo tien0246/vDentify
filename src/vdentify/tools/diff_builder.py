@@ -250,26 +250,6 @@ def build_deterministic_diff_result_with_name_map_from_mcp(
     return result, build_function_name_map(matched)
 
 
-def build_deterministic_diff_result_from_mcp(
-    diff_tools: list,
-    diff_path: str,
-    vuln_export: str,
-    patched_export: str,
-    count: int | None,
-    min_confidence: float,
-) -> DiffCheckResult | None:
-    """Backward-compatible result-only wrapper."""
-    result, _ = build_deterministic_diff_result_with_name_map_from_mcp(
-        diff_tools=diff_tools,
-        diff_path=diff_path,
-        vuln_export=vuln_export,
-        patched_export=patched_export,
-        count=count,
-        min_confidence=min_confidence,
-    )
-    return result
-
-
 def build_unmatched_functions_from_mcp(
     diff_tools: list,
     diff_path: str,

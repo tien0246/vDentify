@@ -15,10 +15,6 @@ if TYPE_CHECKING:
     from vdentify.schemas.models import HypothesisRevision
 
 HYPOTHESIS_LABEL_PREFIX = "H"
-DIFF_HUNK_LABEL_PREFIX = "D"
-
-HYPOTHESIS_LABEL_PATTERN = r"^H[1-9][0-9]*$"
-"""Pattern for a required hypothesis label."""
 
 OPTIONAL_HYPOTHESIS_LABEL_PATTERN = r"^(H[1-9][0-9]*)?$"
 """Pattern for a hypothesis label whose absence is meaningful.
@@ -33,10 +29,6 @@ number that no longer addresses anything; clearing it is what stops that. A
 cleared field is still written to the checkpoint, so a pattern that refused the
 empty string refused the pipeline's own record on the way back in.
 """
-
-DIFF_HUNK_LABEL_PATTERN = r"^D[1-9][0-9]*$"
-"""Pattern for a candidate-local normalized pseudocode diff hunk label."""
-
 
 def hypothesis_labels(
     revisions: Sequence[HypothesisRevision],

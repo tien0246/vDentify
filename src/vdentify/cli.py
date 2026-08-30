@@ -12,7 +12,7 @@ import json
 import logging
 import subprocess
 import time
-from collections import Counter, deque
+from collections import deque
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -157,14 +157,6 @@ def _to_mcp_path(host_path: Path, artifacts_dir: Path) -> str:
     return str(Path("/data/output") / rel)
 
 
-def _finding_identity(finding: Any) -> tuple[str, str, str]:
-    return (
-        _canonical_address(finding.function_address),
-        finding.vulnerability_type,
-        finding.cwe_id,
-    )
-
-
 def _resolve_investigation_labels(
     candidate: Any,
     investigation: Any,
@@ -211,68 +203,6 @@ def _resolve_classification_labels(
     ]
 
 
-
-
-def _validate_report_provenance(
-    report: Any,
-    assessments: list[Any],
-    candidate_assessments: list[Any] | tuple[Any, ...] = (),
-) -> None:
-    """Ensure report findings correspond one-to-one with candidate findings.
-
-    Entries carrying ``analysis_status="unresolved"`` are checked against the recorded
-    hypotheses instead: they are rendered from a claim the run kept open rather than from
-    a classified finding, so requiring a finding of their own would reject the report that
-    carries them.
-    """
-    # Unresolved entries are rendered from every candidate the run investigated, not
-    # only the reportable subset ``assessments`` carries, so they are checked against
-    # that same wider set.
-    unresolved_records = {
-        cwe_id
-        for assessment in (candidate_assessments or assessments)
-        for hypothesis in assessment.weakness_hypotheses
-        if hypothesis.evidence_status == "unresolved"
-        for cwe_id in hypothesis.candidate_cwe_ids
-    }
-    unbacked = sorted(
-        finding.cwe_id
-        for finding in report.findings
-        if finding.analysis_status == "unresolved"
-        and finding.cwe_id not in unresolved_records
-        and _finding_identity(finding)
-        not in {
-            _finding_identity(candidate_finding)
-            for assessment in assessments
-            for candidate_finding in assessment.findings
-        }
-    )
-    if unbacked:
-        msg = (
-            "Final report carries unresolved entries with no recorded hypothesis: "
-            f"{unbacked}"
-        )
-        raise RuntimeError(msg)
-    expected = Counter(
-        _finding_identity(finding)
-        for assessment in assessments
-        for finding in assessment.findings
-    )
-    actual = Counter(
-        _finding_identity(finding)
-        for finding in report.findings
-        if finding.analysis_status != "unresolved"
-        or _finding_identity(finding) in expected
-    )
-    if actual != expected:
-        missing = sorted((expected - actual).elements())
-        unexpected = sorted((actual - expected).elements())
-        raise RuntimeError(
-            "Final report finding set diverged from classified candidate assessments: "
-            f"missing={missing}, unexpected={unexpected}",
-        )
-
-
 class _DeterministicReportResult:
     """Stand-in for a CrewAI crew result when no LLM stage was needed.
 
@@ -290,69 +220,6 @@ class _DeterministicReportResult:
         self.json_dict = report.model_dump(mode="json")
         self.raw = report.model_dump_json()
         self.token_usage = self._TokenUsage()
-
-
-def _unresolved_report_entries(
-    diff_result: Any,
-    assessments: list[Any] | tuple[Any, ...],
-) -> list[Any]:
-    """Render each unresolved hypothesis as a report entry that says it is unresolved.
-
-    A record the run identified but did not establish still belongs in the report: a
-    reader asked to review a patch needs the weakness named, not a count of things left
-    unsaid. ``analysis_status`` stays ``unresolved`` and severity stays informational, so
-    the entry reads as a lead to finish rather than a demonstrated vulnerability, and the
-    formatter lists it apart from supported findings.
-    """
-    from vdentify.schemas.models import (
-        PatchDescription,
-        SeverityLevel,
-        VulnerabilityReportEntry,
-    )
-    from vdentify.tools.codeql_builder import _candidate_id
-
-    identities: dict[str, tuple[str, str]] = {}
-    for candidate in getattr(diff_result, "candidate_functions", []) or []:
-        before = getattr(candidate, "primary_address", "") or ""
-        after = getattr(candidate, "secondary_address", "") or ""
-        identities[_candidate_id(before, after)] = (
-            getattr(candidate, "primary_name", "") or getattr(candidate, "secondary_name", ""),
-            before or after,
-        )
-
-    entries: list[Any] = []
-    for assessment in assessments:
-        name, address = identities.get(assessment.candidate_id, ("", ""))
-        if not address:
-            continue
-        for hypothesis in assessment.weakness_hypotheses:
-            if hypothesis.evidence_status != "unresolved":
-                continue
-            if not hypothesis.candidate_cwe_ids:
-                continue
-            missing = "; ".join(hypothesis.missing) or "No further evidence was named."
-            entries.append(
-                VulnerabilityReportEntry(
-                    function_name=name or address,
-                    function_address=address,
-                    vulnerability_type=f"Unresolved {hypothesis.candidate_cwe_ids[0]} hypothesis",
-                    cwe_id=hypothesis.candidate_cwe_ids[0],
-                    root_cause=hypothesis.claim,
-                    patch_description=PatchDescription(
-                        what_changed="See the recorded claim for the changed operations.",
-                        how_it_fixes=(
-                            "Not established: the run did not confirm that the change "
-                            "removes a weakness."
-                        ),
-                    ),
-                    severity=SeverityLevel.INFO,
-                    exploitability=f"Unresolved. Evidence still required: {missing}",
-                    attack_vectors=[],
-                    confidence=None,
-                    analysis_status="unresolved",
-                )
-            )
-    return entries
 
 
 def _build_report_without_findings(
@@ -445,15 +312,17 @@ def _build_report_without_findings(
         recommendations.append(
             "Resolve the remaining analysis diagnostics and rerun the affected candidates."
         )
-    unresolved_entries = _unresolved_report_entries(diff_result, assessments)
+    # No findings: this path runs precisely when no candidate produced one. An
+    # unresolved hypothesis is reported through unresolved_hypotheses and its
+    # summaries rather than as a finding-shaped entry.
     return VulnerabilityReport(
         executive_summary=executive_summary,
         binary_info=(
             summary
             or f"Deterministic patch comparison over {candidate_count} candidate function(s)."
         ),
-        total_findings=len(unresolved_entries),
-        findings=unresolved_entries,
+        total_findings=0,
+        findings=[],
         overall_risk_assessment=risk,
         recommendations=recommendations,
         analysis_diagnostics=diagnostics,
@@ -472,10 +341,6 @@ _PRESERVED_REPORT_FIELDS = (
     "severity",
     "exploitability",
     "attack_vectors",
-    "source_function",
-    "sink_function",
-    "source_instruction_address",
-    "sink_instruction_address",
     "call_chain",
     "edge_evidence",
     "ordered_evidence",
@@ -606,12 +471,12 @@ def run_analysis(
         candidate_count = None
         logger.info("Audit-all mode: analyzing ALL changed functions")
     elif count == 10:  # default was used
-        candidate_count = int(get_config_value("candidate_function_count", count))
+        candidate_count = int(get_config_value("candidate_function_count"))
 
-    seed_min_conf = float(get_config_value("deterministic_seed_min_confidence", 0.2))
+    seed_min_conf = float(get_config_value("deterministic_seed_min_confidence"))
     seed_min_conf = max(0.0, min(1.0, seed_min_conf))
 
-    candidate_concurrency = int(get_config_value("candidate_concurrency", 1))
+    candidate_concurrency = int(get_config_value("candidate_concurrency"))
 
     # Connect to MCP servers and run crew with tools
     with create_mcp_connection(
@@ -845,7 +710,6 @@ def run_analysis(
                         parent_scope_id=None,
                         group=EventGroup.INITIAL,
                         candidate_id=candidate.candidate_id,
-                        analysis_round=1,
                         stage="investigation",
                     ):
                         emit_event(
@@ -914,7 +778,7 @@ def run_analysis(
                     frontier_round=call.frontier_round,
                 )
             investigation_scope_id = (
-                observer.scope_id(candidate.candidate_id, "investigation", call.round_number)
+                observer.scope_id(candidate.candidate_id, "investigation")
                 if observer is not None
                 else None
             )
@@ -939,7 +803,6 @@ def run_analysis(
                         ),
                         candidate_id=candidate.candidate_id,
                         frontier_round=call.frontier_round,
-                        analysis_round=call.round_number,
                         stage="investigation",
                     )
                     if investigation_scope_id is not None
@@ -955,7 +818,6 @@ def run_analysis(
                             name="candidate.cache_miss",
                             status=EventStatus.RUNNING,
                             message="Investigation cache miss",
-                            data={"round": call.round_number},
                         )
                     investigation_result = cast("Any", crew.kickoff())
                 # A typed output whose labels all resolve is enforced by the task's
@@ -990,7 +852,6 @@ def run_analysis(
                     ),
                     candidate_id=candidate.candidate_id,
                     frontier_round=call.frontier_round,
-                    analysis_round=call.round_number,
                     stage="investigation",
                 ):
                     emit_event(
@@ -998,7 +859,6 @@ def run_analysis(
                         name="candidate.cache_hit",
                         status=EventStatus.COMPLETED,
                         message="Investigation cache hit",
-                        data={"round": call.round_number},
                     )
             investigation = investigation.model_copy(deep=True)
             bind_investigation_evidence(candidate, investigation)
@@ -1084,7 +944,7 @@ def run_analysis(
             )
             )
             classification_scope_id = (
-                observer.scope_id(candidate.candidate_id, "classification", call.round_number)
+                observer.scope_id(candidate.candidate_id, "classification")
                 if observer is not None
                 else None
             )
@@ -1099,20 +959,19 @@ def run_analysis(
                     ),
                     candidate_id=candidate.candidate_id,
                     frontier_round=call.frontier_round,
-                    analysis_round=call.round_number,
                     stage="classification",
                 ):
                     emit_event(
                         category=EventCategory.LIFECYCLE,
                         name="scope.created",
                         status=EventStatus.PENDING,
-                        message=f"Classification R{call.round_number}",
+                        message="Classification",
                     )
                     emit_event(
                         category=EventCategory.LIFECYCLE,
                         name="scope.started",
                         status=EventStatus.RUNNING,
-                        message=f"Classification R{call.round_number}",
+                        message="Classification",
                     )
                     with audit_scope(
                         stage="candidate_classification",
@@ -1126,7 +985,7 @@ def run_analysis(
                         category=EventCategory.LIFECYCLE,
                         name="scope.completed",
                         status=EventStatus.COMPLETED,
-                        message=f"Classification R{call.round_number} completed",
+                        message="Classification completed",
                     )
             else:
                 with audit_scope(
@@ -1209,11 +1068,11 @@ def run_analysis(
         # open across the initial run AND every expansion round, and be closed exactly
         # once at the end.
         expand_rounds = (
-            int(get_config_value("expand_frontier_depth", 0))
+            int(get_config_value("expand_frontier_depth"))
             if expand_depth is None
             else int(expand_depth)
         )
-        expand_max_new = int(get_config_value("expand_max_new_functions", 15))
+        expand_max_new = int(get_config_value("expand_max_new_functions"))
         all_assessments: list = []
         all_candidate_assessments: list = []
         expansion_pipelines: list = []
@@ -1457,8 +1316,7 @@ def run_analysis(
                                     parent_scope_id=discovery_scope_id,
                                     group=EventGroup.FRONTIER,
                                     candidate_id=candidate.candidate_id,
-                                    analysis_round=1,
-                                    frontier_round=frontier_round,
+                                                frontier_round=frontier_round,
                                     stage="investigation",
                                 ):
                                     emit_event(
@@ -1525,15 +1383,7 @@ def run_analysis(
                 encoding="utf-8",
             )
 
-        from vdentify.agents.llm_hooks import get_tool_call_count, get_value_flow_paths
-
-        run_value_flow_paths = (
-            pipeline.value_flow_paths() | get_value_flow_paths()
-        )
-        for round_pipeline in expansion_pipelines:
-            run_value_flow_paths = (
-                run_value_flow_paths | round_pipeline.value_flow_paths()
-            )
+        from vdentify.agents.llm_hooks import get_tool_call_count
 
         finalization_started = time.monotonic()
         finalization_tool_calls_before = get_tool_call_count()
@@ -1596,16 +1446,6 @@ def run_analysis(
             "finalization:reconcile", "finalization", "Reconciling report findings",
         ):
             _reconcile_report_findings(result.pydantic, all_assessments)
-        with _runtime_scope(
-            "finalization:report-provenance",
-            "finalization",
-            "Validating report provenance",
-        ):
-            _validate_report_provenance(
-                result.pydantic,
-                all_assessments,
-                all_candidate_assessments,
-            )
         finalization_metrics = {
             "elapsed_seconds": time.monotonic() - finalization_started,
             # The report writer is built with tools=[], so this is zero unless that
@@ -1628,7 +1468,7 @@ def run_analysis(
         )
 
         from vdentify.agents.analysis_loop import (
-            finalize_tool_provenance,
+            attach_tool_diagnostics,
             synchronize_result,
         )
         from vdentify.agents.llm_hooks import get_tool_diagnostics
@@ -1644,13 +1484,12 @@ def run_analysis(
             + expansion_diagnostics
         )
         with _runtime_scope(
-            "finalization:tool-provenance",
+            "finalization:tool-diagnostics",
             "finalization",
-            "Enforcing tool provenance",
+            "Attaching tool diagnostics",
         ):
-            finalize_tool_provenance(
+            attach_tool_diagnostics(
                 result.pydantic,
-                value_flow_paths=run_value_flow_paths,
                 tool_diagnostics=tool_diagnostics,
             )
 
@@ -1865,7 +1704,7 @@ def execute(
     # Apply log_level from config if available
     from vdentify.config.llm_config import get_config_value, load_llm_config
     load_llm_config()
-    config_log_level = get_config_value("log_level", "INFO")
+    config_log_level = get_config_value("log_level")
     logging.getLogger().setLevel(getattr(logging, config_log_level.upper(), logging.INFO))
 
     if args.verbose:

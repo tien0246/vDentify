@@ -1,4 +1,4 @@
-"""Candidate observer projects stable IDs, rounds, and frontier scopes."""
+"""Candidate observer projects stable IDs and frontier scopes."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ def _candidate() -> FunctionEvidencePair:
     return FunctionEvidencePair(candidate_id="stable-candidate", similarity=0.8, confidence=0.9)
 
 
-def test_initial_observer_preserves_candidate_id_and_round(tmp_path):
+def test_initial_observer_preserves_the_candidate_id(tmp_path):
     stream = StringIO()
     configure_event_sink(StdoutEventSink(stream))
     try:
@@ -33,7 +33,6 @@ def test_initial_observer_preserves_candidate_id_and_round(tmp_path):
 
         def analyze(call):
             assert call.candidate.candidate_id == "stable-candidate"
-            assert call.round_number == 1
             assert call.pipeline_group == "initial"
             return (
                 CandidateAssessment(candidate_id=call.candidate.candidate_id),
@@ -45,7 +44,7 @@ def test_initial_observer_preserves_candidate_id_and_round(tmp_path):
         reset_event_sink()
 
     payload = stream.getvalue()
-    assert "candidate:stable-candidate:investigation:r1" in payload
+    assert "candidate:stable-candidate:investigation" in payload
     assert '"candidate_id":"stable-candidate"' in payload
 
 
@@ -72,7 +71,7 @@ def test_frontier_scope_contains_frontier_round(tmp_path):
     finally:
         reset_event_sink()
 
-    assert "frontier:2:candidate:stable-candidate:investigation:r1" in stream.getvalue()
+    assert "frontier:2:candidate:stable-candidate:investigation" in stream.getvalue()
 
 
 

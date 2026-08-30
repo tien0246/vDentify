@@ -297,8 +297,8 @@ def create_mcp_connection(
     from vdentify.config.llm_config import get_config_value
 
     return MCPConnection(
-        diff_url=diff_url or get_config_value("mcp_diff_server_url", DEFAULT_DIFF_URL),
-        binql_url=binql_url or get_config_value("mcp_binql_server_url", DEFAULT_BINQL_URL),
+        diff_url=diff_url or get_config_value("mcp_diff_server_url"),
+        binql_url=binql_url or get_config_value("mcp_binql_server_url"),
         connect_timeout=connect_timeout,
         enabled_servers=enabled_servers,
     )

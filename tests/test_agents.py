@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import MagicMock, patch
 
 
@@ -49,40 +48,6 @@ def test_llm_hook_registration_is_idempotent(monkeypatch):
     patch_json.assert_called_once_with()
     patch_emit.assert_called_once_with()
     event_logger.assert_called_once_with()
-
-
-def test_tool_provenance_is_isolated_per_concurrent_candidate():
-    from vdentify.agents import llm_hooks
-
-    llm_hooks.reset_tool_call_counter()
-
-    def collect(name):
-        with llm_hooks.capture_tool_trace() as trace:
-            llm_hooks._record_verified_direct_edges(
-                "verify_call_chain",
-                {
-                    "status": "success",
-                    "role": "before",
-                    "edges": [{
-                        "caller": name,
-                        "caller_address": "0x1000",
-                        "callee": f"{name}_callee",
-                        "callee_address": "0x2000",
-                        "verified": True,
-                    }],
-                },
-            )
-        return trace
-
-    with ThreadPoolExecutor(max_workers=2) as executor:
-        first, second = executor.map(collect, ("first", "second"))
-
-    assert {edge[1] for edge in first.verified_direct_edges} == {"first"}
-    assert {edge[1] for edge in second.verified_direct_edges} == {"second"}
-    assert {edge[1] for edge in llm_hooks.get_verified_direct_edges()} == {
-        "first",
-        "second",
-    }
 
 
 def test_unknown_finalization_tool_is_diagnostic_not_evidence():

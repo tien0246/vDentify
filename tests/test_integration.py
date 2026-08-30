@@ -70,8 +70,6 @@ class TestModelChain:
                     exploitability="Remote DoS via crafted Lua script with deep nesting",
                     attack_vectors=["Lua EVAL command", "Script file upload"],
                     confidence=0.85,
-                    source_function="luaL_loadbuffer",
-                    sink_function="luaY_parser",
                     call_chain=["luaL_loadbuffer", "lua_load", "luaY_parser"],
                     edge_evidence=[
                         CallEdgeEvidence(
@@ -113,8 +111,6 @@ class TestModelChain:
                     severity=finding.severity,
                     exploitability=finding.exploitability,
                     attack_vectors=finding.attack_vectors,
-                    source_function=finding.source_function,
-                    sink_function=finding.sink_function,
                     call_chain=finding.call_chain,
                     edge_evidence=finding.edge_evidence,
                     confidence=finding.confidence,

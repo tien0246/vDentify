@@ -313,31 +313,12 @@ def _render_finding_detail(console: Console, i: int, f: dict) -> None:
 
     lines.append("")
 
-    # Data flow
-    source = f.get("source_function", "")
-    sink = f.get("sink_function", "")
+    # Reachability
     chain = f.get("call_chain", [])
     if chain:
         chain_parts = [f"[bright_cyan]{escape(c)}[/bright_cyan]" for c in chain]
         lines.append("  [bold underline]Call Chain[/bold underline]")
         lines.append(f"    {'  →  '.join(chain_parts)}")
-    if source or sink:
-        lines.append("")
-        if source:
-            lines.append(
-                _kv(
-                    "Source (input)",
-                    f"[bright_green]{escape(source)}[/bright_green] [dim]← attacker data "
-                    f"enters[/dim]",
-                ),
-            )
-        if sink:
-            lines.append(
-                _kv(
-                    "Sink (danger)",
-                    f"[bright_red]{escape(sink)}[/bright_red] [dim]← vulnerable operation[/dim]",
-                ),
-            )
 
     # Exploitability
     exploit = f.get("exploitability", "")
