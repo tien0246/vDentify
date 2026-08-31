@@ -1,38 +1,29 @@
-# TODO — Closed-Loop Investigation Policy Optimization
+# TODO — Human-in-the-Loop + Closed-Loop Reinforcement Learning for VDentify
 
 ## Scope
 
-Implement only the minimum required to:
+Implement the minimum architecture required to support both:
 
-1. measure current run-to-run variance;
-2. make policy-dependent runs reproducible;
-3. capture replayable candidate trajectories;
-4. collect lightweight human feedback;
-5. run one controlled Path A investigation-policy experiment.
+1. **Closed-loop Reinforcement Learning**
+2. **Human-in-the-Loop feedback**
 
-Do **not** build an RL platform in this phase.
+Only the **Candidate Investigation** policy is trainable.
+
+Keep the rest of VDentify deterministic.
 
 ---
 
 # Architecture Constraints
 
-## Keep deterministic
+## Trainable
 
-Do not make these components learnable:
+Only:
 
-- preprocessing
-- BinDiff candidate localization
-- compact paired evidence generation
-- investigation evidence binding
-- assessment evidence binding
-- provenance validation
-- deterministic candidate gates
-- benchmark scoring
-- final report reconciliation
+```text
+Candidate Investigation Agent
+```
 
-## Optimization target
-
-Only optimize the Candidate Investigation policy:
+The learned policy may improve:
 
 - analysis-procedure selection
 - BinQL tool selection
@@ -41,48 +32,98 @@ Only optimize the Candidate Investigation policy:
 - stop decision
 - supported vs unresolved hypothesis behavior
 
+## Frozen / deterministic
+
+Do not train:
+
+- preprocessing
+- BinDiff localization
+- compact paired evidence generation
+- investigation evidence binding
+- CWE classifier initially
+- assessment evidence binding
+- provenance validation
+- deterministic gates
+- benchmark scoring
+- report writer / reconciliation
+
 ## Do not add
 
 - PlannerAgent
 - CriticAgent
 - RewardAgent
-- RL orchestrator
+- custom RL orchestrator
 - new event bus
 - new database
-- generic plugin framework
-- automatic policy promotion
-- interactive HITL
-- human-triggered MCP/IDA rerun
-- scalar reward model
+- generic plugin architecture
+- automatic production deployment
+- interactive human tool approval
+- multi-round human-agent dialogue
 
 ---
 
-# Milestone A — Measurement + Reproducibility
+# Target Architecture
 
-Measurement and reproducibility work can run in parallel.
+```text
+Candidate / training scenario
+        ↓
+Candidate Investigation
+CrewAI + ART-served trainable actor
+        ↓
+Existing Diff MCP / BinQL MCP
+        ↓
+CandidateInvestigation
+        ↓
+bind investigation evidence
+        ↓
+Frozen CWE classifier
+        ↓
+bind assessment evidence
+        ↓
+deterministic gates
+        ↓
+CandidateAssessment
+        │
+        ├─────────────→ automatic reward
+        │
+        └─────────────→ human review
+                             ↓
+                       human reward
+        │                    │
+        └──────────┬─────────┘
+                   ↓
+              ART trajectory
+                   ↓
+                  GRPO
+                   ↓
+                new LoRA
+                   ↓
+              next policy
+                   ↓
+              next rollout
+```
+
+---
+
+# Milestone A — Baseline + Reproducibility
 
 ## A1. Analyze existing repeated benchmark runs
 
-Start from existing benchmark artifacts before generating more runs.
+Use existing benchmark artifacts first.
 
 - [ ] Parse existing `scores-run*.jsonl`.
 - [ ] Parse existing run-to-run comparison artifacts.
-- [ ] Compute fixed-case detection outcomes.
-- [ ] Compute completion / non-completion counts.
-- [ ] Compute run-to-run detection flips.
-- [ ] Compute run-to-run CWE outcome discordance where available.
-- [ ] Record agent-error and pipeline-limitation counts if available.
-- [ ] Record token/tool/time cost from existing artifacts if available.
-
-Do not immediately spend tokens on additional seeds.
-
-Only add new repeated runs if the existing data is insufficient to tighten the estimate.
+- [ ] Compute detection outcome on the fixed 45-case benchmark.
+- [ ] Compute completed/non-completed counts.
+- [ ] Compute detection flips across repeated runs.
+- [ ] Compute CWE discordance where available.
+- [ ] Record `agent_error` and `pipeline_limitation` counts.
+- [ ] Record token/tool/time cost if already available.
+- [ ] Avoid new repeated runs unless existing data is insufficient.
 
 ## A2. Fix the evaluation protocol
 
-Pre-register the evaluation rules before testing a new policy.
-
-Use:
+Pre-register:
 
 ```text
 evaluation set:
@@ -92,79 +133,54 @@ primary metric:
     vulnerability detection over all 45 cases
 
 non-completion:
-    counted as failure
+    count as failure
 ```
 
 Always report:
 
-```text
-N total
-N completed
-N non-completed
-N detected
-N missed
-```
+- [ ] total cases
+- [ ] completed
+- [ ] non-completed
+- [ ] detected
+- [ ] missed
 
-Do not compare policies only on the subset that completed.
+Do not compare only completed subsets.
 
-## A3. Record the current noise estimate
+## A3. Record baseline noise
 
-Use the currently observed baseline as the initial reference:
+Initial observed reference:
 
 ```text
-CWE outcome:
-    6 / 27 discordant cases
+CWE:
+    6 / 27 discordant
     ≈ 22%
 
 Detection:
-    2 / 45 cases flipped
-    across existing repeated runs
+    2 / 45 case flips
 ```
 
-- [ ] Store these values in the evaluation analysis.
-- [ ] Clearly distinguish baseline noise from policy improvement.
+- [ ] Record these as baseline run-to-run instability.
+- [ ] Separate pipeline noise from later policy effects.
 
-## A4. Fix the paired decision rule
+## A4. Pre-register paired interpretation
 
-Use paired case-level detection results.
+Use paired case-level outcomes.
 
-Pre-register:
+Initial strong-claim criterion:
 
 ```text
-target evidence:
-    >= 30 discordant pairs
-    with approximately 3:1 directionality
-    before claiming a statistically meaningful improvement
+>= 30 discordant pairs
+with approximately 3:1 directionality
 ```
 
-With 45 cases:
-
-```text
-only a very large effect
-can be established confidently
-```
-
-If there are too few discordant pairs:
-
-```text
-result = inconclusive
-```
-
-Do not convert an inconclusive result into an improvement claim.
-
-## A5. Additional seeds only if justified
-
-- [ ] Estimate whether more seeds materially improve confidence.
-- [ ] Estimate token/runtime cost before running them.
-- [ ] Run additional seeds only if needed.
+- [ ] Treat insufficient paired evidence as `inconclusive`.
+- [ ] Do not claim improvement from a simple aggregate score increase.
 
 ---
 
-# A6. Add investigation policy identity
+# A5. Add investigation policy digest
 
-Hash the **fully resolved investigation-agent configuration**.
-
-Do not manually maintain a short list of policy fields.
+Hash the fully resolved investigation-agent configuration.
 
 Conceptually:
 
@@ -177,7 +193,7 @@ investigation_policy_digest =
     )
 ```
 
-The resolved config should naturally capture behavior-changing settings such as:
+The resolved config should naturally include behavior-changing settings such as:
 
 - model
 - temperature
@@ -191,17 +207,16 @@ The resolved config should naturally capture behavior-changing settings such as:
 
 Tasks:
 
-- [ ] Add resolved investigation-agent config serialization.
-- [ ] Make serialization stable/deterministic.
+- [ ] Serialize resolved investigation-agent config deterministically.
 - [ ] Compute `investigation_policy_digest`.
-- [ ] Persist the digest in relevant run/candidate state.
-- [ ] Snapshot the resolved investigation config into the run directory.
+- [ ] Persist it in run/candidate state.
+- [ ] Snapshot resolved investigation config.
 
-Do not introduce a handwritten policy version field.
+Do not maintain a handwritten version list.
 
-## A7. Make investigation cache policy-aware
+## A6. Make investigation cache policy-aware
 
-Investigation cache compatibility must depend on:
+Cache compatibility:
 
 ```text
 candidate evidence
@@ -214,11 +229,17 @@ investigation_policy_digest
 Tests:
 
 - [ ] same evidence + same policy -> cache hit
-- [ ] same evidence + different investigation policy -> cache miss
+- [ ] same evidence + different policy -> cache miss
 
-## A8. Add classifier-aware assessment identity
+## A7. Add assessment policy digest
 
-A finalized assessment depends on both investigation and classification.
+A finalized assessment depends on:
+
+```text
+investigation policy
++
+classifier policy
+```
 
 Define:
 
@@ -233,20 +254,18 @@ assessment_policy_digest =
 
 Tasks:
 
-- [ ] Serialize the fully resolved classifier config.
+- [ ] Serialize resolved classifier config.
 - [ ] Compute `assessment_policy_digest`.
-- [ ] Persist it in analysis/checkpoint state.
-- [ ] Snapshot the resolved classifier config into the run directory.
+- [ ] Persist it in checkpoint/analysis state.
+- [ ] Snapshot resolved classifier config.
 
-## A9. Keep evidence compatibility semantics unchanged
+## A8. Keep evidence compatibility separate
 
-Do **not** put policy identity into:
+Do not put policy identity into:
 
 ```text
 compatible_evidence_digests
 ```
-
-That field remains evidence-only.
 
 Add a separate checkpoint field:
 
@@ -254,7 +273,7 @@ Add a separate checkpoint field:
 assessment_policy_digest
 ```
 
-Resume compatibility becomes:
+Resume condition:
 
 ```text
 evidence compatible
@@ -265,13 +284,13 @@ assessment_policy_digest matches
 Tests:
 
 - [ ] same evidence + same assessment policy -> resume allowed
-- [ ] same evidence + changed investigation policy -> old assessment rejected
-- [ ] same evidence + changed classifier policy -> old assessment rejected
+- [ ] changed investigation policy -> old assessment rejected
+- [ ] changed classifier policy -> old assessment rejected
 
 ## Milestone A deliverable
 
 ```text
-baseline variance analysis
+baseline variance measurement
 +
 fixed evaluation protocol
 +
@@ -280,13 +299,13 @@ policy-aware cache/checkpoint reproducibility
 
 ---
 
-# Milestone B — Trajectory + Human Feedback
+# Milestone B — Trajectory + Human-in-the-Loop
 
-## B1. Add minimal candidate trajectory manifest
+## B1. Add minimal trajectory manifest
 
-Do not add new call-ID plumbing.
+Do not add extra call-ID plumbing.
 
-Existing audit records already carry join keys such as:
+Existing audit records already contain:
 
 ```text
 run_id
@@ -294,7 +313,7 @@ candidate_id
 stage
 ```
 
-Create one lightweight candidate record:
+Create:
 
 ```json
 {
@@ -321,31 +340,28 @@ trajectories.jsonl
 
 Tasks:
 
-- [ ] Emit one manifest record per finalized candidate.
-- [ ] Use `run_id + candidate_id + stage` to recover detailed audit records.
-- [ ] Do not copy arrays of LLM/tool call IDs into the manifest.
-- [ ] Preserve existing audit as the source of detailed interaction payloads.
+- [ ] Emit one record per finalized candidate.
+- [ ] Reconstruct detailed interactions from audit using `run_id + candidate_id + stage`.
+- [ ] Do not duplicate large tool/LLM payloads into the manifest.
 
-## B2. Make historical trajectories replayable
+## B2. Preserve replayable trajectory data
 
-A retained run must allow reconstruction of:
+A historical trajectory must allow reconstruction of:
 
-- model request/messages
-- visible tool schemas
+- model-visible messages
+- tool schemas
 - tool calls
 - tool arguments
 - tool results
 - model responses
 - loaded analysis-procedure content
-- resolved investigation/classifier configuration
+- resolved policy configuration
 
 Do not rely only on hashes.
 
-## B3. Archive analysis procedures
+## B3. Snapshot analysis procedures
 
-A digest detects procedure changes but cannot reconstruct old procedure text.
-
-Add a small policy snapshot:
+Add:
 
 ```text
 run/
@@ -357,53 +373,47 @@ run/
 
 Tasks:
 
-- [ ] Copy/archive the exact analysis-procedure text used by the run.
-- [ ] Preserve enough metadata to identify the procedure version used.
+- [ ] Archive exact procedure text used by the run.
+- [ ] Preserve procedure identity/version metadata if already available.
 
-## B4. Explicitly filter reasoning traces
+## B4. Strip reasoning traces
 
-Existing audit output may contain reasoning traces.
+Existing audit may contain private model reasoning.
 
-The learning/trajectory exporter must explicitly exclude them.
+The RL exporter must explicitly remove it.
 
-Export only observable interaction:
+Export only:
 
 ```text
-model-visible input
-tool action
-tool result
-typed model output
+observable model input
+observable action
+observable tool/environment result
+typed final output
 ```
 
-Tasks:
+Tests:
 
-- [ ] Add reasoning-field filtering in exporter logic.
-- [ ] Add a test showing reasoning content is not exported.
+- [ ] exported RL trajectory contains no reasoning fields/content
 
 ## B5. Corpus scope
 
 For this project:
 
 ```text
-learning / analysis corpus
+training/evaluation corpus
 =
 benchmark runs only
 ```
 
-No production-data governance subsystem is needed now.
+No production-data governance subsystem now.
 
-Add only a short note:
-
-```text
-If production/customer runs are used later,
-define retention and consent rules at that time.
-```
+If production/customer runs are used later, define retention/consent then.
 
 ---
 
-# B6. Add stage-level failure attribution
+# B6. Add failure-stage attribution
 
-Add one pipeline-derived field:
+Add pipeline-derived:
 
 ```text
 failure_stage =
@@ -417,13 +427,13 @@ failure_stage =
 Examples:
 
 ```text
-investigation output failure
+analyst output failure
     -> investigation
 
 classifier produces no valid finding
     -> classification
 
-deterministic invariant rejects result
+gate rejects invalid result
     -> deterministic_validation
 
 required evidence unavailable
@@ -432,31 +442,17 @@ required evidence unavailable
 
 Tasks:
 
-- [ ] Determine failure stage from existing pipeline state/diagnostics.
-- [ ] Persist it in trajectory manifests.
-- [ ] Keep `agent_error` vs `pipeline_limitation` semantics unchanged.
-- [ ] Do not ask the reviewer to manually enter `failure_stage`.
+- [ ] Derive `failure_stage` from existing state/diagnostics.
+- [ ] Persist it in `trajectories.jsonl`.
+- [ ] Preserve existing `agent_error` vs `pipeline_limitation` semantics.
 
-Purpose:
-
-```text
-classifier failure != investigation failure
-pipeline limitation != investigation failure
-```
-
-No additional credit-assignment framework.
+Do not ask humans to enter `failure_stage`.
 
 ---
 
-# B7. Generate a review queue
+# B7. Generate human review queue
 
-At the current scale, review every completed candidate.
-
-Do not build:
-
-- ReviewSelector
-- sampling policy
-- prioritization logic
+At the current scale, review all completed candidates.
 
 Include:
 
@@ -467,13 +463,15 @@ INSUFFICIENT
 reviewable AGENT_ERROR
 ```
 
+Do not build sampling/prioritization yet.
+
 Tasks:
 
 - [ ] Generate `review-queue.json`.
-- [ ] Include enough existing assessment/evidence references for manual review.
-- [ ] Display pipeline-derived `failure_stage` to the reviewer.
+- [ ] Include candidate assessment and relevant evidence references.
+- [ ] Show pipeline-derived `failure_stage`.
 
-## B8. Use a minimal human review schema
+## B8. Minimal review schema
 
 Manual fields only:
 
@@ -504,7 +502,7 @@ reason_code
 note
 ```
 
-Allowed decisions:
+Allowed `decision`:
 
 ```text
 ACCEPT
@@ -512,7 +510,7 @@ REJECT
 NEEDS_EVIDENCE
 ```
 
-Allowed investigation quality:
+Allowed `investigation_quality`:
 
 ```text
 correct
@@ -523,314 +521,444 @@ unlabelable
 
 Tasks:
 
-- [ ] Add validation for allowed decision values.
-- [ ] Add validation for allowed investigation-quality values.
-- [ ] Reject decisions whose `assessment_digest` no longer matches the current assessment.
-- [ ] Write decisions to `review-decisions.json`.
+- [ ] Validate allowed decision values.
+- [ ] Validate investigation-quality values.
+- [ ] Reject stale decisions whose `assessment_digest` no longer matches.
+- [ ] Save to `review-decisions.json`.
 
-Do not manually duplicate fields already known by the pipeline.
+## B9. Annotation rubric
 
-## B9. Define the annotation rubric before review
-
-Use:
+Use the same rubric for all reviewed candidates.
 
 ### correct
 
-The investigation conclusion is adequately supported by the available evidence.
+Investigation conclusion is adequately supported by available evidence.
 
 ### incorrect
 
-The investigation asserts a security-relevant conclusion that conflicts with or is unsupported by the available evidence.
+Investigation conclusion conflicts with evidence or relies on unsupported security-relevant claims.
 
 ### insufficient
 
-A concrete proof obligation remains unresolved, so the conclusion cannot yet be accepted or rejected confidently.
+A concrete proof obligation remains unresolved.
 
 ### unlabelable
 
-Available artifacts are insufficient for the reviewer to make a reliable judgment.
+Available artifacts do not allow reliable judgment.
 
 Tasks:
 
-- [ ] Store the rubric with the review instructions.
-- [ ] Keep the rubric unchanged during the initial annotation campaign.
-- [ ] If changed later, version the rubric.
+- [ ] Store rubric with review instructions.
+- [ ] Keep rubric stable during the initial review campaign.
 
-## B10. State the self-annotation limitation explicitly
+## B10. Human feedback role
 
-If the primary reviewer already knows benchmark ground truth:
+If the reviewer already knows benchmark ground truth:
 
 ```text
 human feedback = diagnostic feedback
 ```
 
-not:
+not independent gold supervision.
 
-```text
-independent gold supervision
-```
-
-Do not add an `oracle_blind` field if it will always be false.
-
-## B11. Optional second reviewer
-
-Choose explicitly.
-
-### If a second reviewer is available
-
-- [ ] Have them independently review approximately 20 candidates.
-- [ ] Report agreement as a limited reliability check.
-
-### If no second reviewer is available
-
-- [ ] Do not report inter-annotator agreement.
-- [ ] State that review was performed by one reviewer.
-
-Do not leave an unused 20–30% double-annotation requirement in the plan.
+That is acceptable for HITL because the feedback still affects the next learned policy.
 
 ## Milestone B deliverable
 
 ```text
-replayable candidate trajectory dataset
+replayable candidate trajectories
 +
-stage-attributed failures
+failure attribution
 +
-minimal human diagnostic labels
+human feedback labels
 ```
 
 ---
 
-# Milestone C — Decision + Path A Experiment
+# Milestone C — Closed-Loop Reinforcement Learning
 
-## C1. Decide whether an optimization experiment is meaningful
+## C1. Integrate ART
 
 Use:
 
-- trajectory count
-- project diversity
-- review quality
-- baseline variance
-- evaluation power
-- evaluation cost
-
-Decision:
-
 ```text
-insufficient evidence
-    -> report readiness / variance result
-       and stop optimization work
-
-sufficient evidence
-    -> run one Path A policy experiment
+ART — Agent Reinforcement Trainer
 ```
 
-There is no automatic transition to RL.
+for RL training.
+
+Keep:
+
+- CrewAI
+- CandidatePipeline
+- existing MCP servers
+- deterministic validators
+- frozen classifier
+
+ART handles:
+
+- rollout grouping
+- trajectories
+- GRPO
+- LoRA training
+- policy checkpointing/loading
+
+Tasks:
+
+- [ ] Add ART as training dependency.
+- [ ] Add training-only configuration for ART endpoint/backend.
+- [ ] Keep normal production/non-training path unchanged.
+
+## C2. Use a trainable actor only for investigation
+
+Architecture:
+
+```text
+Candidate Investigation
+    -> trainable open-weight actor via ART
+
+CWE classifier
+    -> frozen existing model
+```
+
+Tasks:
+
+- [ ] Select a vLLM/HF-compatible actor model.
+- [ ] Route investigation-agent inference to ART during training.
+- [ ] Keep classifier route unchanged.
+- [ ] Ensure policy digest captures ART actor/checkpoint identity.
+
+## C3. Define one candidate investigation as one RL episode
+
+Episode:
+
+```text
+start:
+    compact candidate evidence
+
+actions:
+    load procedure
+    call tool
+    call another tool
+    finalize
+
+observations:
+    MCP/tool results
+
+terminal:
+    CandidateInvestigation
+    +
+    CandidateAssessment
+```
+
+Do not train on the entire binary run as one episode.
+
+## C4. Prepare training scenarios
+
+Do not train only on vulnerability-positive scenarios.
+
+Need:
+
+```text
+verified positive scenarios
++
+verified negative scenarios
+```
+
+Tasks:
+
+- [ ] Identify usable positive training scenarios.
+- [ ] Add/construct verified negative scenarios.
+- [ ] Keep ambiguous/unlabelable scenarios out of correctness reward.
+- [ ] Split train/evaluation by project.
+
+Do not treat:
+
+```text
+not patched
+```
+
+as verified benign automatically.
 
 ---
 
-# C2. Guaranteed contribution
+# C5. Automatic reward
 
-Regardless of optimization outcome, report:
+Start simple.
 
-1. measured run-to-run LLM variance;
-2. policy-aware cache/checkpoint reproducibility;
-3. replayable per-candidate trajectories;
-4. separation of investigation/classifier/validation/pipeline failures;
-5. structured human diagnosis of investigation behavior.
-
-A valid result is:
+For verified scenarios:
 
 ```text
-the current 45-case benchmark
-does not have sufficient power
-to establish modest policy improvements
-above observed LLM variance
+correct disposition
+    +1
+
+incorrect disposition
+    -1
+
+unlabelable
+    0 / excluded
+
+pipeline limitation
+    0 / excluded
 ```
 
-This is a result, not a failed implementation phase.
+Tasks:
+
+- [ ] Implement deterministic automatic reward adapter.
+- [ ] Keep reward based on verified scenario outcome.
+- [ ] Do not reward report quality.
+- [ ] Do not initially reward token/tool efficiency.
+- [ ] Do not mix classifier-originated failures into investigation reward.
+
+## C6. Human reward
+
+Map human review to an explicit second reward signal.
+
+Initial mapping:
+
+```text
+ACCEPT
+    +1
+
+NEEDS_EVIDENCE
+     0
+
+REJECT
+    -1
+```
+
+and:
+
+```text
+correct
+    +1
+
+insufficient
+     0
+
+incorrect
+    -1
+
+unlabelable
+    excluded
+```
+
+Tasks:
+
+- [ ] Convert reviewed candidate decision to `R_human`.
+- [ ] Keep raw human decision alongside derived reward.
+- [ ] Exclude unlabelable cases.
+
+## C7. Combined reward
+
+Keep both components visible:
+
+```text
+R_auto
+R_human
+```
+
+For ART training derive:
+
+```text
+R_final =
+    R_auto + lambda * R_human
+```
+
+Tasks:
+
+- [ ] Choose one fixed `lambda` before final evaluation.
+- [ ] Do not tune `lambda` on held-out evaluation projects.
+- [ ] Log `R_auto`, `R_human`, and `R_final` separately.
+
+Avoid many reward terms.
+
+## C8. Hard constraints remain hard
+
+Do not reward-shape:
+
+- provenance violations
+- evidence ownership violations
+- candidate-scope violations
+- schema violations
+- taxonomy validity violations
+- supported/unresolved consistency violations
+
+These remain deterministic gates.
+
+Invalid security/provenance trajectories should be marked/excluded rather than treated as mildly negative.
 
 ---
 
-# C3. Path A policy optimization
+# C9. Implement ART rollout → GRPO loop
 
-If the data supports an experiment, optimize the effective investigation policy.
-
-Allowed changes:
-
-- analyst prompt
-- analysis-procedure guidance
-- tool-use guidance
-- stop criteria
-- procedure content
-- few-shot examples if justified
-- decoding parameters
-
-Every variant must produce a new:
+Training loop:
 
 ```text
-investigation_policy_digest
+current LoRA
+    ↓
+rollout scenario K times
+    ↓
+existing CandidatePipeline + MCP
+    ↓
+CandidateAssessment
+    ↓
+R_auto + R_human
+    ↓
+ART TrajectoryGroup
+    ↓
+GRPO update
+    ↓
+new LoRA
+    ↓
+next iteration
 ```
 
-No model-weight training is required.
+Tasks:
 
-## C4. Derive only generic improvements
+- [ ] Convert VDentify candidate rollout to ART trajectory format.
+- [ ] Group multiple rollouts of the same scenario.
+- [ ] Attach `R_final`.
+- [ ] Run ART GRPO.
+- [ ] Save/load next LoRA/checkpoint.
+- [ ] Update investigation policy digest for new policy.
+- [ ] Repeat for configured iterations.
 
-Use human feedback to find recurring investigation failures such as:
+Do not implement GRPO manually.
 
-- stopping before proving callee semantics
-- treating call-edge presence as semantic evidence
-- repeating equivalent evidence requests
-- failing to inspect body evidence where required
-- leaving proof obligations implicit
+## C10. Human review frequency
 
-Do not add benchmark-specific rules.
-
-Bad:
+For the thesis-sized initial run:
 
 ```text
-for function X:
-    call tool Y
-    classify as CWE-Z
+review all relevant training candidate outputs
 ```
 
-Good:
+Do not build adaptive review sampling yet.
+
+If rollout volume later becomes impractical, optimize review frequency as future work.
+
+## Milestone C deliverable
 
 ```text
-callee semantics must be supported by body evidence
-before they are used as proof
+working closed loop:
+
+rollout
+→ automatic + human reward
+→ ART GRPO
+→ new investigation policy
+→ next rollout
 ```
 
-## C5. Controlled baseline-vs-candidate evaluation
-
-Evaluate:
+This is the required:
 
 ```text
-baseline policy
-vs.
-candidate Path A policy
+Closed-loop Reinforcement Learning
++
+Human-in-the-Loop
 ```
 
-on the same fixed 45 cases.
+---
 
-Primary metric:
+# Milestone D — Evaluation
+
+## D1. Compare three conditions
+
+Minimum ablation:
 
 ```text
-detection over all 45 cases
+A. Baseline investigation policy
+
+B. Closed-loop RL
+   automatic reward only
+
+C. Closed-loop RL
+   automatic reward + human feedback
 ```
 
-Non-completion:
+Interpretation:
 
 ```text
-counted as failure
+B > A
+    -> evidence for RL contribution
+
+C > B
+    -> evidence for HITL contribution
 ```
 
-Always report:
-
-- 45 total
-- completed
-- non-completed
-- detected
-- missed
-
-Secondary metrics:
-
-- exact/family CWE
-- agent error
-- pipeline limitation
-- tool calls
-- tokens
-- elapsed time
-
-## C6. Result interpretation
-
-Use paired case-level outcomes.
-
-Strong positive claim requires the pre-registered evidence target:
-
-```text
->= 30 discordant pairs
-with approximately 3:1 directionality
-```
-
-If the benchmark cannot provide enough paired evidence:
+If differences are within baseline noise:
 
 ```text
 result = inconclusive
 ```
 
-Report the observed effect size descriptively.
+## D2. Use held-out projects
 
-Do not claim statistically supported improvement from a simple score increase.
+- [ ] Train and evaluate on different projects.
+- [ ] Do not split vulnerabilities from the same project across train/test.
+- [ ] Keep evaluation set fixed across A/B/C.
 
-## C7. No automatic promotion
+## D3. Evaluation metrics
+
+Primary:
+
+```text
+vulnerability detection over fixed held-out cases
+```
+
+Non-completion:
+
+```text
+failure
+```
+
+Always report:
+
+- [ ] total
+- [ ] completed
+- [ ] non-completed
+- [ ] detected
+- [ ] missed
+
+Secondary:
+
+- [ ] exact CWE
+- [ ] CWE family
+- [ ] agent_error
+- [ ] pipeline_limitation
+- [ ] tool calls
+- [ ] tokens
+- [ ] elapsed time
+
+## D4. Apply paired interpretation
+
+- [ ] Compare case-level outcomes.
+- [ ] Use the pre-registered discordance criterion.
+- [ ] Report observed effect size.
+- [ ] Report inconclusive result when statistical evidence is insufficient.
+
+## D5. No automatic deployment
 
 Do not implement:
 
 ```text
-deploy_if_score_improves()
+if score improves:
+    deploy()
 ```
 
-The experiment ends with:
+Policy adoption remains manual.
+
+## Milestone D deliverable
 
 ```text
-baseline
+Baseline
 vs.
-candidate policy
+automatic-reward RL
 vs.
-paired/effect-size analysis
+automatic + HITL RL
 ```
 
-Policy adoption remains a manual engineering decision.
-
-## Milestone C deliverable
-
-Either:
-
-```text
-evidence-backed Path A improvement
-```
-
-or:
-
-```text
-quantified negative/inconclusive result
-showing benchmark/evaluation limitations
-```
-
-Both are valid outcomes.
-
----
-
-# Deferred Work
-
-Do not implement now:
-
-- scalar reward model
-- weight-level SFT
-- DPO / preference fine-tuning
-- offline RL
-- online RL
-- automatic policy promotion
-- learned candidate localization
-- learned CWE classifier
-- interactive HITL
-- human-triggered MCP/IDA rerun
-- multi-round human-agent review
-- production-data governance subsystem
-
-Future RL is allowed only when:
-
-```text
-substantially more independent labeled data
-+
-trainable model
-+
-held-out evaluation
-+
-adequate statistical power
-```
-
-are available.
+with fixed held-out evaluation.
 
 ---
 
@@ -853,20 +981,23 @@ run/
     review-decisions.json
 ```
 
+ART owns its own checkpoint/training artifacts.
+
 Do not add:
 
 ```text
-rewards.jsonl
-trajectory database
+custom RL database
+reward service
 review service
-RL service
+policy service
+event bus
 ```
 
 ---
 
 # Candidate State Machine
 
-Keep existing terminal states:
+Keep:
 
 ```text
 SUPPORTED
@@ -884,80 +1015,115 @@ RETRAINING
 RETRYING
 ```
 
-Human review remains external metadata.
+Human review remains external metadata used by the learning loop.
 
 ---
 
 # Final Implementation Order
 
-## Milestone A
+## Milestone A — Baseline + Reproducibility
 
-- [ ] Analyze existing repeated benchmark runs.
+- [ ] Analyze existing repeated runs.
 - [ ] Fix evaluation protocol.
 - [ ] Record baseline variance.
-- [ ] Pre-register paired decision rule.
+- [ ] Pre-register paired interpretation.
 - [ ] Add `investigation_policy_digest`.
 - [ ] Make investigation cache policy-aware.
 - [ ] Add `assessment_policy_digest`.
 - [ ] Make checkpoint/resume policy-aware.
-- [ ] Snapshot resolved agent configs.
+- [ ] Snapshot resolved configs.
 
-## Milestone B
+## Milestone B — Trajectory + HITL
 
 - [ ] Add minimal `trajectories.jsonl`.
-- [ ] Reconstruct details via existing audit keys.
+- [ ] Reconstruct detailed trajectory from existing audit.
 - [ ] Archive analysis procedures.
-- [ ] Explicitly strip reasoning from exported learning data.
-- [ ] Add pipeline-derived `failure_stage`.
+- [ ] Strip reasoning traces from RL export.
+- [ ] Add `failure_stage`.
 - [ ] Generate `review-queue.json`.
-- [ ] Define annotation rubric.
-- [ ] Review all completed candidates.
-- [ ] Save minimal `review-decisions.json`.
-- [ ] Optionally obtain a second reviewer for ~20 candidates.
+- [ ] Review completed candidates.
+- [ ] Save `review-decisions.json`.
 
-## Milestone C
+## Milestone C — Closed-loop RL
 
-- [ ] Decide whether a Path A experiment is supported by the evidence.
-- [ ] If not, report the quantified readiness/variance result.
-- [ ] If yes, derive generic investigation-policy changes.
-- [ ] Create one candidate Path A policy.
-- [ ] Run controlled evaluation on the fixed 45 cases.
-- [ ] Apply the pre-registered paired interpretation.
-- [ ] Report positive, negative, or inconclusive result without auto-promotion.
+- [ ] Integrate ART.
+- [ ] Route only Candidate Investigation to trainable ART actor.
+- [ ] Keep classifier frozen.
+- [ ] Prepare verified positive training scenarios.
+- [ ] Prepare verified negative training scenarios.
+- [ ] Implement automatic reward.
+- [ ] Implement human reward.
+- [ ] Combine rewards with fixed `lambda`.
+- [ ] Convert candidate rollouts to ART trajectories.
+- [ ] Run GRPO.
+- [ ] Produce new LoRA policy.
+- [ ] Repeat rollout → reward → update.
+
+## Milestone D — Evaluation
+
+- [ ] Evaluate baseline.
+- [ ] Evaluate automatic-reward RL.
+- [ ] Evaluate automatic + human-feedback RL.
+- [ ] Use held-out projects.
+- [ ] Use fixed case set.
+- [ ] Count non-completion as failure.
+- [ ] Apply paired evaluation.
+- [ ] Report effect size and uncertainty.
+- [ ] Do not auto-deploy.
+
+---
+
+# Deferred Work
+
+Do not implement now:
+
+- human choosing tools during rollout
+- human-triggered MCP/IDA rerun
+- multi-round human-agent dialogue
+- RL for CWE classifier
+- RL for report writer
+- learned candidate localization
+- automatic deployment
+- complex reward model
+- LLM-as-judge security correctness reward
+- custom distributed RL infrastructure beyond ART
 
 ---
 
 # Final Scope
 
-Implement now:
+Implement:
 
 ```text
-baseline variance measurement
+existing VDentify
 +
-investigation policy digest
+policy-aware reproducibility
 +
-classifier-aware assessment digest
+replayable investigation trajectories
 +
-cache/checkpoint correctness
+Human-in-the-Loop review
 +
-minimal trajectory manifest
+automatic reward
 +
-procedure/config snapshot
+human reward
 +
-failure-stage attribution
+ART GRPO closed loop
 +
-minimal human feedback
+trainable Candidate Investigation actor
 +
-one controlled Path A experiment
+controlled A/B/C evaluation
 ```
 
-Do not implement now:
+Do not implement a new RL framework.
+
+ART provides the RL machinery.
+
+VDentify only provides:
 
 ```text
-reward framework
-RL trainer
-RL agents
-automatic promotion
-interactive HITL
-complex annotation infrastructure
+environment
+rollout
+assessment
+automatic reward
+human feedback
 ```
