@@ -18,7 +18,6 @@ for each candidate (CandidatePipeline, isolated LLM context, resumable):
         │  (one native tool-calling session + generic provenance gates)
    ② Classification crew → CandidateAssessment
         │
-Optional frontier expansion (default 0)          (deterministic candidate discovery)
         │
 Report narrative crew + deterministic finding reconciliation → VulnerabilityReport
         │
@@ -247,7 +246,7 @@ hypothesis, an outstanding request is `unresolved` and no request is `rejected`.
 An `absence_of_evidence` procedure record also keeps the conclusion `unresolved`:
 the round considered the procedure but did not close it. The analyst must emit an
 executable evidence request for a closable gap; the pipeline no longer invents a
-family-specific evidence frontier on its behalf. With no hypothesis, request, or open
+family-specific evidence set on its behalf. With no hypothesis, request, or open
 procedure gap, the conclusion is `rejected`.
 
 A hypothesis is `supported` only when every semantic edge it requires is closed, and
@@ -392,8 +391,8 @@ Two obligations beyond that, both deterministic and neither speculative:
   such as operand width, signedness, or the exact memory operation. There is no blanket
   requirement to read both sides' microcode for every semantic change.
 
-There is no managed-reachability special scheduler, no callee frontier, and no
-family-specific deterministic planner. The callee frontier that expanded two
+There is no managed-reachability special scheduler, no callee expansion, and no
+family-specific deterministic planner. The callee expansion that reached two
 resolved-callee rings, and the negative-review checklist that demanded type context for
 both sides plus callers and callees whenever the call structure changed, were both
 removed: the checklist made a negative result cost up to six extra queries to establish
@@ -414,21 +413,6 @@ tool failure settles that question as unavailable; an unresolved claim is retain
 
 ---
 
-## Frontier Expansion
-
-After the initial pass, vDentify deterministically discovers more functions to
-analyze (`discover_frontier_functions`, no LLM): changed functions that are one-hop
-call neighbours (in the vulnerable binary) of the current findings but were below the
-initial `--count` cutoff, plus functions that exist only in the patched binary
-(strong 1-day signals for newly added checks). Each round builds evidence for the new
-functions and runs another `CandidatePipeline` with its own checkpoint, reusing the
-same investigation/classification stages.
-
-Expansion runs only when `expand_frontier_depth` is positive (default 0;
-`--expand-depth 0` keeps it disabled) and is capped at `expand_max_new_functions` per round. Because it adds
-candidates, it increases the number of sequential LLM calls — relevant when the LLM
-endpoint is TPM-limited.
-
 ## Projection into OpenTUI Work Units
 
 The interactive frontend observes the existing candidate state machine; it does not replace
@@ -445,10 +429,7 @@ header shows `Evidence → Investigate → Classify`, and Activity combines the
 candidate's LLM and tool operations in timestamp order. This is
 only a presentation projection; checkpoint and event scope identities remain unchanged.
 
-Frontier work uses the same stage suffixes beneath
-`frontier:<frontier-round>:candidate:<id>:...`, keeping initial and expansion activity
-visually distinct. Investigation and classification output is exposed as artifacts for the
-Result tab; failures and agent-output validation errors stay attached to the scope that
+Investigation and classification output is exposed as artifacts for the Result tab; failures and agent-output validation errors stay attached to the scope that
 produced them.
 
 Report assembly appears as `report:deterministic`. Report provenance and tool provenance

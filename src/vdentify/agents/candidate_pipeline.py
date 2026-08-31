@@ -198,7 +198,6 @@ class CandidateAnalysisCall:
 
     candidate: FunctionEvidencePair
     pipeline_group: str
-    frontier_round: int | None
 
 
 CandidateAnalyzer = Callable[
@@ -441,7 +440,7 @@ class CandidateInvestigationCache:
 
 
 class CandidatePipeline:
-    """Advance a deterministic candidate frontier with isolated LLM contexts."""
+    """Advance the deterministic candidate set with isolated LLM contexts."""
 
     def __init__(
         self,
@@ -451,7 +450,6 @@ class CandidatePipeline:
         compatible_evidence_digests: frozenset[str] = frozenset(),
         observer: CandidatePipelineObserver | None = None,
         pipeline_group: str = "initial",
-        frontier_round: int | None = None,
     ) -> None:
         if concurrency < 1:
             msg = "concurrency must be positive"
@@ -462,7 +460,6 @@ class CandidatePipeline:
         self.compatible_evidence_digests = compatible_evidence_digests
         self.observer = observer or NullCandidatePipelineObserver()
         self.pipeline_group = pipeline_group
-        self.frontier_round = frontier_round
         self.contract_digest = candidate_analysis_contract_digest()
         self.evidence_digest = hashlib.sha256(
             json.dumps(
@@ -614,7 +611,6 @@ class CandidatePipeline:
                     CandidateAnalysisCall(
                         candidate=candidate,
                         pipeline_group=self.pipeline_group,
-                        frontier_round=self.frontier_round,
                     ),
                 )
             except Exception as error:
@@ -684,18 +680,25 @@ class CandidatePipeline:
             return
 
         bind_assessment_evidence(candidate, assessment, set(state.evidence_ids))
-        output_error = self._assessment_scope_error(
-            candidate,
-            assessment,
-        ) or self._invalid_static_evidence_reference(candidate, assessment)
+        failure: Literal["agent_error", "pipeline_limitation"] = "agent_error"
+        output_error = self._assessment_scope_error(candidate, assessment)
+        if not output_error:
+            output_error, cause = self._invalid_static_evidence_reference(
+                candidate,
+                assessment,
+            )
+            if cause:
+                failure = cause
         if not output_error:
             output_error = self._validate_assessment_artifacts(state, assessment)
         if output_error:
             self._fail_candidate(
                 candidate,
                 state,
-                CandidateState.AGENT_ERROR,
-                "agent_error",
+                CandidateState.AGENT_ERROR
+                if failure == "agent_error"
+                else CandidateState.INSUFFICIENT,
+                failure,
                 output_error,
             )
             return
@@ -777,7 +780,42 @@ class CandidatePipeline:
             for state in self.states.values()
             if state.failure_category == "pipeline_limitation"
         )
-        return agent_errors + limitations + self._unclassified_diagnostics()
+        return (
+            agent_errors
+            + limitations
+            + self._downgraded_status_diagnostics()
+            + self._unclassified_diagnostics()
+        )
+
+    def _downgraded_status_diagnostics(self) -> tuple[tuple[str, str, str], ...]:
+        """Report a supported verdict the completeness gate overrode.
+
+        The gate rewrites ``evidence_status`` in place, so the stored state shows an
+        unresolved claim and no reason for it, and the run cannot say whether the
+        analyst declined to claim the weakness or was overruled for naming an
+        obligation it had not closed. The obligation is that reason.
+        """
+        return tuple(
+            (
+                "pipeline_limitation",
+                "hypothesis_status_downgraded",
+                f"Candidate {candidate_id}: a supported claim was held unresolved for "
+                "naming an unmet proof obligation: "
+                + "; ".join(
+                    obligation[:160]
+                    for hypothesis in overridden
+                    for obligation in hypothesis.missing
+                ),
+            )
+            for candidate_id, assessment in self.assessments.items()
+            if (
+                overridden := [
+                    hypothesis
+                    for hypothesis in assessment.weakness_hypotheses
+                    if hypothesis.status_downgraded
+                ]
+            )
+        )
 
     def _unclassified_diagnostics(self) -> tuple[tuple[str, str, str], ...]:
         """Report a hypothesis the investigation supported that classification dropped.
@@ -1112,9 +1150,14 @@ class CandidatePipeline:
     ) -> tuple[list[VulnerabilityFinding], tuple[str, ...]]:
         """Split findings into those their own evidence supports and those it does not.
 
-        A finding qualifies when its investigation supports the hypothesis, that
-        hypothesis cites evidence and names a concrete claim, and the
-        finding carries exactly the CWE its adjudication selected. One semantic change
+        A finding qualifies when its investigation supports the hypothesis and the
+        record it names is one MITRE allows a weakness to be mapped to. Agreement
+        between a finding and its adjudication is *not* re-checked here:
+        :meth:`_validate_assessment_artifacts` runs first on the same assessment and
+        fails the candidate outright on a missing or disagreeing adjudication, so the
+        copies of those checks that stood here could never decide anything. Nor is an
+        empty claim, which the schema forbids with ``min_length=10``.
+        One semantic change
         may back only one finding, so a finding claiming an already-claimed change is
         dropped rather than counted as a second vulnerability — competing
         interpretations of a single changed hunk are not two bugs.
@@ -1129,10 +1172,6 @@ class CandidatePipeline:
             hypothesis.hypothesis_id: hypothesis
             for hypothesis in assessment.weakness_hypotheses
         }
-        adjudications = {
-            adjudication.hypothesis_id: adjudication
-            for adjudication in assessment.cwe_adjudications
-        }
 
         def _label(finding: VulnerabilityFinding) -> str:
             return (
@@ -1145,7 +1184,6 @@ class CandidatePipeline:
         dropped: list[str] = []
         for index, finding in enumerate(assessment.findings):
             revision = hypotheses.get(finding.hypothesis_id)
-            adjudication = adjudications.get(finding.hypothesis_id)
             if revision is not None:
                 finding.analysis_status = revision.evidence_status
             if _names_taxonomy_pillar(finding.cwe_id):
@@ -1161,18 +1199,6 @@ class CandidatePipeline:
                 )
             elif revision is None:
                 dropped.append(f"{_label(finding)}: no investigation hypothesis supports it")
-            elif adjudication is None:
-                dropped.append(f"{_label(finding)}: hypothesis carries no CWE adjudication")
-            elif adjudication.selected_cwe_id != finding.cwe_id:
-                dropped.append(
-                    f"{_label(finding)}: adjudication selected {adjudication.selected_cwe_id}",
-                )
-            elif (
-                not revision.claim
-            ):
-                dropped.append(
-                    f"{_label(finding)}: hypothesis names no concrete claim",
-                )
             else:
                 eligible.append((index, finding, revision))
 
@@ -1312,18 +1338,40 @@ class CandidatePipeline:
     def _invalid_static_evidence_reference(
         candidate: FunctionEvidencePair,
         assessment: CandidateAssessment,
-    ) -> str:
+    ) -> tuple[str, Literal["", "agent_error", "pipeline_limitation"]]:
+        """Separate a citation the analyst invented from one the run could not bind.
+
+        ``evidence_id`` is ``SkipJsonSchema``: the analyst never sees the field and
+        cannot set it. :func:`_resolve_step_evidence_id` fills it and yields an empty
+        string when no owned record matches the step's role, name and address. Folding
+        that empty id into the unknown set charged the analyst for a binding miss and
+        produced a message that named no id at all, so the failure said nothing a
+        reader could act on and counted against agent output in the benchmark.
+        """
         available = set(available_evidence_ids(candidate))
         for finding in assessment.findings:
             if finding.call_chain:
                 continue
+            unbound = [
+                f"{step.role} {step.function_name or step.function_address or '?'}"
+                for step in finding.ordered_evidence
+                if not step.evidence_id
+            ]
+            if unbound:
+                return (
+                    "ordered_evidence cites code this run holds no evidence record "
+                    "for: " + ", ".join(dict.fromkeys(unbound)),
+                    "pipeline_limitation",
+                )
             referenced = {step.evidence_id for step in finding.ordered_evidence}
             unknown = sorted(referenced - available)
             if unknown:
-                return "ordered_evidence references unknown evidence IDs: " + ", ".join(
-                    unknown,
+                return (
+                    "ordered_evidence references unknown evidence IDs: "
+                    + ", ".join(unknown),
+                    "agent_error",
                 )
-        return ""
+        return "", ""
 
     @staticmethod
     def _assessment_scope_error(
@@ -1393,31 +1441,6 @@ class CandidatePipeline:
                 f"out-of-scope function {function_name}@{function_address}"
             )
         return ""
-
-    def frontier_seed_addresses(self) -> tuple[str, ...]:
-        """Return before-side functions whose investigation reached past the candidate.
-
-        The signal is the analyst's own call-graph queries. A session that read callers,
-        callees, or a call path was looking outside the changed function for the rest of
-        its claim, so that function is where a wider frontier starts. It used to be read
-        off pending work orders; those were the same queries, named before they ran
-        rather than after.
-        """
-        graph_tools = {"get_callers", "get_callees", "verify_call_chain", "find_call_path"}
-        seeds: set[str] = set()
-        candidates_by_id = {candidate.candidate_id: candidate for candidate in self.candidates}
-        for candidate_id, state in self.states.items():
-            requires_graph = any(
-                evidence.tool_name in graph_tools for evidence in state.targeted_evidence
-            )
-            candidate = candidates_by_id[candidate_id]
-            if (
-                requires_graph
-                and candidate.before is not None
-                and candidate.before.function_address
-            ):
-                seeds.add(candidate.before.function_address)
-        return tuple(sorted(seeds, key=lambda value: int(value, 16)))
 
     def metrics_summary(self) -> dict[str, object]:
         """Return stable per-candidate and aggregate execution measurements."""

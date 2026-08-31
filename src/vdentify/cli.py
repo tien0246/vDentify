@@ -409,7 +409,6 @@ def run_analysis(
     output_dir: Path,
     count: int = 10,
     audit_all: bool = False,
-    expand_depth: int | None = None,
     artifacts_dir: Path | None = None,
     model: str | None = None,
     mcp_diff_url: str | None = None,
@@ -422,8 +421,6 @@ def run_analysis(
             artifacts, metrics, and report into.
         count: Number of candidate functions to analyze.
         audit_all: When True, audit ALL changed functions (overrides count).
-        expand_depth: Frontier-expansion rounds after the initial pass; None uses
-            the ``expand_frontier_depth`` config value (default 0). 0 disables it.
         artifacts_dir: Directory holding preprocessing artifacts. Defaults to
             ``output_dir``. Separating the two lets several runs share one
             expensive preprocessing result while keeping their own state.
@@ -615,11 +612,7 @@ def run_analysis(
             CandidateRunMetrics,
         )
         from vdentify.tools.codeql_builder import (
-            _address_sort_key,
-            _canonical_address,
             build_deterministic_evidence_bundle,
-            discover_frontier_functions,
-            resolve_unmatched_candidates,
         )
 
         compact_evidence_data: dict[str, Any] = {}
@@ -658,7 +651,7 @@ def run_analysis(
                     data=compact_evidence_data,
                 )
         logger.info(
-            "Evidence frontier: %d changed candidates, %d semantic no-ops",
+            "Evidence set: %d changed candidates, %d semantic no-ops",
             len(evidence.candidates),
             len(evidence.semantic_noops),
         )
@@ -768,14 +761,6 @@ def run_analysis(
         def analyze_candidate(call: CandidateAnalysisCall):
             candidate = call.candidate
             observer = initial_observer
-            if call.frontier_round is not None and runtime_context.run_id is not None:
-                from vdentify.runtime.candidate_observer import EventCandidatePipelineObserver
-
-                observer = EventCandidatePipelineObserver(
-                    run_id=runtime_context.run_id,
-                    pipeline_group="frontier",
-                    frontier_round=call.frontier_round,
-                )
             investigation_scope_id = (
                 observer.scope_id(candidate.candidate_id, "investigation")
                 if observer is not None
@@ -795,13 +780,8 @@ def run_analysis(
                     event_scope(
                         run_id=runtime_context.run_id,
                         scope_id=investigation_scope_id,
-                        group=(
-                            EventGroup.FRONTIER
-                            if call.frontier_round is not None
-                            else EventGroup.INITIAL
-                        ),
+                        group=EventGroup.INITIAL,
                         candidate_id=candidate.candidate_id,
-                        frontier_round=call.frontier_round,
                         stage="investigation",
                     )
                     if investigation_scope_id is not None
@@ -844,13 +824,8 @@ def run_analysis(
                 with event_scope(
                     run_id=runtime_context.run_id,
                     scope_id=investigation_scope_id,
-                    group=(
-                        EventGroup.FRONTIER
-                        if call.frontier_round is not None
-                        else EventGroup.INITIAL
-                    ),
+                    group=EventGroup.INITIAL,
                     candidate_id=candidate.candidate_id,
-                    frontier_round=call.frontier_round,
                     stage="investigation",
                 ):
                     emit_event(
@@ -951,13 +926,8 @@ def run_analysis(
                 with event_scope(
                     run_id=runtime_context.run_id,
                     scope_id=classification_scope_id,
-                    group=(
-                        EventGroup.FRONTIER
-                        if call.frontier_round is not None
-                        else EventGroup.INITIAL
-                    ),
+                    group=EventGroup.INITIAL,
                     candidate_id=candidate.candidate_id,
-                    frontier_round=call.frontier_round,
                     stage="classification",
                 ):
                     emit_event(
@@ -1062,20 +1032,10 @@ def run_analysis(
             "Candidate analysis worker pool: concurrency=%d",
             candidate_concurrency,
         )
-        # Frontier expansion (below) reuses analyze_candidate,
-        # which draw BinQL connections from worker_pool. The pool must therefore stay
-        # open across the initial run AND every expansion round, and be closed exactly
-        # once at the end.
-        expand_rounds = (
-            int(get_config_value("expand_frontier_depth"))
-            if expand_depth is None
-            else int(expand_depth)
-        )
-        expand_max_new = int(get_config_value("expand_max_new_functions"))
+        # analyze_candidate draws BinQL connections from worker_pool, so the pool
+        # stays open across the run and is closed exactly once at the end.
         all_assessments: list = []
         all_candidate_assessments: list = []
-        expansion_pipelines: list = []
-        expansion_diagnostics: tuple[tuple[str, str, str], ...] = ()
 
         try:
             # Each candidate's own artifact.ready (candidate_assessment /
@@ -1101,286 +1061,8 @@ def run_analysis(
             all_assessments = list(pipeline.reportable_assessments())
             all_candidate_assessments = list(pipeline.assessments.values())
 
-            # ── Frontier expansion ──────────────────────────────────────
-            # Expand only from explicit unresolved graph obligations. Changed-region
-            # coverage and local def-use evidence are exhausted before this stage.
-            # Keyed by side. The two binaries link at overlapping addresses, so a
-            # flat set let a before-side function suppress an unrelated
-            # patched-only function that merely shares its address.
-            visited_addresses: set[tuple[str, str]] = set()
-            for candidate_function in prebuilt_diff_result.candidate_functions:
-                visited_addresses.add(
-                    ("before", _canonical_address(candidate_function.primary_address)),
-                )
-                visited_addresses.add(
-                    ("after", _canonical_address(candidate_function.secondary_address)),
-                )
-            for evidence_candidate in evidence.candidates:
-                for role, side in (
-                    ("before", evidence_candidate.before),
-                    ("after", evidence_candidate.after),
-                ):
-                    if side is not None and side.function_address:
-                        visited_addresses.add(
-                            (role, _canonical_address(side.function_address)),
-                        )
-
-            frontier_unmatched: list = []
-            if expand_rounds > 0:
-                from vdentify.tools.diff_builder import (
-                    build_unmatched_functions_from_mcp,
-                )
-
-                # Full patched-only set (count=None) — frontier coverage must not be
-                # bounded by --count the way the initial DiffCheckResult is.
-                #
-                # The Diff session was opened before the candidate phase, which runs
-                # for as long as the evidence rounds take, so the server can retire it
-                # before this query. One measured run lost every completed candidate to
-                # "Session terminated" here — the analysis was done and the report was
-                # never written. Reconnect once and re-issue rather than ending the run
-                # on a transport state that says nothing about the analysis.
-                try:
-                    frontier_unmatched = build_unmatched_functions_from_mcp(
-                        diff_tools=mcp.diff_tools,
-                        diff_path=inputs["diff_path"],
-                        vuln_export=inputs["vuln_export"],
-                        patched_export=inputs["patched_export"],
-                        count=None,
-                    )
-                except Exception as error:
-                    logger.warning(
-                        "Diff MCP query for frontier expansion failed (%s); "
-                        "reconnecting once and retrying",
-                        error,
-                    )
-                    mcp.close()
-                    mcp.connect()
-                    frontier_unmatched = build_unmatched_functions_from_mcp(
-                        diff_tools=mcp.diff_tools,
-                        diff_path=inputs["diff_path"],
-                        vuln_export=inputs["vuln_export"],
-                        patched_export=inputs["patched_export"],
-                        count=None,
-                    )
-
-            for depth in range(max(0, expand_rounds)):
-                seed_sources = [pipeline, *expansion_pipelines]
-                seed_addresses = sorted(
-                    {
-                        address
-                        for seed_pipeline in seed_sources
-                        for address in seed_pipeline.frontier_seed_addresses()
-                    },
-                    key=_address_sort_key,
-                )
-                if not seed_addresses:
-                    logger.info(
-                        "Frontier expansion stopped: no unresolved graph obligation",
-                    )
-                    break
-                # The whole round is best-effort for capability/infrastructure failures
-                # (MCP, CodeQL): frontier expansion enriches the analysis but must never
-                # discard the already-computed initial results. Programming errors
-                # (KeyError, validation regressions, ...) are NOT caught here — they must
-                # surface loudly rather than be mislabelled a pipeline limitation.
-                try:
-                    frontier_round = depth + 1
-                    discovery_scope_id = build_scope_id(
-                        "frontier", frontier_round, "discovery",
-                    )
-                    with _runtime_scope(
-                        discovery_scope_id,
-                        "frontier",
-                        f"Discovering frontier round {frontier_round}",
-                    ):
-                        new_candidate_functions, new_unmatched = (
-                            discover_frontier_functions(
-                                diff_tools=mcp.diff_tools,
-                                binql_tools=mcp.binql_tools,
-                                diff_path=inputs["diff_path"],
-                                vuln_export=inputs["vuln_export"],
-                                patched_export=inputs["patched_export"],
-                                min_confidence=float(seed_min_conf),
-                                seed_addresses=seed_addresses,
-                                unmatched_functions=frontier_unmatched,
-                                visited_addresses=visited_addresses,
-                                max_new=expand_max_new,
-                            )
-                        )
-                    for candidate_function in new_candidate_functions:
-                        visited_addresses.add(
-                            ("before", _canonical_address(candidate_function.primary_address)),
-                        )
-                        visited_addresses.add(
-                            ("after", _canonical_address(candidate_function.secondary_address)),
-                        )
-                    # Only patched-only functions reach this list.
-                    for unmatched in new_unmatched:
-                        visited_addresses.add(
-                            ("after", _canonical_address(unmatched.address)),
-                        )
-                    # Matched neighbours resolve in one batch; patched-only functions are
-                    # probed individually. Either source can contain a BinExport identity
-                    # absent from CodeQL, which is recorded and skipped without aborting
-                    # the remaining frontier.
-                    matched_bundle = build_deterministic_evidence_bundle(
-                        mcp.binql_tools,
-                        new_candidate_functions,
-                        [],
-                        function_name_map=function_name_map,
-                    )
-                    round_candidates = list(matched_bundle.candidates) + (
-                        resolve_unmatched_candidates(
-                            mcp.binql_tools,
-                            new_unmatched,
-                            function_name_map=function_name_map,
-                        )
-                    )
-                    if not round_candidates:
-                        logger.info(
-                            "Frontier expansion round %d found no new analyzable "
-                            "functions",
-                            depth + 1,
-                        )
-                        break
-                    frontier_artifact_name = (
-                        f"evidence-bundle-expand-{frontier_round}.json"
-                    )
-                    frontier_artifact_path = output_dir / frontier_artifact_name
-                    frontier_artifact_path.write_text(
-                        json.dumps(
-                            {
-                                "frontier_round": frontier_round,
-                                "candidates": [
-                                    candidate.model_dump(mode="json")
-                                    for candidate in round_candidates
-                                ],
-                            },
-                            indent=2,
-                        ),
-                        encoding="utf-8",
-                    )
-                    if runtime_context.run_id is not None:
-                        with event_scope(
-                            run_id=runtime_context.run_id,
-                            scope_id=discovery_scope_id,
-                            group=EventGroup.FRONTIER,
-                            frontier_round=frontier_round,
-                            stage="discovery",
-                        ):
-                            for order, candidate in enumerate(round_candidates, 1):
-                                before = candidate.before
-                                after = candidate.after
-                                display_side = before if before is not None else after
-                                emit_event(
-                                    category=EventCategory.LIFECYCLE,
-                                    name="candidate.registered",
-                                    status=EventStatus.PENDING,
-                                    message=(
-                                        display_side.function_name
-                                        if display_side is not None
-                                        else "candidate"
-                                    ),
-                                    data={
-                                        "candidate_id": candidate.candidate_id,
-                                        "function_name": (
-                                            display_side.function_name
-                                            if display_side is not None
-                                            else ""
-                                        ),
-                                        "before_address": (
-                                            before.function_address if before else ""
-                                        ),
-                                        "after_address": (
-                                            after.function_address if after else ""
-                                        ),
-                                        "similarity": candidate.similarity,
-                                        "confidence": candidate.confidence,
-                                        "origin": "frontier",
-                                        "frontier_round": frontier_round,
-                                        "order": order,
-                                    },
-                                )
-                                with event_scope(
-                                    run_id=runtime_context.run_id,
-                                    scope_id=build_scope_id(
-                                        "frontier",
-                                        frontier_round,
-                                        "candidate",
-                                        candidate.candidate_id,
-                                        "investigation",
-                                        "r1",
-                                    ),
-                                    parent_scope_id=discovery_scope_id,
-                                    group=EventGroup.FRONTIER,
-                                    candidate_id=candidate.candidate_id,
-                                                frontier_round=frontier_round,
-                                    stage="investigation",
-                                ):
-                                    emit_event(
-                                        category=EventCategory.ARTIFACT,
-                                        name="artifact.ready",
-                                        status=EventStatus.COMPLETED,
-                                        message="Frontier candidate evidence ready",
-                                        data={
-                                            "artifact_type": "evidence_bundle",
-                                            "path": frontier_artifact_name,
-                                            "candidate_id": candidate.candidate_id,
-                                        },
-                                    )
-                    round_pipeline = CandidatePipeline(
-                        round_candidates,
-                        output_dir / f"analysis-state-expand-{depth + 1}.json",
-                        concurrency=candidate_concurrency,
-                        observer=(
-                            EventCandidatePipelineObserver(
-                                run_id=runtime_context.run_id,
-                                pipeline_group="frontier",
-                                frontier_round=frontier_round,
-                            )
-                            if runtime_context.run_id is not None
-                            else None
-                        ),
-                        pipeline_group="frontier",
-                        frontier_round=frontier_round,
-                    )
-                    logger.info(
-                        "Frontier expansion round %d: analyzing %d functions",
-                        depth + 1,
-                        len(round_candidates),
-                    )
-                    round_pipeline.run(analyze_candidate)
-                    round_pipeline.require_complete()
-                    all_assessments.extend(round_pipeline.reportable_assessments())
-                    all_candidate_assessments.extend(
-                        round_pipeline.assessments.values(),
-                    )
-                    expansion_pipelines.append(round_pipeline)
-                except (RuntimeError, ConnectionError, OSError, TimeoutError) as error:
-                    logger.exception(
-                        "Frontier expansion round %d aborted; keeping initial results",
-                        depth + 1,
-                    )
-                    expansion_diagnostics += (
-                        (
-                            "pipeline_limitation",
-                            "frontier_expansion_failed",
-                            f"round {depth + 1}: {error}",
-                        ),
-                    )
-                    break
         finally:
             worker_pool.close()
-
-        if expansion_pipelines:
-            execution_metrics["expansion"] = [
-                round_pipeline.metrics_summary() for round_pipeline in expansion_pipelines
-            ]
-            metrics_path.write_text(
-                json.dumps(execution_metrics, indent=2, sort_keys=True),
-                encoding="utf-8",
-            )
 
         from vdentify.agents.llm_hooks import get_tool_call_count
 
@@ -1438,7 +1120,6 @@ def run_analysis(
                 assessment.conclusion == "unresolved"
                 for assessment in all_candidate_assessments
             )
-            or expansion_diagnostics
         )
         # Pin report findings to their source candidates, then gate the set.
         with _runtime_scope(
@@ -1472,16 +1153,7 @@ def run_analysis(
         )
         from vdentify.agents.llm_hooks import get_tool_diagnostics
 
-        tool_diagnostics = (
-            tuple(get_tool_diagnostics())
-            + pipeline.diagnostics()
-            + tuple(
-                diagnostic
-                for round_pipeline in expansion_pipelines
-                for diagnostic in round_pipeline.diagnostics()
-            )
-            + expansion_diagnostics
-        )
+        tool_diagnostics = tuple(get_tool_diagnostics()) + pipeline.diagnostics()
         with _runtime_scope(
             "finalization:tool-diagnostics",
             "finalization",
@@ -1612,11 +1284,6 @@ Examples:
     parser.add_argument(
         "--audit-all", action="store_true",
         help="Audit ALL changed functions between binaries (overrides --count)",
-    )
-    parser.add_argument(
-        "--expand-depth", type=int, default=None,
-        help="Frontier-expansion rounds after the initial pass (default: config "
-             "expand_frontier_depth, normally 0; 0 disables expansion)",
     )
     parser.add_argument(
         "--skip-preprocessing", action="store_true",
@@ -1800,7 +1467,6 @@ def execute(
         result = run_analysis(
             args.output, count=args.count,
             audit_all=args.audit_all,
-            expand_depth=args.expand_depth,
             artifacts_dir=artifacts_dir,
             model=args.model,
             mcp_diff_url=mcp_diff_url,

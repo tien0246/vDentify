@@ -153,7 +153,7 @@ Return CandidateInvestigation according to its schema. In particular:
   changed operations, and the object or value they act on, established well enough for
   its procedures to name a weakness family? Gaps about what happens at run time — an
   extent known only relatively, an unproven reachable input, an access not shown to
-  execute — belong in missing and leave it true.
+  execute — belong in uncertainty and leave it true.
 - Every unresolved hypothesis must provide missing edges. A supported hypothesis must have every required semantic edge closed.
 - A hypothesis that assigns a function a purpose, allocation behavior, or write contract
   requires body evidence for that function, obtained in this round or supplied above.
@@ -676,7 +676,9 @@ def _investigation_output_check(own_selectors: frozenset[str] = frozenset()):
         ]
         if frontierless:
             return (
-                "Every unresolved hypothesis must provide missing evidence edges. "
+                "Every unresolved hypothesis must name the unmet obligation in "
+                "missing. A hypothesis whose only open point is an execution witness "
+                "is supported, with that point in uncertainty. "
                 "The first frontierless hypothesis begins: "
                 f"{frontierless[0][:160]}"
             )

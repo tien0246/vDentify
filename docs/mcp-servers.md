@@ -48,7 +48,6 @@ Each agent receives tools from the appropriate MCP server:
 | BinDiff candidate selection (deterministic) | Diff (8891) | `get_diff_summary`, `list_matched_functions`, `list_unmatched_functions` |
 | Compact evidence per candidate (deterministic) | BinQL (8892) | `compare_function_evidence_batch` |
 | Targeted evidence (native `tool_calls` by the candidate analyst) | BinQL (8892) | the 14 evidence tools below |
-| Frontier expansion (deterministic) | Diff (8891) + BinQL (8892) | `list_matched_functions`, `list_unmatched_functions`, `compare_function_evidence_batch` |
 
 **One agent receives MCP tools.** The candidate analyst holds the 14 evidence tools
 below, assembled by `analyst_tools`, and calls them itself. The classifier and the
@@ -60,7 +59,7 @@ evidence, and the report writer assembles what the pipeline already established.
 the same server. It builds the paired pseudocode diff the analyst is *handed*, over any
 candidate set it is asked for, so exposing it would let the analyst rebuild its own input
 or reach a candidate outside its scope. The Diff MCP tools are orchestrator tools for
-candidate discovery and frontier expansion, and are not offered to the analyst either.
+candidate discovery, and are not offered to the analyst either.
 
 Connection uses FastMCP's HTTP transport (`mcp.run(transport="http", ...)`);
 `pyproject.toml` and both server images pin `fastmcp>=2.0.0`.

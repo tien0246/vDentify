@@ -104,10 +104,10 @@ test("renders a candidate with a pathologically long function name without crash
   expect(setup.captureCharFrame()).toContain("…")
 })
 
-test("does not crash when a frontier-expansion run produces hundreds of candidates", async () => {
+test("does not crash when a run produces hundreds of candidates", async () => {
   // Regression test: every candidate ever created is a permanently-mounted
   // sidebar row, unlike a chronological log where old entries can be
-  // dropped — before windowing, a run with heavy frontier expansion could
+  // dropped — before windowing, a run with many candidates could
   // exhaust the renderer's native allocator the same way an unbounded
   // Activity/Full Log did ("Failed to create TextBuffer").
   const items: WorkUnitItem[] = Array.from({ length: 1200 }, (_value, index) => candidateItem(String(index)))

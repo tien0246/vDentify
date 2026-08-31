@@ -20,7 +20,6 @@ class EventContext:
     parent_scope_id: str | None = None
     group: EventGroup | None = None
     candidate_id: str | None = None
-    frontier_round: int | None = None
     stage: str | None = None
     agent_role: str | None = None
 
@@ -31,7 +30,6 @@ class EventScopeFields(TypedDict):
     parent_scope_id: NotRequired[str | None]
     group: NotRequired[EventGroup | None]
     candidate_id: NotRequired[str | None]
-    frontier_round: NotRequired[int | None]
     stage: NotRequired[str | None]
     agent_role: NotRequired[str | None]
 

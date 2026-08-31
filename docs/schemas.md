@@ -41,11 +41,11 @@ A matched function pair that BinDiff reports as changed.
 
 A function present in only one binary version. `name` and `address` are required; `binary`
 is `"vulnerable"` or `"patched"`. Produced by `build_unmatched_functions_from_mcp` and
-consumed by frontier expansion, which treats patched-only functions as added-check signals.
+recorded so a patched-only function is visible as an added-check signal.
 
 ### `DiffCheckResult`
 
-The candidate frontier handed from CLI preprocessing to evidence building.
+The candidate set handed from CLI preprocessing to evidence building.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|

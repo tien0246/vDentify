@@ -74,7 +74,7 @@ Coverage is organised by pipeline layer rather than by file:
 | Area | Representative modules |
 |------|------------------------|
 | Schemas, configuration, LLM adapters | `test_models.py`, `test_config.py`, `test_llm_streaming.py` |
-| Deterministic candidate and evidence builders | `test_deterministic_builders.py`, `test_codeql_builder.py`, `test_frontier_expansion.py`, `test_local_flow.py` |
+| Deterministic candidate and evidence builders | `test_deterministic_builders.py`, `test_codeql_builder.py`, `test_local_flow.py` |
 | Candidate state machine and analysis loop | `test_candidate_pipeline.py`, `test_analysis_loop.py`, `test_crew.py`, `test_agents.py` |
 | CLI and end-to-end wiring | `test_cli.py`, `test_integration.py`, `test_report_formatter.py` |
 | MCP client and servers | `test_mcp_client.py`, `test_codeql_server.py` |
@@ -101,7 +101,7 @@ or piece of evidence, never a specific binary, product, advisory, function, cras
 
 ### Event sink and context
 
-`event_scope()` uses `ContextVar` nesting for run, scope, candidate, frontier round,
+`event_scope()` uses `ContextVar` nesting for run, scope, candidate,
 analysis round, stage, and agent role. Use the common scope-ID builder rather than composing
 IDs in individual emitters or in TypeScript. Candidate worker threads must enter their own
 scope context.

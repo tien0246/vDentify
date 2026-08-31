@@ -4,7 +4,6 @@ export const EVENT_GROUPS = [
   "preprocessing",
   "system",
   "initial",
-  "frontier",
   "report",
   "finalization",
 ] as const;

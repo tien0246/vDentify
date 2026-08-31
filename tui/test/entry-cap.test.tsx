@@ -49,7 +49,6 @@ test("does not crash when a candidate scope has thousands of operations", async 
     name: "Candidate one",
     stage: "investigation",
     round: null,
-    frontierRound: null,
     status: "running",
     createdOrder: 0,
     startedAt: null,
@@ -69,9 +68,7 @@ test("does not crash when a candidate scope has thousands of operations", async 
     afterAddress: "0x1100",
     similarity: 0.9,
     confidence: 0.8,
-    origin: "initial",
     order: 0,
-    frontierRound: null,
     status: "investigating",
   }
   state.candidateOrder = ["a"]

@@ -113,8 +113,8 @@ def test_context_is_isolated_between_threads() -> None:
 
 
 def test_scope_id_uses_one_generic_builder() -> None:
-    assert build_scope_id("frontier", 2, "candidate", "abc", "classification", "r3") == (
-        "frontier:2:candidate:abc:classification:r3"
+    assert build_scope_id("candidate", "abc", "classification", "r3") == (
+        "candidate:abc:classification:r3"
     )
     with pytest.raises(ValueError):
         build_scope_id("candidate", "")

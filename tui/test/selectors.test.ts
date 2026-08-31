@@ -20,7 +20,6 @@ function scope(overrides: Partial<ScopeState> = {}): ScopeState {
     name: "Scope 1",
     stage: null,
     round: null,
-    frontierRound: null,
     status: "pending",
     createdOrder: 0,
     startedAt: null,
@@ -43,9 +42,7 @@ function candidate(overrides: Partial<CandidateState> = {}): CandidateState {
     afterAddress: "0x1000",
     similarity: null,
     confidence: null,
-    origin: "initial",
     order: 0,
-    frontierRound: null,
     status: "investigating",
     ...overrides,
   };

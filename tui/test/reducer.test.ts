@@ -57,34 +57,26 @@ describe("frontend reducer", () => {
     expect(state.view.selectedScopeId).toBe("keep-selected");
   });
 
-  test("registers initial and frontier candidates in deterministic arrival order", () => {
+  test("registers candidates in deterministic arrival order", () => {
     const state = apply(
       createInitialState(),
       event({
         name: "candidate.registered",
         candidate_id: "a",
         group: "initial",
-        data: { candidate_id: "a", function_name: "alpha", origin: "initial", order: 0 },
+        data: { candidate_id: "a", function_name: "alpha", order: 0 },
       }),
       event({
         sequence: 2,
         name: "candidate.registered",
-        scope_id: "frontier:2:discovery",
         candidate_id: "b",
-        group: "frontier",
-        data: {
-          candidate_id: "b",
-          function_name: "beta",
-          origin: "frontier",
-          order: 1,
-          frontier_round: 2,
-        },
+        group: "initial",
+        data: { candidate_id: "b", function_name: "beta", order: 1 },
       }),
     );
     expect(state.candidateOrder).toEqual(["a", "b"]);
-    expect(state.candidates.a?.origin).toBe("initial");
-    expect(state.candidates.b?.frontierRound).toBe(2);
-    expect(state.run).toMatchObject({ candidateTotal: 2, frontierRound: 2 });
+    expect(state.candidates.b?.functionName).toBe("beta");
+    expect(state.run).toMatchObject({ candidateTotal: 2 });
   });
 
   test("counts terminal candidate state transitions once", () => {
@@ -117,27 +109,26 @@ describe("frontend reducer", () => {
     expect(state.run.candidateCompleted).toBe(1);
   });
 
-  test("groups frontier scopes by round", () => {
+  test("groups scopes by their pipeline group", () => {
     const state = apply(
       createInitialState(),
       event({ scope_id: "candidate:a:investigation:r1", group: "initial" }),
       event({
         sequence: 2,
-        scope_id: "frontier:1:candidate:b:investigation:r1",
-        group: "frontier",
-        data: { name: "B", frontier_round: 1 },
+        scope_id: "candidate:b:investigation:r1",
+        group: "initial",
+        data: { name: "B" },
       }),
       event({
         sequence: 3,
-        scope_id: "frontier:2:candidate:c:investigation:r1",
-        group: "frontier",
-        data: { name: "C", frontier_round: 2 },
+        scope_id: "report:writer",
+        group: "report",
+        data: { name: "Report" },
       }),
     );
     expect(selectScopeGroups(state).map((group) => group.key)).toEqual([
       "initial",
-      "frontier:1",
-      "frontier:2",
+      "report",
     ]);
   });
 

@@ -46,7 +46,6 @@ class EventGroup(StrEnum):
     PREPROCESSING = "preprocessing"
     SYSTEM = "system"
     INITIAL = "initial"
-    FRONTIER = "frontier"
     REPORT = "report"
     FINALIZATION = "finalization"
 

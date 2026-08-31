@@ -59,6 +59,55 @@ def _established_hypothesis() -> WeaknessHypothesis:
     return _hypothesis().model_copy(update={"evidence_status": "supported"})
 
 
+def test_an_execution_witness_does_not_hold_a_claim_unresolved():
+    """The gap a procedure records rather than gates on must not gate.
+
+    Every static run leaves the same question open -- whether an external input can
+    actually drive the value -- so a status that gates on it ranks how much the
+    analyst wrote down rather than what the evidence established. Measured runs showed
+    exactly that: identical claims reached opposite statuses depending on which list
+    the analyst filed the same caveat under.
+    """
+    hypothesis = _hypothesis().model_copy(
+        update={
+            "evidence_status": "supported",
+            "uncertainty": ["No caller was shown to supply an attacker-driven length"],
+        },
+    )
+    revalidated = WeaknessHypothesis.model_validate(hypothesis.model_dump())
+
+    assert revalidated.evidence_status == "supported"
+    assert revalidated.status_downgraded is False
+
+
+def test_an_unmet_proof_obligation_still_holds_a_claim_unresolved_and_says_so():
+    hypothesis = WeaknessHypothesis(
+        evidence_status="supported",
+        claim="A caller-controlled length reaches a fixed-size destination.",
+        missing=["The body of sub_1234 was never read"],
+    )
+
+    assert hypothesis.evidence_status == "unresolved"
+    assert hypothesis.status_downgraded is True
+
+
+def test_the_analyst_cannot_declare_its_verdict_untouched():
+    """``status_downgraded`` records what the gate did, so the gate alone sets it."""
+    assert "status_downgraded" not in WeaknessHypothesis.model_json_schema()["properties"]
+
+    forged = WeaknessHypothesis.model_validate(
+        {
+            "evidence_status": "supported",
+            "claim": "A caller-controlled length reaches a fixed-size destination.",
+            "missing": ["The body of sub_1234 was never read"],
+            "status_downgraded": False,
+        },
+    )
+
+    assert forged.evidence_status == "unresolved"
+    assert forged.status_downgraded is True
+
+
 def test_a_complete_hypothesis_with_nothing_left_to_ask_is_supported():
     investigation = CandidateInvestigation(
         candidate_id="candidate-1",

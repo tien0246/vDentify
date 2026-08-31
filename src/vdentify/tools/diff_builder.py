@@ -259,8 +259,7 @@ def build_unmatched_functions_from_mcp(
 ) -> list[UnmatchedFunction]:
     """Return functions present in only one binary, via the Diff MCP.
 
-    ``count`` bounds the result per side; pass ``None`` to retrieve the complete
-    set (used by frontier expansion, which must not be limited by ``--count``).
+    ``count`` bounds the result per side; pass ``None`` to retrieve the complete set.
     """
     from vdentify.schemas.models import UnmatchedFunction
     from vdentify.tools.codeql_builder import call_tool, parse_json_payload

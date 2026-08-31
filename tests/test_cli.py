@@ -14,8 +14,6 @@ from vdentify.config.llm_config import ModelProbeStatus
 _CONFIG_DEFAULTS = {
     "candidate_function_count": 10,
     "deterministic_seed_min_confidence": 0.2,
-    "expand_frontier_depth": 0,  # disable frontier expansion in fast unit tests
-    "expand_max_new_functions": 15,
     "agent_max_iterations": 15,
     "agent_verbose": True,
 }
@@ -854,7 +852,7 @@ class TestReconcileReportFindings:
 
 class TestTaxonomyReadiness:
     def test_open_evidence_requests_no_longer_block_taxonomy(self):
-        """A finding-shaped hypothesis is classified even while its frontier is open.
+        """A finding-shaped hypothesis is classified even while its evidence is open.
 
         The old ``_taxonomy_must_wait`` gate handed control back to the pipeline
         whenever any evidence request remained, which blocked classification of an

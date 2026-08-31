@@ -424,7 +424,6 @@ class TestAppConfig:
         assert cfg.agent_verbose is True
         assert cfg.candidate_function_count == 10
         assert cfg.candidate_concurrency == 1
-        assert cfg.expand_frontier_depth == 0
         assert cfg.benchmark_concurrency == 1
         assert cfg.benchmark_mcp_base_port == 18891
 
@@ -479,7 +478,6 @@ class TestAppConfig:
             "VDENTIFY_AGENT_MAX_ITERATIONS": "20",
             "VDENTIFY_CANDIDATE_FUNCTION_COUNT": "5",
             "VDENTIFY_CANDIDATE_CONCURRENCY": "3",
-            "VDENTIFY_EXPAND_FRONTIER_DEPTH": "2",
             "VDENTIFY_BENCHMARK_CONCURRENCY": "4",
             "VDENTIFY_BENCHMARK_MCP_BASE_PORT": "19891",
         }
@@ -495,7 +493,6 @@ class TestAppConfig:
         assert cfg.agent_max_iterations == 20
         assert cfg.candidate_function_count == 5
         assert cfg.candidate_concurrency == 3
-        assert cfg.expand_frontier_depth == 2
         assert cfg.benchmark_concurrency == 4
         assert cfg.benchmark_mcp_base_port == 19891
 
@@ -930,13 +927,13 @@ class TestLoadLlmConfig:
     def test_explicit_env_path(self, tmp_path):
         env_path = write_env(
             tmp_path / ".env",
-            VDENTIFY_EXPAND_FRONTIER_DEPTH="5",
+            VDENTIFY_AGENT_MAX_ITERATIONS="5",
         )
 
         config = load_llm_config(env_path)
 
         assert config.llm.model == "deepseek-v4-pro"
-        assert get_config_value("expand_frontier_depth") == 5
+        assert get_config_value("agent_max_iterations") == 5
 
     def test_default_path_is_project_env(self, tmp_path, monkeypatch):
         write_env(tmp_path / ".env")

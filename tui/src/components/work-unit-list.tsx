@@ -46,7 +46,7 @@ function chunkByGroup(items: readonly WorkUnitItem[]): GroupChunk[] {
   return chunks
 }
 
-// A run with heavy frontier expansion can produce hundreds of candidates,
+// A large run can produce hundreds of candidates,
 // each a permanently-mounted sidebar row (multiple native renderables) for
 // the whole session — unlike a chronological log, dropping old candidates
 // isn't an option (the user needs to select any of them), so instead only a

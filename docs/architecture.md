@@ -61,11 +61,6 @@ INPUT: V_vuln + V_patched (ELF x86_64 binaries)
 │     Findings + CWE, ranked by evidence               │
 │     Output: CandidateAssessment                      │
 │                                                      │
-│  OPTIONAL FRONTIER EXPANSION (default 0):            │
-│     discover_frontier_functions: changed one-hop     │
-│     neighbours of findings + patched-only functions; │
-│     each enabled round runs another CandidatePipeline.│
-│                                                      │
 │  ⑤ Deterministic Report Assembly ───────────────→    │
 │     Copy reportable classified findings and build    │
 │     aggregate narrative; Output: VulnerabilityReport │
@@ -142,8 +137,8 @@ as `tui-result.json`.
 
 Scopes are backend-created work-unit identities. System scopes cover preprocessing, MCP
 startup/preflight, candidate selection, and compact evidence. Initial candidate scopes use
-`candidate:<id>:<stage>:r<round>`; frontier scopes prefix that identity with the frontier
-round. The report scope is `report:deterministic`, followed by explicit
+`candidate:<id>:<stage>:r<round>`. The report scope is `report:deterministic`,
+followed by explicit
 finalization scopes. A `ContextVar`-backed event context carries these identities safely
 through nested stages and concurrent candidate threads. The frontend never synthesizes a
 candidate or scope ID.
@@ -193,8 +188,6 @@ Binary Files → IDA Analysis → TRAP Files → CodeQL DB → BinQL MCP → Com
                                               │ Classification Agent (LLM) → CandidateAssessment         │
                                               └──────────────────────────────┬───────────────────────────┘
                                                                     │
-                                                    Frontier Expansion (default 0; opt-in)
-                                                                    │
                                               Deterministic report assembly → VulnerabilityReport
                                                                     │
                                               Deterministic finalization (validate provenance, gate claims)
@@ -205,7 +198,6 @@ Binary Files → IDA Analysis → TRAP Files → CodeQL DB → BinQL MCP → Com
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--audit-all` | off | Audit all changed functions (not just top candidates) |
-| `--expand-depth N` | config (0) | Frontier-expansion rounds after the initial pass (0 disables) |
 | `--count N` | 10 | Max BinDiff candidates to analyze |
 
 ## Project Structure

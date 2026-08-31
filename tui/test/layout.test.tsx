@@ -36,7 +36,6 @@ function populatedStore() {
     name: "Binary extraction",
     stage: "extract",
     round: null,
-    frontierRound: null,
     status: "completed",
     createdOrder: 0,
     startedAt: null,
@@ -64,9 +63,7 @@ function populatedStore() {
     afterAddress: "0x1100",
     similarity: 0.9,
     confidence: 0.8,
-    origin: "initial",
     order: 0,
-    frontierRound: null,
     status: "investigating",
   }
   state.candidateOrder = ["a"]
@@ -378,22 +375,6 @@ describe("responsive dashboard", () => {
     expect(reportRows[0]?.name).toBe("Writing final report")
     expect(reportRows[0]?.scopeId).toBe("final-report")
     expect(store.state.scopes[reportRows[0]!.scopeId]?.artifactPaths).toContain("tui-result.json")
-  })
-
-  test("a frontier discovery scope gets a clear 'FR' prefix, not a bare X that reads as a failure mark", () => {
-    const store = populatedStore()
-    store.setState("scopes", "frontier:1:discovery", {
-      ...store.state.scopes.preprocess!,
-      id: "frontier:1:discovery",
-      group: "frontier",
-      name: "Discovering frontier round 1",
-      status: "completed",
-      createdOrder: 2,
-    })
-    store.setState("scopeOrder", ["preprocess", "candidate:a", "frontier:1:discovery"])
-    const row = buildWorkflowItems(store.state).find((item) => item.scopeId === "frontier:1:discovery")
-    expect(row?.prefix).toBe("✓FR")
-    expect(row?.prefix).not.toMatch(/X$/)
   })
 
   test.each([

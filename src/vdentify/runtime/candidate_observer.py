@@ -28,29 +28,16 @@ class EventCandidatePipelineObserver:
         *,
         run_id: str,
         pipeline_group: str,
-        frontier_round: int | None = None,
     ) -> None:
         self.run_id = run_id
         self.pipeline_group = pipeline_group
-        self.frontier_round = frontier_round
-        self.group = (
-            EventGroup.FRONTIER if frontier_round is not None else EventGroup.INITIAL
-        )
+        self.group = EventGroup.INITIAL
         self._created_scopes: set[str] = set()
         self._lock = threading.Lock()
 
 
     def scope_id(self, candidate_id: str, stage: str) -> str:
-        candidate_scope = build_scope_id("candidate", candidate_id, stage)
-        if self.frontier_round is None:
-            return candidate_scope
-        return build_scope_id(
-            "frontier",
-            self.frontier_round,
-            "candidate",
-            candidate_id,
-            stage,
-        )
+        return build_scope_id("candidate", candidate_id, stage)
 
     def _scope(self, candidate: FunctionEvidencePair, stage: str):
         return event_scope(
@@ -59,7 +46,6 @@ class EventCandidatePipelineObserver:
             parent_scope_id=None,
             group=self.group,
             candidate_id=candidate.candidate_id,
-            frontier_round=self.frontier_round,
             stage=stage,
         )
 
@@ -77,7 +63,6 @@ class EventCandidatePipelineObserver:
                 message=stage.replace("_", " ").title(),
                 data={
                     "stage": stage,
-                    "frontier_round": self.frontier_round,
                     "pipeline_group": self.pipeline_group,
                 },
             )
@@ -126,7 +111,6 @@ class EventCandidatePipelineObserver:
             parent_scope_id=None,
             group=self.group,
             candidate_id=candidate.candidate_id,
-            frontier_round=self.frontier_round,
             stage="candidate",
         ):
             emit_event(
@@ -157,7 +141,6 @@ class EventCandidatePipelineObserver:
             parent_scope_id=None,
             group=self.group,
             candidate_id=candidate.candidate_id,
-            frontier_round=self.frontier_round,
             stage="candidate",
         ):
             emit_event(
@@ -177,9 +160,7 @@ class EventCandidatePipelineObserver:
         INSUFFICIENT/AGENT_ERROR — not batched until every candidate in the
         run finishes, so the Result tab can show whichever candidates are
         already done instead of waiting for the slowest one in the batch.
-        `assessment_path` is the pipeline's own checkpoint filename — the
-        initial pipeline writes "analysis-state.json", but each frontier
-        expansion round writes its own "analysis-state-expand-N.json".
+        `assessment_path` is the pipeline's own checkpoint filename.
         """
         with self._scope(candidate, "classification"):
             emit_event(

@@ -58,7 +58,6 @@ Binaries → Docker (IDA + BinDiff + CodeQL)
 | 2 | Compact evidence per candidate (deterministic) | Candidate functions | `FunctionEvidencePair` bundle |
 | 3 | Investigation (LLM, BinQL tools) | Compact evidence | `CandidateInvestigation` |
 | 4 | Classification (LLM, scoped CWE) | Investigation | `CandidateAssessment` |
-| 5 | Frontier expansion (deterministic, default 0) | Findings + patched-only functions | Optional more candidates through stages 2-4 |
 | 6 | Report assembly (deterministic) | Reportable assessments | `VulnerabilityReport` |
 | 7 | Finalization (deterministic) | Report | Provenance-gated report |
 

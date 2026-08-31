@@ -1,7 +1,7 @@
-"""Deterministic evidence gathering and frontier discovery for the analysis pipeline.
+"""Deterministic evidence gathering for the analysis pipeline.
 
-These helpers build the compact per-candidate evidence bundle, discover the
-frontier-expansion candidates, and provide the shared MCP call/parse utilities.
+These helpers build the compact per-candidate evidence bundle and provide the
+shared MCP call/parse utilities.
 All public functions are pure helpers with no side-effects beyond logging.
 """
 
@@ -11,14 +11,12 @@ import hashlib
 import json
 import logging
 import re
-from collections import defaultdict
 from typing import TYPE_CHECKING, Literal, cast
 
 if TYPE_CHECKING:
     from vdentify.schemas.models import (
         CandidateFunction,
         EvidenceBundle,
-        FunctionEvidencePair,
         UnmatchedFunction,
         UnresolvedFunctionIdentity,
     )
@@ -246,193 +244,6 @@ def _canonical_address(value: object) -> str:
         return hex(int(str(value), 16))
     except (TypeError, ValueError):
         return str(value).strip().lower()
-
-
-def _address_sort_key(value: object) -> tuple[int, str]:
-    """Numeric-first ordering for addresses; non-numeric values sort last, by text."""
-    text = str(value)
-    try:
-        return (int(text, 16), "")
-    except (TypeError, ValueError):
-        return (2**128, text)
-
-
-def discover_frontier_functions(
-    diff_tools: list,
-    binql_tools: list,
-    diff_path: str,
-    vuln_export: str,
-    patched_export: str,
-    min_confidence: float,
-    seed_addresses: list[str],
-    unmatched_functions: list[UnmatchedFunction],
-    visited_addresses: set[tuple[str, str]],
-    max_new: int = 15,
-) -> tuple[list[CandidateFunction], list[UnmatchedFunction]]:
-    """Find changed functions to analyze in the next frontier-expansion round.
-
-    Deterministic (no LLM). Selects two kinds of function, both of which carry a
-    real before/after delta so they are never dropped as semantic no-ops:
-
-    * changed matched functions that are one-hop call neighbours (in the before
-      binary) of the supplied seed functions but were not in the initial frontier,
-      discovered via the ``get_callers``/``get_callees`` MCP tools; and
-    * functions that exist only in the patched binary (patched-only unmatched
-      functions), which are strong 1-day signals for newly added checks.
-
-    ``visited_addresses`` holds ``(role, canonical address)`` pairs already
-    analysed, and selections are deduplicated against it. The role is part of the
-    key because the two sides address independently: the neighbours ranked here
-    are before-binary addresses while the patched-only entries are after-binary
-    ones, and the two binaries of one project link at overlapping addresses. A
-    flat set of addresses therefore let a before-side function at 0x1000 suppress
-    an unrelated patched-only function at 0x1000 — a changed function dropped
-    from the frontier, silently, for colliding with a different function.
-
-    At most ``max_new`` functions are returned in total, ordered deterministically
-    by address.
-    """
-    from vdentify.schemas.models import CandidateFunction
-    from vdentify.tools.diff_builder import build_deterministic_candidate_seed_from_mcp
-
-    if max_new <= 0:
-        return [], []
-
-    # Full set of changed matched functions, indexed by before-binary address.
-    full_matched = build_deterministic_candidate_seed_from_mcp(
-        diff_tools=diff_tools,
-        diff_path=diff_path,
-        vuln_export=vuln_export,
-        patched_export=patched_export,
-        count=None,
-        min_confidence=min_confidence,
-    )
-    by_primary = {
-        _canonical_address(cand.get("primary_address")): cand for cand in full_matched
-    }
-
-    tools_by_name = {tool.name: tool for tool in binql_tools}
-    # get_callers/get_callees are guaranteed by the pre-flight check; a missing tool
-    # or a failed query is a real error, not an empty frontier — surface it.
-    for tool_name in ("get_callers", "get_callees"):
-        if tool_name not in tools_by_name:
-            msg = f"Frontier expansion requires the {tool_name!r} BinQL tool"
-            raise RuntimeError(
-                msg,
-            )
-    neighbor_relevance: dict[str, int] = defaultdict(int)
-    for selector in seed_addresses:
-        for tool_name in ("get_callers", "get_callees"):
-            payload = parse_json_payload(
-                call_tool(
-                    tools_by_name[tool_name],
-                    role="before",
-                    function_name_or_address=selector,
-                ),
-            )
-            if payload.get("status") != "success":
-                msg = (
-                    f"{tool_name}({selector!r}) failed during frontier expansion: "
-                    f"{payload.get('error', 'unknown error')}"
-                )
-                raise RuntimeError(
-                    msg,
-                )
-            for edge in payload.get("edges", []):
-                for address in {
-                    _canonical_address(edge.get("caller_address")),
-                    _canonical_address(edge.get("callee_address")),
-                }:
-                    neighbor_relevance[address] += 1
-
-    visited = {
-        (str(role), _canonical_address(address))
-        for role, address in visited_addresses
-    }
-
-    # Eligible changed matched neighbours, in numeric address order.
-    eligible_matched: list[CandidateFunction] = []
-    ranked_neighbors = sorted(
-        neighbor_relevance,
-        key=lambda address: (
-            -neighbor_relevance[address],
-            -float(by_primary.get(address, {}).get("confidence", 0.0)),
-            _address_sort_key(address),
-        ),
-    )
-    for address in ranked_neighbors:
-        if ("before", address) in visited:
-            continue
-        cand = by_primary.get(address)
-        if cand is None:
-            continue
-        visited.add(("before", address))
-        visited.add(("after", _canonical_address(cand.get("secondary_address"))))
-        eligible_matched.append(
-            CandidateFunction(
-                primary_name=cand.get("primary_name", "unknown"),
-                primary_address=cand.get("primary_address", "0x0"),
-                secondary_name=cand.get("secondary_name", "unknown"),
-                secondary_address=cand.get("secondary_address", "0x0"),
-                similarity=float(cand.get("similarity", 0.0)),
-                confidence=float(cand.get("confidence", 0.0)),
-            ),
-        )
-
-    # Eligible patched-only functions, in numeric address order.
-    eligible_unmatched: list[UnmatchedFunction] = []
-    for unmatched in sorted(
-        (u for u in (unmatched_functions or []) if u.binary == "patched"),
-        key=lambda u: _address_sort_key(u.address),
-    ):
-        address = _canonical_address(unmatched.address)
-        if ("after", address) in visited:
-            continue
-        visited.add(("after", address))
-        eligible_unmatched.append(unmatched)
-
-    # Changed neighbors tied to a named obligation always outrank unrelated
-    # patched-only entries. The latter only consume otherwise unused budget.
-    candidate_functions = eligible_matched[:max_new]
-    remaining = max_new - len(candidate_functions)
-    new_unmatched = eligible_unmatched[:remaining]
-
-    logger.info(
-        "Frontier expansion discovered %d changed neighbours and %d patched-only "
-        "functions",
-        len(candidate_functions),
-        len(new_unmatched),
-    )
-    return candidate_functions, new_unmatched
-
-
-def resolve_unmatched_candidates(
-    binql_tools: list,
-    unmatched_functions: list[UnmatchedFunction],
-    *,
-    function_name_map: dict[str, str] | None = None,
-) -> list[FunctionEvidencePair]:
-    """Return the compact evidence for unmatched functions that resolve in CodeQL.
-
-    ``list_unmatched_functions`` derives its addresses from BinExport/BinDiff, which
-    can include entries that are not decompiled functions in the CodeQL database (PLT
-    stubs, thunks, functions the extractor skipped). Each function is probed
-    individually so one such address cannot abort a whole frontier round, and the
-    resulting evidence is returned directly (no second batch query for the survivors).
-
-    Resolution policy is implemented by ``build_deterministic_evidence_bundle`` so
-    initial selection and frontier expansion use the same contract.
-    """
-    resolved: list[FunctionEvidencePair] = []
-    for unmatched in unmatched_functions:
-        bundle = build_deterministic_evidence_bundle(
-            binql_tools,
-            [],
-            [unmatched],
-            function_name_map=function_name_map,
-        )
-        resolved.extend(bundle.candidates)
-    return resolved
 
 
 def call_tool(tool, **kwargs):

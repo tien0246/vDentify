@@ -230,9 +230,8 @@ Inside phase 2, `run_analysis()` logs, among others:
 | `MCP server connections:` + summary | Diff and BinQL endpoints in use |
 | `Pre-flight OK: binql_tools=<n>` | Required MCP tools are present |
 | `Deterministic DiffCheckResult built via MCP: <n> candidates` | Deterministic BinDiff selection result |
-| `Evidence frontier: <n> changed candidates, <n> semantic no-ops` | Deterministic compact evidence result |
+| `Evidence set: <n> changed candidates, <n> semantic no-ops` | Deterministic compact evidence result |
 | `Candidate analysis worker pool: concurrency=<n>` | Per-candidate LLM concurrency |
-| `Frontier expansion round <n>: analyzing <n> functions` | Each frontier-expansion round |
 | `Candidate execution metrics written to <path>` | Per-candidate metrics artifact |
 | `Report saved to <path>` | Only with `--output-json` |
 

@@ -1072,6 +1072,52 @@ def test_investigation_closes_tool_answerable_missing_items_before_finalizing():
     assert "translate a canonical helper through after_function_aliases" in template
 
 
+def test_a_hypothesis_open_only_on_an_execution_witness_is_told_it_is_supported():
+    """The guardrail has to name the way out, or it only says no.
+
+    Under the split contract an unresolved verdict means a proof obligation is still
+    unmet, so a hypothesis whose sole open point is an execution witness has to move
+    -- and the only move that keeps the weakness named is supported with that point in
+    uncertainty.
+    """
+    from vdentify.agents.crew import _investigation_output_check
+
+    check = _investigation_output_check()
+    output = SimpleNamespace(
+        weakness_hypotheses=[
+            SimpleNamespace(
+                procedure_ids=["bounds-capacity-guard"],
+                evidence_status="unresolved",
+                claim="A caller-controlled length reaches a fixed-size destination.",
+                missing=[],
+            ),
+        ],
+    )
+
+    feedback = check(output)
+
+    assert "uncertainty" in feedback
+    assert "is supported" in feedback
+
+
+def test_an_execution_witness_alone_does_not_block_a_supported_hypothesis():
+    from vdentify.agents.crew import _investigation_output_check
+
+    check = _investigation_output_check()
+    output = SimpleNamespace(
+        weakness_hypotheses=[
+            SimpleNamespace(
+                procedure_ids=["bounds-capacity-guard"],
+                evidence_status="supported",
+                claim="A caller-controlled length reaches a fixed-size destination.",
+                missing=[],
+            ),
+        ],
+    )
+
+    assert check(output) == ""
+
+
 def test_investigation_guardrail_rejects_a_named_unread_helper_body():
     from types import SimpleNamespace
 
@@ -1606,7 +1652,7 @@ def test_the_investigation_analyst_receives_the_binql_tools(monkeypatch):
 
     It used to be built with an empty tool list on purpose: it named the evidence it
     needed as typed requests and the pipeline executed them between rounds. Every log
-    line recorded ``tools=[]``, and a candidate's whole evidence frontier cost it a
+    line recorded ``tools=[]``, and a candidate's whole evidence set cost it a
     round. The tools are attached now, minus the deterministic seed builder.
     """
     from crewai.tools import BaseTool

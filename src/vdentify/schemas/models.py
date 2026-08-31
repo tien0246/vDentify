@@ -200,7 +200,7 @@ class UnresolvedFunctionIdentity(BaseModel):
 
 
 class EvidenceBundle(BaseModel):
-    """Deterministic compact evidence for a candidate frontier."""
+    """Deterministic compact evidence for one candidate."""
 
     candidates: list[FunctionEvidencePair]
     semantic_noops: list[FunctionEvidencePair] = Field(
@@ -388,7 +388,13 @@ class WeaknessHypothesis(HypothesisRevision):
         if not isinstance(value, dict):
             return value
         repaired = value
-        for field in ("evidence", "missing", "candidate_cwe_ids", "procedure_ids"):
+        for field in (
+            "evidence",
+            "missing",
+            "uncertainty",
+            "candidate_cwe_ids",
+            "procedure_ids",
+        ):
             entry = repaired.get(field)
             if isinstance(entry, str):
                 repaired = {**repaired, field: [entry]}
@@ -425,8 +431,17 @@ class WeaknessHypothesis(HypothesisRevision):
     missing: list[str] = Field(
         default_factory=list,
         description=(
-            "List of strings describing what evidence is missing to fully support "
-            "this claim."
+            "Proof obligations of this hypothesis's own procedures that remain "
+            "unmet. An item here holds the hypothesis unresolved"
+        ),
+    )
+    uncertainty: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Execution witnesses this claim does not establish: whether an external "
+            "input reaches the value, which caller supplies an object, whether the "
+            "access executes. A procedure records these rather than gating on them, "
+            "so they do not hold the hypothesis unresolved"
         ),
     )
     procedure_ids: list[str] = Field(
@@ -435,6 +450,9 @@ class WeaknessHypothesis(HypothesisRevision):
             "Analysis procedures whose proof obligations this hypothesis evaluates"
         ),
     )
+    #: Set by :meth:`supported_status_requires_a_complete_claim` when it overrode the
+    #: analyst's verdict, so the override leaves a trace and not only a changed value.
+    status_downgraded: SkipJsonSchema[bool] = False
     identity_established: bool = Field(
         default=False,
         description=(
@@ -444,7 +462,7 @@ class WeaknessHypothesis(HypothesisRevision):
             "weakness family. Set it independently of whether the weakness is proven "
             "to occur at run time: an object's extent that is only relatively "
             "established, an input whose reachability is unproven, or an access not "
-            "shown to execute leave this true and are recorded in missing. Set it "
+            "shown to execute leave this true and are recorded in uncertainty. Set it "
             "false when the operations themselves, or the object or value they act "
             "on, are not established, because then no family can be named at all"
         ),
@@ -466,8 +484,17 @@ class WeaknessHypothesis(HypothesisRevision):
 
     @model_validator(mode="after")
     def supported_status_requires_a_complete_claim(self) -> WeaknessHypothesis:
+        """Refuse a supported verdict that still names an unmet proof obligation.
+
+        Only ``missing`` gates. An execution witness the procedure records rather than
+        gates on belongs in ``uncertainty``, and measured runs showed why the
+        distinction has to be structural: with one free-text list for both, an analyst
+        that wrote down an exploitability caveat lost its verdict while a terser one
+        kept the same claim, so the status ranked reticence rather than evidence.
+        """
         if self.evidence_status == "supported" and self.missing:
             self.evidence_status = "unresolved"
+            self.status_downgraded = True
         return self
 
     @model_validator(mode="after")

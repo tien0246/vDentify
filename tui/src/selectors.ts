@@ -55,11 +55,8 @@ export function selectDiagnosticsForScope(
 export function selectScopeGroups(state: FrontendState): ScopeGroup[] {
   const groups = new Map<string, ScopeGroup>();
   for (const scope of selectScopes(state)) {
-    const frontierSuffix = scope.frontierRound === null ? "" : `:${scope.frontierRound}`;
-    const key = `${scope.group}${frontierSuffix}`;
-    const label = scope.group === "frontier"
-      ? `Frontier ${scope.frontierRound ?? ""}`.trim()
-      : scope.group[0]!.toUpperCase() + scope.group.slice(1);
+    const key = scope.group;
+    const label = scope.group[0]!.toUpperCase() + scope.group.slice(1);
     const group = groups.get(key);
     if (group === undefined) groups.set(key, { key, label, scopes: [scope] });
     else group.scopes.push(scope);
@@ -78,9 +75,9 @@ export function candidateScopes(state: FrontendState, candidateId: string): Scop
  * Callers that need this for ALL candidates (the sidebar, the Gantt chart,
  * the active-candidate count) used to call `candidateScopes` once per
  * candidate, each call rescanning every scope in the run — O(candidates x
- * scopes) work repeated on every rebuild. Frontier expansion pushes both of
- * those counts into the hundreds, so that product is what made the sidebar
- * progressively more expensive to redraw as a run went on. */
+ * scopes) work repeated on every rebuild. A large run pushes both counts up,
+ * so that product is what made the sidebar progressively more expensive to
+ * redraw as a run went on. */
 export function groupScopesByCandidate(state: FrontendState): Map<string, ScopeState[]> {
   const grouped = new Map<string, ScopeState[]>();
   for (const id of state.scopeOrder) {

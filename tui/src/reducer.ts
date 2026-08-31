@@ -83,7 +83,6 @@ function scopeFromEvent(event: EventEnvelope, createdOrder: number): ScopeState 
     name: stringValue(event.data.name) ?? (event.message || event.scope_id),
     stage: stringValue(event.data.stage),
     round: integerValue(event.data.round),
-    frontierRound: integerValue(event.data.frontier_round),
     status: event.status,
     createdOrder,
     startedAt: null,
@@ -125,7 +124,6 @@ function updateRun(state: FrontendState, event: EventEnvelope): FrontendState {
       break;
     case "run.phase":
       run.currentPhase = stringValue(event.data.phase) ?? event.message;
-      run.frontierRound = integerValue(event.data.frontier_round) ?? run.frontierRound;
       break;
     case "run.completed":
     case "run.failed":
@@ -154,7 +152,6 @@ function updateScope(state: FrontendState, event: EventEnvelope): FrontendState 
     (event.name === "scope.created" && event.message ? event.message : scope.name);
   scope.stage = stringValue(event.data.stage) ?? scope.stage;
   scope.round = integerValue(event.data.round) ?? scope.round;
-  scope.frontierRound = integerValue(event.data.frontier_round) ?? scope.frontierRound;
   scope.status = event.status;
   scope.elapsedSeconds = numberValue(event.data.elapsed_seconds) ?? scope.elapsedSeconds;
   if (event.name === "scope.started") {
@@ -182,9 +179,7 @@ function updateCandidate(state: FrontendState, event: EventEnvelope): FrontendSt
         afterAddress: stringValue(event.data.after_address) ?? "",
         similarity: numberValue(event.data.similarity),
         confidence: numberValue(event.data.confidence),
-        origin: stringValue(event.data.origin) === "frontier" ? "frontier" : "initial",
         order: integerValue(event.data.order) ?? state.candidateOrder.length,
-        frontierRound: integerValue(event.data.frontier_round),
         status: nextStatus,
       }
     : { ...previous, status: nextStatus };
@@ -203,7 +198,6 @@ function updateCandidate(state: FrontendState, event: EventEnvelope): FrontendSt
       ...state.run,
       candidateTotal: candidateOrder.length,
       candidateCompleted: state.run.candidateCompleted + completedDelta,
-      frontierRound: candidate.frontierRound ?? state.run.frontierRound,
     },
   };
 }
@@ -331,7 +325,6 @@ function updateMetrics(state: FrontendState, event: EventEnvelope): FrontendStat
       candidateTotal: integerValue(event.data.candidate_total) ?? state.run.candidateTotal,
       candidateCompleted:
         integerValue(event.data.candidate_completed) ?? state.run.candidateCompleted,
-      frontierRound: integerValue(event.data.frontier_round) ?? state.run.frontierRound,
       qualityScore: numberValue(event.data.quality_score) ?? state.run.qualityScore,
       findingCount: integerValue(event.data.finding_count) ?? state.run.findingCount,
       toolCalls: integerValue(event.data.tool_calls) ?? state.run.toolCalls,

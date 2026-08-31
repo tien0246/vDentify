@@ -1,4 +1,4 @@
-"""Candidate observer projects stable IDs and frontier scopes."""
+"""Candidate observer projects stable scope IDs."""
 
 from __future__ import annotations
 
@@ -46,36 +46,6 @@ def test_initial_observer_preserves_the_candidate_id(tmp_path):
     payload = stream.getvalue()
     assert "candidate:stable-candidate:investigation" in payload
     assert '"candidate_id":"stable-candidate"' in payload
-
-
-def test_frontier_scope_contains_frontier_round(tmp_path):
-    stream = StringIO()
-    configure_event_sink(StdoutEventSink(stream))
-    try:
-        observer = EventCandidatePipelineObserver(
-            run_id="run", pipeline_group="frontier", frontier_round=2,
-        )
-        pipeline = CandidatePipeline(
-            [_candidate()],
-            tmp_path / "state.json",
-            observer=observer,
-            pipeline_group="frontier",
-            frontier_round=2,
-        )
-
-        def analyze(call):
-            assert call.frontier_round == 2
-            return CandidateAssessment(candidate_id="stable-candidate"), CandidateRunMetrics()
-
-        pipeline.run(analyze)
-    finally:
-        reset_event_sink()
-
-    assert "frontier:2:candidate:stable-candidate:investigation" in stream.getvalue()
-
-
-
-
 
 
 def test_a_failed_tool_result_is_recorded_without_aborting_the_candidate(tmp_path):

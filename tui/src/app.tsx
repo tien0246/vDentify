@@ -95,7 +95,6 @@ function stageLabel(scope: ScopeState): string {
   if (scope.stage === "investigation") return "Investigation"
   if (scope.stage === "work-orders") return "Evidence requests"
   if (scope.stage === "classification") return "Classification"
-  if (scope.stage === "discovery") return "Frontier discovery"
   return scope.name
 }
 
@@ -195,7 +194,6 @@ function systemPrefix(scope: ScopeState): string {
   if (number) return `${statusMark(scope.status)}${number}`
   if (scope.group === "report") return `${statusMark(scope.status)}R`
   if (scope.group === "finalization") return `${statusMark(scope.status)}F`
-  if (scope.group === "frontier") return `${statusMark(scope.status)}FR`
   return `${statusMark(scope.status)}·`
 }
 

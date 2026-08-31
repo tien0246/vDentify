@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from typing import Literal
 
 import pytest
+from pydantic import ValidationError
 
 from vdentify.agents.candidate_pipeline import (
     CandidateInvestigationCache,
@@ -27,6 +28,7 @@ from vdentify.schemas.models import (
     FunctionEvidencePair,
     FunctionSideEvidence,
     HypothesisRevision,
+    StaticEvidenceStep,
     ToolEvidence,
     VulnerabilityFinding,
     WeaknessHypothesis,
@@ -92,6 +94,89 @@ def _candidate(candidate_id: str = "candidate-1") -> FunctionEvidencePair:
             ),
         ),
     )
+
+
+class TestStaticEvidenceCitations:
+    """The gate has to say which of two different failures happened.
+
+    ``StaticEvidenceStep.evidence_id`` is ``SkipJsonSchema``: the analyst never sees
+    the field. An empty one means the pipeline found no owned record for the step, and
+    charging that to agent output both misnames the cause and, because
+    ``benchmark/scoring.py`` reads the category, moves a benchmark number.
+    """
+
+    @staticmethod
+    def _finding(steps: list[StaticEvidenceStep]) -> VulnerabilityFinding:
+        return VulnerabilityFinding(
+            function_name="copy_field",
+            function_address="0x1000",
+            vulnerability_type="Buffer Overflow",
+            cwe_id="CWE-120",
+            root_cause="A caller-controlled length reaches a fixed-size copy.",
+            exploitability="A long argument terminates the process.",
+            confidence=0.9,
+            call_chain=[],
+            ordered_evidence=steps,
+        )
+
+    @staticmethod
+    def _step(evidence_id: str) -> StaticEvidenceStep:
+        return StaticEvidenceStep(
+            role="before",
+            function_name="helper_fn",
+            function_address="0x2000",
+            kind="dereference",
+            evidence_id=evidence_id,
+            description="The copy reads past the destination extent.",
+        )
+
+    def test_a_citation_the_run_could_not_bind_is_not_charged_to_the_analyst(self):
+        candidate = _candidate("candidate-1")
+        assessment = CandidateAssessment(
+            candidate_id="candidate-1",
+            findings=[self._finding([self._step("")])],
+            cwe_adjudications=[],
+            weakness_hypotheses=[],
+        )
+
+        message, cause = CandidatePipeline._invalid_static_evidence_reference(
+            candidate, assessment,
+        )
+
+        assert cause == "pipeline_limitation"
+        # The role and function are the only actionable part; the old message ended at
+        # a colon with nothing after it.
+        assert "before helper_fn" in message
+        assert not message.rstrip().endswith(":")
+
+    def test_an_invented_evidence_id_is_still_an_agent_error(self):
+        candidate = _candidate("candidate-1")
+        assessment = CandidateAssessment(
+            candidate_id="candidate-1",
+            findings=[self._finding([self._step("invented-evidence-id")])],
+            cwe_adjudications=[],
+            weakness_hypotheses=[],
+        )
+
+        message, cause = CandidatePipeline._invalid_static_evidence_reference(
+            candidate, assessment,
+        )
+
+        assert cause == "agent_error"
+        assert "invented-evidence-id" in message
+
+    def test_a_bound_citation_passes(self):
+        candidate = _candidate("candidate-1")
+        assessment = CandidateAssessment(
+            candidate_id="candidate-1",
+            findings=[self._finding([self._step("before-code-evidence")])],
+            cwe_adjudications=[],
+            weakness_hypotheses=[],
+        )
+
+        assert CandidatePipeline._invalid_static_evidence_reference(
+            candidate, assessment,
+        ) == ("", "")
 
 
 def _scoped_candidate(candidate_id: str = "candidate-1") -> FunctionEvidencePair:
@@ -625,7 +710,7 @@ def test_resume_ignores_a_checkpoint_state_the_current_schema_rejects(tmp_path):
     assert resumed.states["candidate-1"].state is CandidateState.CONTEXT_READY
 
 
-def test_resume_migrates_checkpoint_matching_unfiltered_frontier(tmp_path):
+def test_resume_migrates_checkpoint_matching_unfiltered_candidate_set(tmp_path):
     checkpoint = tmp_path / "state.json"
     changed = _candidate("changed")
     semantic_noop = _candidate("semantic-noop")
@@ -713,6 +798,49 @@ def test_declining_without_asking_is_an_agent_error(tmp_path):
         code: category for category, code, _message in pipeline.diagnostics()
     }
     assert reported.get("hypothesis_unclassified_without_reason") == "agent_error"
+
+
+def test_a_gate_that_overrides_the_analyst_says_so(tmp_path):
+    """The override rewrites the verdict in place, so the run has to report it.
+
+    Without this the stored state shows an unresolved claim and no reason for it, and
+    a reader cannot tell an analyst that declined to claim the weakness from one that
+    was overruled for naming an obligation it had not closed.
+    """
+    candidate = _candidate("candidate-1")
+    assessment = _supported_without_findings(candidate.candidate_id)
+    overruled = assessment.weakness_hypotheses[0].model_copy(
+        update={"evidence_status": "supported", "missing": ["sub_1234 was never read"]},
+    )
+    assessment.weakness_hypotheses = [
+        WeaknessHypothesis.model_validate(overruled.model_dump()),
+    ]
+
+    pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
+    pipeline.run(lambda call: (assessment, CandidateRunMetrics(total_tokens=10)))
+
+    reported = {
+        code: message for _category, code, message in pipeline.diagnostics()
+    }
+    assert "hypothesis_status_downgraded" in reported
+    # The obligation, not just the fact of the override: it is the half the stored
+    # state cannot show.
+    assert "sub_1234 was never read" in reported["hypothesis_status_downgraded"]
+
+
+def test_an_untouched_verdict_reports_no_downgrade(tmp_path):
+    candidate = _candidate("candidate-1")
+
+    pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
+    pipeline.run(
+        lambda call: (
+            _supported_without_findings(call.candidate.candidate_id),
+            CandidateRunMetrics(total_tokens=10),
+        ),
+    )
+
+    codes = {code for _category, code, _message in pipeline.diagnostics()}
+    assert "hypothesis_status_downgraded" not in codes
 
 
 def _claim_naming(text: str) -> CandidateAssessment:
@@ -1166,10 +1294,8 @@ def test_checkpoint_ready_fires_per_candidate_as_each_one_finishes(tmp_path):
 
 
 def test_checkpoint_ready_uses_the_pipeline_own_checkpoint_filename(tmp_path):
-    # A frontier expansion round writes its own "analysis-state-expand-N.json",
-    # distinct from the initial pipeline's "analysis-state.json" — the
-    # notification must report whichever file this specific pipeline uses,
-    # not a hardcoded name.
+    # A pipeline given its own checkpoint path must report that filename in the
+    # notification rather than a hardcoded "analysis-state.json".
     from vdentify.agents.candidate_pipeline import NullCandidatePipelineObserver
 
     calls: list[str] = []
@@ -1184,7 +1310,7 @@ def test_checkpoint_ready_uses_the_pipeline_own_checkpoint_filename(tmp_path):
         return _rejected(call.candidate.candidate_id), CandidateRunMetrics(total_tokens=5)
 
     pipeline = CandidatePipeline(
-        [_candidate()], checkpoint, observer=RecordingObserver(), pipeline_group="frontier",
+        [_candidate()], checkpoint, observer=RecordingObserver(),
     )
     pipeline.run(analyze)
 
@@ -2060,3 +2186,266 @@ class TestToolTranscript:
         )
 
         assert len(state.targeted_evidence) == 1
+
+
+# ── Gate reachability ────────────────────────────────────────────────────
+#
+# Across 50 measured runs not one of these branches fired: the analyst never
+# produced output that violated them. That is not the same as a gate that cannot
+# fire, and until now nothing in the suite told the two apart. Each test below
+# constructs the violation and calls the gate directly, so a branch that stops
+# working fails here instead of silently passing everything through.
+
+
+def _gate_hypothesis(hypothesis_id="h1", candidate_cwe_ids=("CWE-120",)):
+    hypothesis = WeaknessHypothesis(
+        evidence_status="supported",
+        claim="A caller-controlled length reaches a fixed-size copy.",
+        candidate_cwe_ids=list(candidate_cwe_ids),
+        evidence=["before-code-evidence"],
+        identity_established=True,
+    )
+    hypothesis.hypothesis_id = hypothesis_id
+    return hypothesis
+
+
+def _gate_finding(
+    function_name="copy_field", function_address="0x1000",
+    cwe_id="CWE-120", hypothesis_id="h1",
+):
+    finding = VulnerabilityFinding(
+        function_name=function_name,
+        function_address=function_address,
+        vulnerability_type="Buffer Overflow",
+        cwe_id=cwe_id,
+        root_cause="A caller-controlled length reaches a fixed-size copy.",
+        exploitability="A long argument terminates the process.",
+        confidence=0.9,
+    )
+    finding.hypothesis_id = hypothesis_id
+    return finding
+
+
+def _gate_adjudication(hypothesis_id="h1", selected_cwe_id="CWE-120", rejected=()):
+    adjudication = CweAdjudication(
+        hypothesis_label="",
+        decision="selected",
+        selected_cwe_id=selected_cwe_id,
+        rejected_cwe_ids=list(rejected),
+        rationale="The evidence supports this record over the alternatives considered.",
+    )
+    adjudication.hypothesis_id = hypothesis_id
+    return adjudication
+
+
+def _gate_assessment(findings=(), hypotheses=(), adjudications=(), conclusion_evidence=()):
+    assessment = CandidateAssessment(
+        candidate_id="candidate-1",
+        findings=list(findings),
+        weakness_hypotheses=list(hypotheses),
+        cwe_adjudications=list(adjudications),
+        conclusion="supported",
+        conclusion_reason="The changed body establishes the copy.",
+    )
+    assessment.conclusion_evidence_ids = list(conclusion_evidence)
+    return assessment
+
+
+def _gate_state():
+    state = CandidateWorkState(candidate_id="candidate-1")
+    state.evidence_ids = ["before-code-evidence"]
+    return state
+
+
+class TestScopeGateFires:
+    """Output naming a function outside the scheduled pair is refused."""
+
+    def test_a_finding_about_another_function_is_out_of_scope(self):
+        assessment = _gate_assessment(
+            findings=[_gate_finding(function_name="other_fn", function_address="0x9000")],
+        )
+
+        assert "out-of-scope function" in CandidatePipeline._assessment_scope_error(
+            _candidate("candidate-1"), assessment,
+        )
+
+    def test_a_composite_label_may_not_smuggle_in_an_outside_function(self):
+        """A renamed pair legitimately carries a two-sided label, so the gate reads
+        the names and addresses a label mentions rather than demanding one tuple.
+        A label that mixes in a third function still has to be refused.
+        """
+        assessment = _gate_assessment(
+            findings=[_gate_finding(
+                function_name="copy_field / other_fn",
+                function_address="0x1000 (before) / 0x9000 (after)",
+            )],
+        )
+
+        assert "out-of-scope function" in CandidatePipeline._assessment_scope_error(
+            _candidate("candidate-1"), assessment,
+        )
+
+
+class TestAssessmentArtifactGateFires:
+    """Every structural inconsistency this gate names is reachable."""
+
+    @staticmethod
+    def _check(assessment):
+        return CandidatePipeline._validate_assessment_artifacts(_gate_state(), assessment)
+
+    def test_a_conclusion_citing_evidence_the_candidate_does_not_own(self):
+        assert "conclusion references unknown evidence IDs" in self._check(
+            _gate_assessment(conclusion_evidence=["not-owned"]),
+        )
+
+    def test_a_procedure_the_repository_does_not_define(self):
+        hypothesis = _gate_hypothesis()
+        hypothesis.procedure_ids = ["no-such-procedure"]
+        assert "not repository-owned" in self._check(
+            _gate_assessment(hypotheses=[hypothesis]),
+        )
+
+    def test_the_same_hypothesis_recorded_twice(self):
+        assert "repeats hypothesis" in self._check(
+            _gate_assessment(hypotheses=[_gate_hypothesis(), _gate_hypothesis()]),
+        )
+
+    def test_two_adjudications_for_one_hypothesis(self):
+        assert "multiple CWE adjudications" in self._check(
+            _gate_assessment(
+                hypotheses=[_gate_hypothesis()],
+                adjudications=[_gate_adjudication(), _gate_adjudication()],
+            ),
+        )
+
+    def test_a_finding_that_names_no_hypothesis(self):
+        assert "does not identify its causal hypothesis" in self._check(
+            _gate_assessment(
+                findings=[_gate_finding(hypothesis_id="")],
+                hypotheses=[_gate_hypothesis()],
+                adjudications=[_gate_adjudication()],
+            ),
+        )
+
+    def test_a_finding_naming_a_hypothesis_the_round_never_recorded(self):
+        assert "references unknown hypothesis" in self._check(
+            _gate_assessment(
+                findings=[_gate_finding(hypothesis_id="ghost")],
+                hypotheses=[_gate_hypothesis()],
+                adjudications=[_gate_adjudication()],
+            ),
+        )
+
+    def test_a_finding_whose_hypothesis_was_never_adjudicated(self):
+        assert "has no CWE adjudication" in self._check(
+            _gate_assessment(
+                findings=[_gate_finding()], hypotheses=[_gate_hypothesis()],
+            ),
+        )
+
+    def test_a_finding_whose_cwe_contradicts_its_own_adjudication(self):
+        assert "disagrees with adjudication" in self._check(
+            _gate_assessment(
+                findings=[_gate_finding(cwe_id="CWE-787")],
+                hypotheses=[_gate_hypothesis()],
+                adjudications=[_gate_adjudication(selected_cwe_id="CWE-120")],
+            ),
+        )
+
+    def test_an_adjudication_that_compared_no_rival_it_was_offered(self):
+        assert "did not compare alternatives" in self._check(
+            _gate_assessment(
+                findings=[_gate_finding()],
+                hypotheses=[_gate_hypothesis(candidate_cwe_ids=("CWE-120", "CWE-787"))],
+                adjudications=[_gate_adjudication()],
+            ),
+        )
+
+    def test_an_adjudication_citing_evidence_the_candidate_does_not_own(self):
+        adjudication = _gate_adjudication()
+        adjudication.evidence_ids = ["not-owned"]
+        assert "adjudication references unknown evidence IDs" in self._check(
+            _gate_assessment(
+                findings=[_gate_finding()],
+                hypotheses=[_gate_hypothesis()],
+                adjudications=[adjudication],
+            ),
+        )
+
+
+class TestFindingAdmissibilityGate:
+    """What this gate still decides, and what it stopped re-deciding."""
+
+    @staticmethod
+    def _dropped(assessment):
+        _kept, dropped = CandidatePipeline._gate_findings(assessment)
+        return "; ".join(dropped)
+
+    def test_a_pillar_record_is_not_a_weakness(self):
+        assert "Pillar abstraction" in self._dropped(
+            _gate_assessment(
+                findings=[_gate_finding(cwe_id="CWE-664")],
+                hypotheses=[_gate_hypothesis()],
+                adjudications=[_gate_adjudication(selected_cwe_id="CWE-664")],
+            ),
+        )
+
+    def test_a_record_mitre_discourages_mapping_to_is_refused(self):
+        assert "not to be used" in self._dropped(
+            _gate_assessment(
+                findings=[_gate_finding(cwe_id="CWE-119")],
+                hypotheses=[_gate_hypothesis()],
+                adjudications=[_gate_adjudication(selected_cwe_id="CWE-119")],
+            ),
+        )
+
+    def test_a_finding_no_hypothesis_supports_is_dropped_when_the_round_kept_none(self):
+        """The one path the earlier gate leaves open.
+
+        :meth:`_validate_assessment_artifacts` guards its finding loop on the round
+        having hypotheses at all, so an assessment that classified a finding while
+        retaining none reaches this gate untouched.
+        """
+        assert "no investigation hypothesis supports it" in self._dropped(
+            _gate_assessment(findings=[_gate_finding(hypothesis_id="ghost")]),
+        )
+
+    @pytest.mark.parametrize(
+        ("label", "assessment_factory"),
+        [
+            (
+                "hypothesis carries no adjudication",
+                lambda: _gate_assessment(
+                    findings=[_gate_finding()], hypotheses=[_gate_hypothesis()],
+                ),
+            ),
+            (
+                "finding contradicts its adjudication",
+                lambda: _gate_assessment(
+                    findings=[_gate_finding(cwe_id="CWE-787")],
+                    hypotheses=[_gate_hypothesis()],
+                    adjudications=[_gate_adjudication(selected_cwe_id="CWE-120")],
+                ),
+            ),
+        ],
+    )
+    def test_the_earlier_gate_settles_adjudication_agreement_first(
+        self, label, assessment_factory,
+    ):
+        """Why this gate no longer carries its own copy of these two checks.
+
+        Both ran here as well, and neither could ever decide anything: the artifact
+        gate runs first on the same assessment and fails the candidate outright. If
+        that ordering is ever changed, this test fails and the copies have to come
+        back.
+        """
+        assessment = assessment_factory()
+
+        assert CandidatePipeline._validate_assessment_artifacts(
+            _gate_state(), assessment,
+        ), label
+
+    def test_a_hypothesis_cannot_reach_this_gate_without_a_claim(self):
+        """The third removed branch: the schema already forbids the state."""
+        with pytest.raises(ValidationError):
+            WeaknessHypothesis(evidence_status="supported", claim="")

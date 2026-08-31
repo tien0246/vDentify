@@ -51,7 +51,6 @@ export interface RunState {
   outputDir: string | null;
   candidateTotal: number;
   candidateCompleted: number;
-  frontierRound: number | null;
   resultPath: string | null;
   /** Populated once, from the finalization `metrics.updated` event. */
   qualityScore: number | null;
@@ -68,7 +67,6 @@ export interface ScopeState {
   name: string;
   stage: string | null;
   round: number | null;
-  frontierRound: number | null;
   status: ScopeStatus;
   createdOrder: number;
   startedAt: string | null;
@@ -104,9 +102,7 @@ export interface CandidateState {
   afterAddress: string;
   similarity: number | null;
   confidence: number | null;
-  origin: "initial" | "frontier";
   order: number;
-  frontierRound: number | null;
   status: string;
 }
 
@@ -164,7 +160,6 @@ export function createInitialState(): FrontendState {
       outputDir: null,
       candidateTotal: 0,
       candidateCompleted: 0,
-      frontierRound: null,
       resultPath: null,
       qualityScore: null,
       findingCount: null,

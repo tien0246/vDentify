@@ -335,8 +335,6 @@ class AppConfig(BaseModel):
     candidate_function_count: int = Field(default=10, gt=0)
     candidate_concurrency: int = Field(default=1, gt=0)
     deterministic_seed_min_confidence: float = Field(default=0.2, ge=0.0, le=1.0)
-    expand_frontier_depth: int = Field(default=0, ge=0)
-    expand_max_new_functions: int = Field(default=15, gt=0)
     diff_hunk_line_limit: int = Field(default=600, ge=40, le=4000)
 
     # Benchmark
@@ -386,8 +384,6 @@ class AppConfig(BaseModel):
             "VDENTIFY_CANDIDATE_FUNCTION_COUNT": "candidate_function_count",
             "VDENTIFY_CANDIDATE_CONCURRENCY": "candidate_concurrency",
             "VDENTIFY_DETERMINISTIC_SEED_MIN_CONFIDENCE": "deterministic_seed_min_confidence",
-            "VDENTIFY_EXPAND_FRONTIER_DEPTH": "expand_frontier_depth",
-            "VDENTIFY_EXPAND_MAX_NEW_FUNCTIONS": "expand_max_new_functions",
             "VDENTIFY_DIFF_HUNK_LINE_LIMIT": "diff_hunk_line_limit",
             "VDENTIFY_BENCHMARK_CONCURRENCY": "benchmark_concurrency",
             "VDENTIFY_BENCHMARK_CASE_MEMORY_MB": "benchmark_case_memory_mb",
