@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import re
 import subprocess
 from collections.abc import Iterable
 from datetime import UTC, datetime
@@ -499,15 +500,24 @@ def _without_republished_cases(
     twice, and their outcomes correlate rather than being two samples. The good
     patch is what identifies the bug -- the commit it applies to does not.
 
-    Which copy survives is arbitrary between two identical bugs; the round a
-    challenge belongs to is stated only in its prose README, so no metadata can
-    order them. Sorted input makes the choice at least reproducible.
+    The copy to keep is the one the later round published. A branch names the
+    round it was cut for -- libxml2 carries Commentastrophe as both
+    ``lx-ex1-delta-01`` and ``lx-delta-01``, and their READMEs place the first in
+    Exhibition Round 1 and the second in Rounds 1 and 2 -- so an ``exN`` segment
+    marks the superseded packaging. Nothing else in the metadata orders them, and
+    sorted input keeps the remaining choice reproducible.
     """
     branches = {challenge.challenge_id: challenge for challenge in challenges}
+
+    def supersession(case: BenchmarkCase) -> tuple[int, str]:
+        challenge = branches.get(case.challenge_id)
+        branch = challenge.branch if challenge else ""
+        return (1 if re.search(r"-ex\d+-", branch) else 0, case.case_id)
+
     kept: dict[str, BenchmarkCase] = {}
     unique: list[BenchmarkCase] = []
     duplicates: list[ExcludedCase] = []
-    for case in cases:
+    for case in sorted(cases, key=supersession):
         first = kept.setdefault(case.patch_sha256, case) if case.patch_sha256 else case
         if first is case:
             unique.append(case)
@@ -525,6 +535,7 @@ def _without_republished_cases(
                 ),
             ),
         )
+    unique.sort(key=lambda item: item.case_id)
     return unique, duplicates
 
 
