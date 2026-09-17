@@ -167,6 +167,22 @@ class TestCLIArgParsing:
         args = _parse_args(["--vuln", "/tmp/v", "--patched", "/tmp/p"])
         assert args.start_servers is False
 
+    def test_finalize_review_flag(self):
+        args = _parse_args(
+            [
+                "--vuln",
+                "/tmp/v",
+                "--patched",
+                "/tmp/p",
+                "--finalize-review",
+            ],
+        )
+        assert args.finalize_review is True
+
+    def test_no_finalize_review_default(self):
+        args = _parse_args(["--vuln", "/tmp/v", "--patched", "/tmp/p"])
+        assert args.finalize_review is False
+
     def test_all_args_combined(self):
         args = _parse_args(
             [

@@ -147,7 +147,7 @@ Use unresolved with a remaining gap only when the relevant tool returned unavail
 bounded-negative evidence, the required fact is dynamic or outside available static
 analysis, or the agent iteration budget is exhausted.
 
-Return CandidateInvestigation according to its schema. In particular:
+{reviewer_direction}Return CandidateInvestigation according to its schema. In particular:
 - Record any analysis procedure a hypothesis evaluates through its procedure_ids.
 - Set identity_established for every hypothesis. It answers one question: are the
   changed operations, and the object or value they act on, established well enough for
@@ -178,6 +178,34 @@ Held as a module-level template, not an inline f-string, so
 ``candidate_analysis_contract_digest`` can fingerprint the exact wording a cached
 investigation was produced under.
 """
+
+
+REVIEWER_DIRECTION_BLOCK = """\
+A reviewer read your previous conclusion for this candidate and left this direction:
+{note}
+
+It says where to look. It is not evidence, it establishes nothing, and it lowers no bar:
+treat it as one more question to settle from the binary, and spend this round's queries
+on closing it. If the evidence still does not settle it, say so and leave the hypothesis
+unresolved. Agreeing with the reviewer without the evidence that supports it is the one
+outcome that makes this round worse than the last.
+
+"""
+"""Human direction carried into a re-investigation of one candidate.
+
+Part of the task wording, so ``candidate_analysis_contract_digest`` covers the
+framing, and the note itself is part of the investigation cache key: an
+investigation produced under one reviewer's direction is not a cache hit for a
+different direction, or for none.
+"""
+
+
+def reviewer_direction_block(note: str) -> str:
+    """Render the reviewer's direction, or nothing when there is none."""
+    stripped = note.strip()
+    if not stripped:
+        return ""
+    return REVIEWER_DIRECTION_BLOCK.format(note=stripped)
 
 
 CLASSIFICATION_TASK_TEMPLATE = """\
@@ -896,8 +924,14 @@ def _classification_label_check(
 def create_candidate_investigation_crew(
     evidence: Any,
     tools: list | None = None,
+    reviewer_note: str = "",
 ) -> tuple[Crew, Task]:
-    """Investigate one candidate and propose taxonomy hypotheses without findings."""
+    """Investigate one candidate and propose taxonomy hypotheses without findings.
+
+    ``reviewer_note`` carries a human's direction from an earlier review of this
+    candidate. It is phrased to the analyst as a question to settle, never as a
+    fact, so a re-investigation can still end unresolved.
+    """
     from crewai import Crew, Process, Task
 
     from vdentify.agents.candidate_analyst import analyst_tools, create_candidate_analyst
@@ -921,6 +955,7 @@ def create_candidate_investigation_crew(
                 sort_keys=True,
             ),
             procedure_catalog=_procedure_catalog_block(),
+            reviewer_direction=reviewer_direction_block(reviewer_note),
         ),
         expected_output=(
             "CandidateInvestigation with zero or more causal hypotheses, procedure "

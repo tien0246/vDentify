@@ -2449,3 +2449,52 @@ class TestFindingAdmissibilityGate:
         """The third removed branch: the schema already forbids the state."""
         with pytest.raises(ValidationError):
             WeaknessHypothesis(evidence_status="supported", claim="")
+
+
+def test_investigation_cache_is_scoped_to_the_reviewer_direction(tmp_path):
+    """An investigation produced under a direction is not a hit for a plain run."""
+    candidate = _candidate()
+    cache = CandidateInvestigationCache(tmp_path / "investigations.json")
+    directed = CandidateInvestigation(
+        candidate_id=candidate.candidate_id,
+        analyses=[],
+        conclusion="rejected",
+        conclusion_reason=(
+            "The fixture establishes equivalent behavior on both binary sides."
+        ),
+    )
+    cache.put(candidate, directed, "Establish the free site.")
+
+    assert cache.get(candidate, "Establish the free site.") == directed
+    assert cache.get(candidate) is None
+    assert cache.get(candidate, "A different question entirely.") is None
+
+
+def test_reopening_a_candidate_puts_it_back_in_the_queue(tmp_path):
+    """A reviewer asking for more evidence is asking for the candidate to run again."""
+    candidate = _candidate()
+    pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
+    state = pipeline.states[candidate.candidate_id]
+    state.state = CandidateState.INSUFFICIENT
+    state.failure_category = "pipeline_limitation"
+    state.failure_reason = "Changed-region proof obligations remain unresolved"
+    pipeline.assessments[candidate.candidate_id] = CandidateAssessment(
+        candidate_id=candidate.candidate_id,
+        findings=[],
+        conclusion="unresolved",
+        conclusion_reason="The execution witness is not established.",
+    )
+
+    assert pipeline.reopen(candidate.candidate_id) is True
+    assert state.state is CandidateState.CONTEXT_READY
+    assert state.failure_category == ""
+    assert state.failure_reason == ""
+    # The old conclusion goes with the old state: a run must not report a
+    # conclusion the rerun has replaced.
+    assert candidate.candidate_id not in pipeline.assessments
+
+
+def test_reopening_an_unknown_candidate_reports_that_it_did_nothing(tmp_path):
+    pipeline = CandidatePipeline([_candidate()], tmp_path / "state.json")
+
+    assert pipeline.reopen("not-a-candidate-in-this-run") is False

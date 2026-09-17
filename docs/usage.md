@@ -73,7 +73,8 @@ vdentify --vuln ./samples/vuln --patched ./samples/patched \
 ```
 usage: vdentify [-h] --vuln PATH --patched PATH [--output PATH]
                [--count N] [--skip-preprocessing] [--docker-image NAME]
-               [--start-servers] [--output-json PATH] [--verbose]
+               [--start-servers] [--finalize-review] [--output-json PATH]
+               [--verbose]
 ```
 
 ### Required Arguments
@@ -92,6 +93,7 @@ usage: vdentify [-h] --vuln PATH --patched PATH [--output PATH]
 | `--skip-preprocessing` | `false` | Skip Docker preprocessing (use existing output) |
 | `--docker-image NAME` | `vdentify-preprocessor` | Docker image name |
 | `--start-servers` | `false` | Auto-start MCP servers via docker-compose before analysis |
+| `--finalize-review` | `false` | Apply `<output>/review-decisions.json` so only reviewer-accepted assessments become confirmed findings |
 | `--output-json PATH` | - | Write JSON report to file |
 | `--verbose` | `false` | Enable verbose agent output |
 
@@ -112,6 +114,76 @@ vdentify --vuln vuln.elf --patched patched.elf \
 vdentify --vuln vuln.elf --patched patched.elf \
     --output-json report.json
 ```
+
+---
+
+## Human Review
+
+Analysis reaches a `CandidateAssessment` per candidate on its own. A reviewer then
+decides which of those assessments are allowed to become confirmed findings. The
+review happens on completed assessments only: nothing pauses mid-run, and no
+decision is fed back to an agent.
+
+Every run writes the queue:
+
+```
+<output>/review-queue.json
+```
+
+Each entry names one assessment, its conclusion, the findings it classified, and an
+`assessment_digest` identifying exactly that content.
+
+The TUI (`vdentify-tui`) answers the queue interactively — see
+[OpenTUI Controls](#opentui-controls). To review by hand instead, copy the queue, add a
+`decision` to each entry you want to rule on, and save it as
+`<output>/review-decisions.json`:
+
+```json
+[
+  {
+    "candidate_id": "cand-0001",
+    "assessment_digest": "3f1c8a92b7d4e065",
+    "decision": "NEEDS_EVIDENCE",
+    "reason_code": "callee_semantics_unproven",
+    "note": "Callee semantics are not established."
+  }
+]
+```
+
+| Decision | Effect |
+|----------|--------|
+| `ACCEPT` | The assessment's classified findings are published |
+| `REJECT` | The findings are withheld and recorded as an `agent_error` diagnostic |
+| `NEEDS_EVIDENCE` | The findings are withheld and recorded as a `pipeline_limitation` diagnostic |
+| `NEEDS_EVIDENCE` + `note` | The candidate is **investigated again**, with the note put to the analyst as the question to settle |
+| *(no entry)* | Treated as unreviewed: the findings are withheld and reported as `review_undecided` |
+
+`reason_code` is optional. A `note` is what closes the loop: on a `NEEDS_EVIDENCE`
+decision it reopens the candidate, and the next `--finalize-review` pass investigates it
+again with your direction in the prompt. The direction is put to the analyst as a
+question, never as a fact — a re-investigation can still end unresolved, and agreeing
+with the reviewer without the evidence is explicitly ruled out in the wording. A
+re-investigated candidate carries a conclusion nobody has reviewed yet, so it publishes
+no finding and is reported as `review_reinvestigated` until the next review.
+
+Then finalize:
+
+```bash
+vdentify --vuln vuln.elf --patched patched.elf \
+    --output ./output --skip-preprocessing --finalize-review
+```
+
+The finalize pass restores every candidate from the run checkpoint, so it re-runs only
+the candidates a note sent back; everything else is rebuilt from the accepted
+assessments. An investigation produced under a direction is cached under that direction,
+so repeating the pass with the same note is free and changing the note investigates
+again.
+
+A decision is refused, and the run fails, when it names a candidate this run did not
+assess, decides the same candidate twice, or carries an `assessment_digest` that no
+longer matches. The last is a **stale review**: the candidate was re-analysed after
+the decision was made, so the judgement belongs to evidence the reviewer never saw
+and has to be made again.
 
 ---
 
@@ -179,6 +251,15 @@ aggregates its rounds without mixing operations from another candidate.
 - Cycle **Filter** to show all, running, failed, candidate, system, or report work units.
 - Choose **Stop analysis**, then confirm, to send a graceful interrupt to the structured
   backend. Cancelling the confirmation leaves the run untouched.
+- When a run finishes, the review prompt opens on the first candidate awaiting a decision.
+  It offers the three decisions plus **Write note**, which withholds the findings and
+  sends the candidate back to be investigated again under a direction you type. Move with
+  `↑`/`↓` (or `j`/`k`), choose with `Enter`, or press `1`–`4` directly. `s` moves past a
+  candidate without answering for it; `Esc` closes the prompt and saves whatever has been
+  answered. **Review** in the action bar reopens it at the next unanswered candidate.
+- Answering the last candidate writes `<output>/review-decisions.json` and offers to copy
+  the `--finalize-review` command that republishes the report from the accepted
+  assessments only. See [Human Review](#human-review).
 - Completed and failed runs remain visible for inspection. Choose **Exit** or press `q`
   after the backend has stopped.
 

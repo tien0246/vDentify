@@ -342,7 +342,10 @@ def candidate_analysis_contract_digest() -> str:
         analysis_skill_contract,
         candidate_analyst_prompt_contract,
     )
-    from vdentify.agents.crew import INVESTIGATION_TASK_TEMPLATE
+    from vdentify.agents.crew import (
+        INVESTIGATION_TASK_TEMPLATE,
+        REVIEWER_DIRECTION_BLOCK,
+    )
 
     contract = {
         # The schema the model must satisfy, including every nested definition.
@@ -350,6 +353,9 @@ def candidate_analysis_contract_digest() -> str:
         # The instructions it is written under. ``agent_prompt`` carries
         # FUNCTION_BODY_EVIDENCE_RULE, which is appended to the analyst's backstory.
         "task_template": INVESTIGATION_TASK_TEMPLATE,
+        # How a reviewer's direction is framed to the analyst. The note itself is
+        # part of the cache key; this is the wording that surrounds it.
+        "reviewer_direction_template": REVIEWER_DIRECTION_BLOCK,
         "agent_prompt": candidate_analyst_prompt_contract(),
         # Procedure content is part of the contract: the prompt carries activation
         # descriptions and the in-session loader returns the selected body.
@@ -373,10 +379,15 @@ class CandidateInvestigationCache:
     @staticmethod
     def _key(
         candidate: FunctionEvidencePair,
+        reviewer_note: str = "",
     ) -> str:
         payload = {
             "contract_digest": candidate_analysis_contract_digest(),
             "candidate": candidate.model_dump(mode="json"),
+            # An investigation produced under a reviewer's direction answers a
+            # different question than one produced without it, so it is not a hit
+            # for a plain run — and re-running the same direction still is.
+            "reviewer_note": reviewer_note.strip(),
         }
         return hashlib.sha256(
             json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8"),
@@ -385,9 +396,10 @@ class CandidateInvestigationCache:
     def get(
         self,
         candidate: FunctionEvidencePair,
+        reviewer_note: str = "",
     ) -> CandidateInvestigation | None:
         with self._lock:
-            payload = self._entries.get(self._key(candidate))
+            payload = self._entries.get(self._key(candidate, reviewer_note))
             if payload is None:
                 return None
             investigation = CandidateInvestigation.model_validate(payload)
@@ -399,12 +411,13 @@ class CandidateInvestigationCache:
         self,
         candidate: FunctionEvidencePair,
         investigation: CandidateInvestigation,
+        reviewer_note: str = "",
     ) -> None:
         if investigation.candidate_id != candidate.candidate_id:
             msg = "Investigation ID does not match candidate ID"
             raise ValueError(msg)
         with self._lock:
-            self._entries[self._key(candidate)] = (
+            self._entries[self._key(candidate, reviewer_note)] = (
                 investigation.model_dump(mode="json")
             )
             self._write_unlocked()
@@ -867,6 +880,25 @@ class CandidatePipeline:
                     )
                 )
         return tuple(diagnostics)
+
+    def reopen(self, candidate_id: str) -> bool:
+        """Return one concluded candidate to the queue for another investigation.
+
+        A reviewer who asks for more evidence is asking for the candidate to be
+        worked again, and :meth:`run` only schedules candidates that have not
+        concluded. Dropping the assessment with the state is deliberate: the old
+        conclusion was reached without the reviewer's direction, and keeping it
+        around would let a run report a conclusion the rerun replaced.
+        """
+        with self._state_lock:
+            state = self.states.get(candidate_id)
+            if state is None:
+                return False
+            state.state = CandidateState.CONTEXT_READY
+            state.failure_category = ""
+            state.failure_reason = ""
+            self.assessments.pop(candidate_id, None)
+            return True
 
     def reportable_assessments(self) -> list[CandidateAssessment]:
         """Return terminal assessments that may contribute to the final report.

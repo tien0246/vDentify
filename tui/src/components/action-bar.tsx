@@ -15,11 +15,15 @@ export interface ActionBarProps {
   onToggleTheme: () => void
   running: boolean
   onExit: () => void
+  showReview: boolean
+  reviewLabel: string
+  onReview: () => void
 }
 
 export function ActionBar(props: ActionBarProps) {
   const actions = () => [
     ...(props.showBack ? [{ label: "Back to list", action: props.onBack }] : []),
+    ...(props.showReview ? [{ label: props.reviewLabel, action: props.onReview }] : []),
     ...(!props.narrow
       ? [{ label: `Filter: ${props.filter}`, action: props.onCycleFilter }]
       : []),

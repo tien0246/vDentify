@@ -16,6 +16,17 @@ import {
 } from "./audit"
 import { startBackend, type BackendHandle } from "./backend"
 import { applyBackendUpdates, type BackendUpdate } from "./reducer"
+import {
+  buildReviewDecisions,
+  finalizeCommand,
+  nextUndecidedIndex,
+  parseReviewQueue,
+  reviewSummary,
+  serializeReviewDecisions,
+  type ReviewChoices,
+  type ReviewOptionValue,
+  type ReviewQueueItem,
+} from "./review"
 import { copyText } from "./services/clipboard"
 import {
   buildGanttRows,
@@ -36,6 +47,8 @@ import {
 import { statusColor, statusMark, theme, toggleTheme } from "./theme"
 import { ActionBar } from "./components/action-bar"
 import { ConfirmDialog } from "./components/confirm-dialog"
+import { ReviewDialog } from "./components/review-dialog"
+import { ReviewDoneDialog } from "./components/review-done-dialog"
 import { DetailHeader } from "./components/detail-header"
 import { DetailTabs } from "./components/detail-tabs"
 import { ErrorView } from "./components/error-view"
@@ -343,6 +356,13 @@ async function readArtifacts(
   )
 }
 
+/** Read the review queue a finished run wrote, if it wrote one. */
+async function readReviewQueue(outputDir: string): Promise<ReviewQueueItem[]> {
+  const file = Bun.file(resolve(outputDir, "review-queue.json"))
+  if (!(await file.exists())) return []
+  return parseReviewQueue(await file.text())
+}
+
 async function readAuditPairs(
   outputDir: string,
 ): Promise<{ llm: Map<string, AuditPair>; tool: Map<string, AuditPair> }> {
@@ -375,6 +395,12 @@ export function Dashboard(props: DashboardProps) {
   const [filter, setFilter] = createSignal<FilterValue>("All")
   const [focusIndex, setFocusIndex] = createSignal(0)
   const [dialogChoice, setDialogChoice] = createSignal<"cancel" | "confirm">("cancel")
+  const [reviewQueue, setReviewQueue] = createSignal<ReviewQueueItem[]>([])
+  const [reviewIndex, setReviewIndex] = createSignal(0)
+  const [reviewOption, setReviewOption] = createSignal(0)
+  const [reviewChoices, setReviewChoices] = createSignal<ReviewChoices>({})
+  const [reviewMode, setReviewMode] = createSignal<"decide" | "note">("decide")
+  const [reviewSaved, setReviewSaved] = createSignal("")
   const [newEventCount, setNewEventCount] = createSignal(0)
   const [logsAtBottom, setLogsAtBottom] = createSignal(true)
   // Same "already caught up" signal as logsAtBottom, but for the other three
@@ -591,8 +617,10 @@ export function Dashboard(props: DashboardProps) {
 
   const showList = () => mode() !== "narrow" || selectedScreen() === "scopes"
   const showDetail = () => mode() !== "narrow" || selectedScreen() === "detail"
+  const showReviewAction = () => reviewQueue().length > 0
   const actionCount = () =>
     Number(mode() === "narrow" && selectedScreen() === "detail") +
+    Number(showReviewAction()) +
     Number(mode() !== "narrow") +
     1 + // Theme toggle is always present
     1
@@ -714,6 +742,122 @@ export function Dashboard(props: DashboardProps) {
     toastTimeout = setTimeout(() => props.setState("view", "toast", null), 1500)
   }
 
+  const reviewItem = () => reviewQueue()[reviewIndex()]
+  const reviewRemaining = () =>
+    reviewQueue().filter((item) => reviewChoices()[item.candidateId] === undefined).length
+
+  const saveReviewDecisions = async () => {
+    const outputDir = props.state.run.outputDir
+    if (outputDir === null) return
+    const records = buildReviewDecisions(reviewQueue(), reviewChoices())
+    if (records.length === 0) {
+      props.setState("view", "dialog", null)
+      showToast("No decision recorded")
+      return
+    }
+    const path = resolve(outputDir, "review-decisions.json")
+    try {
+      await Bun.write(path, serializeReviewDecisions(records))
+    } catch (error) {
+      props.setState("view", "dialog", null)
+      showToast(error instanceof Error ? error.message : String(error))
+      return
+    }
+    setReviewSaved(path)
+    setReviewOption(0)
+    props.setState("view", "dialog", "review-done")
+  }
+
+  // Esc leaves the queue open rather than discarding it, but the answers already
+  // given are written out: a reviewer who ruled on four candidates and stepped
+  // away should not come back to nothing.
+  const closeReview = () => {
+    if (buildReviewDecisions(reviewQueue(), reviewChoices()).length === 0) {
+      props.setState("view", "dialog", null)
+      return
+    }
+    void saveReviewDecisions()
+  }
+
+  const advanceReview = () => {
+    setReviewOption(0)
+    setReviewMode("decide")
+    const next = nextUndecidedIndex(reviewQueue(), reviewChoices(), reviewIndex() + 1)
+    if (next >= 0) {
+      setReviewIndex(next)
+      return
+    }
+    void saveReviewDecisions()
+  }
+
+  const chooseReview = (choice: ReviewOptionValue) => {
+    const item = reviewItem()
+    if (!item) return
+    if (choice === "WRITE_NOTE") {
+      setReviewMode("note")
+      return
+    }
+    setReviewChoices((current) => ({
+      ...current,
+      [item.candidateId]: { decision: choice },
+    }))
+    advanceReview()
+  }
+
+  const submitReviewNote = (note: string) => {
+    const item = reviewItem()
+    if (!item) return
+    setReviewChoices((current) => ({
+      ...current,
+      [item.candidateId]: { decision: "NEEDS_EVIDENCE", note: note.trim() },
+    }))
+    advanceReview()
+  }
+
+  // Skipping moves past the candidate without inventing an answer for it. The
+  // backend reports an unanswered candidate as unreviewed, which is what it is.
+  const skipReview = () => {
+    setReviewOption(0)
+    setReviewMode("decide")
+    const next = reviewIndex() + 1
+    if (next < reviewQueue().length) setReviewIndex(next)
+    else advanceReview()
+  }
+
+  const openReview = () => {
+    const next = nextUndecidedIndex(reviewQueue(), reviewChoices())
+    setReviewIndex(next >= 0 ? next : 0)
+    setReviewOption(0)
+    setReviewMode("decide")
+    props.setState("view", "dialog", "review")
+  }
+
+  const copyFinalizeCommand = () => {
+    void copyText(renderer, finalizeCommand(props.state.run))
+      .then(() => showToast("Finalize command copied"))
+      .finally(() => props.setState("view", "dialog", null))
+  }
+
+  // The queue is written once the run finishes, so it is read once, on the way
+  // out — asking for it while candidates are still landing would read a file
+  // that does not exist yet.
+  let reviewQueueRequested = false
+  createEffect(() => {
+    if (props.state.run.status !== "completed") return
+    const outputDir = props.state.run.outputDir
+    if (outputDir === null || reviewQueueRequested) return
+    reviewQueueRequested = true
+    void readReviewQueue(outputDir)
+      .then((items) => {
+        if (items.length === 0) return
+        setReviewQueue(items)
+        openReview()
+      })
+      .catch((error: unknown) => {
+        showToast(error instanceof Error ? error.message : String(error))
+      })
+  })
+
   useSelectionHandler((selection) => {
     const text = selection.getSelectedText()
     if (!text) return
@@ -723,6 +867,9 @@ export function Dashboard(props: DashboardProps) {
   })
 
   useKeyboard((key) => {
+    // The review dialogs register their own key handler, so the dashboard must
+    // not also act on the same press — "q" would quit mid-review.
+    if (props.state.view.dialog === "review" || props.state.view.dialog === "review-done") return
     if (props.state.view.dialog === "confirm-stop") {
       if (key.name === "escape") props.setState("view", "dialog", null)
       else if (key.name === "tab" || key.name === "left" || key.name === "right") {
@@ -741,11 +888,13 @@ export function Dashboard(props: DashboardProps) {
       return
     }
     if ((key.name === "return" || key.name === "linefeed") && focusIndex() >= 3) {
+      // Must stay in the same order as ActionBar's own list: the focus index is
+      // the only thing tying a rendered button to the action Enter runs.
       const actions = [
         ...(mode() === "narrow" && selectedScreen() === "detail"
           ? [backToList]
           : []),
-        jump,
+        ...(showReviewAction() ? [openReview] : []),
         ...(mode() !== "narrow" ? [cycleFilter] : []),
         toggleTheme,
         ...(props.state.run.status === "running" ? [requestStop] : [props.exitTui ?? (() => undefined)]),
@@ -922,6 +1071,9 @@ export function Dashboard(props: DashboardProps) {
         onBack={backToList}
         running={props.state.run.status === "running"}
         onExit={props.exitTui ?? (() => undefined)}
+        showReview={showReviewAction()}
+        reviewLabel={reviewRemaining() > 0 ? `Review ${reviewRemaining()}` : "Review again"}
+        onReview={openReview}
       />
         <ConfirmDialog
           visible={props.state.view.dialog === "confirm-stop"}
@@ -929,6 +1081,31 @@ export function Dashboard(props: DashboardProps) {
           onCancel={() => props.setState("view", "dialog", null)}
           onConfirm={() => void confirmStop()}
         />
+        {props.state.view.dialog === "review" && reviewItem() ? (
+          <ReviewDialog
+            item={reviewItem()!}
+            position={reviewIndex() + 1}
+            total={reviewQueue().length}
+            focusedOption={reviewOption()}
+            mode={reviewMode()}
+            onFocusOption={setReviewOption}
+            onChoose={chooseReview}
+            onSubmitNote={submitReviewNote}
+            onSkip={skipReview}
+            onClose={closeReview}
+          />
+        ) : null}
+        {props.state.view.dialog === "review-done" ? (
+          <ReviewDoneDialog
+            summary={reviewSummary(buildReviewDecisions(reviewQueue(), reviewChoices()))}
+            path={reviewSaved()}
+            command={finalizeCommand(props.state.run)}
+            focusedOption={reviewOption()}
+            onFocusOption={setReviewOption}
+            onCopy={copyFinalizeCommand}
+            onClose={() => props.setState("view", "dialog", null)}
+          />
+        ) : null}
         <box
           visible={showJumpButton()}
           position="absolute"

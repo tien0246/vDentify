@@ -19,6 +19,18 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypedDict, cast
 
+from vdentify.review import (
+    ReviewError,
+    ReviewOutcome,
+    apply_review_decisions,
+    load_review_decisions,
+    reinvestigation_diagnostics,
+    reinvestigation_notes,
+    review_diagnostics,
+    without_candidates,
+    write_review_queue,
+)
+
 if TYPE_CHECKING:
     from vdentify.tools.mcp import MCPConnection
 
@@ -413,6 +425,7 @@ def run_analysis(
     model: str | None = None,
     mcp_diff_url: str | None = None,
     mcp_binql_url: str | None = None,
+    finalize_review: bool = False,
 ) -> object:
     """Run evidence-first per-candidate analysis and final reporting.
 
@@ -429,6 +442,10 @@ def run_analysis(
             model. The resolved model is recorded in the run metrics.
         mcp_diff_url: Explicit Diff MCP endpoint for this run.
         mcp_binql_url: Explicit BinQL MCP endpoint for this run.
+        finalize_review: Apply the reviewer decisions recorded in
+            ``review-decisions.json`` so only accepted assessments reach the
+            final report. Every run writes ``review-queue.json``; this reads the
+            answer back.
 
     Returns:
         Analysis result (CrewOutput or dict).
@@ -758,6 +775,44 @@ def run_analysis(
             output_dir / "investigation-state.json",
         )
 
+        # Decisions are read before the pipeline runs, and validated against the
+        # assessments the pipeline just restored -- those are the ones the reviewer
+        # actually read. A candidate the reviewer sent back is reopened here, while
+        # the run can still act on it; after the run there would be nothing left to
+        # do but report that the request was ignored.
+        review_outcome: ReviewOutcome | None = None
+        reviewer_directions: dict[str, str] = {}
+        if finalize_review:
+            decisions = load_review_decisions(output_dir / "review-decisions.json")
+            if not pipeline.assessments:
+                # Every decision would fail as "no assessment to review", which sends
+                # the reviewer looking at their own file. The cause is upstream: the
+                # checkpoint holding the reviewed assessments is gone or was produced
+                # under a different analysis contract, so the run starts with nothing.
+                msg = (
+                    "This run restored no candidate assessment, so no review decision "
+                    "can be matched to one. The checkpoint in "
+                    f"{output_dir / 'analysis-state.json'} is missing, or was written "
+                    "under a different analysis contract and was discarded. Re-run the "
+                    "analysis without --finalize-review, then review the queue it writes."
+                )
+                raise ReviewError(msg)
+            review_outcome = apply_review_decisions(
+                list(pipeline.assessments.values()),
+                decisions,
+            )
+            reviewer_directions = {
+                candidate_id: note
+                for candidate_id, note in reinvestigation_notes(decisions).items()
+                if pipeline.reopen(candidate_id)
+            }
+            if reviewer_directions:
+                logger.info(
+                    "Reviewer sent %d candidate(s) back for another investigation: %s",
+                    len(reviewer_directions),
+                    ", ".join(sorted(reviewer_directions)),
+                )
+
         def analyze_candidate(call: CandidateAnalysisCall):
             candidate = call.candidate
             observer = initial_observer
@@ -767,14 +822,17 @@ def run_analysis(
                 else None
             )
 
+            reviewer_note = reviewer_directions.get(candidate.candidate_id, "")
             investigation = investigation_cache.get(
                 candidate,
+                reviewer_note,
             )
             investigation_metrics = CandidateRunMetrics()
             if investigation is None:
                 crew, _task = create_candidate_investigation_crew(
                     candidate,
                     worker_binql_tools(),
+                    reviewer_note,
                 )
                 event_context = (
                     event_scope(
@@ -813,6 +871,7 @@ def run_analysis(
                 investigation_cache.put(
                     candidate,
                     investigation,
+                    reviewer_note,
                 )
                 investigation_usage = investigation_result.token_usage
                 investigation_metrics = CandidateRunMetrics(
@@ -1064,6 +1123,38 @@ def run_analysis(
         finally:
             worker_pool.close()
 
+        # The queue is written every run: the reviewer cannot answer a question
+        # that was never asked, and a run that is not being finalized is exactly
+        # the run whose assessments still need reading.
+        review_queue_path = output_dir / "review-queue.json"
+        write_review_queue(review_queue_path, all_candidate_assessments)
+        logger.info("Human review queue written to %s", review_queue_path)
+        review_notes: tuple[tuple[str, str, str], ...] = ()
+        if review_outcome is not None:
+            # A reopened candidate carries a conclusion the reviewer never saw, so
+            # its decision was spent on the rerun and no longer gates anything.
+            standing = without_candidates(review_outcome, reviewer_directions)
+            accepted_ids = {
+                assessment.candidate_id for assessment in standing.accepted
+            }
+            all_assessments = [
+                assessment
+                for assessment in all_assessments
+                if assessment.candidate_id in accepted_ids
+            ]
+            review_notes = review_diagnostics(standing) + reinvestigation_diagnostics(
+                reviewer_directions,
+            )
+            logger.info(
+                "Applied review decisions: %d accepted, %d rejected, %d needing "
+                "evidence, %d undecided, %d re-investigated",
+                len(standing.accepted),
+                len(standing.rejected),
+                len(standing.needs_evidence),
+                len(standing.undecided),
+                len(reviewer_directions),
+            )
+
         from vdentify.agents.llm_hooks import get_tool_call_count
 
         finalization_started = time.monotonic()
@@ -1153,7 +1244,9 @@ def run_analysis(
         )
         from vdentify.agents.llm_hooks import get_tool_diagnostics
 
-        tool_diagnostics = tuple(get_tool_diagnostics()) + pipeline.diagnostics()
+        tool_diagnostics = (
+            tuple(get_tool_diagnostics()) + pipeline.diagnostics() + review_notes
+        )
         with _runtime_scope(
             "finalization:tool-diagnostics",
             "finalization",
@@ -1319,6 +1412,12 @@ Examples:
         help="Host port for the auto-started BinQL MCP server",
     )
     parser.add_argument(
+        "--finalize-review", action="store_true",
+        help="Apply the reviewer decisions in <output>/review-decisions.json so "
+             "only accepted candidate assessments contribute confirmed findings. "
+             "Every run writes <output>/review-queue.json for the reviewer to answer",
+    )
+    parser.add_argument(
         "--output-json", type=Path, default=None,
         help="Path to write the final report as JSON",
     )
@@ -1471,10 +1570,16 @@ def execute(
             model=args.model,
             mcp_diff_url=mcp_diff_url,
             mcp_binql_url=mcp_binql_url,
+            finalize_review=args.finalize_review,
         )
     except KeyboardInterrupt:
         logger.info("Analysis interrupted by user")
         raise
+    except ReviewError as e:
+        # The analysis itself succeeded; the decisions file is what cannot be
+        # applied. Reporting this as an analysis failure would send the reviewer
+        # looking in the wrong place.
+        raise ExecutionError(str(e)) from e
     except Exception as e:
         # exc_info is deliberate: the traceback appears only under --verbose.
         logger.exception("Analysis failed")

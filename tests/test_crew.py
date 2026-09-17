@@ -472,6 +472,7 @@ def test_task_templates_declare_exactly_the_values_their_builders_substitute():
         "scope_block",
         "evidence_json",
         "procedure_catalog",
+        "reviewer_direction",
     }
     assert placeholders(CLASSIFICATION_TASK_TEMPLATE) == {
         "scope_block",
@@ -2256,3 +2257,22 @@ def test_sequential_violations_are_not_merged_by_this():
         ),
     ]))
     assert "taxonomy_gap" in second
+
+
+def test_a_reviewer_direction_reaches_the_investigation_prompt():
+    """The note the reviewer wrote is what the analyst is asked about."""
+    from vdentify.agents.crew import reviewer_direction_block
+
+    block = reviewer_direction_block("Establish that the collector reclaims v8.")
+
+    assert "Establish that the collector reclaims v8." in block
+    assert "It is not evidence" in block
+    assert "leave the hypothesis" in block
+
+
+def test_no_reviewer_direction_adds_nothing_to_the_prompt():
+    """A plain run must be prompted exactly as it was before the review existed."""
+    from vdentify.agents.crew import reviewer_direction_block
+
+    assert reviewer_direction_block("") == ""
+    assert reviewer_direction_block("   \n  ") == ""

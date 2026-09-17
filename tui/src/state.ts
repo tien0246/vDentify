@@ -8,7 +8,7 @@ export type OperationStatus = "running" | "completed" | "failed";
 export type SelectedTab = "logs" | "output" | "errors" | "stream" | "summary";
 export type LayoutMode = "wide" | "compact" | "narrow";
 export type SelectedScreen = "scopes" | "detail";
-export type Dialog = "confirm-stop" | null;
+export type Dialog = "confirm-stop" | "review" | "review-done" | null;
 
 export interface LlmUsageSummary {
   calls: number;
