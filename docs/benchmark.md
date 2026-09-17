@@ -12,17 +12,24 @@ commits, challenge metadata, vulnerability metadata, and official good patches.
 Both agent classification and benchmark scoring use the vendored
 `knowledge/cwe-catalog.json` generated from MITRE's Comprehensive View.
 
-TEMPORARY: `load_cases` currently ignores the synced manifest and returns the
-ten pinned cases in `src/vdentify/benchmark/pinned_cases.py`, so `build` and
-`run` work without a `sync` pass and two machines measure the same ten cases.
-The workspace still needs `dataset/raw` for the patches the manifest names.
-Delete that module and the branch in `load_cases` to restore discovery.
-
 The benchmark unit is one `(challenge, vulnerability, harness)` case. The
 vulnerable challenge source is the `before` revision and the official
-`good_patch` produces the `after` revision. Challenges without a declared
-vulnerability and official good patch are recorded as excluded; broad
-`base_ref`-to-delta snapshots are not treated as negative controls.
+`good_patch` produces the `after` revision.
+
+A challenge that declares no vulnerability becomes a **negative case** instead
+of being excluded. Its pair is the challenge's own delta read backwards — the
+delta state as `before`, `base_ref` as `after` — so the pipeline is asked the
+same question every other case asks, and the right answer is no finding. The
+first declared harness is built, because a challenge with no vulnerability
+carries no harness that reaches one; which harness is built decides whether the
+changed functions reach the analysed binary at all, so a negative that produces
+no BinDiff candidates is answered correctly for the wrong reason and should be
+read as such.
+
+A `full` challenge has no prior state: its `base_ref` names its own branch, so
+both sides of the pair would be the same tree. Those, and any challenge with no
+declared harness, are excluded as `no_negative_pair`. Every challenge is
+therefore either a case or a named exclusion.
 
 Cases with C, C++, or mixed C-family changes are accepted. Cases without any
 C-family source change are excluded. DWARF remains the final check that the

@@ -432,13 +432,56 @@ def _cases_for_challenge(
     if challenge.vulnerabilities:
         return cases, excluded
 
+    # A challenge that declares no vulnerability is not a hole in the dataset --
+    # it is the control the rest of it needs. While every case carries a bug, a
+    # run that reports a finding everywhere scores perfectly: the false-positive
+    # and true-negative counters scoring already keeps stay zero, and so does the
+    # MCC denominator, so the combined metric reports nothing at all.
+    #
+    # The pair is the challenge's own delta read backwards -- the delta state as
+    # ``before``, ``base_ref`` as ``after`` -- which is the shape
+    # ``build._prepare_sources`` already builds for a non-vulnerability case. It
+    # puts the same question to the pipeline that every other case does: this
+    # patch changed code, which weakness did it remove? Here the answer is none.
+    #
+    # Only a delta challenge has a prior state to read. A full one's ``base_ref``
+    # names its own branch, so both sides of the pair would be the same tree, and
+    # a case that cannot be answered wrongly measures nothing.
+    if challenge.challenge_type == "delta" and challenge.harnesses:
+        # The first declared harness. A vulnerability case inherits the harness
+        # that reaches its bug; a challenge without one offers no such signal.
+        # Which harness is built decides whether the changed functions are in the
+        # analysed binary at all, so a negative that yields no candidates is
+        # answered correctly for the wrong reason -- only the built pair shows it.
+        harness = challenge.harnesses[0]
+        cases.append(
+            BenchmarkCase(
+                case_id=stable_id(challenge.challenge_id, "", harness),
+                challenge_id=challenge.challenge_id,
+                kind="negative",
+                project=challenge.project,
+                challenge_name=challenge.name,
+                repository_url=challenge.repository_url,
+                challenge_commit=challenge.commit,
+                base_ref=challenge.base_ref,
+                harness=harness,
+                fuzz_tooling_url=challenge.fuzz_tooling_url,
+                fuzz_tooling_ref=challenge.fuzz_tooling_ref,
+            ),
+        )
+        return cases, excluded
+
     excluded.append(
         ExcludedCase(
             challenge_id=challenge.challenge_id,
             repository=challenge.repository,
             branch=challenge.branch,
-            reason="no_vulnerability_patch",
-            detail="challenge declares no vulnerability with an official good patch",
+            reason="no_negative_pair",
+            detail=(
+                "challenge_type is not delta, so base_ref names no prior state"
+                if challenge.challenge_type != "delta"
+                else "challenge declares no harness to build"
+            ),
         ),
     )
     return cases, excluded

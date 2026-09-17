@@ -19,7 +19,12 @@ from vdentify.benchmark.models import (
 from vdentify.benchmark.workspace import BenchmarkWorkspace
 
 
-def _challenge(*, vulnerabilities=(), challenge_type="delta") -> ChallengeMetadata:
+def _challenge(
+    *,
+    vulnerabilities=(),
+    challenge_type="delta",
+    harnesses=("fuzz",),
+) -> ChallengeMetadata:
     return ChallengeMetadata(
         challenge_id="a" * 16,
         repository="afc-example",
@@ -32,7 +37,7 @@ def _challenge(*, vulnerabilities=(), challenge_type="delta") -> ChallengeMetada
         base_ref="c" * 40,
         fuzz_tooling_url="https://github.com/aixcc-finals/oss-fuzz-aixcc.git",
         fuzz_tooling_ref="challenge-state/ex-delta-01",
-        harnesses=("fuzz",),
+        harnesses=harnesses,
         vulnerabilities=tuple(vulnerabilities),
         metadata_sha256=digest_bytes(b"metadata"),
     )
@@ -47,23 +52,49 @@ def test_case_identity_is_data_driven_and_stable() -> None:
     )
 
 
-def test_delta_without_vulnerabilities_is_excluded(tmp_path: Path) -> None:
+def test_a_challenge_without_vulnerabilities_becomes_the_negative_control(
+    tmp_path: Path,
+) -> None:
+    """The dataset needs a case whose right answer is "no finding"."""
     workspace = BenchmarkWorkspace(tmp_path)
     workspace.ensure()
     cases, excluded = _cases_for_challenge(workspace, _challenge())
-    assert not cases
-    assert len(excluded) == 1
-    assert excluded[0].reason == "no_vulnerability_patch"
+    assert not excluded
+    assert len(cases) == 1
+    case = cases[0]
+    assert case.kind == "negative"
+    assert case.harness == "fuzz"
+    assert case.base_ref == "c" * 40
+    assert case.challenge_commit == "b" * 40
+    # Nothing describes a vulnerability, because there is none to describe.
+    assert case.vulnerability_id == ""
+    assert case.expected_cwes == ()
+    assert case.locations == ()
+    assert case.patch_file == ""
 
 
-def test_full_without_vulnerabilities_is_excluded(tmp_path: Path) -> None:
+def test_a_full_challenge_has_no_prior_state_to_pair_against(
+    tmp_path: Path,
+) -> None:
+    """Its base_ref names its own branch, so both sides would be one tree."""
     workspace = BenchmarkWorkspace(tmp_path)
     workspace.ensure()
     cases, excluded = _cases_for_challenge(
         workspace, _challenge(challenge_type="full"),
     )
     assert not cases
-    assert excluded[0].reason == "no_vulnerability_patch"
+    assert excluded[0].reason == "no_negative_pair"
+    assert "no prior state" in excluded[0].detail
+
+
+def test_a_challenge_with_no_harness_cannot_be_built(tmp_path: Path) -> None:
+    workspace = BenchmarkWorkspace(tmp_path)
+    workspace.ensure()
+    cases, excluded = _cases_for_challenge(workspace, _challenge(harnesses=()))
+
+    assert not cases
+    assert excluded[0].reason == "no_negative_pair"
+    assert "no harness" in excluded[0].detail
 
 
 def test_cpp_vulnerability_is_included(tmp_path: Path) -> None:
