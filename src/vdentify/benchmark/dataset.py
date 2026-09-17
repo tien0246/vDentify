@@ -487,6 +487,47 @@ def _cases_for_challenge(
     return cases, excluded
 
 
+def _without_republished_cases(
+    cases: list[BenchmarkCase],
+    challenges: list[ChallengeMetadata],
+) -> tuple[list[BenchmarkCase], list[ExcludedCase]]:
+    """Keep one case per synthetic bug.
+
+    AIxCC carries a challenge into a later exhibition round by republishing it on
+    a newer base commit: same vulnerability metadata, same official good patch,
+    a second branch. Scoring counts cases, so both copies would count one bug
+    twice, and their outcomes correlate rather than being two samples. The good
+    patch is what identifies the bug -- the commit it applies to does not.
+
+    Which copy survives is arbitrary between two identical bugs; the round a
+    challenge belongs to is stated only in its prose README, so no metadata can
+    order them. Sorted input makes the choice at least reproducible.
+    """
+    branches = {challenge.challenge_id: challenge for challenge in challenges}
+    kept: dict[str, BenchmarkCase] = {}
+    unique: list[BenchmarkCase] = []
+    duplicates: list[ExcludedCase] = []
+    for case in cases:
+        first = kept.setdefault(case.patch_sha256, case) if case.patch_sha256 else case
+        if first is case:
+            unique.append(case)
+            continue
+        challenge = branches.get(case.challenge_id)
+        duplicates.append(
+            ExcludedCase(
+                challenge_id=case.challenge_id,
+                repository=challenge.repository if challenge else "",
+                branch=challenge.branch if challenge else "",
+                reason="republished_vulnerability",
+                detail=(
+                    f"{case.vulnerability_id} carries the good patch already "
+                    f"benchmarked as case {first.case_id}"
+                ),
+            ),
+        )
+    return unique, duplicates
+
+
 def sync_dataset(
     workspace: BenchmarkWorkspace, *, force: bool = False,
 ) -> DatasetSummary:
@@ -555,6 +596,8 @@ def sync_dataset(
     cwe_catalog = cwe_catalog_path().read_bytes()
     challenges.sort(key=lambda item: item.challenge_id)
     cases.sort(key=lambda item: item.case_id)
+    cases, duplicates = _without_republished_cases(cases, challenges)
+    excluded.extend(duplicates)
     excluded.sort(key=lambda item: (item.challenge_id, item.reason, item.detail))
     write_jsonl(workspace.challenges_path, challenges)
     write_jsonl(workspace.cases_path, cases)

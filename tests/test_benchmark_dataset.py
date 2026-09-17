@@ -201,3 +201,59 @@ def test_excluded_projects_never_reach_a_stage(tmp_path: Path) -> None:
     )
 
     assert [case.project for case in load_cases(workspace)] == ["curl"]
+
+
+def test_a_republished_challenge_contributes_one_case(tmp_path: Path) -> None:
+    """A later exhibition round reuses the bug, so scoring must not count it twice."""
+    from vdentify.benchmark.dataset import _without_republished_cases
+
+    def case(case_id: str, challenge_id: str, patch: str) -> BenchmarkCase:
+        return BenchmarkCase(
+            case_id=case_id,
+            challenge_id=challenge_id,
+            kind="vulnerability",
+            project="libxml2",
+            challenge_name="Commentastrophe",
+            repository_url="https://github.com/AIxCyberChallenge/afc-libxml2.git",
+            challenge_commit="b" * 40,
+            harness="html",
+            fuzz_tooling_url="https://github.com/aixcc-finals/oss-fuzz-aixcc.git",
+            fuzz_tooling_ref="challenge-state/lx-delta-01",
+            vulnerability_id="vuln_001",
+            expected_cwes=("CWE-122",),
+            patch_file="dataset/raw/x/vulns/vuln_001/good_patch.diff",
+            patch_sha256=patch,
+        )
+
+    same = digest_bytes(b"one good patch")
+    other = digest_bytes(b"a different patch")
+    kept, duplicates = _without_republished_cases(
+        [
+            case("1" * 16, "a" * 16, same),
+            case("2" * 16, "b" * 16, same),
+            case("3" * 16, "c" * 16, other),
+        ],
+        [],
+    )
+
+    assert [c.case_id for c in kept] == ["1" * 16, "3" * 16]
+    assert len(duplicates) == 1
+    assert duplicates[0].reason == "republished_vulnerability"
+    assert "1" * 16 in duplicates[0].detail
+
+
+def test_a_case_without_a_patch_digest_is_never_deduplicated(tmp_path: Path) -> None:
+    """Negative cases carry no patch, and they are not copies of one another."""
+    from vdentify.benchmark.dataset import _without_republished_cases
+
+    workspace = BenchmarkWorkspace(tmp_path)
+    workspace.ensure()
+    first, _ = _cases_for_challenge(workspace, _challenge())
+    second, _ = _cases_for_challenge(
+        workspace, _challenge(harnesses=("other-fuzz",)),
+    )
+
+    kept, duplicates = _without_republished_cases([*first, *second], [])
+
+    assert len(kept) == 2
+    assert not duplicates
