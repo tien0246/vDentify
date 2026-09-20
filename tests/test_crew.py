@@ -153,7 +153,14 @@ def test_static_task_prompts_stay_within_their_context_budgets():
     # procedure catalog, the evidence-witness rules, the refused decisions. The guard
     # is a ceiling against runaway growth, not a record of one measurement, so it is
     # raised to sit just above the current text rather than removed.
-    assert len(INVESTIGATION_TASK_TEMPLATE.split()) <= 1300
+    #
+    # The investigation ceiling moved 1300 -> 1400 for the rule that a transfer's
+    # direction follows the extent the count exceeds rather than the extent the change
+    # names. Measured beforehand: six cases whose oracle record is a write were claimed
+    # as a read, each one a copy whose new bound was written in terms of the source.
+    # This template is resent on every agent turn, so the ceiling is what keeps a rule
+    # that costs 655 turns from being added without a reason that size.
+    assert len(INVESTIGATION_TASK_TEMPLATE.split()) <= 1400
     assert len(CLASSIFICATION_TASK_TEMPLATE.split()) <= 1100
     assert len(CANDIDATE_ANALYST_BACKSTORY.split()) <= 400
 
