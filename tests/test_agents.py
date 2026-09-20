@@ -194,13 +194,13 @@ class TestAnalystToolSurface:
             self._tools(
                 "compare_function_evidence_batch",
                 "get_pseudocode",
-                "verify_call_chain",
+                "get_callers",
             ),
         )
 
         assert [tool.name for tool in surface] == [
+            "get_callers",
             "get_pseudocode",
-            "verify_call_chain",
         ]
 
     def test_analysis_procedure_loads_in_the_same_agent_session(self):
@@ -211,13 +211,47 @@ class TestAnalystToolSurface:
 
         assert result.startswith("Proof obligations for bounds-capacity-guard:")
 
-    def test_the_two_adjudicating_tools_are_offered(self):
-        """These are the only source of the provenance the finding gate reads.
+    def test_a_second_load_points_at_the_first_instead_of_repeating_it(self):
+        """The body is already in the transcript, which is resent every turn.
 
-        ``verify_call_chain`` is what records a verified call edge and
-        ``check_local_microcode_def_use`` what records a value-flow path. Nothing else
-        feeds either set, so withholding them would leave every call-edge and
-        source/sink claim unverifiable while the gate still demanded provenance.
+        Measured over 84 candidates: 50 of 125 loads asked for a procedure the
+        session had been given, and each repeat then rode along in every later
+        prompt of that loop.
+        """
+        from vdentify.agents.candidate_analyst import _analysis_procedure_tool
+
+        tool = _analysis_procedure_tool()
+        first = tool.run(procedure_id="bounds-capacity-guard")
+        repeat = tool.run(procedure_id="bounds-capacity-guard")
+        other = tool.run(procedure_id="arithmetic-domain-consumer")
+
+        assert "already loaded in this session" in repeat
+        assert len(repeat) < len(first)
+        # A different procedure is unaffected, and so is a new session.
+        assert other.startswith("Proof obligations for arithmetic-domain-consumer:")
+        assert _analysis_procedure_tool().run(
+            procedure_id="bounds-capacity-guard",
+        ) == first
+
+    def test_an_unknown_procedure_is_never_recorded_as_delivered(self):
+        """Naming a real procedure after a typo must still return the obligations."""
+        from vdentify.agents.candidate_analyst import _analysis_procedure_tool
+
+        tool = _analysis_procedure_tool()
+        assert "Unknown procedure" in tool.run(procedure_id="bounds-capacity-guardd")
+
+        assert tool.run(procedure_id="bounds-capacity-guard").startswith(
+            "Proof obligations for bounds-capacity-guard:",
+        )
+
+    def test_a_tool_no_stage_calls_is_not_put_in_the_prompt(self):
+        """Its schema is resent on every agent turn, read past every time.
+
+        Measured over 84 candidates and 559 turns: find_call_path and
+        verify_call_chain were never called once. The finding gate does not ask
+        for what they would record either -- 35 of 63 reported findings carry no
+        call edge at all, and the 31 edges recorded as ``direct`` were asserted by
+        the model rather than resolved by a query.
         """
         from vdentify.agents.candidate_analyst import analyst_tools
 
@@ -226,14 +260,14 @@ class TestAnalystToolSurface:
             for tool in analyst_tools(
                 self._tools(
                     "verify_call_chain",
-                    "check_local_microcode_def_use",
                     "find_call_path",
+                    "check_local_microcode_def_use",
                     "list_local_def_use_edges",
                 ),
             )
         }
 
-        assert {"verify_call_chain", "check_local_microcode_def_use"} <= surface
+        assert surface == {"check_local_microcode_def_use", "list_local_def_use_edges"}
 
     def test_the_order_is_stable(self):
         """The tool list reaches the prompt, so the same set must render the same."""

@@ -95,7 +95,18 @@ def candidate_analyst_prompt_contract() -> dict[str, str]:
 #: the paired pseudocode diff the analyst is handed. Exposing it would let the
 #: analyst rebuild its own input, or reach candidates other than the one it was
 #: scoped to.
-EXCLUDED_ANALYST_TOOLS = frozenset({"compare_function_evidence_batch"})
+#:
+#: ``find_call_path`` and ``verify_call_chain`` answer a question this stage does
+#: not ask. Measured over 84 candidates and 559 agent turns, neither was called
+#: once, while their schemas were resent on every turn — a tool description the
+#: analyst reads past for the whole of every session. A stage that needs a call
+#: relation reads it from the evidence it was handed; if one is ever needed here
+#: again, it comes back with the flow that uses it.
+EXCLUDED_ANALYST_TOOLS = frozenset({
+    "compare_function_evidence_batch",
+    "find_call_path",
+    "verify_call_chain",
+})
 
 
 def analyst_tools(binql_tools: list) -> list:
@@ -110,9 +121,17 @@ def analyst_tools(binql_tools: list) -> list:
 
 
 def _analysis_procedure_tool() -> object:
-    """Load one repository proof checklist inside the current agent session."""
+    """Load one repository proof checklist inside the current agent session.
+
+    A procedure is returned in full once per session. The obligations are already
+    in the transcript after the first load, and the transcript is resent on every
+    later turn, so repeating the body pays for it again on each of those turns --
+    measured over 84 candidates, 50 of 125 loads asked for a procedure the session
+    had already been given. The repeat is answered instead by saying where it is,
+    which keeps the call honest without re-spending the context.
+    """
     from crewai.tools import BaseTool
-    from pydantic import BaseModel, Field
+    from pydantic import BaseModel, Field, PrivateAttr
 
     class ProcedureInput(BaseModel):
         procedure_id: str = Field(
@@ -121,12 +140,19 @@ def _analysis_procedure_tool() -> object:
 
     class AnalysisProcedureTool(BaseTool):
         args_schema: type[BaseModel] = ProcedureInput
+        _delivered: set[str] = PrivateAttr(default_factory=set)
 
         def _run(self, procedure_id: str) -> str:
             procedure = analysis_skill_catalog().get(procedure_id)
             if procedure is None:
                 available = ", ".join(sorted(analysis_skill_catalog()))
                 return f"Unknown procedure {procedure_id!r}. Available: {available}."
+            if procedure_id in self._delivered:
+                return (
+                    f"Proof obligations for {procedure_id} were already loaded in "
+                    "this session; read them above rather than loading them again."
+                )
+            self._delivered.add(procedure_id)
             return f"Proof obligations for {procedure_id}:\n{procedure.body}"
 
     return AnalysisProcedureTool(

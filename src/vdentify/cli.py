@@ -1299,7 +1299,6 @@ def _preflight_check(mcp: "MCPConnection") -> None:
         "summarize_local_def_use_edges",
         "list_call_arguments",
         "check_local_microcode_def_use",
-        "verify_call_chain",
     }
     missing_binql = required_binql - binql_names
     if missing_binql:

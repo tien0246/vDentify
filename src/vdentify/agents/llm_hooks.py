@@ -472,7 +472,6 @@ def _record_invalid_input_role(tool_name: str, tool_args: dict | str) -> None:
         "get_callees",
         "list_local_def_use_edges",
         "check_local_microcode_def_use",
-        "verify_call_chain",
     }:
         return
     match tool_args:

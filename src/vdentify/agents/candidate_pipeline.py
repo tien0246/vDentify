@@ -1619,12 +1619,15 @@ class CandidatePipeline:
     def _unprovable_transitions(assessment: CandidateAssessment) -> list[str]:
         """Chain transitions no static query in this pipeline can establish.
 
-        Only ``direct`` transitions produced a proof obligation, and only direct
-        ones can: ``verify_call_chain`` resolves recorded call edges, and a
-        callback, an interpreter dispatch, or an inferred step is by definition
-        not one. The other kinds therefore passed unexamined — a chain reaching
-        its sink through a callback was treated as established while the step that
-        got it there rested on the model's reading alone.
+        A ``direct`` transition is the only kind a recorded call edge could ever
+        resolve; a callback, an interpreter dispatch, or an inferred step is by
+        definition not one, so no query over this database could settle it. That
+        is what separates the kinds here.
+
+        It does not mean a direct edge was checked. Nothing in this pipeline
+        verifies one: the tool that would have is not offered to any stage, so
+        every edge kind rests on the model's reading. What the split still buys is
+        that the kinds which *cannot* be checked stay named rather than silent.
 
         They are not errors, and the finding is not discarded. What they are is
         unresolved, so the candidate remains supported and the gap stays visible.
