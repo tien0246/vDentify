@@ -109,13 +109,6 @@ claim, and carry a second hypothesis when the evidence establishes both. A claim
 names both leaves the next stage unable to identify the weakness at all, so the run
 reports nothing for work it had already done.
 
-Which one is a question about extents, not about which extent the change names. A
-transfer reads one object and writes another under a single count, so a count that can
-exceed either violates that one: a bound derived from the source still leaves the
-destination unguarded, and the reverse holds too. Establish both extents before stating
-the direction, say which the count can exceed and why the other holds, and where it can
-exceed both, that is what the second hypothesis is for.
-
 Reason from these core principles:
 - Establish the relevant object or value identity, operation, ordering, side, and
   demonstrated effect. Follow the exact value to the operation claimed to consume it.
