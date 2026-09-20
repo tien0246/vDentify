@@ -1,8 +1,12 @@
 """Tests for just-in-time knowledge retrieval."""
 
+import re
+
 from vdentify.knowledge_loader import (
     get_cwe_classification_reference,
     get_cwe_classification_scope,
+    is_discouraged_taxonomy_mapping,
+    is_taxonomy_pillar,
 )
 
 
@@ -20,7 +24,11 @@ def test_cwe_reference_deduplicates_and_ignores_invalid_ids():
     reference = get_cwe_classification_reference(["CWE-20", "CWE-020", "invalid"])
 
     assert reference.count("Candidate: CWE-20") == 1
-    assert "invalid" not in reference
+    # Not a bare substring search: the reference now carries MITRE definitions, and
+    # several of them use the word "invalid" in ordinary prose. What must be absent
+    # is the unparsable token as a record.
+    assert "Candidate: invalid" not in reference
+    assert "- invalid" not in reference
 
 
 def test_empty_cwe_reference_does_not_invent_candidates():
@@ -134,3 +142,44 @@ def test_a_pillar_on_a_branch_no_other_proposal_reaches_is_kept():
     offered = most_specific_cwe_ids(mappable_cwe_ids(["CWE-693", "CWE-787"]))
     assert offered == ["CWE-693", "CWE-787"]
     assert "CWE-345" in get_cwe_classification_scope(offered)
+
+
+def test_a_selectable_record_the_hypothesis_did_not_propose_carries_its_definition():
+    """The classifier selects on definition and abstraction, so every choice needs one.
+
+    Only the proposed records used to be described; the rest were a bare title. A
+    measured run whose own claim named the realloc that allocated the object still
+    classified it as the generic out-of-bounds write the investigation had proposed,
+    and the heap-specific record was absent from rejected_cwe_ids because it was
+    never in the comparison to reject.
+    """
+    reference = get_cwe_classification_reference(["CWE-787"])
+
+    assert "Candidate: CWE-787" in reference
+    heap = reference.index("- CWE-122 — Heap-based Buffer Overflow\n  Definition:")
+    assert "Abstraction:" in reference[heap:heap + 600]
+    assert "MITRE mapping usage:" in reference[heap:heap + 600]
+
+
+def test_a_described_record_stays_inside_the_retrieval_scope():
+    """Describing more records must not widen what the classifier may select."""
+    proposed = ["CWE-787"]
+    reference = get_cwe_classification_reference(proposed)
+    scope = get_cwe_classification_scope(proposed)
+
+    described = re.findall(r"^- (CWE-\d+) .*\n  Definition:", reference, re.MULTILINE)
+    assert described
+    assert set(described) <= set(scope)
+
+
+def test_a_record_the_classifier_may_not_select_is_left_undescribed():
+    """A Pillar and a discouraged record are refused downstream.
+
+    Describing them would offer the classifier a choice its own guardrail rejects,
+    spending an evidence round to produce an adjudication that cannot stand.
+    """
+    reference = get_cwe_classification_reference(["CWE-787"])
+    described = set(re.findall(r"^- (CWE-\d+) .*\n  Definition:", reference, re.MULTILINE))
+
+    assert not any(is_taxonomy_pillar(cwe_id) for cwe_id in described)
+    assert not any(is_discouraged_taxonomy_mapping(cwe_id) for cwe_id in described)

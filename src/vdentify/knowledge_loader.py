@@ -186,6 +186,40 @@ def get_cwe_classification_reference(cwe_ids: Iterable[str]) -> str:
                     for child in sorted(taxonomy.children(item), key=_sort_key)
                 )
 
+    # Every record named above is selectable, but only a proposed one carried a
+    # definition; the rest were a bare title. The classifier is told to select on
+    # "definition and abstraction", so a specialisation the investigation did not
+    # propose had nothing to match on and never entered the comparison -- measured:
+    # a heap-based overflow whose own claim named the realloc that allocated the
+    # object was classified as the generic out-of-bounds write the investigation
+    # had proposed, with the heap record absent from rejected_cwe_ids because it
+    # was never considered. A Pillar and a discouraged record stay titles: the
+    # classifier is forbidden to select either, so describing them would offer a
+    # choice it must not make.
+    taxonomy_scope = sorted(
+        (
+            cwe_id
+            for cwe_id in get_cwe_classification_scope(candidates)
+            if cwe_id not in candidates
+            and not taxonomy.is_pillar(cwe_id)
+            and not taxonomy.is_discouraged_mapping(cwe_id)
+        ),
+        key=_sort_key,
+    )
+    if taxonomy_scope:
+        lines.extend(("", "OTHER SELECTABLE RECORDS IN THIS SCOPE"))
+        for cwe_id in taxonomy_scope:
+            record = taxonomy.record(cwe_id)
+            lines.append(f"- {_label(cwe_id, record)}")
+            if record is None:
+                continue
+            if record.description:
+                lines.append(f"  Definition: {record.description}")
+            if record.abstraction:
+                lines.append(f"  Abstraction: {record.abstraction}")
+            if record.mapping_usage:
+                lines.append(f"  MITRE mapping usage: {record.mapping_usage}")
+
     lines.extend(
         (
             "",
