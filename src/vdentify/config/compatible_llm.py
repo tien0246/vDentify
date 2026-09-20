@@ -484,6 +484,26 @@ def _role_of(message: Any) -> str:
     return ""
 
 
+def _is_transport_failure(error: BaseException) -> bool:
+    """Whether a transport failure reached us through the provider's own wrapper.
+
+    ``APIConnectionError`` -- which ``APITimeoutError`` subclasses -- is what the
+    retry below was written against, but CrewAI's OpenAI provider catches it and
+    re-raises a builtin ``ConnectionError``, so that exception never arrives and
+    the retry never runs. Measured over one benchmark run: 14 of 84 candidates
+    ended as ``agent_error`` on a request timeout with not one retry logged.
+
+    The wrapper keeps the original on ``__cause__``, so the two are told apart
+    there. A bare ``ConnectionError`` raised by something else stays fatal:
+    retrying a failure whose origin we cannot see spends the budget blind.
+    """
+    if isinstance(error, (APIConnectionError, APITimeoutError)):
+        return True
+    return isinstance(error, ConnectionError) and isinstance(
+        error.__cause__, (APIConnectionError, APITimeoutError),
+    )
+
+
 def _is_transient_status(error: APIStatusError) -> bool:
     """Return whether the endpoint reported a condition that retrying can clear.
 
@@ -810,8 +830,11 @@ class CompatibleCompletion(OpenAICompletion):
                     self.truncated_response_retries,
                 )
                 time.sleep(min(2**attempt, 4))
-            except (APIConnectionError, APITimeoutError):
-                if attempt >= self.truncated_response_retries:
+            except (APIConnectionError, APITimeoutError, ConnectionError) as error:
+                if (
+                    not _is_transport_failure(error)
+                    or attempt >= self.truncated_response_retries
+                ):
                     raise
                 logger.warning(
                     "LLM transport failed; retrying identical request "
@@ -929,8 +952,11 @@ class CompatibleCompletion(OpenAICompletion):
                     self.truncated_response_retries,
                 )
                 await asyncio.sleep(min(2**attempt, 4))
-            except (APIConnectionError, APITimeoutError):
-                if attempt >= self.truncated_response_retries:
+            except (APIConnectionError, APITimeoutError, ConnectionError) as error:
+                if (
+                    not _is_transport_failure(error)
+                    or attempt >= self.truncated_response_retries
+                ):
                     raise
                 logger.warning(
                     "LLM transport failed; retrying identical request "

@@ -3,7 +3,7 @@ import re
 """Tests for LLM configuration module."""
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import pytest
 from pydantic import BaseModel, ValidationError
@@ -730,6 +730,62 @@ class TestCompatibleCompletion:
 
         assert result == self.Result(status="ok")
         assert call.call_count == 2
+
+    def test_retries_a_timeout_the_provider_rewrapped(self):
+        """CrewAI turns APIConnectionError into a builtin ConnectionError.
+
+        The retry was written against the openai exception, so it never matched
+        what actually arrives. Measured over one benchmark run: 14 of 84
+        candidates ended as agent_error on a request timeout with not one retry
+        logged.
+        """
+        from crewai.llms.providers.openai.completion import OpenAICompletion
+        from openai import APITimeoutError
+
+        from vdentify.config.compatible_llm import CompatibleCompletion
+
+        wrapped = ConnectionError("Failed to connect to OpenAI API: Request timed out.")
+        wrapped.__cause__ = APITimeoutError(request=Mock())
+
+        completion = CompatibleCompletion(
+            model="deepseek-v4-flash",
+            api_key="sk-test",
+            base_url="https://opencode.ai/zen/go/v1",
+            truncated_response_retries=1,
+        )
+        with (
+            patch.object(OpenAICompletion, "call", side_effect=[wrapped, "ok"]) as call,
+            patch("vdentify.config.compatible_llm.time.sleep"),
+        ):
+            result = completion.call(messages="ping")
+
+        assert result == "ok"
+        assert call.call_count == 2
+
+    def test_a_connection_error_of_unknown_origin_stays_fatal(self):
+        """Retrying a failure whose origin is not visible spends the budget blind."""
+        from crewai.llms.providers.openai.completion import OpenAICompletion
+
+        from vdentify.config.compatible_llm import CompatibleCompletion
+
+        completion = CompatibleCompletion(
+            model="deepseek-v4-flash",
+            api_key="sk-test",
+            base_url="https://opencode.ai/zen/go/v1",
+            truncated_response_retries=1,
+        )
+        with (
+            patch.object(
+                OpenAICompletion,
+                "call",
+                side_effect=[ConnectionError("socket closed"), "ok"],
+            ) as call,
+            patch("vdentify.config.compatible_llm.time.sleep"),
+            pytest.raises(ConnectionError),
+        ):
+            completion.call(messages="ping")
+
+        assert call.call_count == 1
 
     def test_retries_an_empty_response(self):
         from crewai.llms.providers.openai.completion import OpenAICompletion
