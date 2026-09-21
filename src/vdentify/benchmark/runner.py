@@ -220,6 +220,22 @@ def _performance(path: Path, disk_bytes: int) -> PerformanceRecord:
     )
 
 
+def _configured_model() -> str:
+    """Return the model the case subprocess will run under.
+
+    ``load_llm_config`` reads the ``.env`` file exclusively, so an exported
+    environment variable is never what a case uses. Reading one here compared the
+    recorded model against a value nothing sets, so the guard below never fired and
+    switching models silently reused the previous model's results.
+    """
+    from dotenv import dotenv_values
+
+    env_path = Path(".env")
+    if not env_path.is_file():
+        return ""
+    return (dotenv_values(env_path).get("VDENTIFY_LLM_MODEL") or "").strip()
+
+
 def run_case(
     workspace: BenchmarkWorkspace,
     case: BenchmarkCase,
@@ -287,7 +303,7 @@ def run_case(
     # against the configured one makes a model change a re-run rather than a
     # cache hit. An empty value on either side means "unknown", which is not
     # evidence of a mismatch.
-    configured_model = os.environ.get("VDENTIFY_LLM_MODEL", "")
+    configured_model = _configured_model()
     model_changed = bool(
         configured_model
         and existing_record is not None

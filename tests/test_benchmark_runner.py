@@ -678,3 +678,36 @@ def test_rebuilt_binaries_are_not_analysed_with_the_previous_artifacts(
     assert commands, "a rebuilt case was skipped as already complete"
     assert "--skip-preprocessing" not in commands[0]
     assert record.status == "complete"
+
+
+class TestConfiguredModelSource:
+    """Where the cache guard reads the model it compares a recorded run against."""
+
+    @staticmethod
+    def _configured(tmp_path, monkeypatch, env_text=None):
+        from vdentify.benchmark.runner import _configured_model
+
+        monkeypatch.chdir(tmp_path)
+        if env_text is not None:
+            (tmp_path / ".env").write_text(env_text, encoding="utf-8")
+        return _configured_model()
+
+    def test_the_model_comes_from_the_env_file_the_case_will_read(
+        self, tmp_path, monkeypatch,
+    ):
+        """load_llm_config reads .env exclusively, so the file is the only source.
+
+        Reading an exported variable compared the recorded model against a value
+        nothing sets, so the guard never fired and switching models silently
+        reused the previous model's results.
+        """
+        monkeypatch.setenv("VDENTIFY_LLM_MODEL", "exported-model")
+
+        assert self._configured(
+            tmp_path, monkeypatch, "VDENTIFY_LLM_MODEL=model-from-env-file\n",
+        ) == "model-from-env-file"
+
+    def test_an_exported_variable_alone_names_no_model(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("VDENTIFY_LLM_MODEL", "exported-model")
+
+        assert self._configured(tmp_path, monkeypatch) == ""
