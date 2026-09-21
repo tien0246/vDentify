@@ -1,13 +1,9 @@
 ---
 name: managed-reachability-root
 description: >-
-  Use when one side stores a newly produced reference in a tagged entry at a
-  longer-lived cursor, advances that cursor across one or more calls, then restores or
-  decrements it afterward. A capacity/end check or grow call that makes room for the
-  entry is not by itself a bounds-fix signal; evaluate this reachability procedure
-  before settling on bounds-capacity-guard when the store/tag/push/span/pop pattern is
-  present. The procedure determines whether the storage protects runtime reachability
-  across collection or reclamation.
+  Proof obligations for a managed-reachability hypothesis - a value the runtime keeps
+  alive only while it is recorded in a scanned root registry, held across a span that
+  can reclaim it. Load before asserting such a hypothesis is established.
 ---
 
 For a hypothesis using this procedure, establish every proof obligation separately.
@@ -21,15 +17,6 @@ For a hypothesis using this procedure, establish every proof obligation separate
    value rather than a copy whose relationship to it is unestablished.
 3. Establish the span. Show where the entry is added and where it is removed, and that
    the two bracket a region of execution rather than sitting on unrelated paths.
-
-A managed root registry may itself require bounded backing storage. Do not reject a
-managed-reachability interpretation merely because the registry has a cursor, an
-end/capacity value, or a growth routine. When one compared side stores a produced
-reference into a tagged entry, advances a longer-lived cursor before an execution span,
-and restores that cursor after the span, evaluate the registry, span, and reclamation
-obligations before treating the change as a bounds-only guard. This shape activates the
-questions; it does not establish that the registry is scanned or that reclamation occurs.
-
 4. Show from the operation's body or runtime contract that it can trigger collection,
    scanning, or reclamation in the runtime that consumes the registry. Allocation in the
    same runtime establishes an allocation opportunity but not that collection actually
