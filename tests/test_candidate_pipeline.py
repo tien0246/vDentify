@@ -2197,12 +2197,18 @@ class TestToolTranscript:
 # working fails here instead of silently passing everything through.
 
 
-def _gate_hypothesis(hypothesis_id="h1", candidate_cwe_ids=("CWE-120",)):
+def _gate_hypothesis(
+    hypothesis_id="h1",
+    candidate_cwe_ids=("CWE-120",),
+    evidence_status="supported",
+    missing=(),
+):
     hypothesis = WeaknessHypothesis(
-        evidence_status="supported",
+        evidence_status=evidence_status,
         claim="A caller-controlled length reaches a fixed-size copy.",
         candidate_cwe_ids=list(candidate_cwe_ids),
         evidence=["before-code-evidence"],
+        missing=list(missing),
         identity_established=True,
     )
     hypothesis.hypothesis_id = hypothesis_id
@@ -2399,6 +2405,41 @@ class TestFindingAdmissibilityGate:
             ),
         )
 
+    def test_a_finding_its_own_investigation_left_open_is_not_reported(self):
+        """The claim stays visible; it stops being a finding.
+
+        An unresolved hypothesis is one the investigation could not establish. A
+        classifier can still name a record whose definition resembles the change,
+        and that is how an unestablished claim used to reach the report.
+        """
+        dropped = self._dropped(
+            _gate_assessment(
+                findings=[_gate_finding()],
+                hypotheses=[
+                    _gate_hypothesis(
+                        evidence_status="unresolved",
+                        missing=("whether the write leaves the object extent",),
+                    ),
+                ],
+                adjudications=[_gate_adjudication()],
+            ),
+        )
+
+        assert "left the hypothesis unresolved" in dropped
+        assert "whether the write leaves the object extent" in dropped
+
+    def test_a_finding_its_investigation_established_is_kept(self):
+        kept, dropped = CandidatePipeline._gate_findings(
+            _gate_assessment(
+                findings=[_gate_finding()],
+                hypotheses=[_gate_hypothesis()],
+                adjudications=[_gate_adjudication()],
+            ),
+        )
+
+        assert [finding.cwe_id for finding in kept] == ["CWE-120"]
+        assert dropped == ()
+
     def test_a_finding_no_hypothesis_supports_is_dropped_when_the_round_kept_none(self):
         """The one path the earlier gate leaves open.
 
@@ -2498,3 +2539,49 @@ def test_reopening_an_unknown_candidate_reports_that_it_did_nothing(tmp_path):
     pipeline = CandidatePipeline([_candidate()], tmp_path / "state.json")
 
     assert pipeline.reopen("not-a-candidate-in-this-run") is False
+
+
+class TestDroppedFindingDisposition:
+    """Which kind of failure a dropped finding is, and what survives it."""
+
+    @staticmethod
+    def _run(tmp_path, hypothesis):
+        candidate = _candidate("candidate-1")
+        pipeline = CandidatePipeline([candidate], tmp_path / "state.json")
+        state = pipeline.states[candidate.candidate_id]
+        state.evidence_ids = ["before-code-evidence"]
+        pipeline._finalize_single_assessment(
+            candidate,
+            state,
+            _gate_assessment(
+                findings=[_gate_finding()],
+                hypotheses=[hypothesis],
+                adjudications=[_gate_adjudication()],
+            ),
+        )
+        return pipeline, candidate
+
+    def test_an_unresolved_hypothesis_leaves_the_claim_reviewable(self, tmp_path):
+        """The classifier named a record it was asked for; the claim was not proven.
+
+        Reporting that as an agent error discarded the assessment, and with it the
+        open claim a reader or a reviewer would act on.
+        """
+        pipeline, candidate = self._run(
+            tmp_path,
+            _gate_hypothesis(evidence_status="unresolved", missing=("the object extent",)),
+        )
+        state = pipeline.states[candidate.candidate_id]
+
+        assert state.state == CandidateState.INSUFFICIENT
+        assert state.failure_category == "pipeline_limitation"
+        assert pipeline.assessments[candidate.candidate_id].findings == []
+        assert pipeline.assessments[candidate.candidate_id].weakness_hypotheses
+
+    def test_a_finding_no_hypothesis_supports_stays_an_agent_error(self, tmp_path):
+        pipeline, candidate = self._run(tmp_path, _gate_hypothesis(hypothesis_id="other"))
+        state = pipeline.states[candidate.candidate_id]
+
+        assert state.state == CandidateState.AGENT_ERROR
+        assert state.failure_category == "agent_error"
+        assert candidate.candidate_id not in pipeline.assessments

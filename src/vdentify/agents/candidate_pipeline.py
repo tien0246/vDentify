@@ -718,16 +718,40 @@ class CandidatePipeline:
 
         assessment = self._normalize_assessment_findings(assessment)
         kept, unsupported = self._gate_findings(assessment)
-        had_findings = bool(assessment.findings)
+        classified = tuple(assessment.findings)
         if unsupported:
             assessment = assessment.model_copy(update={"findings": kept})
-        if had_findings and not kept:
+        if classified and not kept:
+            # A finding dropped because its own hypothesis is unresolved is not a
+            # classifier defect: the stage was asked to name a record and named one.
+            # Keeping the assessment lets the open claim reach the report's unresolved
+            # hypotheses and the review queue instead of vanishing with the candidate.
+            hypotheses = {
+                revision.hypothesis_id: revision
+                for revision in assessment.weakness_hypotheses
+            }
+            unestablished = all(
+                (revision := hypotheses.get(finding.hypothesis_id)) is not None
+                and revision.evidence_status != "supported"
+                for finding in classified
+            )
+            reason = "Dropped unsupported finding(s): " + "; ".join(unsupported)
+            if unestablished:
+                self.assessments[candidate.candidate_id] = assessment
+                self._fail_candidate(
+                    candidate,
+                    state,
+                    CandidateState.INSUFFICIENT,
+                    "pipeline_limitation",
+                    reason,
+                )
+                return
             self._fail_candidate(
                 candidate,
                 state,
                 CandidateState.AGENT_ERROR,
                 "agent_error",
-                "Dropped unsupported finding(s): " + "; ".join(unsupported),
+                reason,
             )
             return
 
@@ -1189,10 +1213,6 @@ class CandidatePipeline:
         fails the candidate outright on a missing or disagreeing adjudication, so the
         copies of those checks that stood here could never decide anything. Nor is an
         empty claim, which the schema forbids with ``min_length=10``.
-        One semantic change
-        may back only one finding, so a finding claiming an already-claimed change is
-        dropped rather than counted as a second vulnerability — competing
-        interpretations of a single changed hunk are not two bugs.
 
         Every criterion is a property of one finding, so the result selects rather
         than vetoes. A single finding that contradicts its own adjudication used to
@@ -1231,22 +1251,25 @@ class CandidatePipeline:
                 )
             elif revision is None:
                 dropped.append(f"{_label(finding)}: no investigation hypothesis supports it")
+            elif revision.evidence_status != "supported":
+                # The investigation itself left this claim open. Classifying it anyway
+                # turns "a record whose definition resembles the change" into a reported
+                # weakness, which is how an unestablished claim reached the report as a
+                # finding. The claim survives in unresolved_hypotheses, where a reader
+                # can see both what it asserts and what it still lacks.
+                missing = "; ".join(revision.missing[:3])
+                dropped.append(
+                    f"{_label(finding)}: its investigation left the hypothesis "
+                    f"unresolved"
+                    + (f", still missing {missing}" if missing else ""),
+                )
             else:
                 eligible.append((index, finding, revision))
 
-        # Pass 2 — supported interpretations outrank unresolved ones. Rival unresolved
-        # interpretations remain visible until evidence distinguishes them. Resolving
-        # supported rivals by _finding_rank rather
-        # than by position keeps this from turning on the order the model happened to
-        # emit; the original index only breaks exact ties, so the result is stable.
-        #
-        # Two readings of one change that stand in an ancestor relationship are not
-        # competing at all: the ancestor states less about the same weakness, so
-        # keeping it discards a distinction the run established. Rank alone cannot
-        # see that.
-        # Semantic-change ownership was removed together with the
-        # semantic-change binding, so competing readings of one change
-        # are no longer deduplicated here; every eligible finding is kept.
+        # Pass 2 — nothing left to rank. Every finding reaching here rests on a
+        # hypothesis its own investigation established, and semantic-change ownership
+        # was removed together with the semantic-change binding, so competing readings
+        # of one change are no longer deduplicated here.
         # _normalize_assessment_findings still collapses findings that share a sink
         # instruction.
         kept = [finding for _index, finding, _revision in eligible]
