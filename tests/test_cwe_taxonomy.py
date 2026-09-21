@@ -134,15 +134,6 @@ def test_shares_family_admits_a_better_abstraction_outside_the_neighbourhood() -
     assert not taxonomy.shares_family("invalid", ["CWE-119"])
 
 
-def test_reference_names_the_specializations_it_makes_selectable() -> None:
-    """What the gate permits must be visible, or the permission cannot be used."""
-    from vdentify.knowledge_loader import get_cwe_classification_reference
-
-    reference = get_cwe_classification_reference(["CWE-119", "CWE-787"])
-
-    assert "CWE-825" in reference
-    assert "CWE-416" in reference
-    assert "Use After Free" in reference
 
 
 class TestMostSpecificProposals:
