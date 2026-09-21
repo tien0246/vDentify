@@ -63,3 +63,42 @@ def test_finding_free_report_marks_an_unresolved_candidate_incomplete() -> None:
         diagnostic.code == "analysis_incomplete_without_findings"
         for diagnostic in report.analysis_diagnostics
     )
+
+
+def test_a_writer_failure_does_not_discard_classified_findings() -> None:
+    """The findings are already classified and gated; the writer only authors prose.
+
+    A run that lost its report to a provider timeout used to be scored as producing
+    nothing, even with every candidate assessment complete on disk.
+    """
+    from vdentify.cli import _build_report_from_findings
+
+    source = VulnerabilityFinding(
+        function_name="sub_1000",
+        function_address="0x1000",
+        vulnerability_type="Out-of-bounds write",
+        cwe_id="CWE-787",
+        root_cause="A boundary check permits a write beyond the destination extent.",
+        exploitability="Runtime delivery is not established by static evidence.",
+        confidence=0.91,
+        analysis_status="supported",
+    )
+    assessments = [SimpleNamespace(findings=[source])]
+
+    report = _build_report_from_findings(
+        SimpleNamespace(candidate_functions=[object()], summary=""),
+        assessments,
+        "Request timed out.",
+    )
+    _reconcile_report_findings(report, assessments)
+
+    assert report.total_findings == 1
+    assert report.findings[0].cwe_id == "CWE-787"
+    assert report.findings[0].root_cause == source.root_cause
+    assert "CWE-787" in report.executive_summary
+    diagnostic = next(
+        diagnostic
+        for diagnostic in report.analysis_diagnostics
+        if diagnostic.code == "report_narrative_unavailable"
+    )
+    assert "Request timed out." in diagnostic.message

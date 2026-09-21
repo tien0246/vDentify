@@ -342,6 +342,68 @@ def _build_report_without_findings(
         unresolved_hypothesis_summaries=unresolved_summaries,
         analysis_incomplete=bool(unresolved_count or incomplete),
     )
+def _build_report_from_findings(
+    diff_result: Any,
+    assessments: list[Any] | tuple[Any, ...],
+    reason: str,
+) -> Any:
+    """Build a report around already-classified findings without the report LLM.
+
+    The writer authors prose only: ``_reconcile_report_findings`` rebuilds every
+    entry from its source candidate afterwards. So when the writer is unavailable,
+    the findings are still reportable, and losing the narrative must not discard
+    an analysis that already completed.
+    """
+    from vdentify.schemas.models import (
+        AnalysisDiagnostic,
+        DiagnosticCategory,
+        VulnerabilityReport,
+    )
+
+    candidate_count = len(getattr(diff_result, "candidate_functions", []) or [])
+    summary = (getattr(diff_result, "summary", "") or "").strip()
+    finding_count = sum(len(assessment.findings) for assessment in assessments)
+    records = sorted({
+        finding.cwe_id
+        for assessment in assessments
+        for finding in assessment.findings
+        if getattr(finding, "cwe_id", "")
+    })
+    return VulnerabilityReport(
+        executive_summary=(
+            f"{finding_count} classified finding(s)"
+            + (f" naming {', '.join(records)}" if records else "")
+            + ". The report narrative stage did not complete, so each entry below is "
+            "reproduced from its candidate classification rather than described in prose."
+        ),
+        binary_info=(
+            summary
+            or f"Deterministic patch comparison over {candidate_count} candidate function(s)."
+        ),
+        total_findings=0,
+        findings=[],
+        overall_risk_assessment=(
+            "No aggregate risk level is assigned because the stage that weighs findings "
+            "against each other did not complete. Read the findings individually."
+        ),
+        recommendations=[
+            "Apply the analyzed patch to all deployed instances.",
+            "Rerun the report stage to obtain the narrative for these findings.",
+        ],
+        analysis_diagnostics=[
+            AnalysisDiagnostic(
+                category=DiagnosticCategory.PIPELINE_LIMITATION,
+                code="report_narrative_unavailable",
+                message=(
+                    "The report writer did not produce a typed report "
+                    f"({reason}); the findings were carried over from candidate "
+                    "classification without a narrative."
+                ),
+            ),
+        ],
+    )
+
+
 # Evidence fields a report finding must inherit verbatim from its source candidate.
 # Patch description is the report writer's only finding-level contribution.
 _PRESERVED_REPORT_FIELDS = (
@@ -1184,15 +1246,31 @@ def run_analysis(
                 prebuilt_diff_result,
                 all_assessments,
             )
-            with (
-                _runtime_scope("report:writer", "report", "Writing final report"),
-                audit_scope(stage="finalization"),
-            ):
-                result = cast("Any", report_crew.kickoff())
-            if result.pydantic is None:
-                msg = "Report writer produced no typed VulnerabilityReport"
-                raise RuntimeError(
-                    msg,
+            try:
+                with (
+                    _runtime_scope("report:writer", "report", "Writing final report"),
+                    audit_scope(stage="finalization"),
+                ):
+                    result = cast("Any", report_crew.kickoff())
+                if result.pydantic is None:
+                    msg = "it returned no typed VulnerabilityReport"
+                    raise RuntimeError(msg)
+            except Exception as error:
+                logger.warning(
+                    "Report writer failed (%s); building the report from the %d "
+                    "classified finding(s) already produced",
+                    error,
+                    candidate_finding_count,
+                )
+                result = cast(
+                    "Any",
+                    _DeterministicReportResult(
+                        _build_report_from_findings(
+                            prebuilt_diff_result,
+                            all_assessments,
+                            str(error),
+                        ),
+                    ),
                 )
         result.pydantic.unresolved_hypotheses = sum(
             hypothesis.evidence_status == "unresolved"
