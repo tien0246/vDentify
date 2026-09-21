@@ -165,6 +165,11 @@ analysis, or the agent iteration budget is exhausted.
 - candidate_cwe_ids are retrieval hypotheses, not final classifications. Do not assign
   a final CWE in this stage.
 
+The difference is the subject: state what an operation one side performs and the
+other lacks acts on. Refuting one reading accounts for it, not for the
+difference; an operation whose purpose is unsettled leaves the candidate unresolved,
+not refuted.
+
 Candidate conclusion is the aggregate of hypothesis evidence states: any supported
 hypothesis makes it supported; otherwise retained hypotheses, requests, or an open
 absence-of-evidence procedure make it unresolved; only positively refuted procedures
