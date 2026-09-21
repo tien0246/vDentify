@@ -1732,9 +1732,13 @@ def get_pseudocode(
     start_line: int | None = None,
     line_count: int | None = None,
 ) -> str:
-    """Return one bounded, numbered pseudocode range for a function."""
+    """Return one numbered pseudocode range for a function.
+
+    A call returns at most 200 lines. A larger line_count is served as 200 and
+    the response carries next_start_line for the following page.
+    """
     start_line = 1 if start_line is None else start_line
-    line_count = 200 if line_count is None else line_count
+    requested_line_count = 200 if line_count is None else line_count
     if start_line < 1:
         return json.dumps(
             {
@@ -1743,14 +1747,15 @@ def get_pseudocode(
                 "remediation": ["Use start_line=1 for the first page."],
             },
         )
-    if not 1 <= line_count <= 200:
+    if requested_line_count < 1:
         return json.dumps(
             {
                 "status": "failure",
-                "error": "line_count must be between 1 and 200",
-                "remediation": ["Request at most 200 pseudocode lines per call."],
+                "error": "line_count must be at least 1",
+                "remediation": ["Ask for between 1 and 200 lines."],
             },
         )
+    line_count = min(requested_line_count, 200)
     query = f"""
         import Binary
         from Binary::BinaryInput input, Binary::Function f, Binary::DecompiledCode d
@@ -1810,6 +1815,7 @@ def get_pseudocode(
                 "start_line": start_line,
                 "end_line": end_line,
                 "returned_lines": len(selected_lines),
+                "requested_lines": requested_line_count,
                 "total_lines": len(lines),
                 "has_more": has_more,
                 "next_start_line": end_line + 1 if has_more else None,

@@ -1324,6 +1324,24 @@ class TestBoundedBinaryEvidenceTools:
         assert last["end_line"] == 400
         assert last["has_more"] is True
 
+    def test_code_slice_serves_an_oversized_request_as_one_page(
+        self, binql_server, monkeypatch,
+    ):
+        monkeypatch.setattr(
+            binql_server,
+            "_run_json_query",
+            lambda query: [["function", "0x1000", "\n".join(f"line {i}" for i in range(450))]],
+        )
+
+        result = json.loads(
+            binql_server.get_pseudocode("before", "function", line_count=260),
+        )
+
+        assert result["status"] == "success"
+        assert result["returned_lines"] == 200
+        assert result["requested_lines"] == 260
+        assert result["next_start_line"] == 201
+
     def test_code_slice_accepts_null_pagination_as_the_first_page(
         self, binql_server, monkeypatch,
     ):
