@@ -177,7 +177,10 @@ def execute(args: argparse.Namespace) -> int:
                 f"  {run_failure.case_id}: "
                 f"{run_failure.status}: {run_failure.detail}",
             )
-        return 0
+        # A run where every case failed exited 0 and read as success to anything
+        # driving this from a script. The failures are printed either way; the
+        # status code now says whether the run produced what was asked for.
+        return 1 if run_failures else 0
     if args.command == "evaluate":
         scores = evaluate(workspace)
         completed = sum(score.completed for score in scores)

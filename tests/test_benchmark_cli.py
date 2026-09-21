@@ -68,9 +68,14 @@ def test_case_failures_do_not_abort_later_benchmark_stages(
     assert execute(args) == 0
 
 
-def test_run_case_failures_do_not_abort_evaluation(
+def test_a_failed_case_is_reported_and_reflected_in_the_status_code(
     monkeypatch, tmp_path: Path,
 ) -> None:
+    """The run still processes every case; it just stops calling that success.
+
+    Returning 0 with failed cases read as success to anything driving this from a
+    script, and a run whose cases had all failed was taken for a completed one.
+    """
     parser = build_parser()
     args = parser.parse_args(
         ["--workspace", str(tmp_path), "run"],
@@ -96,4 +101,4 @@ def test_run_case_failures_do_not_abort_evaluation(
         ),
     )
 
-    assert execute(args) == 0
+    assert execute(args) == 1
