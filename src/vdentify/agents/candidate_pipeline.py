@@ -343,9 +343,16 @@ def candidate_analysis_contract_digest() -> str:
         candidate_analyst_prompt_contract,
     )
     from vdentify.agents.crew import (
+        CLASSIFICATION_TASK_TEMPLATE,
         INVESTIGATION_TASK_TEMPLATE,
         REVIEWER_DIRECTION_BLOCK,
     )
+    try:
+        from vdentify.config.llm_config import get_config
+
+        model = get_config().llm.resolve_model()
+    except RuntimeError:
+        model = ""
 
     contract = {
         # The schema the model must satisfy, including every nested definition.
@@ -353,6 +360,10 @@ def candidate_analysis_contract_digest() -> str:
         # The instructions it is written under. ``agent_prompt`` carries
         # FUNCTION_BODY_EVIDENCE_RULE, which is appended to the analyst's backstory.
         "task_template": INVESTIGATION_TASK_TEMPLATE,
+        # A checkpoint contains the classification result too. Reusing it after
+        # changing the classifier prompt or model silently reports the old result.
+        "classification_template": CLASSIFICATION_TASK_TEMPLATE,
+        "model": model,
         # How a reviewer's direction is framed to the analyst. The note itself is
         # part of the cache key; this is the wording that surrounds it.
         "reviewer_direction_template": REVIEWER_DIRECTION_BLOCK,
@@ -760,6 +771,17 @@ class CandidatePipeline:
             disposition = self._candidate_disposition(assessment)
             if disposition == "non_security":
                 self._set_state(candidate, state, CandidateState.REJECTED)
+            elif any(
+                adjudication.decision == "taxonomy_gap"
+                for adjudication in assessment.cwe_adjudications
+            ):
+                self._fail_candidate(
+                    candidate,
+                    state,
+                    CandidateState.INSUFFICIENT,
+                    "pipeline_limitation",
+                    "The established hypothesis matched no reportable CWE in scope.",
+                )
             elif any(
                 hypothesis.evidence_status == "supported"
                 for hypothesis in assessment.weakness_hypotheses
@@ -1170,11 +1192,10 @@ class CandidatePipeline:
         reportable = list(findings.values())
 
         merged_findings = [finding for finding, _adjudication, _hypothesis in reportable]
-        merged_adjudications = [
-            adjudication
-            for _finding, adjudication, _hypothesis in reportable
-            if adjudication is not None
-        ]
+        # Keep taxonomy_gap decisions even though they have no finding. They are
+        # a valid classification outcome and must remain visible in checkpoints,
+        # review, and diagnostics rather than being turned into an agent error.
+        merged_adjudications = list(current.cwe_adjudications)
 
         return CandidateAssessment(
             candidate_id=current.candidate_id,
@@ -1406,7 +1427,29 @@ class CandidatePipeline:
         available = set(available_evidence_ids(candidate))
         for finding in assessment.findings:
             if finding.call_chain:
-                continue
+                expected_edges = len(finding.call_chain) - 1
+                if len(finding.edge_evidence) != expected_edges:
+                    return (
+                        (
+                            "call_chain must have one edge_evidence record for each "
+                            "adjacent function pair"
+                        ),
+                        "agent_error",
+                    )
+                for caller, callee, edge in zip(
+                    finding.call_chain[:-1],
+                    finding.call_chain[1:],
+                    finding.edge_evidence,
+                    strict=True,
+                ):
+                    if edge.caller != caller or edge.callee != callee:
+                        return (
+                            (
+                                "call_chain and edge_evidence describe different "
+                                "function transitions"
+                            ),
+                            "agent_error",
+                        )
             unbound = [
                 f"{step.role} {step.function_name or step.function_address or '?'}"
                 for step in finding.ordered_evidence
