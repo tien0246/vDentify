@@ -266,12 +266,15 @@ class HypothesisRevision(BaseModel):
 
     hypothesis_id: str
     evidence_status: Literal["supported", "unresolved"] = "unresolved"
-    #: Which compared side the weakness is a property of. The run asks which
-    #: weakness the patch removed, so only ``before`` answers it: a weakness the
-    #: other side introduces, or one both sides share, is not what the change took
-    #: away. ``before`` is the default so an answer that omits the field is read
-    #: the way the question was asked.
-    weakness_side: Literal["before", "after", "both"] = "before"
+    weakness_side: Literal["before", "after", "both"] = Field(
+        default="before",
+        description=(
+            "The side whose behaviour the weakness is, not the side the claim is "
+            "written about. Where one side performs a check, a bound, a cleanup, or "
+            "a guard the other omits, the weakness is on the side that omits it. "
+            "Where both sides behave the same way, it is both."
+        ),
+    )
     claim: str = Field(min_length=10)
     candidate_cwe_ids: list[str] = Field(default_factory=list)
     evidence: list[str] = Field(default_factory=list)
