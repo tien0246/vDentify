@@ -36,11 +36,13 @@ For a hypothesis using this procedure, establish every proof obligation separate
    extent instead: state the quantity the region the object is guaranteed to cover was
    derived from, state the quantity the access is indexed by, show they are different
    derivations, and show a before-side path on which they diverge. An access indexed by a
-   value the guaranteed region was never derived from is not bounded by that region,
-   whatever its absolute size, so this establishes that the access leaves it. Naming two
-   variables is not this: the two derivations and the condition under which they differ
-   both have to come from the evidence. An absolute extent, where the evidence shows one,
-   remains the stronger form and is preferred.
+   value the guaranteed region was never derived from is not automatically out of bounds.
+   Require evidence that the two derivations can diverge into a region larger than the
+   guaranteed extent, or an explicit caller/API contract that gives the accessed value a
+   larger range. Naming two variables is not this: the derivations, their ranges, and the
+   condition that makes the accessed region exceed the guaranteed extent all have to come
+   from the evidence. An absolute extent, where the evidence shows one, remains the
+   stronger form and is preferred.
 
 Reachability in obligations 3 and 4 is control flow inside the changed function: a path its
 own branches admit and a value its own operations can produce. Whether an external input can
