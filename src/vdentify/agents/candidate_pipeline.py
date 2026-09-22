@@ -1294,6 +1294,16 @@ class CandidatePipeline:
                 )
             elif revision is None:
                 dropped.append(f"{_label(finding)}: no investigation hypothesis supports it")
+            elif revision.weakness_side != "before":
+                # The run asks which weakness the change removed, so the answer is a
+                # property of the side the change replaced. A weakness the other side
+                # introduces, or one both sides share, answers a different question:
+                # measured on the benchmark's control cases, every such claim was
+                # reported against a patch that removed nothing.
+                dropped.append(
+                    f"{_label(finding)}: its hypothesis places the weakness on the "
+                    f"{revision.weakness_side} side, not on the side the change replaced",
+                )
             else:
                 # Taxonomy classification may remain useful when static analysis
                 # cannot close the final witness. Keep the finding with

@@ -158,6 +158,9 @@ witness; mark the witness as uncertainty and keep the taxonomic hypothesis.
   its procedures to name a weakness family? Gaps about what happens at run time — an
   extent known only relatively, an unproven reachable input, an access not shown to
   execute — belong in uncertainty and leave it true.
+- Set weakness_side to the side the weakness belongs to. The run asks which weakness
+  the change removed, so one the other side introduces, or one both sides share, is
+  recorded as after or both.
 - Every unresolved hypothesis must provide missing edges. A supported hypothesis must have every required semantic edge closed. An unresolved hypothesis may still carry a best-effort CWE shortlist and a concrete claim; that shortlist is an inference, not a confirmed finding.
 - A hypothesis that assigns a function a purpose, allocation behavior, or write contract
   requires body evidence for that function, obtained in this round or supplied above.

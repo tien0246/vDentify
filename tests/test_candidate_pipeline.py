@@ -2226,9 +2226,11 @@ def _gate_hypothesis(
     candidate_cwe_ids=("CWE-120",),
     evidence_status="supported",
     missing=(),
+    weakness_side="before",
 ):
     hypothesis = WeaknessHypothesis(
         evidence_status=evidence_status,
+        weakness_side=weakness_side,
         claim="A caller-controlled length reaches a fixed-size copy.",
         candidate_cwe_ids=list(candidate_cwe_ids),
         evidence=["before-code-evidence"],
@@ -2607,3 +2609,42 @@ class TestDroppedFindingDisposition:
         assert state.state == CandidateState.AGENT_ERROR
         assert state.failure_category == "agent_error"
         assert candidate.candidate_id not in pipeline.assessments
+
+
+class TestWeaknessSideGate:
+    """Which side a hypothesis places the weakness on decides whether it answers."""
+
+    @staticmethod
+    def _dropped(side):
+        assessment = _gate_assessment(
+            findings=[_gate_finding()],
+            hypotheses=[_gate_hypothesis(weakness_side=side)],
+            adjudications=[_gate_adjudication()],
+        )
+        kept, dropped = CandidatePipeline._gate_findings(assessment)
+        return kept, "; ".join(dropped)
+
+    def test_a_weakness_the_other_side_introduces_answers_a_different_question(self):
+        """The run asks what the change removed, not what it added.
+
+        Every control case in the benchmark drew findings, and the claims behind
+        them located the weakness on the side the change produced: an after-side
+        access, or a property both sides shared. Neither is a weakness the change
+        took away.
+        """
+        kept, dropped = self._dropped("after")
+
+        assert kept == []
+        assert "places the weakness on the after side" in dropped
+
+    def test_a_weakness_both_sides_share_is_not_one_the_change_removed(self):
+        kept, dropped = self._dropped("both")
+
+        assert kept == []
+        assert "places the weakness on the both side" in dropped
+
+    def test_a_weakness_on_the_replaced_side_is_kept(self):
+        kept, dropped = self._dropped("before")
+
+        assert [f.cwe_id for f in kept] == ["CWE-120"]
+        assert dropped == ""
