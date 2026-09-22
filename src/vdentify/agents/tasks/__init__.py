@@ -1,6 +1,5 @@
 """Task definitions for the vDentify agent pipeline."""
 
-from vdentify.agents.tasks.report_writing_task import create_report_writing_task
 
 # Appended to the report-writing task, which has no guardrail.
 # Every task uses output_pydantic, so a Final Answer carrying commentary, echoed tool
@@ -22,5 +21,4 @@ Violation of these rules will cause a parsing failure.
 
 __all__ = [
     "JSON_OUTPUT_CONSTRAINT",
-    "create_report_writing_task",
 ]

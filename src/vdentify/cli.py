@@ -345,39 +345,29 @@ def _build_report_without_findings(
 def _build_report_from_findings(
     diff_result: Any,
     assessments: list[Any] | tuple[Any, ...],
-    reason: str,
 ) -> Any:
-    """Build a report around already-classified findings without another LLM stage."""
-    from vdentify.schemas.models import (
-        AnalysisDiagnostic,
-        DiagnosticCategory,
-        VulnerabilityReport,
-    )
+    """Build a report around already-classified findings.
+
+    ``_reconcile_report_findings`` fills the entries from their source candidates
+    afterwards, so this states what the run produced and leaves the findings to it.
+    """
+    from vdentify.schemas.models import VulnerabilityReport
 
     candidate_count = len(getattr(diff_result, "candidate_functions", []) or [])
     summary = (getattr(diff_result, "summary", "") or "").strip()
     finding_count = sum(len(assessment.findings) for assessment in assessments)
-    deterministic = not reason
     records = sorted({
         finding.cwe_id
         for assessment in assessments
         for finding in assessment.findings
         if getattr(finding, "cwe_id", "")
     })
-    recommendations = ["Apply the analyzed patch to all deployed instances."]
-    if reason:
-        recommendations.append("Rerun the report stage to obtain the narrative for these findings.")
     return VulnerabilityReport(
         executive_summary=(
             f"{finding_count} classified finding(s)"
             + (f" naming {', '.join(records)}" if records else "")
-            + (
-                ". The entries below are reproduced from the gated candidate "
-                "classifications."
-                if deterministic
-                else ". The report narrative stage did not complete, so each entry below "
-                "is reproduced from its candidate classification rather than described in prose."
-            )
+            + ". The entries below are reproduced from the gated candidate "
+            "classifications."
         ),
         binary_info=(
             summary
@@ -388,26 +378,8 @@ def _build_report_from_findings(
         overall_risk_assessment=(
             "No aggregate risk level is assigned by the deterministic renderer. "
             "Read the findings individually."
-            if deterministic
-            else "No aggregate risk level is assigned because the stage that weighs "
-            "findings against each other did not complete. Read the findings individually."
         ),
-        recommendations=recommendations,
-        analysis_diagnostics=(
-            [
-                AnalysisDiagnostic(
-                    category=DiagnosticCategory.PIPELINE_LIMITATION,
-                    code="report_narrative_unavailable",
-                    message=(
-                        "The report writer did not produce a typed report "
-                        f"({reason}); the findings were carried over from candidate "
-                        "classification without a narrative."
-                    ),
-                ),
-            ]
-            if reason
-            else []
-        ),
+        recommendations=["Apply the analyzed patch to all deployed instances."],
     )
 
 
@@ -1273,7 +1245,6 @@ def run_analysis(
                         _build_report_from_findings(
                             prebuilt_diff_result,
                             all_assessments,
-                            "",
                         ),
                     ),
                 )

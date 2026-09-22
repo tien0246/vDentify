@@ -6,8 +6,6 @@ Assembles the three LLM stages of the evidence-first pipeline:
   plus weakness hypotheses (no final CWE),
 - :func:`create_candidate_classification_crew` — investigated candidate → findings
   classified against a scoped CWE taxonomy,
-- :func:`create_evidence_report_crew` — write the final ``VulnerabilityReport``
-  from classified candidate findings.
 
 Candidate selection and evidence gathering are deterministic (no LLM) and happen
 in ``vdentify.cli`` / ``vdentify.tools`` before these crews run.
@@ -27,8 +25,6 @@ if TYPE_CHECKING:
     from crewai import Crew, Task
 
 from vdentify.agents.evidence_binding import model_context_without_identifiers
-from vdentify.agents.report_writer import create_report_writer_agent
-from vdentify.agents.tasks import create_report_writing_task
 from vdentify.config.llm_config import get_config_value
 from vdentify.runtime import (
     EventCategory,
@@ -1295,41 +1291,3 @@ def _classification_value_flow_edge(edge: dict) -> dict:
         for field in ("edge_index", "storage_kind", "storage_key", "provenance")
         if field in edge
     } | {"source": endpoint(edge.get("source")), "sink": endpoint(edge.get("sink"))}
-
-
-def create_evidence_report_crew(
-    diff_result: Any,
-    assessments: list[Any],
-) -> Crew:
-    """Write the final report from independently classified candidate findings."""
-    from crewai import Crew, Process
-
-    from vdentify.schemas.models import VulnAnalysisResult
-
-    report_agent = create_report_writer_agent(
-        max_iter=_agent_max_iterations(),
-        verbose=_agent_verbose(),
-    )
-    vuln_result = VulnAnalysisResult(
-        findings=[
-            finding
-            for assessment in assessments
-            for finding in assessment.findings
-        ],
-    )
-    vuln_analysis_json = json.dumps(
-        model_context_without_identifiers(vuln_result),
-        sort_keys=True,
-    )
-    report_task = create_report_writing_task(
-        report_agent,
-        vuln_analysis_json=vuln_analysis_json,
-        diff_check_json=diff_result.model_dump_json(),
-    )
-    return Crew(
-        agents=[report_agent],
-        tasks=[report_task],
-        process=Process.sequential,
-        verbose=False,
-        task_callback=_task_completion_callback,
-    )

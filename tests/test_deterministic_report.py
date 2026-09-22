@@ -65,12 +65,11 @@ def test_finding_free_report_marks_an_unresolved_candidate_incomplete() -> None:
     )
 
 
-def test_a_writer_failure_does_not_discard_classified_findings() -> None:
-    """The findings are already classified and gated; the writer only authors prose.
 
-    A run that lost its report to a provider timeout used to be scored as producing
-    nothing, even with every candidate assessment complete on disk.
-    """
+
+def test_the_rendered_report_states_what_the_run_classified() -> None:
+    from types import SimpleNamespace
+
     from vdentify.cli import _build_report_from_findings
 
     source = VulnerabilityFinding(
@@ -86,9 +85,7 @@ def test_a_writer_failure_does_not_discard_classified_findings() -> None:
     assessments = [SimpleNamespace(findings=[source])]
 
     report = _build_report_from_findings(
-        SimpleNamespace(candidate_functions=[object()], summary=""),
-        assessments,
-        "Request timed out.",
+        SimpleNamespace(candidate_functions=[object()], summary=""), assessments,
     )
     _reconcile_report_findings(report, assessments)
 
@@ -96,9 +93,4 @@ def test_a_writer_failure_does_not_discard_classified_findings() -> None:
     assert report.findings[0].cwe_id == "CWE-787"
     assert report.findings[0].root_cause == source.root_cause
     assert "CWE-787" in report.executive_summary
-    diagnostic = next(
-        diagnostic
-        for diagnostic in report.analysis_diagnostics
-        if diagnostic.code == "report_narrative_unavailable"
-    )
-    assert "Request timed out." in diagnostic.message
+    assert report.analysis_diagnostics == []

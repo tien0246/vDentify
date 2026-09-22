@@ -107,24 +107,6 @@ class _FakeAgent:
 
 
 
-class TestReportWriterAgent:
-    """Tests for create_report_writer_agent()."""
-
-    @patch("crewai.Agent", _FakeAgent)
-    @patch("vdentify.agents.report_writer.get_llm", return_value="fake-llm")
-    def test_creates_agent(self, mock_llm):
-        from vdentify.agents.report_writer import ROLE, create_report_writer_agent
-
-        agent = create_report_writer_agent()
-        assert agent.role == ROLE
-
-    @patch("crewai.Agent", _FakeAgent)
-    @patch("vdentify.agents.report_writer.get_llm", return_value="fake-llm")
-    def test_no_tools(self, mock_llm):
-        from vdentify.agents.report_writer import create_report_writer_agent
-
-        agent = create_report_writer_agent()
-        assert agent.tools == []
 
 
 class TestCandidateClassifierAgent:

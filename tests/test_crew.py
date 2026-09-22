@@ -591,54 +591,6 @@ class TestTaskCompletionCallback:
         _task_completion_callback(output)
 
 
-def _report_finding(function_name: str, function_address: str):
-    from vdentify.schemas.models import (
-        VulnerabilityFinding,
-    )
-
-    return VulnerabilityFinding(
-        function_name=function_name,
-        function_address=function_address,
-        hypothesis_id="hypothesis-1",
-        vulnerability_type="Buffer Overflow",
-        cwe_id="CWE-120",
-        root_cause="A caller-controlled length reaches a fixed-size copy.",
-        exploitability="An oversized argument terminates the process.",
-        attack_vectors=["Oversized command-line argument"],
-        confidence=0.8,
-    )
-
-
-def _report_crew():
-    from unittest.mock import patch
-
-    from vdentify.agents import crew as crew_module
-    from vdentify.schemas.models import CandidateAssessment, DiffCheckResult
-
-    diff_result = DiffCheckResult(
-        total_functions=2,
-        candidate_functions=[],
-        summary="Two functions changed.",
-    )
-    assessments = [
-        CandidateAssessment(
-            candidate_id="candidate-1",
-            analyses=[],
-            findings=[_report_finding("parse_record", "0x1000")],
-        ),
-        CandidateAssessment(
-            candidate_id="candidate-2",
-            analyses=[],
-            findings=[],
-            conclusion="rejected",
-            conclusion_reason="The changed operations are semantically equivalent.",
-        ),
-    ]
-    with (
-        patch.object(crew_module, "get_config_value", _stub_config_value),
-        patch("vdentify.agents.report_writer.get_llm", return_value=None),
-    ):
-        return crew_module.create_evidence_report_crew(diff_result, assessments)
 
 
 
@@ -647,36 +599,10 @@ def _report_crew():
 
 
 
-def test_report_task_does_not_ask_for_fields_the_pipeline_overwrites():
-    """Transcribing a field the code re-pins is cost with no effect.
-
-    _reconcile_report_findings copies code-derived fields back from the source
-    candidate, so a report writer instructed to restate them is doing work that is
-    discarded.
-    """
-    from vdentify.agents.tasks.report_writing_task import DESCRIPTION
-    from vdentify.cli import _PRESERVED_REPORT_FIELDS
-
-    overwritten = set(_PRESERVED_REPORT_FIELDS)
-    instructed = sorted(field for field in overwritten if f"• {field}:" in DESCRIPTION)
-
-    assert instructed == []
-    # The two it does own are still spelled out. function_name is not among them:
-    # it is re-pinned from the source candidate, because a name the writer retypes is
-    # an opaque token whose transcription slip cannot be normalized the way a
-    # differently spelled address can, and one measured run aborted on exactly that.
-    for field in ("function_address", "patch_description"):
-        assert f"• {field}:" in DESCRIPTION
 
 
-def test_agent_prompts_reference_no_input_the_pipeline_never_supplies():
-    """An instruction about an absent input can only be followed by inventing one."""
-    from vdentify.agents.report_writer import BACKSTORY as REPORT_BACKSTORY
-    # No deployment model, product identity, or runtime environment is supplied.
-    assert "deployment context" not in REPORT_BACKSTORY.lower()
-    # And the report writer is no longer told to add a per-finding narrative that
-    # VulnerabilityReportEntry has no field for.
-    assert "the report MUST include" not in REPORT_BACKSTORY
+
+
 
 
 
