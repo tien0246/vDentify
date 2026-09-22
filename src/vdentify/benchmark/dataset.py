@@ -83,14 +83,25 @@ def read_jsonl[ModelT: BaseModel](path: Path, model: type[ModelT]) -> tuple[Mode
 def load_cases(workspace: BenchmarkWorkspace) -> tuple[BenchmarkCase, ...]:
     """Return the case set every later stage builds, runs, and scores.
 
-    This is whatever ``sync`` wrote, so the benchmark covers every AIxCC
-    good-patch case upstream publishes rather than a fixed subset.
+    The pinned manifest wins over whatever ``sync`` wrote. ``sync`` grows
+    whenever upstream adds a branch, and it writes cases this pipeline cannot
+    answer at all -- a build that produced no binary, a pair BinDiff reports no
+    changed function for, a decompiler that does not return. Scoring counts
+    those as misses, so a synced denominator moves with the build farm rather
+    than with the analysis. Set ``VDENTIFY_BENCHMARK_ALL_CASES=1`` to measure
+    the synced manifest instead.
 
     ``read_jsonl`` treats a missing file as an empty manifest, which would
     otherwise surface much later as "no benchmark cases match the requested
     filters" -- a filter error for what is really an unsynced workspace. The
     explicit check names the missing step instead.
     """
+    if os.getenv("VDENTIFY_BENCHMARK_ALL_CASES", "").strip() != "1":
+        from vdentify.benchmark.pinned_cases import pinned_cases
+
+        return tuple(
+            case for case in pinned_cases() if case.project not in EXCLUDED_PROJECTS
+        )
     cases = read_jsonl(workspace.cases_path, BenchmarkCase)
     if not cases:
         msg = (

@@ -187,12 +187,13 @@ def _benchmark_case(project: str) -> BenchmarkCase:
     )
 
 
-def test_excluded_projects_never_reach_a_stage(tmp_path: Path) -> None:
+def test_excluded_projects_never_reach_a_stage(tmp_path: Path, monkeypatch) -> None:
     """Filtering in load_cases covers evaluate and report, which read it directly.
 
     An excluded project left in the set would be scored as a case that never
     completed, which reads as a failure rather than an absence.
     """
+    monkeypatch.setenv("VDENTIFY_BENCHMARK_ALL_CASES", "1")
     workspace = BenchmarkWorkspace(tmp_path)
     workspace.ensure()
     write_jsonl(
@@ -201,6 +202,25 @@ def test_excluded_projects_never_reach_a_stage(tmp_path: Path) -> None:
     )
 
     assert [case.project for case in load_cases(workspace)] == ["curl"]
+
+
+def test_the_pinned_manifest_is_what_a_stage_reads(tmp_path: Path, monkeypatch) -> None:
+    """A synced manifest moves with the build farm; the pinned one does not.
+
+    sync writes cases this pipeline cannot answer -- a build with no binary, a
+    pair BinDiff reports no changed function for -- and scoring counts each as a
+    miss, so the denominator changes without the analysis changing.
+    """
+    monkeypatch.delenv("VDENTIFY_BENCHMARK_ALL_CASES", raising=False)
+    workspace = BenchmarkWorkspace(tmp_path)
+    workspace.ensure()
+    write_jsonl(workspace.cases_path, [_benchmark_case("curl")])
+
+    cases = load_cases(workspace)
+
+    assert len(cases) > 1
+    assert all(case.project not in EXCLUDED_PROJECTS for case in cases)
+    assert {case.kind for case in cases} == {"vulnerability", "negative"}
 
 
 def test_a_republished_challenge_contributes_one_case(tmp_path: Path) -> None:
