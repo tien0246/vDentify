@@ -764,7 +764,7 @@ class TestStartMCPServers:
 
     @patch("vdentify.preprocessing.docker.subprocess.run")
     def test_server_source_changes_reach_the_started_containers(
-        self, mock_run, tmp_path,
+        self, mock_run, monkeypatch, tmp_path,
     ):
         """Compose reuses a per-project image until told to rebuild.
 
@@ -778,6 +778,7 @@ class TestStartMCPServers:
         compose = tmp_path / "docker-compose.yml"
         compose.write_text("services: {}", encoding="utf-8")
 
+        monkeypatch.setenv("VDENTIFY_REBUILD_MCP", "1")
         assert start_mcp_servers(compose, output_dir=tmp_path / "case")
 
         command = mock_run.call_args.args[0]

@@ -2078,6 +2078,30 @@ class TestCallEdgeIdentity:
         ]
         return finding
 
+    def test_composite_call_chain_labels_match_typed_edge_addresses(self):
+        from vdentify.schemas.models import CallEdgeEvidence
+
+        candidate = _candidate()
+        assessment = _verified_with_flow_claim()
+        assessment.findings[0].call_chain = [
+            "copy_field (0x1000)",
+            "memcpy (0x2000)",
+        ]
+        assessment.findings[0].edge_evidence = [
+            CallEdgeEvidence(
+                caller="copy_field",
+                callee="memcpy",
+                caller_address="0x1000",
+                callee_address="0x2000",
+                kind="direct",
+                evidence="The direct call edge is retained for this transition.",
+            ),
+        ]
+
+        assert CandidatePipeline._invalid_static_evidence_reference(
+            candidate, assessment,
+        ) == ("", "")
+
 
 def test_a_callback_transition_is_not_something_this_pipeline_can_verify():
     """Only direct transitions produced an obligation, and only they can.
@@ -2405,14 +2429,9 @@ class TestFindingAdmissibilityGate:
             ),
         )
 
-    def test_a_finding_its_own_investigation_left_open_is_not_reported(self):
-        """The claim stays visible; it stops being a finding.
-
-        An unresolved hypothesis is one the investigation could not establish. A
-        classifier can still name a record whose definition resembles the change,
-        and that is how an unestablished claim used to reach the report.
-        """
-        dropped = self._dropped(
+    def test_a_finding_its_own_investigation_left_open_stays_reviewable(self):
+        """Taxonomy remains useful even when the final witness is unresolved."""
+        kept, dropped = CandidatePipeline._gate_findings(
             _gate_assessment(
                 findings=[_gate_finding()],
                 hypotheses=[
@@ -2425,8 +2444,8 @@ class TestFindingAdmissibilityGate:
             ),
         )
 
-        assert "left the hypothesis unresolved" in dropped
-        assert "whether the write leaves the object extent" in dropped
+        assert [finding.cwe_id for finding in kept] == ["CWE-120"]
+        assert dropped == ()
 
     def test_a_finding_its_investigation_established_is_kept(self):
         kept, dropped = CandidatePipeline._gate_findings(
@@ -2573,9 +2592,12 @@ class TestDroppedFindingDisposition:
         )
         state = pipeline.states[candidate.candidate_id]
 
-        assert state.state == CandidateState.INSUFFICIENT
-        assert state.failure_category == "pipeline_limitation"
-        assert pipeline.assessments[candidate.candidate_id].findings == []
+        assert state.state == CandidateState.SUPPORTED
+        assert state.failure_category == ""
+        assert (
+            pipeline.assessments[candidate.candidate_id].findings[0].analysis_status
+            == "unresolved"
+        )
         assert pipeline.assessments[candidate.candidate_id].weakness_hypotheses
 
     def test_a_finding_no_hypothesis_supports_stays_an_agent_error(self, tmp_path):

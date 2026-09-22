@@ -73,9 +73,9 @@ def test_static_task_prompts_stay_within_their_context_budgets():
     # procedure catalog, the evidence-witness rules, the refused decisions. The guard
     # is a ceiling against runaway growth, not a record of one measurement, so it is
     # raised to sit just above the current text rather than removed.
-    assert len(INVESTIGATION_TASK_TEMPLATE.split()) <= 1300
+    assert len(INVESTIGATION_TASK_TEMPLATE.split()) <= 1450
     assert len(CLASSIFICATION_TASK_TEMPLATE.split()) <= 1100
-    assert len(CANDIDATE_ANALYST_BACKSTORY.split()) <= 400
+    assert len(CANDIDATE_ANALYST_BACKSTORY.split()) <= 450
 
 
 

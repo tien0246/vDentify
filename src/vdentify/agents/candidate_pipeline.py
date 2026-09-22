@@ -63,6 +63,25 @@ def _identity_address_tokens(value: str) -> set[str]:
     return {_canonical_address(match) for match in _IDENTITY_HEX_ADDRESS.findall(value)}
 
 
+def _edge_endpoint_matches(label: str, name: str, address: str) -> bool:
+    """Match a model's composite endpoint label to a typed edge endpoint.
+
+    The model often writes ``sub_x (0x...)`` in a call chain while the edge
+    record keeps name and address in separate fields. An endpoint the model spelled
+    the same way in both places needs no decomposition. Otherwise address identity
+    decides, but only where both sides carry one: an indirect target has a synthetic
+    label and no address, and a hex offset inside such a label is not an address to
+    match against. Names remain the fallback.
+    """
+    if label.strip() and label.strip() == name.strip():
+        return True
+    label_addresses = _identity_address_tokens(label)
+    if label_addresses and address:
+        return _canonical_address(address) in label_addresses
+    cleaned = _IDENTITY_HEX_ADDRESS.sub(" ", label)
+    return bool(name) and name in _identity_name_tokens(cleaned)
+
+
 # A finding's prose asserts addresses as fact. Four or more hex digits keeps small
 # structure offsets and field indices out of the scan; those are not addresses and
 # comparing them against evidence would only produce noise.
@@ -733,10 +752,9 @@ class CandidatePipeline:
         if unsupported:
             assessment = assessment.model_copy(update={"findings": kept})
         if classified and not kept:
-            # A finding dropped because its own hypothesis is unresolved is not a
-            # classifier defect: the stage was asked to name a record and named one.
-            # Keeping the assessment lets the open claim reach the report's unresolved
-            # hypotheses and the review queue instead of vanishing with the candidate.
+            # A finding dropped because its record is inadmissible or has no
+            # hypothesis is an output error. An unresolved but taxonomically valid
+            # finding is kept above with analysis_status=unresolved.
             hypotheses = {
                 revision.hypothesis_id: revision
                 for revision in assessment.weakness_hypotheses
@@ -949,9 +967,11 @@ class CandidatePipeline:
     def reportable_assessments(self) -> list[CandidateAssessment]:
         """Return terminal assessments that may contribute to the final report.
 
-        Supported assessments contribute classified findings. Insufficient evidence
-        and agent-output failures remain diagnostics and never become vulnerability
-        findings.
+        An admissible CWE classification may contribute even when its investigation
+        remains unresolved. The finding carries ``analysis_status=unresolved`` and
+        the final report is marked incomplete, so this is a reviewable hypothesis,
+        not a confirmed vulnerability. Malformed output and taxonomy-inadmissible
+        findings remain diagnostics.
         """
         reportable = []
         for candidate in self.candidates:
@@ -1225,10 +1245,12 @@ class CandidatePipeline:
     def _gate_findings(
         assessment: CandidateAssessment,
     ) -> tuple[list[VulnerabilityFinding], tuple[str, ...]]:
-        """Split findings into those their own evidence supports and those it does not.
+        """Keep taxonomically admissible findings and reject unusable records.
 
-        A finding qualifies when its investigation supports the hypothesis and the
-        record it names is one MITRE allows a weakness to be mapped to. Agreement
+        A finding may be a calibrated, unresolved classification: its
+        ``analysis_status`` remains tied to the investigation and the report is
+        marked incomplete. The gate only removes records the taxonomy forbids or
+        findings with no supporting hypothesis. Agreement
         between a finding and its adjudication is *not* re-checked here:
         :meth:`_validate_assessment_artifacts` runs first on the same assessment and
         fails the candidate outright on a missing or disagreeing adjudication, so the
@@ -1272,25 +1294,15 @@ class CandidatePipeline:
                 )
             elif revision is None:
                 dropped.append(f"{_label(finding)}: no investigation hypothesis supports it")
-            elif revision.evidence_status != "supported":
-                # The investigation itself left this claim open. Classifying it anyway
-                # turns "a record whose definition resembles the change" into a reported
-                # weakness, which is how an unestablished claim reached the report as a
-                # finding. The claim survives in unresolved_hypotheses, where a reader
-                # can see both what it asserts and what it still lacks.
-                missing = "; ".join(revision.missing[:3])
-                dropped.append(
-                    f"{_label(finding)}: its investigation left the hypothesis "
-                    f"unresolved"
-                    + (f", still missing {missing}" if missing else ""),
-                )
             else:
+                # Taxonomy classification may remain useful when static analysis
+                # cannot close the final witness. Keep the finding with
+                # analysis_status=unresolved; the report is explicitly marked
+                # incomplete and consumers must not treat it as confirmed.
                 eligible.append((index, finding, revision))
 
-        # Pass 2 — nothing left to rank. Every finding reaching here rests on a
-        # hypothesis its own investigation established, and semantic-change ownership
-        # was removed together with the semantic-change binding, so competing readings
-        # of one change are no longer deduplicated here.
+        # Pass 2 — nothing left to rank. Supported and unresolved readings both stay
+        # available for review; their status is carried on each finding.
         # _normalize_assessment_findings still collapses findings that share a sink
         # instruction.
         kept = [finding for _index, finding, _revision in eligible]
@@ -1442,7 +1454,10 @@ class CandidatePipeline:
                     finding.edge_evidence,
                     strict=True,
                 ):
-                    if edge.caller != caller or edge.callee != callee:
+                    if not (
+                        _edge_endpoint_matches(caller, edge.caller, edge.caller_address)
+                        and _edge_endpoint_matches(callee, edge.callee, edge.callee_address)
+                    ):
                         return (
                             (
                                 "call_chain and edge_evidence describe different "

@@ -20,6 +20,7 @@ PREPROCESSOR_PLATFORM = "linux/amd64"
 PREPROCESS_OUTPUT_LABEL = "com.vdentify.preprocess.output"
 CONTAINER_SIGNATURE_DATABASE_ROOT = Path("/data/signatures")
 SIGNATURE_DATABASE_ROOT = Path(__file__).resolve().parents[3] / "signatures"
+MCP_START_TIMEOUT_SECONDS = 600
 
 
 def _output_excerpt(output: str, limit: int = 4000) -> str:
@@ -295,10 +296,17 @@ def start_mcp_servers(
         "up",
         "-d",
         "--wait",
-        "--build",
         "diff-server",
         "binql-server",
     ])
+    # Compose builds a missing service image automatically. Rebuilding on every
+    # invocation made a normal analysis wait on a full CodeQL download, even when
+    # the images were already present, and the quiet wget in the Dockerfile made
+    # that look like a hung daemon. Opt in when source changes must be baked into
+    # running services; normal startup should reuse the image that was explicitly
+    # built by the Docker targets.
+    if os.getenv("VDENTIFY_REBUILD_MCP", "").strip() == "1":
+        command.insert(command.index("diff-server"), "--build")
     try:
         subprocess.run(
             command,
@@ -306,9 +314,18 @@ def start_mcp_servers(
             capture_output=True,
             text=True,
             env=compose_env,
+            timeout=MCP_START_TIMEOUT_SECONDS,
         )
     except subprocess.CalledProcessError as e:
         logger.exception("Failed to start MCP servers: %s", e.stderr)
+        return False
+    except subprocess.TimeoutExpired:
+        logger.exception(
+            "MCP image/container startup exceeded %ds; stop the compose project "
+            "and inspect Docker/build logs",
+            MCP_START_TIMEOUT_SECONDS,
+        )
+        stop_mcp_servers(docker_compose_file, project_name=project_name or compose_file.parent.name)
         return False
 
     # Compose reports a service with no healthcheck ready as soon as it is

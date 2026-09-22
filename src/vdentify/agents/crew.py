@@ -110,8 +110,11 @@ Reason from these core principles:
   demonstrated effect. Follow the exact value to the operation claimed to consume it.
 - Evidence for a call edge, local def-use edge, or control-flow path proves only that
   relation. It does not prove aliasing, attacker control, runtime execution, or impact.
-- Do not infer semantics from names, familiar patch shapes, constants, or operation
-  categories. Tool unavailability and bounded negative results are not negative proof.
+- Do not present names, familiar patch shapes, constants, or operation categories as
+  observed facts. You may still use them as weak signals in an abductive hypothesis:
+  say that the signal raises a likely weakness, state what evidence supports the
+  inference, and put the unproved step in uncertainty or missing. Tool unavailability
+  and bounded negative results are not negative proof.
 - A symbol the binary imports from a shared library is not such a name. Stripping
   removes local symbols; an import stays because the dynamic linker resolves it, so a
   call rendered against an imported symbol is evidence that the call reaches that
@@ -122,7 +125,10 @@ Reason from these core principles:
 - Keep rival unresolved explanations until evidence distinguishes them. Supported
   hypotheses outrank unresolved rivals; refutation requires contradictory evidence.
 - A concrete operation plus a plausible invariant relationship may remain unresolved.
-  Preserve established steps and state each missing semantic edge explicitly.
+  Preserve established steps and state each missing semantic edge explicitly, while
+  retaining the best candidate CWE records so the taxonomy stage can classify the
+  likely mechanism. A taxonomic hypothesis is useful even when the vulnerability is
+  not confirmed.
 - These principles bound what evidence proves; they do not add obligations to a loaded
   procedure. Where a procedure states how one of its own obligations is discharged, that
   statement governs, including when it says an obligation may be discharged on a weaker
@@ -139,9 +145,11 @@ not state that a helper's body is missing while get_pseudocode can read that hel
 When get_pseudocode returns has_more=true for a body the claim depends on, read
 next_start_line before following indirect callees or finalizing. Read directly named
 producers, span operations, and later consumers before exploring their callees.
-Use unresolved with a remaining gap only when the relevant tool returned unavailable or
+Use unresolved with a remaining gap when the relevant tool returned unavailable or
 bounded-negative evidence, the required fact is dynamic or outside available static
-analysis, or the agent iteration budget is exhausted.
+analysis, or the agent iteration budget is exhausted. Do not discard a plausible
+hypothesis merely because a static representation cannot prove the final runtime
+witness; mark the witness as uncertainty and keep the taxonomic hypothesis.
 
 {reviewer_direction}Return CandidateInvestigation according to its schema. In particular:
 - Record any analysis procedure a hypothesis evaluates through its procedure_ids.
@@ -150,7 +158,7 @@ analysis, or the agent iteration budget is exhausted.
   its procedures to name a weakness family? Gaps about what happens at run time — an
   extent known only relatively, an unproven reachable input, an access not shown to
   execute — belong in uncertainty and leave it true.
-- Every unresolved hypothesis must provide missing edges. A supported hypothesis must have every required semantic edge closed.
+- Every unresolved hypothesis must provide missing edges. A supported hypothesis must have every required semantic edge closed. An unresolved hypothesis may still carry a best-effort CWE shortlist and a concrete claim; that shortlist is an inference, not a confirmed finding.
 - A hypothesis that assigns a function a purpose, allocation behavior, or write contract
   requires body evidence for that function, obtained in this round or supplied above.
 - Cite only evidence each hypothesis actually uses. The pipeline resolves natural-key
@@ -237,30 +245,29 @@ Do not prefer a child, parent, first candidate, or familiar operation shape with
 condition that distinguishes it.
 
 CWE identity and evidence completeness are separate decisions, and they belong to
-separate stages. Whether the evidence establishes the weakness was settled by the
-investigation, which held the evidence and the tools. Every hypothesis listed above
-already passed that gate: it carries cited evidence, proposed records, and
-identity_established. You have no tools and no access to the binary, so you cannot
-gather what would close an evidence gap and you do not re-decide that one exists. Your
-decision is the taxonomy question alone.
+separate stages. The investigation owns the evidence ledger, but its unresolved status
+does not make its taxonomic proposal useless. Treat the hypothesis, its observed steps,
+and its stated inferences as the input to a calibrated taxonomy decision. You have no
+tools and no access to the binary, so you cannot close a gap yourself; preserve that gap
+in the finding's analysis_status rather than refusing to name the most likely CWE.
 
-That leaves two answers. Select a CWE when the retained hypothesis establishes a
-distinctive weakness mechanism sufficient to identify that CWE, even if an execution
-witness needed to fully support the vulnerability remains unresolved; the pipeline
-preserves that incompleteness in analysis_status. Use decision=taxonomy_gap only when the
-established weakness semantics match no supplied reportable record. Never use an empty
-string as selected_cwe_id.
+That leaves two answers. Select the best matching CWE when the retained hypothesis or
+its calibrated inference distinguishes a weakness mechanism, even if a semantic or
+execution witness remains unresolved; the pipeline preserves that incompleteness in
+analysis_status. Use decision=taxonomy_gap only when the established and inferred
+semantics do not match any supplied reportable record. Never use an empty string as
+selected_cwe_id.
 
 Select even while an execution witness remains open. A condition about what happens at
 run time around operations the investigation already identified — that an object's extent
 is actually exceeded, that reclamation actually occurs during a span, that a later
 operation actually consumes the value, that an attacker-reachable input actually drives
 it — is an execution witness, not a reason the weakness cannot be named. A retained
-hypothesis whose remaining gaps are execution witnesses names its weakness distinctly:
+hypothesis whose remaining gaps are execution or static witnesses names its weakness distinctly:
 choose selected and let the pipeline record the incompleteness in analysis_status,
 because a finding carrying its unresolved state is what the report is built to hold,
-while a dismissal discards the mechanism the investigation did establish. Restating such
-a gap — "the extent is not established", "reclamation is not shown to occur" — is not
+while a dismissal discards the mechanism or likely mechanism the investigation did
+establish. Restating such a gap — "the extent is not established", "reclamation is not shown to occur" — is not
 grounds for declining, and neither is relabelling it as a missing identity condition.
 
 That applies to taxonomy_gap as well. A supplied record's definition describes a
