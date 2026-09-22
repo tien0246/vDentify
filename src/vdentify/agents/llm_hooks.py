@@ -235,6 +235,15 @@ def capture_tool_trace():
         _tool_trace_context.reset(token)
 
 
+def current_tool_trace_records() -> list[Any]:
+    """Return a snapshot of evidence collected by the active agent session."""
+    trace = _tool_trace_context.get()
+    if trace is None:
+        return []
+    with trace.lock:
+        return list(trace.records)
+
+
 #: Credential shapes that appear in free text rather than as their own field.
 #: A bearer header and an ``sk-`` key were covered; the rest were not, and each
 #: reaches the log by an ordinary route — a base URL with userinfo, an endpoint

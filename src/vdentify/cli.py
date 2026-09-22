@@ -347,13 +347,7 @@ def _build_report_from_findings(
     assessments: list[Any] | tuple[Any, ...],
     reason: str,
 ) -> Any:
-    """Build a report around already-classified findings without the report LLM.
-
-    The writer authors prose only: ``_reconcile_report_findings`` rebuilds every
-    entry from its source candidate afterwards. So when the writer is unavailable,
-    the findings are still reportable, and losing the narrative must not discard
-    an analysis that already completed.
-    """
+    """Build a report around already-classified findings without another LLM stage."""
     from vdentify.schemas.models import (
         AnalysisDiagnostic,
         DiagnosticCategory,
@@ -363,18 +357,27 @@ def _build_report_from_findings(
     candidate_count = len(getattr(diff_result, "candidate_functions", []) or [])
     summary = (getattr(diff_result, "summary", "") or "").strip()
     finding_count = sum(len(assessment.findings) for assessment in assessments)
+    deterministic = not reason
     records = sorted({
         finding.cwe_id
         for assessment in assessments
         for finding in assessment.findings
         if getattr(finding, "cwe_id", "")
     })
+    recommendations = ["Apply the analyzed patch to all deployed instances."]
+    if reason:
+        recommendations.append("Rerun the report stage to obtain the narrative for these findings.")
     return VulnerabilityReport(
         executive_summary=(
             f"{finding_count} classified finding(s)"
             + (f" naming {', '.join(records)}" if records else "")
-            + ". The report narrative stage did not complete, so each entry below is "
-            "reproduced from its candidate classification rather than described in prose."
+            + (
+                ". The entries below are reproduced from the gated candidate "
+                "classifications."
+                if deterministic
+                else ". The report narrative stage did not complete, so each entry below "
+                "is reproduced from its candidate classification rather than described in prose."
+            )
         ),
         binary_info=(
             summary
@@ -383,24 +386,28 @@ def _build_report_from_findings(
         total_findings=0,
         findings=[],
         overall_risk_assessment=(
-            "No aggregate risk level is assigned because the stage that weighs findings "
-            "against each other did not complete. Read the findings individually."
+            "No aggregate risk level is assigned by the deterministic renderer. "
+            "Read the findings individually."
+            if deterministic
+            else "No aggregate risk level is assigned because the stage that weighs "
+            "findings against each other did not complete. Read the findings individually."
         ),
-        recommendations=[
-            "Apply the analyzed patch to all deployed instances.",
-            "Rerun the report stage to obtain the narrative for these findings.",
-        ],
-        analysis_diagnostics=[
-            AnalysisDiagnostic(
-                category=DiagnosticCategory.PIPELINE_LIMITATION,
-                code="report_narrative_unavailable",
-                message=(
-                    "The report writer did not produce a typed report "
-                    f"({reason}); the findings were carried over from candidate "
-                    "classification without a narrative."
+        recommendations=recommendations,
+        analysis_diagnostics=(
+            [
+                AnalysisDiagnostic(
+                    category=DiagnosticCategory.PIPELINE_LIMITATION,
+                    code="report_narrative_unavailable",
+                    message=(
+                        "The report writer did not produce a typed report "
+                        f"({reason}); the findings were carried over from candidate "
+                        "classification without a narrative."
+                    ),
                 ),
-            ),
-        ],
+            ]
+            if reason
+            else []
+        ),
     )
 
 
@@ -664,7 +671,6 @@ def run_analysis(
         from vdentify.agents.crew import (
             create_candidate_classification_crew,
             create_candidate_investigation_crew,
-            create_evidence_report_crew,
         )
         from vdentify.agents.evidence_binding import (
             bind_assessment_evidence,
@@ -885,6 +891,8 @@ def run_analysis(
             )
 
             reviewer_note = reviewer_directions.get(candidate.candidate_id, "")
+            from vdentify.agents.llm_hooks import current_tool_trace_records
+
             investigation = investigation_cache.get(
                 candidate,
                 reviewer_note,
@@ -929,6 +937,16 @@ def run_analysis(
                 _resolve_investigation_labels(
                     candidate, investigation,
                 )
+                # Classification is created in the same agent session. Materialize
+                # the investigation's tool results now; the outer pipeline only
+                # folds them into the candidate after both stages return.
+                held_evidence = {
+                    record.evidence_id for record in candidate.targeted_evidence
+                }
+                for record in current_tool_trace_records():
+                    if record.evidence_id not in held_evidence:
+                        candidate.targeted_evidence.append(record)
+                        held_evidence.add(record.evidence_id)
                 bind_investigation_evidence(candidate, investigation)
                 investigation_cache.put(
                     candidate,
@@ -1242,33 +1260,20 @@ def run_analysis(
                     ),
                 )
         else:
-            report_crew = create_evidence_report_crew(
-                prebuilt_diff_result,
-                all_assessments,
-            )
-            try:
-                with (
-                    _runtime_scope("report:writer", "report", "Writing final report"),
-                    audit_scope(stage="finalization"),
-                ):
-                    result = cast("Any", report_crew.kickoff())
-                if result.pydantic is None:
-                    msg = "it returned no typed VulnerabilityReport"
-                    raise RuntimeError(msg)
-            except Exception as error:
-                logger.warning(
-                    "Report writer failed (%s); building the report from the %d "
-                    "classified finding(s) already produced",
-                    error,
-                    candidate_finding_count,
-                )
+            # Findings are already typed, gated, and provenance-pinned. A second
+            # LLM was only asked to rewrite prose that reconciliation then mostly
+            # discarded, adding cost and another failure point without improving
+            # the security result.
+            with _runtime_scope(
+                "report:writer", "report", "Building deterministic report",
+            ):
                 result = cast(
                     "Any",
                     _DeterministicReportResult(
                         _build_report_from_findings(
                             prebuilt_diff_result,
                             all_assessments,
-                            str(error),
+                            "",
                         ),
                     ),
                 )
