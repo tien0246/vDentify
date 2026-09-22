@@ -1070,7 +1070,13 @@ def create_candidate_classification_crew(
             model=CandidateClassification,
             agent=classifier,
         ),
-        guardrail_max_retries=1,
+        # One of this guardrail's rules needs a round of its own: a taxonomy_gap on a
+        # retained hypothesis is stated back once and accepted when repeated. A single
+        # retry cannot hold both that exchange and a correction for anything else, so
+        # any answer needing two corrections died instead. Two measured candidates
+        # named a record MITRE discourages, were told so, correctly answered
+        # taxonomy_gap, and were failed for it with no attempt left to repeat in.
+        guardrail_max_retries=2,
     )
     crew = Crew(
         agents=[classifier],

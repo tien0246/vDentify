@@ -1558,3 +1558,35 @@ def test_sequential_violations_are_not_merged_by_this():
 
 
 
+
+
+def test_a_restated_taxonomy_gap_is_accepted_once_it_is_repeated():
+    """The rule needs a round of its own, so the retry budget has to hold two.
+
+    Two measured candidates named a record MITRE discourages, were told so, and
+    answered taxonomy_gap on the retry — correctly, since the only matching record
+    was unmappable. The push-back on that answer then had no attempt left to be
+    repeated in, and both candidates failed as agent errors.
+    """
+    from vdentify.agents.crew import _classification_label_check
+
+    check = _classification_label_check(
+        {"H1": "hypothesis-1"}, {"H1": ("CWE-125",)},
+    )
+    gap = SimpleNamespace(
+        findings=[],
+        cwe_adjudications=[
+            SimpleNamespace(
+                hypothesis_label="H1",
+                decision="taxonomy_gap",
+                selected_cwe_id=None,
+                cwe_chain=[],
+            ),
+        ],
+    )
+
+    stated = check(gap)
+    repeated = check(gap)
+
+    assert "answered a retained hypothesis with taxonomy_gap" in stated
+    assert repeated == ""
