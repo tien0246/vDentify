@@ -13,7 +13,7 @@ System libraries use an explicit `linux` or `windows` target scope and must
 provide both x86-64 and ARM64 for that platform. A system runtime is never
 relabelled as a different operating-system ABI merely to fill a matrix.
 
-Current families include compression (`brotli`, `bzip2`, `lz4`, `zlib`, `zstd`),
+Current families include compression (`brotli`, `bzip2`, `lz4`, `xz`, `zlib`, `zstd`),
 cryptography (`bearssl`, `libsodium`, `mbedtls`, `monocypher`, `openssl`),
 parsers (`cjson`, `http-parser`, `libyaml`, `lua`, `yyjson`), and runtime or
 utility libraries (`libc6`, `libstdc++`, `libtommath`, `mimalloc`, `utf8proc`,

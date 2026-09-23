@@ -3,6 +3,7 @@
 import argparse
 import io
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import ClassVar
 
@@ -597,7 +598,7 @@ def test_artifact_sources_reject_unmatched_required_glob(tmp_path: Path):
 
 
 def test_cmake_build_supports_projects_with_legacy_policy_versions(tmp_path: Path, monkeypatch):
-    recipe = get_library_recipe("mbedtls")
+    recipe = replace(get_library_recipe("mbedtls"), cmake_targets=("mbedtls",))
     commands: list[list[str]] = []
     environments: list[dict[str, str]] = []
     source_root = tmp_path / "source"
@@ -625,7 +626,10 @@ def test_cmake_build_supports_projects_with_legacy_policy_versions(tmp_path: Pat
     )
 
     configure_commands = [command for command in commands if command[1] == "-S"]
+    build_commands = [command for command in commands if command[1] == "--build"]
     assert len(configure_commands) == 4
+    assert len(build_commands) == 4
+    assert all(command[3:5] == ["--target", "mbedtls"] for command in build_commands)
     assert all("-DCMAKE_POLICY_VERSION_MINIMUM=3.5" in command for command in configure_commands)
     assert len({command[2] for command in configure_commands}) == 4
     assert all((Path(command[2]) / "source-marker").is_file() for command in configure_commands)

@@ -98,6 +98,7 @@ class LibraryRecipe:
     targets: tuple[str, ...]
     build_system: str
     cmake_options: tuple[str, ...]
+    cmake_targets: tuple[str, ...]
     configure_command: tuple[str, ...]
     configure_options: tuple[str, ...]
     target_configurations: dict[str, tuple[str, ...]]
@@ -510,6 +511,7 @@ def _parse_recipe(value: object, index: int) -> LibraryRecipe:
         msg = f"{context}.build_system must be autotools, cmake, configure_make, deb, or direct"
         raise ValueError(msg)
     cmake_options_value = item.get("cmake_options", [])
+    cmake_targets_value = item.get("cmake_targets", [])
     configure_command_value = item.get("configure_command", [])
     configure_options_value = item.get("configure_options", [])
     raw_target_configurations = _require_object(
@@ -563,6 +565,10 @@ def _parse_recipe(value: object, index: int) -> LibraryRecipe:
         cmake_options=_require_strings(
             cmake_options_value,
             f"{context}.cmake_options",
+        ),
+        cmake_targets=_require_strings(
+            cmake_targets_value,
+            f"{context}.cmake_targets",
         ),
         configure_command=_require_strings(
             configure_command_value,
@@ -1025,8 +1031,12 @@ def _build_cmake_archives(
             check=True,
             env=environment,
         )
+        build_command = ["cmake", "--build", str(build_dir)]
+        if recipe.cmake_targets:
+            build_command.extend(["--target", *recipe.cmake_targets])
+        build_command.extend(["--parallel", str(build_jobs)])
         subprocess.run(
-            ["cmake", "--build", str(build_dir), "--parallel", str(build_jobs)],
+            build_command,
             check=True,
             env=environment,
         )

@@ -523,6 +523,67 @@
       ]
     },
     {
+      "family": "xz",
+      "source_name": "XZ Utils",
+      "source_url_template": "{source_locator}",
+      "upstream_repository": "https://github.com/tukaani-project/xz",
+      "release_limit": 16,
+      "available_stable_releases": 16,
+      "releases_checked_at": "2026-09-23",
+      "license": "0BSD and Public Domain",
+      "toolchain": "zig-0.13.0",
+      "build_system": "cmake",
+      "cmake_options": [
+        "-DBUILD_SHARED_LIBS=OFF",
+        "-DBUILD_TESTING=OFF",
+        "-DXZ_NLS=OFF",
+        "-DXZ_TOOL_XZ=OFF",
+        "-DXZ_TOOL_XZDEC=OFF",
+        "-DXZ_TOOL_LZMADEC=OFF",
+        "-DXZ_TOOL_LZMAINFO=OFF",
+        "-DXZ_DOC=OFF"
+      ],
+      "cmake_targets": ["liblzma"],
+      "compile_flags": ["-O1", "-fno-lto", "-fno-omit-frame-pointer", "-std=gnu99"],
+      "version_defines": {},
+      "platform_defines": {"linux": [], "windows": []},
+      "platform_include_headers": {"linux": [], "windows": []},
+      "include_directories": [],
+      "generated_files": [],
+      "generation_commands": [],
+      "generation_tools": [],
+      "artifacts": [
+        {
+          "name": "liblzma.a",
+          "required_sources": [],
+          "optional_sources": [],
+          "required_source_globs": [],
+          "optional_source_globs": [],
+          "built_archive_path": "liblzma.a"
+        }
+      ],
+      "symbol_markers": ["lzma_stream_encoder", "lzma_auto_decoder"],
+      "string_markers": ["liblzma", "LZMA"],
+      "versions": [
+        {"version": "5.8.4", "revision": "v5.8.4", "source_locator": "https://github.com/tukaani-project/xz/releases/download/v5.8.4/xz-5.8.4.tar.gz"},
+        {"version": "5.8.3", "revision": "v5.8.3", "source_locator": "https://github.com/tukaani-project/xz/releases/download/v5.8.3/xz-5.8.3.tar.gz"},
+        {"version": "5.8.2", "revision": "v5.8.2", "source_locator": "https://github.com/tukaani-project/xz/releases/download/v5.8.2/xz-5.8.2.tar.gz"},
+        {"version": "5.8.1", "revision": "v5.8.1", "source_locator": "https://github.com/tukaani-project/xz/releases/download/v5.8.1/xz-5.8.1.tar.gz"},
+        {"version": "5.8.0", "revision": "v5.8.0", "source_locator": "https://github.com/tukaani-project/xz/releases/download/v5.8.0/xz-5.8.0.tar.gz"},
+        {"version": "5.6.4", "revision": "v5.6.4", "source_locator": "https://github.com/tukaani-project/xz/releases/download/v5.6.4/xz-5.6.4.tar.gz"},
+        {"version": "5.6.3", "revision": "v5.6.3", "source_locator": "https://github.com/tukaani-project/xz/releases/download/v5.6.3/xz-5.6.3.tar.gz"},
+        {"version": "5.6.2", "revision": "v5.6.2", "source_locator": "https://github.com/tukaani-project/xz/releases/download/v5.6.2/xz-5.6.2.tar.gz"},
+        {"version": "5.4.7", "revision": "v5.4.7", "source_locator": "https://github.com/tukaani-project/xz/releases/download/v5.4.7/xz-5.4.7.tar.gz"},
+        {"version": "5.4.6", "revision": "v5.4.6", "source_locator": "https://github.com/tukaani-project/xz/releases/download/v5.4.6/xz-5.4.6.tar.gz"},
+        {"version": "5.4.5", "revision": "v5.4.5", "source_locator": "https://github.com/tukaani-project/xz/releases/download/v5.4.5/xz-5.4.5.tar.gz"},
+        {"version": "5.4.4", "revision": "v5.4.4", "source_locator": "https://github.com/tukaani-project/xz/releases/download/v5.4.4/xz-5.4.4.tar.gz"},
+        {"version": "5.4.3", "revision": "v5.4.3", "source_locator": "https://github.com/tukaani-project/xz/releases/download/v5.4.3/xz-5.4.3.tar.gz"},
+        {"version": "5.4.2", "revision": "v5.4.2", "source_locator": "https://github.com/tukaani-project/xz/releases/download/v5.4.2/xz-5.4.2.tar.gz"},
+        {"version": "5.4.1", "revision": "v5.4.1", "source_locator": "https://github.com/tukaani-project/xz/releases/download/v5.4.1/xz-5.4.1.tar.gz"},
+        {"version": "5.4.0", "revision": "v5.4.0", "source_locator": "https://github.com/tukaani-project/xz/releases/download/v5.4.0/xz-5.4.0.tar.gz"}
+      ]
+    },
+    {
       "family": "lua",
       "source_name": "Lua",
       "source_url_template": "https://www.lua.org/ftp/lua-{version}.tar.gz",

@@ -84337,6 +84337,2758 @@
       }
     },
     {
+      "id": "zig-0.13.0:0c46d6314b99ad8860ac41d4591acc456dfcc9ef7ee09307e2dff8dd799acd70",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.4.0"
+      },
+      "path": "files/xz/5.4.0/linux/arm64/liblzma.sig",
+      "sha256": "0c46d6314b99ad8860ac41d4591acc456dfcc9ef7ee09307e2dff8dd799acd70",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=linux-arm64; source sha256=7471ef5991f690268a8f2be019acec2e0564b7b233ca40035f339fe9a07f830b; archive sha256=5377d92ed60d6375594505ce0395fdabf74f1c76934e4dd5fcd577345054d19d",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.4.0",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.4.0/xz-5.4.0.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "sysv"
+        ],
+        "architectures": [
+          "arm"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "elf"
+        ],
+        "platforms": [
+          "linux"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:5a1323d3ca6f5f53774a4b7d5eba1d78c69278a26b4aa66175907c41f1653929",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.4.0"
+      },
+      "path": "files/xz/5.4.0/linux/x86_64/liblzma.sig",
+      "sha256": "5a1323d3ca6f5f53774a4b7d5eba1d78c69278a26b4aa66175907c41f1653929",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=linux-x86_64; source sha256=7471ef5991f690268a8f2be019acec2e0564b7b233ca40035f339fe9a07f830b; archive sha256=cfee7e88e206875fa8762118a7540a4b802e4115b16552921eb59bc1e9b36bf6",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.4.0",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.4.0/xz-5.4.0.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "sysv"
+        ],
+        "architectures": [
+          "x86"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "elf"
+        ],
+        "platforms": [
+          "linux"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:3b330d83b9db6c7fc49b48e596362eb590dce1ef61936e99861c55f6f2204eab",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.4.0"
+      },
+      "path": "files/xz/5.4.0/windows/arm64/liblzma.sig",
+      "sha256": "3b330d83b9db6c7fc49b48e596362eb590dce1ef61936e99861c55f6f2204eab",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=windows-arm64; source sha256=7471ef5991f690268a8f2be019acec2e0564b7b233ca40035f339fe9a07f830b; archive sha256=765e8bc6bda3b23d3dc1db20db7d448377ca4fa90860326436d125e886a1e5dc",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.4.0",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.4.0/xz-5.4.0.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "msvc"
+        ],
+        "architectures": [
+          "arm"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "pe"
+        ],
+        "platforms": [
+          "windows"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:e3a3dbf741b52a26227db1c0e7e553bf120f67e29bf3e62adbb76d7cfa7e27c9",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.4.0"
+      },
+      "path": "files/xz/5.4.0/windows/x86_64/liblzma.sig",
+      "sha256": "e3a3dbf741b52a26227db1c0e7e553bf120f67e29bf3e62adbb76d7cfa7e27c9",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=windows-x86_64; source sha256=7471ef5991f690268a8f2be019acec2e0564b7b233ca40035f339fe9a07f830b; archive sha256=c78e4c53e0ff932ac4dce0e8a732910c1cebedd8feb694784e5cbcaafa31e717",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.4.0",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.4.0/xz-5.4.0.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "msvc"
+        ],
+        "architectures": [
+          "x86"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "pe"
+        ],
+        "platforms": [
+          "windows"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:86424a2de7803b6a47f29c9c615457a0271d98dd96b8d8bcc55ee15b388dd6a4",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.4.1"
+      },
+      "path": "files/xz/5.4.1/linux/arm64/liblzma.sig",
+      "sha256": "86424a2de7803b6a47f29c9c615457a0271d98dd96b8d8bcc55ee15b388dd6a4",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=linux-arm64; source sha256=e4b0f81582efa155ccf27bb88275254a429d44968e488fc94b806f2a61cd3e22; archive sha256=abaec773e0657eaeb6476788bf0e6497759cbfc4d380f354a2774612e2349a1c",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.4.1",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.4.1/xz-5.4.1.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "sysv"
+        ],
+        "architectures": [
+          "arm"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "elf"
+        ],
+        "platforms": [
+          "linux"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:d11b15edbf5e506fc5c54ae2b9bef19f36d11aaf203cf633d82bb23722fa4760",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.4.1"
+      },
+      "path": "files/xz/5.4.1/linux/x86_64/liblzma.sig",
+      "sha256": "d11b15edbf5e506fc5c54ae2b9bef19f36d11aaf203cf633d82bb23722fa4760",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=linux-x86_64; source sha256=e4b0f81582efa155ccf27bb88275254a429d44968e488fc94b806f2a61cd3e22; archive sha256=9d4be2a0406edab1223774fe21441f96911d498b526c3d21563681c2082a872d",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.4.1",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.4.1/xz-5.4.1.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "sysv"
+        ],
+        "architectures": [
+          "x86"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "elf"
+        ],
+        "platforms": [
+          "linux"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:d701da343178e31f9cdd49a0f068ed82c8d4641fb5c50ecfdccebf8dcd04d6ff",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.4.1"
+      },
+      "path": "files/xz/5.4.1/windows/arm64/liblzma.sig",
+      "sha256": "d701da343178e31f9cdd49a0f068ed82c8d4641fb5c50ecfdccebf8dcd04d6ff",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=windows-arm64; source sha256=e4b0f81582efa155ccf27bb88275254a429d44968e488fc94b806f2a61cd3e22; archive sha256=620b972a7059f395b590c064a8ffc636f6ea1649c7372dbedd04b147fcf3edc8",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.4.1",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.4.1/xz-5.4.1.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "msvc"
+        ],
+        "architectures": [
+          "arm"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "pe"
+        ],
+        "platforms": [
+          "windows"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:6104372801610854323eaddb2068adfab67025d4bf24996fdce3f3acd7147516",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.4.1"
+      },
+      "path": "files/xz/5.4.1/windows/x86_64/liblzma.sig",
+      "sha256": "6104372801610854323eaddb2068adfab67025d4bf24996fdce3f3acd7147516",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=windows-x86_64; source sha256=e4b0f81582efa155ccf27bb88275254a429d44968e488fc94b806f2a61cd3e22; archive sha256=1d26a285ee8eb179df1a482b3a466b3f189875cafc671a18c98d1effc54f1700",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.4.1",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.4.1/xz-5.4.1.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "msvc"
+        ],
+        "architectures": [
+          "x86"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "pe"
+        ],
+        "platforms": [
+          "windows"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:aeb6fe80e5e680e7b54fc571e0616c188d3ee1d48efc8b3c3361ec58ee634cb2",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.4.2"
+      },
+      "path": "files/xz/5.4.2/linux/arm64/liblzma.sig",
+      "sha256": "aeb6fe80e5e680e7b54fc571e0616c188d3ee1d48efc8b3c3361ec58ee634cb2",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=linux-arm64; source sha256=87947679abcf77cc509d8d1b474218fd16b72281e2797360e909deaee1ac9d05; archive sha256=c18b93a0129d166bb66fc04885739001d068ff009f7225f3cc00d929d9018dae",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.4.2",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.4.2/xz-5.4.2.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "sysv"
+        ],
+        "architectures": [
+          "arm"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "elf"
+        ],
+        "platforms": [
+          "linux"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:a9d8130d0e568f92fb42b3f952d20ef52e497933eaf52121f2c74f1386fa7cff",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.4.2"
+      },
+      "path": "files/xz/5.4.2/linux/x86_64/liblzma.sig",
+      "sha256": "a9d8130d0e568f92fb42b3f952d20ef52e497933eaf52121f2c74f1386fa7cff",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=linux-x86_64; source sha256=87947679abcf77cc509d8d1b474218fd16b72281e2797360e909deaee1ac9d05; archive sha256=42d8eb8757c8dcf9e80c8577faf0113e72d811332bebdc11fe2fac86debc34d7",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.4.2",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.4.2/xz-5.4.2.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "sysv"
+        ],
+        "architectures": [
+          "x86"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "elf"
+        ],
+        "platforms": [
+          "linux"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:fa9a7a4a1f2a74b56515a47975f2cf2e1675a1b2204ea225dde720fca06d1b71",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.4.2"
+      },
+      "path": "files/xz/5.4.2/windows/arm64/liblzma.sig",
+      "sha256": "fa9a7a4a1f2a74b56515a47975f2cf2e1675a1b2204ea225dde720fca06d1b71",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=windows-arm64; source sha256=87947679abcf77cc509d8d1b474218fd16b72281e2797360e909deaee1ac9d05; archive sha256=bbb90ee19b43de1ac758338d9042b6ab53258432265c73307b365ce5eaa743a9",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.4.2",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.4.2/xz-5.4.2.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "msvc"
+        ],
+        "architectures": [
+          "arm"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "pe"
+        ],
+        "platforms": [
+          "windows"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:6eb8daa0697c49c1a81bc095b7bdf98b477798bdbcc7edd1ee2de21c4ea1ea9e",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.4.2"
+      },
+      "path": "files/xz/5.4.2/windows/x86_64/liblzma.sig",
+      "sha256": "6eb8daa0697c49c1a81bc095b7bdf98b477798bdbcc7edd1ee2de21c4ea1ea9e",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=windows-x86_64; source sha256=87947679abcf77cc509d8d1b474218fd16b72281e2797360e909deaee1ac9d05; archive sha256=c7ca0241a66e9aa1a7d9f3974199b255ad73bfe1546e7b55dc251f8c3aeb5429",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.4.2",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.4.2/xz-5.4.2.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "msvc"
+        ],
+        "architectures": [
+          "x86"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "pe"
+        ],
+        "platforms": [
+          "windows"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:0aedf67474d0df8e07d0854cb7d43fe8f70b106ad3eb8fce9c400d796376f7af",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.4.3"
+      },
+      "path": "files/xz/5.4.3/linux/arm64/liblzma.sig",
+      "sha256": "0aedf67474d0df8e07d0854cb7d43fe8f70b106ad3eb8fce9c400d796376f7af",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=linux-arm64; source sha256=1c382e0bc2e4e0af58398a903dd62fff7e510171d2de47a1ebe06d1528e9b7e9; archive sha256=e6deed356ed51531d7b6c3b52e4bf08dd140bff47fd6a72409a28b829e55de09",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.4.3",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.4.3/xz-5.4.3.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "sysv"
+        ],
+        "architectures": [
+          "arm"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "elf"
+        ],
+        "platforms": [
+          "linux"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:9ebac99a7053fbe1094e4c83e8e835f1a99eab68976029a46c1e69db6d49ea92",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.4.3"
+      },
+      "path": "files/xz/5.4.3/linux/x86_64/liblzma.sig",
+      "sha256": "9ebac99a7053fbe1094e4c83e8e835f1a99eab68976029a46c1e69db6d49ea92",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=linux-x86_64; source sha256=1c382e0bc2e4e0af58398a903dd62fff7e510171d2de47a1ebe06d1528e9b7e9; archive sha256=a02187684ce6886b8cafc19048afa1d2591518dc36c0e7670c26df204eb04193",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.4.3",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.4.3/xz-5.4.3.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "sysv"
+        ],
+        "architectures": [
+          "x86"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "elf"
+        ],
+        "platforms": [
+          "linux"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:854c437e34a51128e28f1b4ad4b8480d260a10867382f15d62bc72b34b6665e8",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.4.3"
+      },
+      "path": "files/xz/5.4.3/windows/arm64/liblzma.sig",
+      "sha256": "854c437e34a51128e28f1b4ad4b8480d260a10867382f15d62bc72b34b6665e8",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=windows-arm64; source sha256=1c382e0bc2e4e0af58398a903dd62fff7e510171d2de47a1ebe06d1528e9b7e9; archive sha256=b3108cdd6da7fc1f287174f0c1e6873ec88263c4da53dbbf3b9552010e174f64",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.4.3",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.4.3/xz-5.4.3.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "msvc"
+        ],
+        "architectures": [
+          "arm"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "pe"
+        ],
+        "platforms": [
+          "windows"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:01e6c87ddb39e071d5838dad7f5919904f7f5fec685c5aae0034a646d72b0421",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.4.3"
+      },
+      "path": "files/xz/5.4.3/windows/x86_64/liblzma.sig",
+      "sha256": "01e6c87ddb39e071d5838dad7f5919904f7f5fec685c5aae0034a646d72b0421",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=windows-x86_64; source sha256=1c382e0bc2e4e0af58398a903dd62fff7e510171d2de47a1ebe06d1528e9b7e9; archive sha256=d3c85b98e2cfc7c56e340db66b0d3d40265decfffedde23012b798fd56ed55ab",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.4.3",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.4.3/xz-5.4.3.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "msvc"
+        ],
+        "architectures": [
+          "x86"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "pe"
+        ],
+        "platforms": [
+          "windows"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:685e9e49bda17534a468429bd9c79eebbacd261e03288cad09030c01295298b4",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.4.4"
+      },
+      "path": "files/xz/5.4.4/linux/arm64/liblzma.sig",
+      "sha256": "685e9e49bda17534a468429bd9c79eebbacd261e03288cad09030c01295298b4",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=linux-arm64; source sha256=aae39544e254cfd27e942d35a048d592959bd7a79f9a624afb0498bb5613bdf8; archive sha256=e0fb3911d7c463636e4693ca6a8897a9ece189d6b54ea182c809986589677adf",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.4.4",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.4.4/xz-5.4.4.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "sysv"
+        ],
+        "architectures": [
+          "arm"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "elf"
+        ],
+        "platforms": [
+          "linux"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:8260a27756a373dcd0832f51878cdf16a91624d9fbf5b0a7f109644c77a15f2c",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.4.4"
+      },
+      "path": "files/xz/5.4.4/linux/x86_64/liblzma.sig",
+      "sha256": "8260a27756a373dcd0832f51878cdf16a91624d9fbf5b0a7f109644c77a15f2c",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=linux-x86_64; source sha256=aae39544e254cfd27e942d35a048d592959bd7a79f9a624afb0498bb5613bdf8; archive sha256=a2bf7956fbef25afa1aadec733a91cbdd1f4c958a95066c505a238af6c362cef",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.4.4",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.4.4/xz-5.4.4.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "sysv"
+        ],
+        "architectures": [
+          "x86"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "elf"
+        ],
+        "platforms": [
+          "linux"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:4f44b0abbdfc1334445c10b18b1b2a19b8c15b354ec3672e5cb73df1ce2098cf",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.4.4"
+      },
+      "path": "files/xz/5.4.4/windows/arm64/liblzma.sig",
+      "sha256": "4f44b0abbdfc1334445c10b18b1b2a19b8c15b354ec3672e5cb73df1ce2098cf",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=windows-arm64; source sha256=aae39544e254cfd27e942d35a048d592959bd7a79f9a624afb0498bb5613bdf8; archive sha256=9462896a84a04cbbe1927440d4f92c16cba64e12f0caeb6971f64644a9ac5ca7",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.4.4",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.4.4/xz-5.4.4.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "msvc"
+        ],
+        "architectures": [
+          "arm"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "pe"
+        ],
+        "platforms": [
+          "windows"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:74b61ccec78f78344781ead867c420df135f1b62d6892641425a6931961fd2db",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.4.4"
+      },
+      "path": "files/xz/5.4.4/windows/x86_64/liblzma.sig",
+      "sha256": "74b61ccec78f78344781ead867c420df135f1b62d6892641425a6931961fd2db",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=windows-x86_64; source sha256=aae39544e254cfd27e942d35a048d592959bd7a79f9a624afb0498bb5613bdf8; archive sha256=d945d1d1c0db7bdf26585360a9baf2fda41564ccdecb9c4529dc261bb1e0f4f4",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.4.4",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.4.4/xz-5.4.4.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "msvc"
+        ],
+        "architectures": [
+          "x86"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "pe"
+        ],
+        "platforms": [
+          "windows"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:fdb1d02a14cd09ab566bd11cf4ac4e08197945fdef271e668198d9feaafcbe14",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.4.5"
+      },
+      "path": "files/xz/5.4.5/linux/arm64/liblzma.sig",
+      "sha256": "fdb1d02a14cd09ab566bd11cf4ac4e08197945fdef271e668198d9feaafcbe14",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=linux-arm64; source sha256=135c90b934aee8fbc0d467de87a05cb70d627da36abe518c357a873709e5b7d6; archive sha256=43aa08e0b908f6ecddcb0d4e7316b9c46e65b7c57bba41fc561ab6757a1c606f",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.4.5",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.4.5/xz-5.4.5.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "sysv"
+        ],
+        "architectures": [
+          "arm"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "elf"
+        ],
+        "platforms": [
+          "linux"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:dcf331f87ceb9b712a79fa95f9381373f7cea1c1b5e63afbd1401fdef760753d",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.4.5"
+      },
+      "path": "files/xz/5.4.5/linux/x86_64/liblzma.sig",
+      "sha256": "dcf331f87ceb9b712a79fa95f9381373f7cea1c1b5e63afbd1401fdef760753d",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=linux-x86_64; source sha256=135c90b934aee8fbc0d467de87a05cb70d627da36abe518c357a873709e5b7d6; archive sha256=4fdbbb8d7809ca882c27a2ff27d8c9f08f37e436e2952928c4730732644559b4",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.4.5",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.4.5/xz-5.4.5.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "sysv"
+        ],
+        "architectures": [
+          "x86"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "elf"
+        ],
+        "platforms": [
+          "linux"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:d392435a233123533c824e0f288aff21532ce25e3b197f95e5e651c33970a0e4",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.4.5"
+      },
+      "path": "files/xz/5.4.5/windows/arm64/liblzma.sig",
+      "sha256": "d392435a233123533c824e0f288aff21532ce25e3b197f95e5e651c33970a0e4",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=windows-arm64; source sha256=135c90b934aee8fbc0d467de87a05cb70d627da36abe518c357a873709e5b7d6; archive sha256=3176a9fb375f784d66978bdcf15bebf454fad1161bc12f4949dbf77803e4c1c5",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.4.5",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.4.5/xz-5.4.5.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "msvc"
+        ],
+        "architectures": [
+          "arm"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "pe"
+        ],
+        "platforms": [
+          "windows"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:ae125d1292857f8c349b757ac1bf9c777ea30d700a915bfd412ca1581face3f3",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.4.5"
+      },
+      "path": "files/xz/5.4.5/windows/x86_64/liblzma.sig",
+      "sha256": "ae125d1292857f8c349b757ac1bf9c777ea30d700a915bfd412ca1581face3f3",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=windows-x86_64; source sha256=135c90b934aee8fbc0d467de87a05cb70d627da36abe518c357a873709e5b7d6; archive sha256=f9e391140e4644bc81209f299f1a37578d9a7e96859292ccb6addb1f2c505276",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.4.5",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.4.5/xz-5.4.5.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "msvc"
+        ],
+        "architectures": [
+          "x86"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "pe"
+        ],
+        "platforms": [
+          "windows"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:86104452d5534b81839fa3ddefb02d20a4cff2b3811876f5ee3f8d31ca6fb4ab",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.4.6"
+      },
+      "path": "files/xz/5.4.6/linux/arm64/liblzma.sig",
+      "sha256": "86104452d5534b81839fa3ddefb02d20a4cff2b3811876f5ee3f8d31ca6fb4ab",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=linux-arm64; source sha256=aeba3e03bf8140ddedf62a0a367158340520f6b384f75ca6045ccc6c0d43fd5c; archive sha256=ec5799fae5245da77251d9b8fbc5b75909ab40b1a7b1fb4c39b8007a7d77b040",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.4.6",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.4.6/xz-5.4.6.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "sysv"
+        ],
+        "architectures": [
+          "arm"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "elf"
+        ],
+        "platforms": [
+          "linux"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:452e93f0a02548dfde37500c2a5d192fe8a30b3017de65efc45d65549124244a",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.4.6"
+      },
+      "path": "files/xz/5.4.6/linux/x86_64/liblzma.sig",
+      "sha256": "452e93f0a02548dfde37500c2a5d192fe8a30b3017de65efc45d65549124244a",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=linux-x86_64; source sha256=aeba3e03bf8140ddedf62a0a367158340520f6b384f75ca6045ccc6c0d43fd5c; archive sha256=f3ef77b8b63b03d11a53facc01571bf5f85336ce70c768b00e38fea262017dcd",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.4.6",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.4.6/xz-5.4.6.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "sysv"
+        ],
+        "architectures": [
+          "x86"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "elf"
+        ],
+        "platforms": [
+          "linux"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:3f3b75a007a4df613bb27f0f4b78e41f87cf81d4e75ebc10eecca5f7c9c3d85d",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.4.6"
+      },
+      "path": "files/xz/5.4.6/windows/arm64/liblzma.sig",
+      "sha256": "3f3b75a007a4df613bb27f0f4b78e41f87cf81d4e75ebc10eecca5f7c9c3d85d",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=windows-arm64; source sha256=aeba3e03bf8140ddedf62a0a367158340520f6b384f75ca6045ccc6c0d43fd5c; archive sha256=89fcb5c662ce2485a359b44455ee1e0cc4453b6394c2a3c7785667b7c980614f",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.4.6",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.4.6/xz-5.4.6.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "msvc"
+        ],
+        "architectures": [
+          "arm"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "pe"
+        ],
+        "platforms": [
+          "windows"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:be17853b524b2742e3ab77253b980ef11a06420353081286a758f6ad8ff7ef65",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.4.6"
+      },
+      "path": "files/xz/5.4.6/windows/x86_64/liblzma.sig",
+      "sha256": "be17853b524b2742e3ab77253b980ef11a06420353081286a758f6ad8ff7ef65",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=windows-x86_64; source sha256=aeba3e03bf8140ddedf62a0a367158340520f6b384f75ca6045ccc6c0d43fd5c; archive sha256=ea80ecc7f4e070c6b4abc3d93b2a2785210dc75cdae7fe8bd01441aff492acfa",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.4.6",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.4.6/xz-5.4.6.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "msvc"
+        ],
+        "architectures": [
+          "x86"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "pe"
+        ],
+        "platforms": [
+          "windows"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:6dfa340686da0c9e98776da798730c8d152cdd6658eb03f2f2b36247f49d69c3",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.4.7"
+      },
+      "path": "files/xz/5.4.7/linux/arm64/liblzma.sig",
+      "sha256": "6dfa340686da0c9e98776da798730c8d152cdd6658eb03f2f2b36247f49d69c3",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=linux-arm64; source sha256=8db6664c48ca07908b92baedcfe7f3ba23f49ef2476864518ab5db6723836e71; archive sha256=e441a5f63ede629974463dd7cbd822018effd2f08e0a9b0665c0b0400a9d7ee4",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.4.7",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.4.7/xz-5.4.7.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "sysv"
+        ],
+        "architectures": [
+          "arm"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "elf"
+        ],
+        "platforms": [
+          "linux"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:a078449b9dedbf280fc826d67a4f2011fc34d955714b877e46928c78ee7b0177",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.4.7"
+      },
+      "path": "files/xz/5.4.7/linux/x86_64/liblzma.sig",
+      "sha256": "a078449b9dedbf280fc826d67a4f2011fc34d955714b877e46928c78ee7b0177",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=linux-x86_64; source sha256=8db6664c48ca07908b92baedcfe7f3ba23f49ef2476864518ab5db6723836e71; archive sha256=783055ff6bae9eebdcf641f55474c4ec087757e667c3e60dd603fba37c799dbc",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.4.7",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.4.7/xz-5.4.7.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "sysv"
+        ],
+        "architectures": [
+          "x86"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "elf"
+        ],
+        "platforms": [
+          "linux"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:1e29bd23e7aabe270062c57103eb270e92a95d1999fc68fe8c10015c1ce8b9e6",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.4.7"
+      },
+      "path": "files/xz/5.4.7/windows/arm64/liblzma.sig",
+      "sha256": "1e29bd23e7aabe270062c57103eb270e92a95d1999fc68fe8c10015c1ce8b9e6",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=windows-arm64; source sha256=8db6664c48ca07908b92baedcfe7f3ba23f49ef2476864518ab5db6723836e71; archive sha256=a5824f28f51f43661c3ed02eba26d0c620880a8a32046547598f9fc666bba68a",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.4.7",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.4.7/xz-5.4.7.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "msvc"
+        ],
+        "architectures": [
+          "arm"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "pe"
+        ],
+        "platforms": [
+          "windows"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:ae034bdc0c7f362e2634a208073bd02a384e6df7a464cdc0e25d9664da812afa",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.4.7"
+      },
+      "path": "files/xz/5.4.7/windows/x86_64/liblzma.sig",
+      "sha256": "ae034bdc0c7f362e2634a208073bd02a384e6df7a464cdc0e25d9664da812afa",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=windows-x86_64; source sha256=8db6664c48ca07908b92baedcfe7f3ba23f49ef2476864518ab5db6723836e71; archive sha256=90600cd6a6c77ca5063ce1a0b0c2d3dd914f0ef7bc01c3d503e03f2bf8001ae9",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.4.7",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.4.7/xz-5.4.7.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "msvc"
+        ],
+        "architectures": [
+          "x86"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "pe"
+        ],
+        "platforms": [
+          "windows"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:b1f15e4aaa2fbf395e87d3a0c61bb9e1c0161dc1ea63705d48c9cad58c7a6df1",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.6.2"
+      },
+      "path": "files/xz/5.6.2/linux/arm64/liblzma.sig",
+      "sha256": "b1f15e4aaa2fbf395e87d3a0c61bb9e1c0161dc1ea63705d48c9cad58c7a6df1",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=linux-arm64; source sha256=8bfd20c0e1d86f0402f2497cfa71c6ab62d4cd35fd704276e3140bfb71414519; archive sha256=11f35dbf45ee795aea1a9e2b6c9c0bda3fb3100af1d8f7634a387e57dd51a33a",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.6.2",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.6.2/xz-5.6.2.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "sysv"
+        ],
+        "architectures": [
+          "arm"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "elf"
+        ],
+        "platforms": [
+          "linux"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:4b900f270f5c892cb834b5ac28a3dc22a934c0e8702983eb964e03af630dfd5f",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.6.2"
+      },
+      "path": "files/xz/5.6.2/linux/x86_64/liblzma.sig",
+      "sha256": "4b900f270f5c892cb834b5ac28a3dc22a934c0e8702983eb964e03af630dfd5f",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=linux-x86_64; source sha256=8bfd20c0e1d86f0402f2497cfa71c6ab62d4cd35fd704276e3140bfb71414519; archive sha256=e790c15d7fd0388ed84219e030b8de820aa635229bfbee69ce1c1d48fe17556e",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.6.2",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.6.2/xz-5.6.2.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "sysv"
+        ],
+        "architectures": [
+          "x86"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "elf"
+        ],
+        "platforms": [
+          "linux"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:a3fa7c6e329479c09d387b86ec24f9ced85f90b0cd9f5e41fee6e3588fae333a",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.6.2"
+      },
+      "path": "files/xz/5.6.2/windows/arm64/liblzma.sig",
+      "sha256": "a3fa7c6e329479c09d387b86ec24f9ced85f90b0cd9f5e41fee6e3588fae333a",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=windows-arm64; source sha256=8bfd20c0e1d86f0402f2497cfa71c6ab62d4cd35fd704276e3140bfb71414519; archive sha256=7fe6ece72249a68e5f8ab7703da31a5544db7f2338c7b20d9269965d1ddc7983",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.6.2",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.6.2/xz-5.6.2.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "msvc"
+        ],
+        "architectures": [
+          "arm"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "pe"
+        ],
+        "platforms": [
+          "windows"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:59495d9bf4a55ba27c6aa9e929f6a97adf484fc83a132632a5c9319dc589bd96",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.6.2"
+      },
+      "path": "files/xz/5.6.2/windows/x86_64/liblzma.sig",
+      "sha256": "59495d9bf4a55ba27c6aa9e929f6a97adf484fc83a132632a5c9319dc589bd96",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=windows-x86_64; source sha256=8bfd20c0e1d86f0402f2497cfa71c6ab62d4cd35fd704276e3140bfb71414519; archive sha256=836bf8111e06975fa9559a4b0a3a7bb71e6924082c506fb09ec5e3e9e43fc8b3",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.6.2",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.6.2/xz-5.6.2.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "msvc"
+        ],
+        "architectures": [
+          "x86"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "pe"
+        ],
+        "platforms": [
+          "windows"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:0b7069e0a13c68c6c98c55405fa8a0dc37e197efdab2aefd202d0756f83f9da9",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.6.3"
+      },
+      "path": "files/xz/5.6.3/linux/arm64/liblzma.sig",
+      "sha256": "0b7069e0a13c68c6c98c55405fa8a0dc37e197efdab2aefd202d0756f83f9da9",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=linux-arm64; source sha256=b1d45295d3f71f25a4c9101bd7c8d16cb56348bbef3bbc738da0351e17c73317; archive sha256=e1212829444759c3d5719f651570d006bbf3268306d49dd6d76e606f898d2075",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.6.3",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.6.3/xz-5.6.3.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "sysv"
+        ],
+        "architectures": [
+          "arm"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "elf"
+        ],
+        "platforms": [
+          "linux"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:03093e4bd111588aad4f0c06dc4f341ad1e9091f1650a2c3c2ba82d41fa04d16",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.6.3"
+      },
+      "path": "files/xz/5.6.3/linux/x86_64/liblzma.sig",
+      "sha256": "03093e4bd111588aad4f0c06dc4f341ad1e9091f1650a2c3c2ba82d41fa04d16",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=linux-x86_64; source sha256=b1d45295d3f71f25a4c9101bd7c8d16cb56348bbef3bbc738da0351e17c73317; archive sha256=03fb6e15d73ecefe052657efd57e77f5bcaf0235cd2bb7d79717f660744d2446",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.6.3",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.6.3/xz-5.6.3.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "sysv"
+        ],
+        "architectures": [
+          "x86"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "elf"
+        ],
+        "platforms": [
+          "linux"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:934534be036aa6e930fa2cf66e306c0a36f73829604e7b1c4ff424ce3a9ec416",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.6.3"
+      },
+      "path": "files/xz/5.6.3/windows/arm64/liblzma.sig",
+      "sha256": "934534be036aa6e930fa2cf66e306c0a36f73829604e7b1c4ff424ce3a9ec416",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=windows-arm64; source sha256=b1d45295d3f71f25a4c9101bd7c8d16cb56348bbef3bbc738da0351e17c73317; archive sha256=dad160fd0a7af8046fe089bfdf91b1435cae43c9c9b5ebf9484c4617d983792a",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.6.3",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.6.3/xz-5.6.3.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "msvc"
+        ],
+        "architectures": [
+          "arm"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "pe"
+        ],
+        "platforms": [
+          "windows"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:fb4aa92f118fa045fce119a681deb7f91a27be56981fe180385e8c7d7cb53be4",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.6.3"
+      },
+      "path": "files/xz/5.6.3/windows/x86_64/liblzma.sig",
+      "sha256": "fb4aa92f118fa045fce119a681deb7f91a27be56981fe180385e8c7d7cb53be4",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=windows-x86_64; source sha256=b1d45295d3f71f25a4c9101bd7c8d16cb56348bbef3bbc738da0351e17c73317; archive sha256=8c54dfc3af2dbe63e7e255370a427730b296034aa7992876a96cc872c9fbd403",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.6.3",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.6.3/xz-5.6.3.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "msvc"
+        ],
+        "architectures": [
+          "x86"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "pe"
+        ],
+        "platforms": [
+          "windows"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:e19e7786f4d25f85457468ba67f915c4437e4011b2f6e65b0d6ed0b8847dc0e6",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.6.4"
+      },
+      "path": "files/xz/5.6.4/linux/arm64/liblzma.sig",
+      "sha256": "e19e7786f4d25f85457468ba67f915c4437e4011b2f6e65b0d6ed0b8847dc0e6",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=linux-arm64; source sha256=269e3f2e512cbd3314849982014dc199a7b2148cf5c91cedc6db629acdf5e09b; archive sha256=a73b55fc6daf5b98856e1614d5513b1ebc6c5e8a62cd1df2d7a3e7473657e6c4",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.6.4",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.6.4/xz-5.6.4.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "sysv"
+        ],
+        "architectures": [
+          "arm"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "elf"
+        ],
+        "platforms": [
+          "linux"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:2ede74789406acdc493a91d89fd18b818650064b194e17b7254153a347c75a9c",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.6.4"
+      },
+      "path": "files/xz/5.6.4/linux/x86_64/liblzma.sig",
+      "sha256": "2ede74789406acdc493a91d89fd18b818650064b194e17b7254153a347c75a9c",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=linux-x86_64; source sha256=269e3f2e512cbd3314849982014dc199a7b2148cf5c91cedc6db629acdf5e09b; archive sha256=4d87507fb6ac3af8e63c7095c62677891c7b0e7639024db7b2ca962a920f6383",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.6.4",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.6.4/xz-5.6.4.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "sysv"
+        ],
+        "architectures": [
+          "x86"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "elf"
+        ],
+        "platforms": [
+          "linux"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:fb1ca2cd2446173a74906bc22b7c5140e94885731fdb383728dd99b97cbb8089",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.6.4"
+      },
+      "path": "files/xz/5.6.4/windows/arm64/liblzma.sig",
+      "sha256": "fb1ca2cd2446173a74906bc22b7c5140e94885731fdb383728dd99b97cbb8089",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=windows-arm64; source sha256=269e3f2e512cbd3314849982014dc199a7b2148cf5c91cedc6db629acdf5e09b; archive sha256=67d31328b271586c01f2ea8ca392ba726f9eee42d115e0aec8023199fa79c7bb",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.6.4",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.6.4/xz-5.6.4.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "msvc"
+        ],
+        "architectures": [
+          "arm"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "pe"
+        ],
+        "platforms": [
+          "windows"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:17705daff9c5d8b12848d550729763ad549de1868849056046ab0c4ffabc23f0",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.6.4"
+      },
+      "path": "files/xz/5.6.4/windows/x86_64/liblzma.sig",
+      "sha256": "17705daff9c5d8b12848d550729763ad549de1868849056046ab0c4ffabc23f0",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=windows-x86_64; source sha256=269e3f2e512cbd3314849982014dc199a7b2148cf5c91cedc6db629acdf5e09b; archive sha256=3ae7f18a1b6737185f6db85f7054cb85190d6a457e4cf1cf40d612e2f2dc43c3",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.6.4",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.6.4/xz-5.6.4.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "msvc"
+        ],
+        "architectures": [
+          "x86"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "pe"
+        ],
+        "platforms": [
+          "windows"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:6373196e04e5ad55db39a41d93ac43b604a7a282e4af868e338f46bc4ca366e1",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.8.0"
+      },
+      "path": "files/xz/5.8.0/linux/arm64/liblzma.sig",
+      "sha256": "6373196e04e5ad55db39a41d93ac43b604a7a282e4af868e338f46bc4ca366e1",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=linux-arm64; source sha256=b523c5e47d1490338c5121bdf2a6ecca2bcf0dce05a83ad40a830029cbe6679b; archive sha256=493d309668f8751e5b86935cc60f4b6d81f49d7c514763a46ab614029930adb5",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.8.0",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.8.0/xz-5.8.0.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "sysv"
+        ],
+        "architectures": [
+          "arm"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "elf"
+        ],
+        "platforms": [
+          "linux"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:3bbb959b0183649d63ccd4df57bb4101046a02e6d4c6e000455bcb7529231f39",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.8.0"
+      },
+      "path": "files/xz/5.8.0/linux/x86_64/liblzma.sig",
+      "sha256": "3bbb959b0183649d63ccd4df57bb4101046a02e6d4c6e000455bcb7529231f39",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=linux-x86_64; source sha256=b523c5e47d1490338c5121bdf2a6ecca2bcf0dce05a83ad40a830029cbe6679b; archive sha256=6c324d78c263f70e5b0e0bcd2a1e40c7ffc5b96db2b2bd756f1ea8b8186d58d9",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.8.0",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.8.0/xz-5.8.0.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "sysv"
+        ],
+        "architectures": [
+          "x86"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "elf"
+        ],
+        "platforms": [
+          "linux"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:4dff55b45f267ceacd08b454571317d5c3e83fc129f25252bdc3b809d51e2da2",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.8.0"
+      },
+      "path": "files/xz/5.8.0/windows/arm64/liblzma.sig",
+      "sha256": "4dff55b45f267ceacd08b454571317d5c3e83fc129f25252bdc3b809d51e2da2",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=windows-arm64; source sha256=b523c5e47d1490338c5121bdf2a6ecca2bcf0dce05a83ad40a830029cbe6679b; archive sha256=5dc2a6774517e7cd9b1d7e77912c1140ced804b8f4d44c864bd9eba2f52ec295",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.8.0",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.8.0/xz-5.8.0.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "msvc"
+        ],
+        "architectures": [
+          "arm"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "pe"
+        ],
+        "platforms": [
+          "windows"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:f47114e7e433c320de44f9f70b702bc07407637a7ff0a8cab56f7e4665fdb431",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.8.0"
+      },
+      "path": "files/xz/5.8.0/windows/x86_64/liblzma.sig",
+      "sha256": "f47114e7e433c320de44f9f70b702bc07407637a7ff0a8cab56f7e4665fdb431",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=windows-x86_64; source sha256=b523c5e47d1490338c5121bdf2a6ecca2bcf0dce05a83ad40a830029cbe6679b; archive sha256=3b18d8e2e00d2ded8b56cbb74967337a3b23e59979c81d2f3f0a9501ef4a3776",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.8.0",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.8.0/xz-5.8.0.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "msvc"
+        ],
+        "architectures": [
+          "x86"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "pe"
+        ],
+        "platforms": [
+          "windows"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:52f8c0e730f3c98399a441237a46fc0fdc670e2e05a6b4676213173f41ff4111",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.8.1"
+      },
+      "path": "files/xz/5.8.1/linux/arm64/liblzma.sig",
+      "sha256": "52f8c0e730f3c98399a441237a46fc0fdc670e2e05a6b4676213173f41ff4111",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=linux-arm64; source sha256=507825b599356c10dca1cd720c9d0d0c9d5400b9de300af00e4d1ea150795543; archive sha256=b4ed1c6f0b95c654213ffa036f867521a3f506fc9d7912327ff5eaa0224f8743",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.8.1",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.8.1/xz-5.8.1.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "sysv"
+        ],
+        "architectures": [
+          "arm"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "elf"
+        ],
+        "platforms": [
+          "linux"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:8f759a57b8b36212633742c9fad32a10430f797f9acfcddd4277a52abd9009af",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.8.1"
+      },
+      "path": "files/xz/5.8.1/linux/x86_64/liblzma.sig",
+      "sha256": "8f759a57b8b36212633742c9fad32a10430f797f9acfcddd4277a52abd9009af",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=linux-x86_64; source sha256=507825b599356c10dca1cd720c9d0d0c9d5400b9de300af00e4d1ea150795543; archive sha256=549b7d2fe516a32dfc79eb5aaff24da8164e158ffd33b8018e21ec01a520ba9b",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.8.1",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.8.1/xz-5.8.1.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "sysv"
+        ],
+        "architectures": [
+          "x86"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "elf"
+        ],
+        "platforms": [
+          "linux"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:11054d2652131156ff7475f77ec974b0dc5a76f4cc5845fd95ac84bb3ee7ba52",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.8.1"
+      },
+      "path": "files/xz/5.8.1/windows/arm64/liblzma.sig",
+      "sha256": "11054d2652131156ff7475f77ec974b0dc5a76f4cc5845fd95ac84bb3ee7ba52",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=windows-arm64; source sha256=507825b599356c10dca1cd720c9d0d0c9d5400b9de300af00e4d1ea150795543; archive sha256=a9c54a9c935d1fb9cbc46c6f07e873603f280a8f9bade25d176be6f436dd8d12",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.8.1",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.8.1/xz-5.8.1.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "msvc"
+        ],
+        "architectures": [
+          "arm"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "pe"
+        ],
+        "platforms": [
+          "windows"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:c688885bfea890365c0d41c3b4cabf67eac3860c569fc25c9b88f517faa0e183",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.8.1"
+      },
+      "path": "files/xz/5.8.1/windows/x86_64/liblzma.sig",
+      "sha256": "c688885bfea890365c0d41c3b4cabf67eac3860c569fc25c9b88f517faa0e183",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=windows-x86_64; source sha256=507825b599356c10dca1cd720c9d0d0c9d5400b9de300af00e4d1ea150795543; archive sha256=bd83e9600f16df2876d209a67463fed577284a502ad8d752554385d1cdec55f2",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.8.1",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.8.1/xz-5.8.1.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "msvc"
+        ],
+        "architectures": [
+          "x86"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "pe"
+        ],
+        "platforms": [
+          "windows"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:9823ccc35d9c7a6516c677bf935a1d94549f9fe6eafab8e860972ecf20ca8bd9",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.8.2"
+      },
+      "path": "files/xz/5.8.2/linux/arm64/liblzma.sig",
+      "sha256": "9823ccc35d9c7a6516c677bf935a1d94549f9fe6eafab8e860972ecf20ca8bd9",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=linux-arm64; source sha256=ce09c50a5962786b83e5da389c90dd2c15ecd0980a258dd01f70f9e7ce58a8f1; archive sha256=ace52455c1b0907f7e4a5a7c6dbc557996a035575c4479d80a7d3cabc088d900",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.8.2",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.8.2/xz-5.8.2.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "sysv"
+        ],
+        "architectures": [
+          "arm"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "elf"
+        ],
+        "platforms": [
+          "linux"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:6fd54a58e23c484c7b8028a5a19b5a3d5fcd5660e6db573e02ad253bcedd8c0c",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.8.2"
+      },
+      "path": "files/xz/5.8.2/linux/x86_64/liblzma.sig",
+      "sha256": "6fd54a58e23c484c7b8028a5a19b5a3d5fcd5660e6db573e02ad253bcedd8c0c",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=linux-x86_64; source sha256=ce09c50a5962786b83e5da389c90dd2c15ecd0980a258dd01f70f9e7ce58a8f1; archive sha256=2872860e7fd17170f9918f19ed88f092b02bac16bafe572a78e2a297fa138eaf",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.8.2",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.8.2/xz-5.8.2.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "sysv"
+        ],
+        "architectures": [
+          "x86"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "elf"
+        ],
+        "platforms": [
+          "linux"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:0640f8a8a2f4d39cbfc1b1eac0f2a9d20257702fe78c53353ebe6911d80346c4",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.8.2"
+      },
+      "path": "files/xz/5.8.2/windows/arm64/liblzma.sig",
+      "sha256": "0640f8a8a2f4d39cbfc1b1eac0f2a9d20257702fe78c53353ebe6911d80346c4",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=windows-arm64; source sha256=ce09c50a5962786b83e5da389c90dd2c15ecd0980a258dd01f70f9e7ce58a8f1; archive sha256=d6f2c209222f849d2bd9c0cd25b8b67609eb492df68f5fdbd78c16e81f6733ef",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.8.2",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.8.2/xz-5.8.2.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "msvc"
+        ],
+        "architectures": [
+          "arm"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "pe"
+        ],
+        "platforms": [
+          "windows"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:4c1454152cad827b6380ac42c3e8dbf8b4406055cae6d6c0919a73757f7ac508",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.8.2"
+      },
+      "path": "files/xz/5.8.2/windows/x86_64/liblzma.sig",
+      "sha256": "4c1454152cad827b6380ac42c3e8dbf8b4406055cae6d6c0919a73757f7ac508",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=windows-x86_64; source sha256=ce09c50a5962786b83e5da389c90dd2c15ecd0980a258dd01f70f9e7ce58a8f1; archive sha256=b9bb999211176833ac132c9ce1b6d8115e1fb8692f79367715ac57af30e57aa4",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.8.2",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.8.2/xz-5.8.2.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "msvc"
+        ],
+        "architectures": [
+          "x86"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "pe"
+        ],
+        "platforms": [
+          "windows"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:bcc51be984c68a12466b4223c343074c20365efc4da78a3bf34a41ee39ee60cf",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.8.3"
+      },
+      "path": "files/xz/5.8.3/linux/arm64/liblzma.sig",
+      "sha256": "bcc51be984c68a12466b4223c343074c20365efc4da78a3bf34a41ee39ee60cf",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=linux-arm64; source sha256=3d3a1b973af218114f4f889bbaa2f4c037deaae0c8e815eec381c3d546b974a0; archive sha256=7fed120fb6be2ac8cef074bd8dc9148b2e5b847e3a2794573436fa3b5e8be111",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.8.3",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.8.3/xz-5.8.3.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "sysv"
+        ],
+        "architectures": [
+          "arm"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "elf"
+        ],
+        "platforms": [
+          "linux"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:b43c27a14c19f9be414f9438d0cb23d1fed7f79693dac5704731f51ad30c9840",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.8.3"
+      },
+      "path": "files/xz/5.8.3/linux/x86_64/liblzma.sig",
+      "sha256": "b43c27a14c19f9be414f9438d0cb23d1fed7f79693dac5704731f51ad30c9840",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=linux-x86_64; source sha256=3d3a1b973af218114f4f889bbaa2f4c037deaae0c8e815eec381c3d546b974a0; archive sha256=954b67a91c0c4bf9964fff701126bfa66bdeff0d323ad1589e0614ab9825c2c6",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.8.3",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.8.3/xz-5.8.3.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "sysv"
+        ],
+        "architectures": [
+          "x86"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "elf"
+        ],
+        "platforms": [
+          "linux"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:bc908f30ee3878200ab619403637e73337f2ae821f361c800422579c36d96a85",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.8.3"
+      },
+      "path": "files/xz/5.8.3/windows/arm64/liblzma.sig",
+      "sha256": "bc908f30ee3878200ab619403637e73337f2ae821f361c800422579c36d96a85",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=windows-arm64; source sha256=3d3a1b973af218114f4f889bbaa2f4c037deaae0c8e815eec381c3d546b974a0; archive sha256=4f9d91f67554374fa5bd2f6a40855144738b34dbab83ffc1c61b7b2f7d331fee",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.8.3",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.8.3/xz-5.8.3.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "msvc"
+        ],
+        "architectures": [
+          "arm"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "pe"
+        ],
+        "platforms": [
+          "windows"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:fdef93097ff817f865eaa9d5b80f8d1ee62e92cf4f7215702b001447bd433da7",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.8.3"
+      },
+      "path": "files/xz/5.8.3/windows/x86_64/liblzma.sig",
+      "sha256": "fdef93097ff817f865eaa9d5b80f8d1ee62e92cf4f7215702b001447bd433da7",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=windows-x86_64; source sha256=3d3a1b973af218114f4f889bbaa2f4c037deaae0c8e815eec381c3d546b974a0; archive sha256=c9a65585438a3bbe915cb2ec2191230aff840e1ffaa56276104a4950df0411f7",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.8.3",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.8.3/xz-5.8.3.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "msvc"
+        ],
+        "architectures": [
+          "x86"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "pe"
+        ],
+        "platforms": [
+          "windows"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:319e55e30f4273f5864d3b8260ccf3aedcfeaea0f09b9816a0bda67bc2695d18",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.8.4"
+      },
+      "path": "files/xz/5.8.4/linux/arm64/liblzma.sig",
+      "sha256": "319e55e30f4273f5864d3b8260ccf3aedcfeaea0f09b9816a0bda67bc2695d18",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=linux-arm64; source sha256=0014c7886930454fe8bd4228665b51af55eeae560ea135c9c4cd33f55b2591d9; archive sha256=b1b1aaae484e1cfbcd4b58400613ef949b92009fe3069e7ca2e17c5e2f1e8457",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.8.4",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.8.4/xz-5.8.4.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "sysv"
+        ],
+        "architectures": [
+          "arm"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "elf"
+        ],
+        "platforms": [
+          "linux"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:cbd492f4525ce4ef7f0948f856a72902e411253104ff16db973d37fb5d72f8d6",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.8.4"
+      },
+      "path": "files/xz/5.8.4/linux/x86_64/liblzma.sig",
+      "sha256": "cbd492f4525ce4ef7f0948f856a72902e411253104ff16db973d37fb5d72f8d6",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=linux-x86_64; source sha256=0014c7886930454fe8bd4228665b51af55eeae560ea135c9c4cd33f55b2591d9; archive sha256=59d1ff62a5b08d0194f18870f2ee43fca11976ded74c318a41a2290b3fb20137",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.8.4",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.8.4/xz-5.8.4.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "sysv"
+        ],
+        "architectures": [
+          "x86"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "elf"
+        ],
+        "platforms": [
+          "linux"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:c8fdaf0e52894a73060261265722c570fb5b4afe9e402404e6bc7d280b30d921",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.8.4"
+      },
+      "path": "files/xz/5.8.4/windows/arm64/liblzma.sig",
+      "sha256": "c8fdaf0e52894a73060261265722c570fb5b4afe9e402404e6bc7d280b30d921",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=windows-arm64; source sha256=0014c7886930454fe8bd4228665b51af55eeae560ea135c9c4cd33f55b2591d9; archive sha256=f1f3683bd34a5647e1738fc951cec24cb3cf1d96aa57156eb4f8f091310a8d9c",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.8.4",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.8.4/xz-5.8.4.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "msvc"
+        ],
+        "architectures": [
+          "arm"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "pe"
+        ],
+        "platforms": [
+          "windows"
+        ]
+      }
+    },
+    {
+      "id": "zig-0.13.0:37104501f03e670a38c07e14d9f71a7d93868dc491c4850ea66ba11f8cca03fe",
+      "library": {
+        "artifact": "liblzma.a",
+        "family": "xz",
+        "string_markers": [
+          "liblzma",
+          "LZMA"
+        ],
+        "symbol_markers": [
+          "lzma_stream_encoder",
+          "lzma_auto_decoder"
+        ],
+        "target_scope": "portable",
+        "version": "5.8.4"
+      },
+      "path": "files/xz/5.8.4/windows/x86_64/liblzma.sig",
+      "sha256": "37104501f03e670a38c07e14d9f71a7d93868dc491c4850ea66ba11f8cca03fe",
+      "source": {
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=windows-x86_64; source sha256=0014c7886930454fe8bd4228665b51af55eeae560ea135c9c4cd33f55b2591d9; archive sha256=845bf6961e11b3e186118a616db18004112a4c3f860b9782f24399c547d95bc8",
+        "license": "0BSD and Public Domain",
+        "name": "XZ Utils",
+        "revision": "v5.8.4",
+        "url": "https://github.com/tukaani-project/xz/releases/download/v5.8.4/xz-5.8.4.tar.gz"
+      },
+      "target": {
+        "abis": [
+          "msvc"
+        ],
+        "architectures": [
+          "x86"
+        ],
+        "bitnesses": [
+          64
+        ],
+        "file_formats": [
+          "pe"
+        ],
+        "platforms": [
+          "windows"
+        ]
+      }
+    },
+    {
       "id": "zig-0.13.0:9eb3a08cdb26f24efb27393ad36d0de7143589ec792b7feb8e36824c80c8c7cf",
       "library": {
         "artifact": "libyyjson.a",
