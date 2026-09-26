@@ -55,3 +55,6 @@ note/
 meeting/
 # Phase-2 thesis (separate project, not distributed)
 thesis/
+
+# Thesis report (kept in its own repository, tien0246/vDentify-report)
+report/
