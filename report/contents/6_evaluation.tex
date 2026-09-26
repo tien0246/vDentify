@@ -69,7 +69,7 @@ The analysis receives the stripped binary pair, not source files, patches, chall
 \subsection{Artifact Availability and Reproducibility}
 \label{sec:eval_artifacts}
 
-The source code, benchmark manifest, and this report are kept in the private repository \url{https://github.com/tien0246/vDentify}, and access is granted to examiners on request. Commit \texttt{COMMITSHA}, tagged \texttt{thesis-results}, contains the code and benchmark manifest behind the results in this chapter. The manifest in \texttt{src/vdentify/benchmark/pinned\_cases.py} pins the 29 Linux cases, including each challenge commit and patch hash, and the Windows variants are derived from it. Run outputs and built binaries are not in the repository.
+The source code, benchmark manifest, and this report are kept in the private repository \url{https://github.com/tien0246/vDentify}, and access is granted to examiners on request. Commit \texttt{b6d9500}, tagged \texttt{thesis-results}, contains the code and benchmark manifest behind the results in this chapter. The manifest in \texttt{src/vdentify/benchmark/pinned\_cases.py} pins the 29 Linux cases, including each challenge commit and patch hash, and the Windows variants are derived from it. Run outputs and built binaries are not in the repository.
 
 A reproduction needs Docker, Python 3.12 or later with uv, and a model endpoint set in the environment file. \autoref{lst:repro} builds, runs, and scores one benchmark case, \texttt{curl-001}. The expected result is a report that names the patched function with a classification in the expected \ac{CWE} family, although model sampling can change the exact output.
 
