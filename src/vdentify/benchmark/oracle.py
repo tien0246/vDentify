@@ -565,6 +565,10 @@ def _rows_for_program(program) -> list[LineRow]:
     Rows are grouped into sequences terminated by ``end_sequence``. A sequence
     boundary caps the last row's extent, so an extent never spans two
     discontiguous code regions.
+
+    A line-0 row marks code the compiler attributes to no source line (Clang
+    emits them for spills and branch glue). It still ends the preceding row's
+    extent, but it resolves no line and is not returned.
     """
     rows: list[LineRow] = []
     sequence: list[tuple[int, str, int]] = []
@@ -572,7 +576,7 @@ def _rows_for_program(program) -> list[LineRow]:
     def close(end_address: int) -> None:
         for index, (address, source, line) in enumerate(sequence):
             extent_end = sequence[index + 1][0] if index + 1 < len(sequence) else end_address
-            if extent_end >= address and source:
+            if extent_end >= address and source and line > 0:
                 # A zero-extent row is retained. Several rows commonly share one
                 # address at -O2 -- consecutive statements, discriminators, an
                 # is_stmt change -- and dropping the earlier ones would turn a

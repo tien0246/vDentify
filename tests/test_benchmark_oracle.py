@@ -188,6 +188,33 @@ def test_every_produced_range_is_non_empty() -> None:
     assert all(entry.end > entry.start for entry in ranges)
 
 
+def test_line_zero_rows_end_an_extent_but_resolve_no_line() -> None:
+    from types import SimpleNamespace
+
+    from vdentify.benchmark.oracle import _rows_for_program
+
+    def entry(address: int, line: int, *, end: bool = False) -> SimpleNamespace:
+        state = SimpleNamespace(address=address, file=0, line=line, end_sequence=end)
+        return SimpleNamespace(state=state)
+
+    program = SimpleNamespace(
+        header={"version": 5, "file_entry": [SimpleNamespace(name=b"/src/t.c", dir_index=0)]},
+        get_entries=lambda: [
+            entry(0x10, 9),
+            entry(0x12, 0),
+            entry(0x17, 10),
+            entry(0x20, 0, end=True),
+        ],
+    )
+
+    rows = _rows_for_program(program)
+
+    assert [(row.address, row.end_address, row.line) for row in rows] == [
+        (0x10, 0x12, 9),
+        (0x17, 0x20, 10),
+    ]
+
+
 def test_address_range_reports_its_size() -> None:
     assert AddressRange(start=0x10, end=0x18).size == 8
 
@@ -286,10 +313,18 @@ requires_elf_toolchain = pytest.mark.skipif(
     reason="needs a Linux toolchain that emits ELF with DWARF",
 )
 
+# GCC and Clang lay out -O2 line tables differently: GCC stacks several rows on
+# one address, while Clang emits line-0 rows instead. Tests about one layout
+# name the compiler that produces it.
+requires_linux_gcc = pytest.mark.skipif(
+    sys.platform != "linux" or shutil.which("gcc") is None,
+    reason="needs GCC emitting ELF with DWARF",
+)
 
-def _build(source: str, directory: Path, name: str) -> Path:
+
+def _build(source: str, directory: Path, name: str, compiler: str | None = None) -> Path:
     """Compile ``source`` as target.c into an unstripped ELF with debug info."""
-    compiler = _compiler()
+    compiler = compiler or _compiler()
     assert compiler is not None
     directory.mkdir(parents=True, exist_ok=True)
     source_path = directory / "target.c"
@@ -339,10 +374,12 @@ def test_line_rows_have_well_formed_extents(built_pair) -> None:
     assert any(row.source.endswith("target.c") for row in rows)
 
 
-@requires_elf_toolchain
-def test_zero_extent_rows_are_present_in_real_optimized_output(built_pair) -> None:
-    """Confirms the retention rule matters against a real -O2 -g build."""
-    before, _ = built_pair
+@requires_linux_gcc
+def test_zero_extent_rows_are_present_in_real_optimized_output(tmp_path: Path) -> None:
+    """Confirms the retention rule matters against a real GCC -O2 -g build."""
+    gcc = shutil.which("gcc")
+    assert gcc is not None
+    before = _build(BEFORE_SOURCE, tmp_path, "target", gcc)
     rows = read_line_rows(before)
     assert any(row.end_address == row.address for row in rows)
 
