@@ -20,7 +20,11 @@ jobs:
         python-version: ["3.12"]
 
     steps:
+      # The whitespace check diffs against the parent or the PR base, which a
+      # depth-1 checkout does not contain.
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       # Every Makefile target runs through `uv run`, so installing with pip left
       # CI resolving dependencies a second way and ignoring uv.lock entirely.
