@@ -1,0 +1,3 @@
+[submodule "report"]
+	path = report
+	url = https://github.com/tien0246/vDentify-report.git
