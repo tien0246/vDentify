@@ -243,7 +243,9 @@ locations, PoVs, sanitizer output, CVEs, or advisories.
 The unit is a `(challenge, vulnerability, harness)` binary pair. Vulnerable
 source is patched with the official AIxCC `good_patch`; delta challenges without
 declared vulnerabilities provide negative controls by comparing the delta with
-its base. Both sides are built through the challenge's pinned OSS-Fuzz tooling
+its base. The default pinned manifest contains vulnerability cases only;
+negative controls appear only in the synced case set
+(`VDENTIFY_BENCHMARK_ALL_CASES=1`). Both sides are built through the challenge's pinned OSS-Fuzz tooling
 using its default compiler, fuzzing engine, and sanitizer configuration. The
 oracle is derived from unstripped binaries and remains outside the agent
 workspace.

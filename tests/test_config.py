@@ -423,7 +423,7 @@ class TestAppConfig:
         assert cfg.agent_max_iterations == 10
         assert cfg.agent_verbose is True
         assert cfg.candidate_function_count == 10
-        assert cfg.candidate_concurrency == 1
+        assert cfg.candidate_concurrency == 5
         assert cfg.benchmark_concurrency == 1
         assert cfg.benchmark_mcp_base_port == 18891
 

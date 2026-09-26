@@ -66,6 +66,7 @@ packages = ["src/vdentify"]
 # that walk succeed on the first step.
 [tool.hatch.build.targets.wheel.force-include]
 "knowledge" = "vdentify/knowledge"
+"src/vdentify/benchmark/windows/compat/strndup.h" = "vdentify/benchmark/windows/compat/strndup.h"
 
 [tool.black]
 line-length = 100

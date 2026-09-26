@@ -1025,8 +1025,9 @@ def run_analysis(
                 create_candidate_classification_crew(
                     candidate,
                     investigation,
-                cwe_reference,
-            )
+                    cwe_reference,
+                    reviewer_note,
+                )
             )
             classification_scope_id = (
                 observer.scope_id(candidate.candidate_id, "classification")

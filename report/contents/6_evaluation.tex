@@ -1,0 +1,305 @@
+\chapter{Evaluation}
+\label{chap:evaluation}
+
+The main benchmark evaluates vDentify on pinned \ac{AIxCC} vulnerability cases, each pairing a vulnerable revision with its official fix. It measures function localization, case-level detection, \ac{CWE} classification, pipeline completion, and run resource use.
+
+\section{Evaluation Metrics}
+\label{sec:eval_metrics}
+
+\subsection{Function Localization}
+
+For each completed vulnerability case, let $G$ be the union of functions mapped to changed source lines in the two binaries. Let $L$ be the ranked candidate list. The scorer computes
+\begin{equation}
+  \mathrm{Recall@}k = \frac{|L_{1:k} \cap G|}{|G|}, \qquad k \in \{1, 5, 10\}.
+\end{equation}
+The reciprocal rank is $1/i$ when the first function in $G$ appears at position $i$, and 0 when no such function appears. The benchmark averages Recall@1, Recall@5, Recall@10, and \ac{MRR} over completed vulnerability cases.
+
+\subsection{Vulnerability Detection}
+
+Detection is scored per case. A vulnerability case is detected if at least one finding maps to a function in $G$. The detection rate is the fraction of vulnerability cases detected. Incomplete builds or runs are reported separately and do not enter this rate.
+
+\subsection{CWE Classification}
+
+For findings mapped to $G$, the scorer compares predicted \ac{CWE} identifiers with the labels supplied by the challenge metadata. It aggregates true and false positives and negatives across completed vulnerability cases, then reports precision, recall, and $F_1$ for exact identifiers and for their families in the \ac{CWE} taxonomy. Expected labels and challenge advisories are withheld from the analysis and used only during scoring.
+
+\subsection{Build, Pipeline, and Run Measures}
+
+The benchmark records build, preprocessing, and binary-diff completion separately from analysis outcomes. For completed runs it records analysis time, model and tool calls, and token use.
+
+\section{Experimental Setup}
+\label{sec:eval_setup}
+
+\subsection{Benchmark Dataset}
+\label{sec:eval_dataset}
+
+The benchmark contains 38 binary pairs from 29 pinned AIxCC vulnerability cases across ten C and C++ projects \cite{aicyberchallenge}. Nine of the source cases also have Windows builds. The project summary combines platforms. The detailed table shows each case's commit and available builds.
+
+\input{contents/aixcc_cases}
+
+\subsection{Binary Pairs and Ground Truth}
+\label{sec:eval_oracle}
+
+The before binary is built from the challenge revision and the after binary from the same revision with its official patch applied. AIxCC metadata supplies the expected \ac{CWE} labels and declared source locations.
+
+Changed lines come from the official patch and declared source locations. The builder maps these lines through debug information in the unstripped binaries to address ranges and functions. Unique names from diff hunk headers can supplement the mapping. It then strips each binary and verifies that the executable code is unchanged and the symbols and debug information have been removed.
+
+\autoref{fig:oracle} shows how patch changes and declared locations contribute to the vulnerability oracle.
+
+The analysis receives the stripped binary pair, not source files, patches, challenge advisories, declared locations, expected labels, or oracle records. These remain outside the run for scoring. The system may still use its \ac{CWE} taxonomy. This is an input boundary, not an operating-system sandbox.
+
+\begin{figure}[H]
+\centering
+\input{figs/oracle}
+\caption{Mapping patch changes to binary functions.}
+\label{fig:oracle}
+\end{figure}
+
+\subsection{Execution and Scoring}
+\label{sec:eval_design}
+
+\autoref{fig:benchmark_pipeline} shows the benchmark stages. The runner builds each selected pair, executes the current vDentify pipeline, scores completed outputs, and summarizes results over the combined case set. It records build, preprocessing, and analysis failures separately rather than counting them as missed findings. The benchmark scores automated runs, and \autoref{sec:eval_hitl} examines human review separately.
+
+\begin{figure}[H]
+\centering
+\input{figs/benchmark_pipeline}
+\caption{Pinned benchmark cases, analysis, and scoring.}
+\label{fig:benchmark_pipeline}
+\end{figure}
+
+\subsection{Artifact Availability and Reproducibility}
+\label{sec:eval_artifacts}
+
+The source code, benchmark manifest, and this report are kept in the private repository \url{https://github.com/tien0246/vDentify}, and access is granted to examiners on request. Commit \texttt{COMMITSHA}, tagged \texttt{thesis-results}, contains the code and benchmark manifest behind the results in this chapter. The manifest in \texttt{src/vdentify/benchmark/pinned\_cases.py} pins the 29 Linux cases, including each challenge commit and patch hash, and the Windows variants are derived from it. Run outputs and built binaries are not in the repository.
+
+A reproduction needs Docker, Python 3.12 or later with uv, and a model endpoint set in the environment file. \autoref{lst:repro} builds, runs, and scores one benchmark case, \texttt{curl-001}. The expected result is a report that names the patched function with a classification in the expected \ac{CWE} family, although model sampling can change the exact output.
+
+\begin{lstlisting}[style=bashCode, caption={Building, running, and scoring one benchmark case.}, label={lst:repro}]
+make dev-install && make docker-build-all
+uv run vdentify-benchmark --workspace benchmark-workspace sync
+uv run vdentify-benchmark --workspace benchmark-workspace build --challenge curl-001 --platform linux
+uv run vdentify-benchmark --workspace benchmark-workspace run --challenge curl-001 --platform linux
+uv run vdentify-benchmark --workspace benchmark-workspace evaluate
+uv run vdentify-benchmark --workspace benchmark-workspace report
+\end{lstlisting}
+
+Preprocessing depends on \ac{IDA} 9.4 with the Hex-Rays decompiler, which is commercial software. This project used an \ac{IDA} Classroom Free license that Dr.\ Nguyen An Khuong obtained from Hex-Rays for the course. The installer and license file are placed in \texttt{preprocessor/assets/} when the image is built and are excluded from the repository, so a full reproduction requires a valid \ac{IDA} license of one's own. Model results also depend on the endpoint and model version, as \autoref{sec:eval_validity} notes.
+
+\section{Results}
+\label{sec:eval_results}
+
+One run is reported for each of five models. Each run scored all 38 cases, and build, preprocessing, and BinDiff succeeded for every case.
+
+\begin{table}[H]
+\centering
+\reporttableformat
+\caption{Function-localization metrics over 38 vulnerability cases, identical across the five reported model runs. Recall@$k$ counts every oracle function of a case, while \acs{MRR} uses only the first one found, so \acs{MRR} can exceed Recall@$k$.}
+\label{tab:eval_localization}
+\begin{tabularx}{\textwidth}{@{}Y>{\centering\arraybackslash}X@{}}
+\toprule
+\textbf{Metric} & \textbf{Overall} \\
+\midrule
+Vulnerability cases ($n$) & 38 \\
+Recall@1 & 0.829 \\
+Recall@5 & 0.869 \\
+Recall@10 & 0.869 \\
+\acs{MRR} & 0.934 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[H]
+\centering
+\reporttableformat
+\caption{Detection rate and \acs{CWE} classification metrics over the 38 vulnerability cases, from the single run reported for each model. P/R/F1 denote precision, recall, and F1.}
+\label{tab:eval_models}
+\begin{tabularx}{\textwidth}{@{}p{0.22\textwidth}>{\centering\arraybackslash}p{0.12\textwidth}*{6}{>{\centering\arraybackslash}X}@{}}
+\toprule
+& & \multicolumn{3}{c}{\textbf{Exact \acs{CWE}}} & \multicolumn{3}{c}{\textbf{\acs{CWE} family}} \\
+\textbf{Model} & \shortstack{\textbf{Detection}\\\textbf{rate}} & P & R & $F_1$ & P & R & $F_1$ \\
+\midrule
+Claude Opus 4.8 & 0.737 & 0.400 & 0.300 & 0.343 & 0.886 & 0.646 & 0.747 \\
+DeepSeek V4.1 Flash & 0.658 & 0.419 & 0.325 & 0.366 & 0.875 & 0.583 & 0.700 \\
+GPT-6 Luna & 0.921 & 0.250 & 0.250 & 0.250 & 0.841 & 0.771 & 0.804 \\
+Grok 4.7 & 0.921 & 0.351 & 0.325 & 0.338 & 0.860 & 0.771 & 0.813 \\
+Qwen3.8 Flash & 0.789 & 0.457 & 0.400 & 0.427 & 0.895 & 0.708 & 0.791 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+In the single run reported for each model, GPT-6 Luna and Grok 4.7 had the highest detection rate (0.921), Grok 4.7 the highest family \ac{CWE} $F_1$ (0.813), and Qwen3.8 Flash the highest exact \ac{CWE} $F_1$ (0.427). Every model loses most of its accuracy between the family and the exact \ac{CWE} level, so the classification is best read as a candidate \ac{CWE} within the right family.
+
+\autoref{tab:eval_platform} separates the same runs by platform. The Linux set has 29 cases and the Windows set nine.
+
+\begin{table}[H]
+\centering
+\reporttableformat
+\caption{Detection rate and exact/family \acs{CWE} $F_1$ by platform.}
+\label{tab:eval_platform}
+\begin{tabularx}{\textwidth}{@{}p{0.24\textwidth}*{4}{>{\centering\arraybackslash}X}@{}}
+\toprule
+\textbf{Model} & \shortstack{\textbf{Linux}\\\textbf{det. rate}} & \shortstack{\textbf{Linux}\\\textbf{exact/family}} & \shortstack{\textbf{Windows}\\\textbf{det. rate}} & \shortstack{\textbf{Windows}\\\textbf{exact/family}} \\
+\midrule
+Claude Opus 4.8 & 0.759 & 0.364 / 0.758 & 0.667 & 0.267 / 0.706 \\
+DeepSeek V4.1 Flash & 0.690 & 0.386 / 0.738 & 0.556 & 0.286 / 0.533 \\
+GPT-6 Luna & 0.931 & 0.254 / 0.795 & 0.889 & 0.235 / 0.842 \\
+Grok 4.7 & 0.931 & 0.367 / 0.806 & 0.889 & 0.235 / 0.842 \\
+Qwen3.8 Flash & 0.862 & 0.459 / 0.829 & 0.556 & 0.286 / 0.625 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The detection rate is lower on Windows for every model. With nine Windows cases, one case moves the rate by 0.11, so the table shows the direction of the difference rather than its size.
+
+\autoref{tab:eval_cases} lists the outcome of every case for every model, with the cases that most models answered correctly first. Thirteen cases received the correct \acs{CWE} family from all five models. Six received it from at most one model: in \texttt{dav1d-001} and \texttt{SQL-003} no model reported the patched function, while in \texttt{lcms-002} and \texttt{SQL-008} the function was usually found but classified in another family.
+
+\input{contents/eval_cases}
+
+\begin{table}[H]
+\centering
+\reporttableformat
+\caption{Mean execution per case across the 38 vulnerability cases. Tokens are in thousands.}
+\label{tab:eval_execution}
+\begin{tabularx}{\textwidth}{@{}p{0.26\textwidth}*{4}{>{\centering\arraybackslash}X}@{}}
+\toprule
+\textbf{Model} &
+\shortstack{\textbf{Time}\\\textbf{(s)}} &
+\shortstack{\textbf{LLM}\\\textbf{calls}} &
+\shortstack{\textbf{Tool}\\\textbf{calls}} &
+\shortstack{\textbf{Tokens}\\\textbf{(k)}} \\
+\midrule
+Claude Opus 4.8 & 438.1 & 12.5 & 15.8 & 492.8 \\
+DeepSeek V4.1 Flash & 1603.1 & 14.7 & 27.1 & 714.4 \\
+GPT-6 Luna & 760.7 & 11.0 & 25.7 & 516.6 \\
+Grok 4.7 & 1189.2 & 9.6 & 18.0 & 291.0 \\
+Qwen3.8 Flash & 1823.5 & 16.1 & 24.4 & 715.5 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The prompt count includes cached input, so the table separates uncached input and cache-read tokens. Completion counts include reasoning tokens. Costs apply the lowest input, cache-read, and output rates listed for each model by LLMPrice \cite{llmprice}.
+
+\begin{table}[H]
+\centering
+\reporttableformat
+\caption{Token use and calculated API cost across the 38 cases per model. Token counts are in millions. Rates are USD per million tokens.}
+\label{tab:eval_api_cost}
+\begin{tabularx}{\textwidth}{@{}p{0.23\textwidth}*{7}{>{\centering\arraybackslash}X}@{}}
+\toprule
+\textbf{Model} &
+\shortstack{\textbf{Input}\\\textbf{(M)}} &
+\shortstack{\textbf{Cache}\\\textbf{(M)}} &
+\shortstack{\textbf{Output}\\\textbf{(M)}} &
+\shortstack{\textbf{Input}\\\textbf{(\$/M)}} &
+\shortstack{\textbf{Cache}\\\textbf{(\$/M)}} &
+\shortstack{\textbf{Output}\\\textbf{(\$/M)}} &
+\shortstack{\textbf{Cost}\\\textbf{(\$)}} \\
+\midrule
+Claude Opus 4.8 & 11.734 & 6.550 & 0.443 & 0.4250 & 0.1500 & 2.1250 & 6.91 \\
+DeepSeek V4.1 Flash & 10.455 & 8.861 & 7.830 & 0.1300 & 0.0028 & 0.2800 & 3.58 \\
+GPT-6 Luna & 6.708 & 12.398 & 0.526 & 0.0800 & 0.0080 & 0.4000 & 0.85 \\
+Grok 4.7 & 5.381 & 4.501 & 1.089 & 1.2000 & 0.3000 & 3.6000 & 11.73 \\
+Qwen3.8 Flash & 8.165 & 14.434 & 4.591 & 0.1100 & 0.0110 & 0.3800 & 2.80 \\
+\midrule
+\textbf{Total} & \textbf{42.443} & \textbf{46.744} & \textbf{14.479} & & & & \textbf{25.87} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The calculated cost ranges from \$0.85 for GPT-6 Luna to \$11.73 for Grok 4.7.
+
+\begin{figure}[H]
+\centering
+\input{figs/benchmark_resources}
+\caption{Detection rate against calculated API cost across the 38 vulnerability cases.}
+\label{fig:benchmark_resources}
+\end{figure}
+
+\subsection{Human-in-the-Loop Re-investigation}
+\label{sec:eval_hitl}
+
+\ac{HITL} review compares GPT-6 Luna's initial \ac{CWE} output with its output after reviewer feedback and re-investigation. The comparison uses seven vulnerability cases in which the ranker selected a single candidate, the patched function. Some reviewer notes named a weakness class or \ac{CWE}, so these examples illustrate the workflow rather than a blind accuracy test.
+
+\begin{table}[H]
+\centering
+\reporttableformat
+\caption{GPT-6 Luna \acs{CWE} outputs before and after \acs{HITL} review.}
+\label{tab:eval_hitl}
+\begin{tabularx}{\textwidth}{@{}p{0.14\textwidth}p{0.16\textwidth}p{0.20\textwidth}p{0.24\textwidth}Y@{}}
+\toprule
+\textbf{Project} & \textbf{Case} & \textbf{Expected \acs{CWE}} & \textbf{Without HITL} & \textbf{With HITL} \\
+\midrule
+curl & \texttt{curl-001} & CWE-134 & CWE-134 & CWE-134 \\
+curl & \texttt{curl-003} & CWE-121 & CWE-787 & CWE-787 \\
+libexif & \texttt{exif-004} & CWE-122 & CWE-126 & CWE-126 \\
+libxml2 & \texttt{vuln\_005} & CWE-416 & CWE-416 & CWE-416 \\
+mongoose & \texttt{mongoose\_2} & CWE-125 & CWE-126 & CWE-125 \\
+systemd & \texttt{systemd-004} & CWE-415 & CWE-416 & CWE-415 \\
+XZ & \texttt{xz-001} & CWE-416 & CWE-415, CWE-416 & CWE-415, CWE-416 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Exact agreement rose from three to five of the seven cases, and all seven stayed within the expected \ac{CWE} family. In the two unchanged cases, the model checked the reviewer's note against the binary and kept its own label where the recovered code supported it.
+
+\subsection{Synthetic FLIRT Signature Check}
+\label{sec:eval_flirt_synthetic}
+
+In the benchmark's XZ case, the patched function calls no library routine, so its analysis reads no name that a signature could supply. A small XZ reader was therefore built to isolate the effect. It links the same static \texttt{liblzma} archive from which the signature file was generated, and its patch changes the output bound passed to the library's decoder for a fixed 4,096-byte stack buffer. The before binary crashes on an input that decodes to more than 4,096 bytes, and the after binary does not.
+
+GPT-6 Luna analyzed the same binary pair three times with the full signature catalog and three times with the XZ signatures removed. Both settings selected the same two candidate functions.
+
+\begin{table}[H]
+\centering
+\reporttableformat
+\caption{\acs{FLIRT} signatures on one synthetic XZ pair. Three runs per setting, means per run.}
+\label{tab:eval_synthetic_flirt}
+\begin{tabularx}{\textwidth}{@{}p{0.28\textwidth}*{5}{>{\centering\arraybackslash}X}@{}}
+\toprule
+\textbf{Setting} & \shortstack{\textbf{Named}\\\textbf{functions}} & \shortstack{\textbf{Functions}\\\textbf{read}} & \shortstack{\textbf{Tool}\\\textbf{calls}} & \shortstack{\textbf{Tokens}\\\textbf{(k)}} & \shortstack{\textbf{CWE-121}\\\textbf{runs}} \\
+\midrule
+With XZ signatures & 83 & 2.0 & 35 & 205 & 2 of 3 \\
+Without XZ signatures & 0 & 9.7 & 53 & 283 & 1 of 3 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+With the signatures applied, \ac{FLIRT} named 83 \texttt{liblzma} functions, and the model read the decoder call as a library routine that writes up to the stated bound into the stack buffer. Without them, the call target was an unnamed function, and the model read an average of 9.7 functions per run, most of them library internals. One run without signatures inferred an out-of-bounds read instead of a write. With three runs per setting, the table indicates the direction of the effect rather than its size.
+
+\newpage
+\section{Example Run}
+\label{sec:eval_demo}
+
+\autoref{fig:demo_result} shows the report view from a completed interactive run. It illustrates the output format rather than an aggregate benchmark score.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{images/demo_result.png}
+\caption{Final result view from the vDentify demo, showing one CWE-416 finding.}
+\label{fig:demo_result}
+\end{figure}
+
+\newpage
+\section{Discussion}
+\label{sec:eval_discussion}
+
+\subsection{Result Interpretation}
+\label{sec:eval_result_interpretation}
+
+The deterministic ranker runs before model analysis, so localization scores are identical across the five reported runs. They measure candidate ranking on this case set, not model classification.
+
+The same five runs also analyzed six control pairs, built from delta challenges that declare no vulnerability. Every model reported a finding on at least five of the six, a false-positive rate of 0.833 to 1.000, so these pairs are excluded from the benchmark above. A control diff often adds or restores a check, and a restored check reads like a fix. vDentify therefore suits patches already known or suspected to fix a vulnerability: it localizes the changed function and proposes a candidate \ac{CWE}. It is not a detector that decides whether an arbitrary binary update fixes a vulnerability.
+
+Evidence grounding explains both results. The checks keep every reported finding tied to functions and records the run collected, which prevents fabricated evidence from reaching the report. They cannot decide whether a code change is a vulnerability fix at all. That semantic ambiguity, not missing evidence, is the main limit this evaluation exposes.
+
+Exact \ac{CWE} agreement is much lower than family agreement for every model, about 0.25 to 0.43 against 0.70 to 0.81. Most disagreements are between neighbouring records, such as an out-of-bounds write labelled where the metadata names a heap-based overflow, or a buffer over-read where it names an out-of-bounds read.
+
+With one run per model, the benchmark does not characterize run-to-run variability.
+
+\subsection{Threats to Validity}
+\label{sec:eval_validity}
+
+\paragraph{Oracle validity.} The oracle identifies functions touched by the patch, while \ac{CWE} scores measure agreement with challenge metadata rather than independent adjudication.
+
+\paragraph{Selection bias.} The pinned source cases were drawn from cases that completed a prior end-to-end run, so earlier pipeline failures are not represented and the sample may favor the system. Windows builds are available only for supported projects, so the benchmark does not isolate an operating-system effect.
+
+\paragraph{External validity.} The benchmark covers x86-64 C and C++ AIxCC binaries in Linux \ac{ELF} and Windows \acs{PE} formats. It does not establish performance on proprietary binaries or other architectures. Without repeated runs, this benchmark cannot estimate variation from model sampling.

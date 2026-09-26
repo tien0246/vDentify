@@ -59,8 +59,8 @@ const lattePalette: ThemePalette = {
   surfaceRaised: "#ccd0da",
   border: "#acb0be",
   borderFocus: "#8839ef",
-  text: "#4c4f69",
-  textMuted: "#6c6f85",
+  text: "#000000",
+  textMuted: "#3c3f52",
   accent: "#8839ef",
   accentText: "#eff1f5",
   success: "#40a02b",
@@ -71,8 +71,13 @@ const lattePalette: ThemePalette = {
   disabled: "#9ca0b0",
 }
 
-const [themeMode, setThemeMode] = createSignal<ThemeMode>("dark")
-const [theme, setTheme] = createStore<ThemePalette>({ ...macchiatoPalette })
+// VDENTIFY_TUI_THEME=light opens the dashboard in light mode; anything else
+// keeps the dark default.
+const initialMode: ThemeMode = process.env.VDENTIFY_TUI_THEME === "light" ? "light" : "dark"
+const [themeMode, setThemeMode] = createSignal<ThemeMode>(initialMode)
+const [theme, setTheme] = createStore<ThemePalette>({
+  ...(initialMode === "dark" ? macchiatoPalette : lattePalette),
+})
 
 export { theme, themeMode }
 
@@ -88,7 +93,7 @@ export function statusColor(status: string): string {
   switch (status) {
     case "completed":
     case "done":
-    case "verified":
+    case "supported":
     case "success":
       return theme.success
     case "failed":
@@ -112,7 +117,7 @@ export function isRunningStatus(status: string): boolean {
 }
 
 export function statusMark(status: string): string {
-  if (["completed", "done", "verified", "success"].includes(status)) return "✓"
+  if (["completed", "done", "supported", "success"].includes(status)) return "✓"
   if (["failed", "agent_error", "rejected", "error"].includes(status)) return "×"
   if (["warning", "insufficient"].includes(status)) return "!"
   if (isRunningStatus(status)) return "●"

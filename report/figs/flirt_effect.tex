@@ -1,0 +1,14 @@
+% A generic function name before and after FLIRT recognition.
+\begin{tikzpicture}[x=1mm, y=1mm]
+  \tikzset{code/.style={vdbox, text width=38mm, align=left, font=\ttfamily\footnotesize,
+    minimum height=14mm}}
+  \node[code] (before) at (22,0) {call\ \ \textcolor{black!55}{sub\_4A21C0}\\mov\ \ \ eax, [rbp-14h]\\test\ \ eax, eax};
+  \node[vdbox, text width=26mm] (match) at (80,0) {FLIRT match};
+  \node[vddb, text width=20mm] (sig) at (80,-17) {Signature file};
+  \node[code] (after) at (138,0) {call\ \ \textbf{inflate}\\mov\ \ \ eax, [rbp-14h]\\test\ \ eax, eax};
+  \node[vdnote, anchor=south] at (before.north) {stripped binary};
+  \node[vdnote, anchor=south] at (after.north) {after recognition};
+  \draw[vdarrow] (before) -- (match);
+  \draw[vdarrow] (match) -- (after);
+  \draw[vdarrow] (sig) -- (match);
+\end{tikzpicture}

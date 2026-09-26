@@ -1,0 +1,153 @@
+% =========================================
+% 1. TYPOGRAPHY & ENCODING
+% =========================================
+\usepackage[utf8]{inputenc}     % Handle UTF-8 characters
+\usepackage[T1]{fontenc}        % Output font encoding for international characters
+\usepackage{lmodern}            % Smoother vector fonts
+\usepackage{microtype}          % CRITICAL: Improves spacing and kerning greatly
+\usepackage{setspace}           % For line spacing (1.5 is standard for thesis)
+\onehalfspacing                 % Set 1.5 spacing globally
+
+% =========================================
+% 2. PAGE LAYOUT & GEOMETRY
+% =========================================
+\usepackage[
+    top=25mm,
+    bottom=25mm,
+    left=30mm,                  % 30mm left is standard for binding
+    right=20mm,
+    headheight=14.5pt
+]{geometry}
+% \usepackage[parfill]{parskip}   % Adds space between paragraphs, removes indentation
+
+% =========================================
+% 3. MATH & SCIENCE
+% =========================================
+\usepackage{amsmath, amssymb, amsfonts}
+\usepackage{mathtools}          % Fixes and extends amsmath
+\usepackage{latexsym}
+
+% =========================================
+% 4. TABLES & GRAPHICS
+% =========================================
+\usepackage{graphicx}
+\usepackage{array, multirow, tabularx}
+\usepackage{booktabs}
+\usepackage{hhline}
+% Ragged-right text columns for every table, so prose cells neither stretch nor hyphenate.
+\newcolumntype{Y}{X}
+\newcolumntype{L}[1]{p{#1}}
+\usepackage{longtable}
+\usepackage{float}              % For [H] placement
+\usepackage{caption}
+\usepackage{subcaption}         % Better than 'caption' for sub-figures
+\usepackage[table,xcdraw]{xcolor} % Unified color loading
+\newcommand{\reporttableformat}{%
+    \small
+    \setstretch{1.1}
+    \setlength{\tabcolsep}{4pt}
+    \renewcommand{\arraystretch}{1.15}
+}
+
+% =========================================
+% 5. CODE & LISTINGS
+% =========================================
+\usepackage{listings}
+\usepackage{verbatim}
+\usepackage{fancyvrb}
+
+% Colors for code
+\definecolor{codegreen}{rgb}{0,0.6,0}
+\definecolor{codegray}{rgb}{0.5,0.5,0.5}
+\definecolor{codepurple}{rgb}{0.58,0,0.82}
+\definecolor{backcolour}{rgb}{0.95,0.95,0.92}
+
+% =========================================
+% 6. DRAWING (TIKZ)
+% =========================================
+\usepackage{tikz}
+\usetikzlibrary{
+    arrows.meta,
+    decorations.pathmorphing,
+    decorations.pathreplacing,
+    backgrounds,
+    calc,
+    positioning,
+    fit,
+    shapes.geometric,
+    shapes.multipart,
+    shadows,
+}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+
+% =========================================
+% 7. REFERENCES & BIBLIOGRAPHY
+% =========================================
+\usepackage{csquotes}           % Recommended when using biblatex
+\usepackage[
+    backend=biber,              % Modern backend (run 'biber' instead of 'bibtex')
+    style=ieee,                 % IEEE style is standard for CS/Engineering
+    sorting=none                % Citations appear in order of appearance
+]{biblatex}
+\addbibresource{references.bib}
+
+\usepackage{acro}               % For acronyms
+\usepackage[nottoc]{tocbibind}  % Adds Bib to TOC, hides TOC from TOC
+
+% =========================================
+% 8. HEADERS & CHAPTER STYLES
+% =========================================
+\usepackage{fancyhdr}
+\usepackage[Glenn]{fncychap}    % Chapter header style
+
+% Header Config
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\nouppercase{\leftmark}}
+\fancyhead[R]{\thepage}
+\renewcommand{\headrulewidth}{0.5pt}
+\renewcommand{\footrulewidth}{0.0pt}
+
+% =========================================
+% 9. HYPERLINKS & NAVIGATION
+% =========================================
+\usepackage{hyperref}
+\hypersetup{
+    colorlinks=true,            % Set to false for printing
+    linkcolor=black,            % Internal links (TOC, Figures)
+    citecolor=black,            % Citations
+    urlcolor=blue,              % External URLs
+    pdfborder={0 0 0},
+    pdftitle={AI Agent for Binary Patch Diff: Localizing Security-Relevant Changes in Closed-Source Binaries},
+    pdfauthor={Doan Nhat Tien}
+}
+\usepackage{cleveref}           % Smart referencing (Must be loaded last)
+
+% \autoref defaults to lowercase "chapter" and "section". The report refers to them
+% by name, so capitalize.
+\renewcommand{\chapterautorefname}{Chapter}
+\renewcommand{\sectionautorefname}{Section}
+\renewcommand{\subsectionautorefname}{Section}
+\renewcommand{\subsubsectionautorefname}{Section}
+% Usage: \cref{fig:my_fig} automatically types "Figure 1"
+
+% =========================================
+% 10. CUSTOM MACROS & DEPTH
+% =========================================
+% A command-line flag. The braces stop T1 from turning -- into a dash.
+\newcommand{\cliflag}[1]{\texttt{-{}-#1}}
+
+\setcounter{secnumdepth}{2}     % Number chapters, sections, and subsections. Paragraphs stay run-in.
+\setcounter{tocdepth}{3}        % Show down to subsubsection in TOC
+
+% Custom subsubsubsection (Using standard LaTeX command patch)
+\makeatletter
+\newcounter{subsubsubsection}[subsubsection]
+\renewcommand\thesubsubsubsection{\thesubsubsection.\@alph\c@subsubsubsection}
+\newcommand\subsubsubsection{\@startsection{subsubsubsection}{4}{\z@}%
+                                     {-3.25ex\@plus -1ex \@minus -.2ex}%
+                                     {1.5ex \@plus .2ex}%
+                                     {\normalfont\normalsize\bfseries}}
+\newcommand*\l@subsubsubsection{\@dottedtocline{4}{7.0em}{4.1em}}
+\makeatother

@@ -1,0 +1,31 @@
+% One candidate through investigation and classification.
+\begin{tikzpicture}[x=1mm, y=1mm]
+  \tikzset{inp/.style={text width=35mm}, side/.style={vdbox, text width=28mm}}
+  \vddoc[inp]{evidence}{(20,0)}{Candidate evidence}
+  \vddoc[inp]{procedures}{(20,-11)}{Analysis procedures}
+  \vddoc[inp]{note1}{(20,-22)}{Review note}
+  \node[vdmodel, text width=40mm, minimum height=29mm] (analyst) at (80,-11) {Evidence analyst};
+  \node[side] (tools) at (138,-4) {BinQL queries};
+  \node[side] (g1) at (138,-18) {Guardrail};
+  \foreach \n in {evidence, procedures, note1}
+    \draw[vdarrow] (\n.east) -- (analyst.west |- \n.east);
+  \draw[vdcall] (analyst.east |- tools) -- (tools.west);
+  \draw[vdarrow] (analyst.east |- g1) -- (g1.west);
+  \vdgroup{inv}{(evidence)(note1)(analyst)(tools)(g1)}{Investigation}
+
+  \vddoc[text width=30mm]{hyp}{(80,-42)}{Hypotheses}
+  \draw[vdarrow] (g1.south) |- (hyp.east);
+
+  \vddoc[inp]{cwe}{(20,-62)}{Scoped CWE reference}
+  \vddoc[inp]{note2}{(20,-73)}{Review note}
+  \node[vdmodel, text width=40mm, minimum height=18mm] (classifier) at (80,-67.5) {Weakness classifier};
+  \node[side] (g2) at (138,-67.5) {Guardrail};
+  \draw[vdarrow] (hyp) -- (classifier);
+  \foreach \n in {cwe, note2}
+    \draw[vdarrow] (\n.east) -- (classifier.west |- \n.east);
+  \draw[vdarrow] (classifier) -- (g2);
+  \vdgroup*{cls}{(cwe)(note2)(classifier)(g2)}{Classification}{south west}
+
+  \vddoc[text width=24mm]{assessment}{(138,-88)}{Assessment}
+  \draw[vdarrow] (g2) -- (assessment);
+\end{tikzpicture}

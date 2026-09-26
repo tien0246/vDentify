@@ -333,7 +333,7 @@ class AppConfig(BaseModel):
 
     # Analysis
     candidate_function_count: int = Field(default=10, gt=0)
-    candidate_concurrency: int = Field(default=1, gt=0)
+    candidate_concurrency: int = Field(default=5, gt=0)
     deterministic_seed_min_confidence: float = Field(default=0.2, ge=0.0, le=1.0)
     diff_hunk_line_limit: int = Field(default=600, ge=40, le=4000)
 

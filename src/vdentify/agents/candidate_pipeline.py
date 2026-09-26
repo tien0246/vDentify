@@ -20,6 +20,7 @@ from vdentify.agents.evidence_binding import (
     available_evidence_ids,
     bind_assessment_evidence,
 )
+from vdentify.config.compatible_llm import is_endpoint_failure
 from vdentify.schemas.models import (
     CandidateAssessment,
     CandidateInvestigation,
@@ -209,6 +210,14 @@ def _prose_function_selectors(
     return seen
 
 
+class LLMEndpointError(RuntimeError):
+    """The model endpoint failed a candidate's request after its retries.
+
+    Recorded as an ``agent_error`` it made the case read as complete with the
+    candidate unanswered, and scoring counted the provider's outage as a model
+    miss: one pass lost 74 of 96 candidates to a gateway's HTTP 502 that way. It
+    is raised out of the run instead, so the case fails and can be run again.
+    """
 
 
 @dataclass(frozen=True)
@@ -611,6 +620,8 @@ class CandidatePipeline:
         """
         try:
             self._run_candidate(candidate, analyzer)
+        except LLMEndpointError:
+            raise
         except Exception as error:
             logger.exception(
                 "Candidate %s failed inside the pipeline",
@@ -657,6 +668,12 @@ class CandidatePipeline:
                     ),
                 )
             except Exception as error:
+                if is_endpoint_failure(error):
+                    # Left unfinished, not checkpointed as an outcome: the
+                    # candidate was never answered, and a later run of the
+                    # case analyses it again.
+                    msg = f"{type(error).__name__}: {error}"
+                    raise LLMEndpointError(msg) from error
                 with self._state_lock:
                     state.metrics.sessions = 1
                     state.metrics.elapsed_seconds += time.monotonic() - started

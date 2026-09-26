@@ -3,6 +3,7 @@
 import argparse
 import io
 import json
+import subprocess
 from dataclasses import replace
 from pathlib import Path
 from typing import ClassVar
@@ -643,6 +644,90 @@ def test_cmake_build_supports_projects_with_legacy_policy_versions(tmp_path: Pat
         "libmbedtls.a",
         "libmbedx509.a",
     }
+
+
+def test_xz_windows_x64_recipe_uses_mingw_with_matching_flags():
+    recipe = get_library_recipe("xz")
+
+    assert recipe.target_c_compilers == {
+        "windows_x86_64": "x86_64-w64-mingw32-gcc",
+    }
+    assert recipe.target_compile_flags["windows_x86_64"] == (
+        "-O1",
+        "-fno-lto",
+        "-fno-omit-frame-pointer",
+        "-std=gnu11",
+        "-UNDEBUG",
+    )
+
+
+def test_cmake_build_honors_target_compiler_and_compile_flags(tmp_path: Path, monkeypatch):
+    recipe = replace(get_library_recipe("xz"), targets=("windows_x86_64",))
+    source_root = tmp_path / "source"
+    source_root.mkdir()
+    (source_root / "source-marker").write_text("source", encoding="utf-8")
+    calls: list[tuple[list[str], dict[str, str]]] = []
+
+    def fake_run(command, **kwargs):
+        calls.append((command, kwargs["env"]))
+        if command[1] == "--build":
+            (Path(command[2]) / "liblzma.a").write_bytes(b"archive")
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr("tools.signatures.releases.subprocess.run", fake_run)
+
+    archives = _build_cmake_archives(
+        tmp_path / "zig",
+        recipe,
+        source_root,
+        tmp_path / "output",
+    )
+
+    assert calls[0][1]["CC"] == "x86_64-w64-mingw32-gcc"
+    project_include = tmp_path / "output" / "windows_x86_64" / "cmake" / "vdentify-toolchain.cmake"
+    flags = project_include.read_text(encoding="utf-8")
+    assert '"-O1"' in flags
+    assert '"-O1"' in flags
+    assert '"-fno-omit-frame-pointer"' in flags
+    assert '"-std=gnu11"' in flags
+    assert '"-UNDEBUG"' in flags
+    assert archives["liblzma.a"]["windows_x86_64"].read_bytes() == b"archive"
+
+
+def test_matrix_entry_records_target_specific_toolchain(tmp_path: Path, monkeypatch):
+    archive = tmp_path / "liblzma.a"
+    archive.write_bytes(b"MinGW archive")
+    args = argparse.Namespace(
+        family="xz",
+        artifact="liblzma.a",
+        version="5.8.1",
+        symbol_marker=["lzma_stream_encoder"],
+        string_marker=["liblzma"],
+        collision_report_dir=tmp_path / "collisions",
+        toolchain="zig-0.13.0",
+        target_toolchains={"windows_x86_64": "mingw-gcc-13.0.0"},
+        target_builds={"windows_x86_64": "target compiler=x86_64-w64-mingw32-gcc"},
+        source_name="XZ Utils",
+        source_url="https://example.test/xz.tar.gz",
+        source_revision="v5.8.1",
+        source_sha256="1" * 64,
+        license="0BSD",
+        build="cmake static archive",
+    )
+
+    def fake_run_flair(**kwargs):
+        produced = kwargs["output_dir"] / "library.sig"
+        produced.write_bytes(b"MinGW signature")
+        return produced
+
+    monkeypatch.setattr(catalog, "_run_flair", fake_run_flair)
+
+    entry = catalog._matrix_entry(
+        args, tmp_path / "signatures", "windows_x86_64", archive, "windows"
+    )
+
+    assert entry["id"].startswith("mingw-gcc-13.0.0:")
+    assert "target compiler=x86_64-w64-mingw32-gcc" in entry["source"]["build"]
 
 
 def test_windows_autotools_uses_gnu_static_archive_tools(tmp_path: Path):

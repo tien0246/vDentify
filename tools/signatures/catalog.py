@@ -13,6 +13,7 @@ from pathlib import Path
 
 from preprocessor.symbols.catalog import CATALOG_SCHEMA_VERSION, file_sha256, load_catalog
 from tools.signatures.releases import (
+    _target_c_compiler_version,
     build_release,
     get_library_recipe,
     load_release_manifest,
@@ -193,6 +194,11 @@ def _matrix_entry(
     target_scope: str,
 ) -> dict[str, object]:
     platform, architecture, architecture_dir, file_format, abi, parser = MATRIX_TARGETS[target_name]
+    target_toolchain = getattr(args, "target_toolchains", {}).get(target_name, args.toolchain)
+    target_build = args.build
+    target_build_detail = getattr(args, "target_builds", {}).get(target_name)
+    if target_build_detail:
+        target_build = f"{target_build}; {target_build_detail}"
     relative_path = (
         Path("files")
         / args.family
@@ -226,7 +232,7 @@ def _matrix_entry(
     digest = file_sha256(destination)
     archive_digest = file_sha256(archive)
     return {
-        "id": f"{args.toolchain}:{digest}",
+        "id": f"{target_toolchain}:{digest}",
         "path": relative_path.as_posix(),
         "sha256": digest,
         "target": {
@@ -250,7 +256,7 @@ def _matrix_entry(
             "revision": args.source_revision,
             "license": args.license,
             "build": (
-                f"{args.build}; target={platform}-{architecture_dir}; "
+                f"{target_build}; target={platform}-{architecture_dir}; "
                 f"source sha256={args.source_sha256}; "
                 f"archive sha256={archive_digest}"
             ),
@@ -427,6 +433,18 @@ def sync_family(args: argparse.Namespace) -> None:
                 or "none"
             )
             for artifact in recipe.artifacts:
+                target_toolchains = {
+                    target_name: _target_c_compiler_version(compiler)
+                    for target_name, compiler in recipe.target_c_compilers.items()
+                }
+                target_builds = {
+                    target_name: (
+                        f"target compiler={compiler}; "
+                        f"compiler_version={_target_c_compiler_version(compiler)}; "
+                        f"target flags={' '.join(recipe.target_compile_flags.get(target_name, ()))}"
+                    )
+                    for target_name, compiler in recipe.target_c_compilers.items()
+                }
                 namespace = argparse.Namespace(
                     **built.archives[artifact.name],
                     family=recipe.family,
@@ -436,6 +454,8 @@ def sync_family(args: argparse.Namespace) -> None:
                     string_marker=list(recipe.string_markers),
                     collision_report_dir=args.collision_report_dir.resolve(),
                     toolchain=recipe.toolchain,
+                    target_toolchains=target_toolchains,
+                    target_builds=target_builds,
                     source_name=recipe.source_name,
                     source_url=built.source_url,
                     source_revision=release.revision,

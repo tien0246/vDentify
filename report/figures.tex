@@ -1,0 +1,100 @@
+% Shared TikZ styles for every figure in the report.
+%
+% A restrained palette, used with the same meaning in every figure:
+%   white box, dark border   deterministic step, service, or check
+%   blue box                 language-model stage
+%   grey box, document, db   input, artifact, or data
+%   green / red box          accepted / failed outcome only
+% Containers are dashed, unfilled frames with a small title outside the frame.
+% Labels are short; explanations belong in the caption and the text.
+
+\definecolor{vdInk}{HTML}{2E3440}
+\definecolor{vdModel}{HTML}{2F6DB5}
+\definecolor{vdData}{HTML}{6B7280}
+\definecolor{vdGood}{HTML}{2E7D4F}
+\definecolor{vdBad}{HTML}{B03A3A}
+
+% Containers sit below the box fills, which sit below the boxes themselves.
+\pgfdeclarelayer{vdgroups}
+\pgfdeclarelayer{vdfills}
+\pgfsetlayers{vdgroups,vdfills,background,main}
+
+% Figures use fixed type sizes and single line spacing, independent of the 12pt,
+% one-and-a-half-spaced body text.
+\newcommand{\vdfigfonts}{%
+  \setstretch{1}%
+  \renewcommand{\small}{\fontsize{10}{12}\selectfont}%
+  \renewcommand{\footnotesize}{\fontsize{9}{11}\selectfont}%
+  \renewcommand{\scriptsize}{\fontsize{8}{9.5}\selectfont}%
+  \renewcommand{\tiny}{\fontsize{6}{7}\selectfont}%
+  \renewcommand{\Large}{\fontsize{14.4}{18}\selectfont}}
+
+\tikzset{
+  every picture/.append style={font=\sffamily\small, execute at begin picture={\vdfigfonts}},
+  vdnohyph/.style={execute at begin node={\hyphenpenalty=10000\exhyphenpenalty=10000\relax}},
+  vdbox/.style={
+    draw=vdInk, fill=white, line width=0.55pt, rounded corners=1.8pt, align=center,
+    font=\sffamily\small, inner sep=2.5pt, minimum height=7.5mm, text=black, vdnohyph,
+  },
+  vdmodel/.style={vdbox, draw=vdModel, fill=vdModel!10},
+  vddata/.style={vdbox, draw=vdData, fill=vdData!12},
+  vdgood/.style={vdbox, draw=vdGood, fill=vdGood!10},
+  vdbad/.style={vdbox, draw=vdBad, fill=vdBad!8},
+  vddb/.style={
+    vddata, rounded corners=0pt, cylinder, shape border rotate=90, aspect=0.16,
+    minimum height=9mm, inner ysep=2.5pt,
+  },
+  vddecision/.style={vdbox, rounded corners=1pt, diamond, aspect=2.2, inner sep=1pt,
+    font=\sffamily\scriptsize},
+  vdmany/.style={double copy shadow={shadow xshift=0.8mm, shadow yshift=-0.8mm,
+    draw=vdInk, fill=white, line width=0.55pt}},
+  vdarrow/.style={-{Stealth[length=2mm,width=1.5mm]}, line width=0.6pt, draw=vdInk},
+  vdline/.style={line width=0.6pt, draw=vdInk},
+  vdexchange/.style={{Stealth[length=2mm,width=1.5mm]}-{Stealth[length=2mm,width=1.5mm]},
+    line width=0.6pt, draw=vdInk},
+  vdcall/.style={vdexchange, dashed, dash pattern=on 2.5pt off 1.8pt},
+  vdfeedback/.style={vdarrow, dashed, dash pattern=on 2.5pt off 1.8pt},
+  vdreject/.style={vdarrow, draw=vdBad},
+  vdlabel/.style={font=\sffamily\scriptsize, text=black!75, inner sep=1.2pt},
+  vdnote/.style={font=\sffamily\scriptsize, text=black!70, align=center, inner sep=1pt, vdnohyph},
+  vdgroupframe/.style={draw=black!40, dashed, dash pattern=on 2.5pt off 1.8pt,
+    line width=0.5pt, rounded corners=3pt, inner xsep=2.5mm, inner ysep=2.8mm},
+  vdgrouptitle/.style={font=\sffamily\scriptsize\bfseries, text=black!65, inner sep=0.6mm},
+}
+
+% A document with a folded corner: \vddoc[node options]{name}{position}{text}.
+% The outline is drawn on the fill layer so containers stay behind it.
+\newcommand{\vddoc}[4][]{%
+  \node[inner sep=2.5pt, minimum height=7.5mm, align=center, font=\sffamily\small, vdnohyph, #1]
+    (#2) at #3 {#4};
+  \begin{pgfonlayer}{vdfills}
+    \draw[draw=vdData, fill=vdData!12, line width=0.55pt]
+      (#2.south west) -- (#2.north west) -- ($(#2.north east)+(-2mm,0)$)
+      -- ($(#2.north east)+(0,-2mm)$) -- (#2.south east) -- cycle;
+    \draw[draw=vdData, fill=vdData!30, line width=0.55pt, line join=round]
+      ($(#2.north east)+(-2mm,0)$) -- ($(#2.north east)+(-2mm,-2mm)$)
+      -- ($(#2.north east)+(0,-2mm)$);
+  \end{pgfonlayer}}
+
+% A container around existing nodes: \vdgroup{name}{fit list}{title} puts the title
+% above the frame at the left; \vdgroup*{name}{fit list}{title}{anchor} puts it at
+% another place (north east, south west, south east, north, south, west) where no
+% arrow crosses it.
+\makeatletter
+\newcommand{\vdgroup}{\@ifstar\vd@groupat\vd@group}
+\newcommand{\vd@group}[3]{\vd@groupat{#1}{#2}{#3}{north west}}
+\newcommand{\vd@groupat}[4]{%
+  \begin{pgfonlayer}{vdgroups}
+    \node[vdgroupframe, fit={#2}] (#1) {};
+  \end{pgfonlayer}
+  \def\vd@anchor{#4}\def\vd@ne{north east}\def\vd@sw{south west}\def\vd@se{south east}%
+  \def\vd@w{west}\def\vd@s{south}\def\vd@n{north}%
+  \ifx\vd@anchor\vd@ne \node[vdgrouptitle, anchor=south east] at ($(#1.north east)+(-1mm,0)$) {#3};
+  \else\ifx\vd@anchor\vd@sw \node[vdgrouptitle, anchor=north west] at ($(#1.south west)+(1mm,0)$) {#3};
+  \else\ifx\vd@anchor\vd@se \node[vdgrouptitle, anchor=north east] at ($(#1.south east)+(-1mm,0)$) {#3};
+  \else\ifx\vd@anchor\vd@w \node[vdgrouptitle, anchor=east, align=right] at ($(#1.west)+(-1mm,0)$) {#3};
+  \else\ifx\vd@anchor\vd@s \node[vdgrouptitle, anchor=north] at (#1.south) {#3};
+  \else\ifx\vd@anchor\vd@n \node[vdgrouptitle, anchor=south] at (#1.north) {#3};
+  \else \node[vdgrouptitle, anchor=south west] at ($(#1.north west)+(1mm,0)$) {#3};
+  \fi\fi\fi\fi\fi\fi}
+\makeatother

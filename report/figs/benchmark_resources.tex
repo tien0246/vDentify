@@ -1,0 +1,24 @@
+% Detection rate against calculated API cost over the 38 vulnerability cases
+% (tab:eval_models, tab:eval_api_cost).
+\begin{tikzpicture}
+  \begin{axis}[
+    /pgf/number format/assume math mode=true,
+    width=128mm, height=66mm,
+    xlabel={Calculated API cost across 38 cases (USD)},
+    ylabel={Detection rate},
+    xmin=0, xmax=13, ymin=0.60, ymax=0.96,
+    grid=major, grid style={draw=black!10},
+    axis line style={draw=vdInk}, tick style={draw=vdInk},
+    tick label style={font=\sffamily\scriptsize}, label style={font=\sffamily\small},
+    yticklabel style={/pgf/number format/fixed, /pgf/number format/fixed zerofill, /pgf/number format/precision=2},
+    clip=false,
+  ]
+    \addplot[only marks, mark=*, mark size=2.6pt, draw=white, fill=vdModel] coordinates
+      {(0.85,0.921) (2.80,0.789) (3.58,0.658) (6.91,0.737) (11.73,0.921)};
+    \node[anchor=west, font=\sffamily\scriptsize] at (axis cs:1.15,0.921) {GPT-6 Luna};
+    \node[anchor=west, font=\sffamily\scriptsize] at (axis cs:3.10,0.789) {Qwen3.8 Flash};
+    \node[anchor=west, font=\sffamily\scriptsize] at (axis cs:3.90,0.658) {DeepSeek V4.1 Flash};
+    \node[anchor=west, font=\sffamily\scriptsize] at (axis cs:7.20,0.737) {Claude Opus 4.8};
+    \node[anchor=east, font=\sffamily\scriptsize] at (axis cs:11.40,0.921) {Grok 4.7};
+  \end{axis}
+\end{tikzpicture}

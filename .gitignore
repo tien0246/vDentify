@@ -51,3 +51,7 @@ tui/dist/
 dataset/runs
 
 note/
+
+meeting/
+# Phase-2 thesis (separate project, not distributed)
+thesis/

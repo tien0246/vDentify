@@ -1,0 +1,52 @@
+\chapter{Conclusion}
+\label{chap:conclusion}
+
+\section{Summary of Contributions}
+\label{sec:conc_summary}
+
+This project set out to localize the change in a binary security patch, propose a candidate \ac{CWE} for the weakness it addresses, and tie each reported finding to evidence collected from the binaries. vDentify uses deterministic code to select functions and validate evidence and taxonomy references. Language-model stages investigate the selected functions and classify the resulting hypotheses. \autoref{chap:solution} and \autoref{chap:implementation} describe the design and its implementation.
+
+\section{What the Design Decisions Mean}
+\label{sec:conc_meaning}
+
+\paragraph{Attributable errors.} Candidate selection ranks functions before any model runs and records the ranking, so a missed weakness can be traced to its stage. If the changed function is not in the candidate list, no later stage could have found it. If it is in the list and the report is wrong, the fault lies in the investigation or the classification. A pipeline in which a model chooses what to read cannot make that distinction.
+
+\paragraph{Grounding does not settle intent.} The evidence checks keep findings tied to functions and records the run collected, so a report cannot cite evidence that does not exist. They do not decide whether a change fixes a vulnerability. On control updates that declare no vulnerability, every model still reported a finding, so vDentify is suited to patches already known or suspected to be security fixes, and its output is a candidate classification for an analyst to confirm.
+
+\paragraph{Classification without advisory text.} The analysis receives no advisory text, so a classification must be supported by evidence from the binary pair.
+
+\paragraph{Traceable claims.} Giving each stage a single authority makes findings traceable to the evidence collected in that run. When the investigation leaves a hypothesis unresolved, the report keeps that status instead of presenting it as confirmed.
+
+\paragraph{Failure categories.} Separating agent errors from pipeline limitations shows what to fix after a candidate fails: an agent error calls for a better prompt, schema, or guardrail, and a pipeline limitation for a missing representation or tool.
+
+\paragraph{Human judgment.} Review happens after the automatic run. Each decision applies only to the assessment shown to the reviewer. If that assessment changes, the decision must be recorded again.
+
+\section{Ethical Considerations}
+\label{sec:conc_ethics}
+
+vDentify is designed for authorized patch analysis and defensive vulnerability triage, where a team that has received a security update needs to decide what to prioritize and what to monitor. Patch analysis is dual-use, since the same understanding of a fix can inform work on systems that are not yet updated. Use of the system therefore assumes authorization to analyze the binaries, compliance with the software license and local law on reverse engineering, and a responsible disclosure policy for anything new the analysis reveals.
+
+A finding is a candidate classification backed by static evidence. It does not demonstrate reachability or exploitability, and it does not replace a proof of concept or a vendor advisory. Reports and review records can describe unpatched weaknesses, so they should be stored and shared as sensitive material. The analyst who runs the system remains responsible for authorization, disclosure, and the deployment context in which its output is used.
+
+\section{Limitations}
+\label{sec:conc_limitations}
+
+\begin{itemize}
+  \item The system analyzes x86-64 C and C++ binaries in Linux \acs{ELF} and Windows \acs{PE} formats. Its argument-position inference applies only to the System V AMD64 \acs{ABI} and is withheld for Windows \acs{PE}.
+  \item Def-use evidence is limited to one basic block. Flow between blocks, through memory aliases, and from arguments into callees is not modeled.
+  \item An indirect call whose target cannot be resolved stays unknown.
+  \item The classifier cannot recover evidence that the investigation did not collect.
+  \item The benchmark uses open-source AIxCC vulnerability cases only. It does not measure behavior on updates that fix nothing, where the six control pairs analyzed alongside it drew findings from every model.
+  \item Exact \ac{CWE} agreement is low even when the family is right, so a reported \ac{CWE} is a candidate label, not a confirmed classification.
+\end{itemize}
+
+\section{Future Work}
+\label{sec:conc_future}
+
+\paragraph{Measure human review.} The seven-case \ac{HITL} comparison illustrates the review loop but is not a blind test. A larger study with reviewers who do not know the expected labels would measure how often a note changes the outcome, for a fixed review budget.
+
+\paragraph{Learn from reviewer decisions.} The supervisor suggested that reviewer decisions could drive a closed learning loop, for example with \ac{RL}. The review records tie each judgment to the assessment it covers. Designing a reward from those decisions without rewarding the model for agreeing with the reviewer remains open, and this project did not attempt it.
+
+\paragraph{Stronger static evidence.} Def-use edges across basic blocks, alias reasoning over memory operands, argument-to-parameter flow, and better resolution of indirect calls would close gaps that the current local relations cannot. The schema already stores the microcode these analyses would read.
+
+\paragraph{Dynamic confirmation.} A future extension could turn a statically selected function into a focused harness or fuzzing target, then compare the before and after binaries on the same inputs.

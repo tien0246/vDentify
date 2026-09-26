@@ -1,0 +1,13 @@
+% Where a failure arises decides how it is recorded.
+\begin{tikzpicture}[x=1mm, y=1mm]
+  \tikzset{src/.style={vddata, text width=60mm, align=left, font=\sffamily\scriptsize},
+    cls/.style={text width=32mm},
+    eff/.style={vdnote, text width=44mm, align=left, anchor=west}}
+  \node[src] (s1) at (32,0) {invented evidence ID, finding outside the pair, or answer still invalid after its correction rounds};
+  \node[src] (s2) at (32,-15) {evidence step with no captured record, exception inside the pipeline, or no reportable CWE fits};
+  \node[vdbad, cls] (c1) at (92,0) {Agent error};
+  \node[vdbox, cls] (c2) at (92,-15) {Pipeline limitation};
+  \foreach \i in {1,2} \draw[vdarrow] (s\i) -- (c\i);
+  \node[eff] at (112,0) {candidate ends as an agent error};
+  \node[eff] at (112,-15) {recorded with its reason};
+\end{tikzpicture}

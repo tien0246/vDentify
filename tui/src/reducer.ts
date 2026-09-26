@@ -14,7 +14,7 @@ import type {
 } from "./state";
 
 const TERMINAL_CANDIDATE_STATES = new Set([
-  "verified",
+  "supported",
   "rejected",
   "insufficient",
   "agent_error",

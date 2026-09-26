@@ -102,6 +102,8 @@ class LibraryRecipe:
     configure_command: tuple[str, ...]
     configure_options: tuple[str, ...]
     target_configurations: dict[str, tuple[str, ...]]
+    target_compile_flags: dict[str, tuple[str, ...]]
+    target_c_compilers: dict[str, str]
     make_targets: tuple[str, ...]
     compile_flags: tuple[str, ...]
     version_defines: dict[str, tuple[str, ...]]
@@ -526,6 +528,45 @@ def _parse_recipe(value: object, index: int) -> LibraryRecipe:
         for target_name in TARGETS
         if target_name in raw_target_configurations
     }
+    raw_target_compile_flags = _require_object(
+        item.get("target_compile_flags", {}),
+        f"{context}.target_compile_flags",
+    )
+    undeclared_compile_flag_targets = set(raw_target_compile_flags) - set(targets)
+    if undeclared_compile_flag_targets:
+        msg = (
+            f"{context}.target_compile_flags contains undeclared targets: "
+            f"{sorted(undeclared_compile_flag_targets)}"
+        )
+        raise ValueError(msg)
+    target_compile_flags = {
+        target_name: _require_strings(
+            raw_target_compile_flags[target_name],
+            f"{context}.target_compile_flags.{target_name}",
+        )
+        for target_name in raw_target_compile_flags
+    }
+    raw_target_c_compilers = _require_object(
+        item.get("target_c_compilers", {}),
+        f"{context}.target_c_compilers",
+    )
+    undeclared_compiler_targets = set(raw_target_c_compilers) - set(targets)
+    if undeclared_compiler_targets:
+        msg = (
+            f"{context}.target_c_compilers contains undeclared targets: "
+            f"{sorted(undeclared_compiler_targets)}"
+        )
+        raise ValueError(msg)
+    target_c_compilers = {
+        target_name: _require_string(
+            raw_target_c_compilers[target_name],
+            f"{context}.target_c_compilers.{target_name}",
+        )
+        for target_name in raw_target_c_compilers
+    }
+    if (target_compile_flags or target_c_compilers) and build_system != "cmake":
+        msg = f"{context}.target_compile_flags and target_c_compilers require CMake"
+        raise ValueError(msg)
     make_targets_value = item.get("make_targets", [])
     if build_system == "configure_make":
         if not configure_command_value:
@@ -579,6 +620,8 @@ def _parse_recipe(value: object, index: int) -> LibraryRecipe:
             f"{context}.configure_options",
         ),
         target_configurations=target_configurations,
+        target_compile_flags=target_compile_flags,
+        target_c_compilers=target_c_compilers,
         make_targets=_require_strings(
             make_targets_value,
             f"{context}.make_targets",
@@ -993,6 +1036,7 @@ def _build_cmake_archives(
         processor = "x86_64" if target_name.endswith("x86_64") else "ARM64"
         compile_arguments = (
             *recipe.compile_flags,
+            *recipe.target_compile_flags.get(target_name, ()),
             *(f"-D{define}" for define in recipe.platform_defines[platform]),
             *(f"-D{define}" for define in recipe.target_defines[target_name]),
             *(f"-U{name}" for name in recipe.platform_undefines[platform]),
@@ -1012,7 +1056,10 @@ def _build_cmake_archives(
         )
         environment = {
             **os.environ,
-            "CC": f"{zig} cc -target {zig_target}",
+            "CC": recipe.target_c_compilers.get(
+                target_name,
+                f"{zig} cc -target {zig_target}",
+            ),
         }
         subprocess.run(
             [
@@ -1340,9 +1387,23 @@ def _build_fingerprint(
                 text=True,
             ).stdout.strip()
         ),
+        "target_c_compiler_versions": {
+            target_name: _target_c_compiler_version(compiler)
+            for target_name, compiler in sorted(recipe.target_c_compilers.items())
+        },
     }
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
     return hashlib.sha256(encoded).hexdigest()
+
+
+def _target_c_compiler_version(compiler: str) -> str:
+    result = subprocess.run(
+        [compiler, "--version"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return result.stdout.splitlines()[0]
 
 
 def _load_cached_release(

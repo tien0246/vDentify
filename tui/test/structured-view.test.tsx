@@ -107,3 +107,22 @@ test("registers a jump-to-bottom callback", async () => {
   expect(jump).toBeDefined()
   expect(() => jump?.()).not.toThrow()
 })
+
+test("draws unhighlighted JSON in the theme text color, not the renderer default", async () => {
+  const setup = await testRender(
+    () => (
+      <StructuredView
+        id="test-view"
+        value={[{ path: "state.json", value: { conclusion: "rejected" } }]}
+        emptyMessage="Nothing here."
+      />
+    ),
+    { width: 80, height: 10 },
+  )
+  destroy = () => setup.renderer.destroy()
+  await setup.renderOnce()
+  const spans = setup.captureSpans().lines.flatMap((line) => line.spans)
+  const span = spans.find((candidate) => candidate.text.includes("conclusion"))
+  expect(span).toBeDefined()
+  expect(span!.fg.toInts().slice(0, 3)).not.toEqual([255, 255, 255])
+})

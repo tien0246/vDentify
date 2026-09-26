@@ -15,7 +15,7 @@ from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol, cast
+from typing import Literal, Protocol, cast
 
 from elftools.elf.dynamic import DynamicSection
 from elftools.elf.elffile import ELFFile
@@ -264,7 +264,7 @@ def _add_standalone_driver(base_image: str, log_path: Path) -> None:
             f" && ar rcs {_STANDALONE_DRIVER_LIBRARY}"
             " vdentify_standalone_driver.o"
             f" && printf '%s\\n' 'INPUT( {_STANDALONE_DRIVER_LIBRARY}"
-            f" {" ".join(_SANITIZER_RUNTIME_LIBRARIES)} )'"
+            f" {' '.join(_SANITIZER_RUNTIME_LIBRARIES)} )'"
             f" > {_STANDALONE_DRIVER_ARCHIVE}"
             " && rm vdentify_standalone_driver.o vdentify_standalone_driver.c\n",
             encoding="utf-8",
@@ -345,6 +345,7 @@ class CaseOracle(BaseModel):
     model_config = _STRICT
 
     case_id: str
+    platform: Literal["linux", "windows"] = "linux"
     kind: str
     vulnerability_id: str = ""
     expected_cwes: tuple[str, ...] = ()
@@ -387,22 +388,24 @@ def _case_digest(case: BenchmarkCase) -> str:
     and the patch. Presentation fields are excluded so renaming a case does not
     discard artifacts that are still correct.
     """
-    payload = json.dumps(
-        {
-            "repository_url": case.repository_url,
-            "challenge_commit": getattr(case, "challenge_commit", ""),
-            "base_commit": getattr(case, "base_commit", ""),
-            "patch_file": case.patch_file,
-            "kind": case.kind,
-            # Compiler settings decide what the binaries look like as much as
-            # the source does. Left out, a flag change kept every previous
-            # build.json and every later stage analysed binaries built under
-            # the old flags.
-            "build_arguments": _UNINSTRUMENTED_BUILD_ARGUMENTS,
-        },
-        sort_keys=True,
-        separators=(",", ":"),
-    )
+    inputs: dict[str, object] = {
+        "repository_url": case.repository_url,
+        "challenge_commit": getattr(case, "challenge_commit", ""),
+        "base_commit": getattr(case, "base_commit", ""),
+        "patch_file": case.patch_file,
+        "kind": case.kind,
+        # Compiler settings decide what the binaries look like as much as
+        # the source does. Left out, a flag change kept every previous
+        # build.json and every later stage analysed binaries built under
+        # the old flags.
+        "build_arguments": _UNINSTRUMENTED_BUILD_ARGUMENTS,
+    }
+    if case.platform == "windows":
+        from vdentify.benchmark.windows.builder import windows_build_fingerprint
+
+        inputs["platform"] = case.platform
+        inputs["windows_build_fingerprint"] = windows_build_fingerprint(case)
+    payload = json.dumps(inputs, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
@@ -451,8 +454,7 @@ def _helper_supports_option(helper: Path, command: str, option: str) -> bool:
     )
     if completed.returncode != 0:
         msg = (
-            f"could not inspect AIxCC helper capabilities for {command}: "
-            f"{completed.stderr.strip()}"
+            f"could not inspect AIxCC helper capabilities for {command}: {completed.stderr.strip()}"
         )
         raise BuildError(
             msg,
@@ -631,11 +633,7 @@ def _elf_artifacts(tooling: Path, project: str, harness: str) -> tuple[Path, ...
         for name in needed:
             matches = indexed_names.get(name)
             if matches is None:
-                matches = tuple(
-                    path
-                    for path in build_root.rglob(name)
-                    if path.is_file()
-                )
+                matches = tuple(path for path in build_root.rglob(name) if path.is_file())
                 indexed_names[name] = matches
             for dependency in matches:
                 if dependency not in candidates:
@@ -664,8 +662,7 @@ def _select_artifact(
             failures.append(f"{artifact.name}: {error}")
             continue
         if oracle.changed_functions and (
-            is_native_source_language(oracle.source_language)
-            or oracle.symbol_mapped_functions
+            is_native_source_language(oracle.source_language) or oracle.symbol_mapped_functions
         ):
             return artifact
         # Name the gap the oracle actually found. "functions=0" alone reads the
@@ -701,11 +698,7 @@ def _build_harness(
     changed_lines: Mapping[str, frozenset[int]] | None = None,
     function_hints: frozenset[str] = frozenset(),
 ) -> None:
-    changed_line_items = (
-        ()
-        if changed_lines is None
-        else tuple(sorted(changed_lines.items()))
-    )
+    changed_line_items = () if changed_lines is None else tuple(sorted(changed_lines.items()))
     cache_key = hashlib.sha256(
         "\x1f".join(
             (
@@ -738,19 +731,19 @@ def _build_harness(
         raise BuildError(msg)
 
     supports_image_tag = _helper_supports_option(
-        helper, "build_image", "--docker_image_tag",
+        helper,
+        "build_image",
+        "--docker_image_tag",
     )
     supports_fuzzer_tag = _helper_supports_option(
-        helper, "build_fuzzers", "--docker_image_tag",
+        helper,
+        "build_fuzzers",
+        "--docker_image_tag",
     )
     supports_tag = supports_image_tag and supports_fuzzer_tag
     image_arguments = ["--docker_image_tag", image_tag] if supports_tag else []
     build_lock = _tooling_lock(tooling) if supports_tag else _image_lock(case.project)
-    image = (
-        f"aixcc-afc/{case.project}:{image_tag}"
-        if supports_tag
-        else f"aixcc-afc/{case.project}"
-    )
+    image = f"aixcc-afc/{case.project}:{image_tag}" if supports_tag else f"aixcc-afc/{case.project}"
 
     with build_lock:
         # The marker carries the driver digest, not just the image tag, because the
@@ -816,8 +809,14 @@ def _build_harness(
                 function_hints,
             )
         else:
-            produced = tooling / "build" / "out" / case.project / _binary_name(
-                case.harness,
+            produced = (
+                tooling
+                / "build"
+                / "out"
+                / case.project
+                / _binary_name(
+                    case.harness,
+                )
             )
             if not produced.is_file():
                 msg = (
@@ -882,13 +881,11 @@ def _validate_oracle_pair_provenance(
     them says nothing, which is what requiring both sides was protecting
     against.
     """
-    before_native = (
-        before.function_covered_path_count > 0
-        and is_native_source_language(before.source_language)
+    before_native = before.function_covered_path_count > 0 and is_native_source_language(
+        before.source_language
     )
-    after_native = (
-        after.function_covered_path_count > 0
-        and is_native_source_language(after.source_language)
+    after_native = after.function_covered_path_count > 0 and is_native_source_language(
+        after.source_language
     )
     shared_symbol_hints = (
         set(before.function_hints)
@@ -896,9 +893,7 @@ def _validate_oracle_pair_provenance(
         & set(before.changed_functions)
         & set(after.changed_functions)
     )
-    if (before_native or shared_symbol_hints) and (
-        after_native or shared_symbol_hints
-    ):
+    if (before_native or shared_symbol_hints) and (after_native or shared_symbol_hints):
         return
     for mapped, other, mapped_native in (
         (before, after, before_native),
@@ -906,9 +901,7 @@ def _validate_oracle_pair_provenance(
     ):
         if not mapped_native:
             continue
-        if set(mapped.changed_functions) & {
-            function.name for function in other.functions
-        }:
+        if set(mapped.changed_functions) & {function.name for function in other.functions}:
             return
     msg = (
         "oracle provenance is incomplete: "
@@ -945,10 +938,7 @@ def _prepare_sources(
             try:
                 patch_path.relative_to(workspace.root.resolve())
             except ValueError as error:
-                msg = (
-                    f"patch_file escapes the benchmark workspace: "
-                    f"{case.patch_file!r}"
-                )
+                msg = f"patch_file escapes the benchmark workspace: {case.patch_file!r}"
                 raise BuildError(msg) from error
             patch = patch_path.read_text(encoding="utf-8")
             _run(
@@ -1047,9 +1037,7 @@ def build_case(
     try:
         with tempfile.TemporaryDirectory(prefix=f"vdentify-{case.case_id}-") as raw:
             temporary = Path(raw)
-            repository = workspace.source_cache / (
-                f"{_repo_key(case.repository_url)}.git"
-            )
+            repository = workspace.source_cache / (f"{_repo_key(case.repository_url)}.git")
             with _repository_lock(repository):
                 prepared = _prepare_sources(workspace, case, temporary)
                 try:
@@ -1059,26 +1047,46 @@ def build_case(
                         prepared.before_lines,
                         prepared.after_lines,
                     )
-                    _build_harness(
-                        workspace,
-                        case,
-                        source=prepared.before_source,
-                        source_key=prepared.before_key,
-                        destination=before_unstripped,
-                        log_path=build_dir / "before-build.log",
-                        changed_lines=selection_lines,
-                        function_hints=prepared.function_hints,
-                    )
-                    _build_harness(
-                        workspace,
-                        case,
-                        source=prepared.after_source,
-                        source_key=prepared.after_key,
-                        destination=after_unstripped,
-                        log_path=build_dir / "after-build.log",
-                        changed_lines=selection_lines,
-                        function_hints=prepared.function_hints,
-                    )
+                    if case.platform == "windows":
+                        from vdentify.benchmark.windows.builder import (
+                            build_windows_harness,
+                        )
+
+                        build_windows_harness(
+                            workspace,
+                            case,
+                            source=prepared.before_source,
+                            destination=before_unstripped,
+                            log_path=build_dir / "before-build.log",
+                        )
+                        build_windows_harness(
+                            workspace,
+                            case,
+                            source=prepared.after_source,
+                            destination=after_unstripped,
+                            log_path=build_dir / "after-build.log",
+                        )
+                    else:
+                        _build_harness(
+                            workspace,
+                            case,
+                            source=prepared.before_source,
+                            source_key=prepared.before_key,
+                            destination=before_unstripped,
+                            log_path=build_dir / "before-build.log",
+                            changed_lines=selection_lines,
+                            function_hints=prepared.function_hints,
+                        )
+                        _build_harness(
+                            workspace,
+                            case,
+                            source=prepared.after_source,
+                            source_key=prepared.after_key,
+                            destination=after_unstripped,
+                            log_path=build_dir / "after-build.log",
+                            changed_lines=selection_lines,
+                            function_hints=prepared.function_hints,
+                        )
                 finally:
                     _remove_worktree(repository, prepared.before_source)
                     _remove_worktree(repository, prepared.after_source)
@@ -1111,8 +1119,9 @@ def build_case(
             msg = "before and after .text sections are identical"
             raise BuildError(msg)
 
-        strip_binary(before_unstripped, before_pending)
-        strip_binary(after_unstripped, after_pending)
+        strip_command = "x86_64-w64-mingw32-strip" if case.platform == "windows" else "strip"
+        strip_binary(before_unstripped, before_pending, strip_command=strip_command)
+        strip_binary(after_unstripped, after_pending, strip_command=strip_command)
         before_strip = verify_stripped(before_pending, before_oracle.text)
         after_strip = verify_stripped(after_pending, after_oracle.text)
         if not before_strip.ok or not after_strip.ok:
@@ -1121,6 +1130,7 @@ def build_case(
 
         oracle = CaseOracle(
             case_id=case.case_id,
+            platform=case.platform,
             kind=case.kind,
             vulnerability_id=case.vulnerability_id,
             expected_cwes=case.expected_cwes,
@@ -1128,10 +1138,12 @@ def build_case(
             after=after_oracle,
         )
         oracle_pending.write_text(
-            oracle.model_dump_json(indent=2) + "\n", encoding="utf-8",
+            oracle.model_dump_json(indent=2) + "\n",
+            encoding="utf-8",
         )
         record = BuildRecord(
             case_id=case.case_id,
+            platform=case.platform,
             ok=True,
             case_digest=case_digest,
             before_sha256=file_digest(before_pending),
@@ -1142,7 +1154,8 @@ def build_case(
             duration_seconds=time.monotonic() - started,
         )
         record_pending.write_text(
-            record.model_dump_json(indent=2) + "\n", encoding="utf-8",
+            record.model_dump_json(indent=2) + "\n",
+            encoding="utf-8",
         )
         before_pending.replace(build_dir / "before")
         after_pending.replace(build_dir / "after")
@@ -1153,6 +1166,7 @@ def build_case(
     except Exception as error:
         record = BuildRecord(
             case_id=case.case_id,
+            platform=case.platform,
             ok=False,
             duration_seconds=time.monotonic() - started,
             failure_stage=type(error).__name__,
@@ -1167,7 +1181,8 @@ def build_case(
         else:
             logger.exception("Build failed for %s", case.case_id)
         record_path.write_text(
-            record.model_dump_json(indent=2) + "\n", encoding="utf-8",
+            record.model_dump_json(indent=2) + "\n",
+            encoding="utf-8",
         )
     finally:
         for pending in (
@@ -1203,9 +1218,13 @@ def load_oracle(workspace: BenchmarkWorkspace, case_id: str) -> CaseOracle:
     return CaseOracle.model_validate_json(path.read_text(encoding="utf-8"))
 
 
-def load_build_records(workspace: BenchmarkWorkspace) -> tuple[BuildRecord, ...]:
+def load_build_records(
+    workspace: BenchmarkWorkspace,
+    *,
+    platform: Literal["linux", "windows", "both"] = "both",
+) -> tuple[BuildRecord, ...]:
     records = []
-    for case in load_cases(workspace):
+    for case in load_cases(workspace, platform=platform):
         path = workspace.case_build_dir(case.case_id) / "build.json"
         if path.is_file():
             records.append(BuildRecord.model_validate_json(path.read_text(encoding="utf-8")))

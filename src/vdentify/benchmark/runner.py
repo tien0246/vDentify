@@ -288,6 +288,7 @@ def run_case(
         run_dir.mkdir(parents=True, exist_ok=True)
         record = RunRecord(
             case_id=case.case_id,
+            platform=case.platform,
             status="missing_build",
             exit_code=1,
             detail="validated build artifacts or oracle are missing",
@@ -358,6 +359,7 @@ def run_case(
         if undeletable:
             record = RunRecord(
                 case_id=case.case_id,
+                platform=case.platform,
                 status="pipeline_error",
                 exit_code=1,
                 detail=(
@@ -401,6 +403,7 @@ def run_case(
     if skip_preprocessing and not preprocessing_ready:
         record = RunRecord(
             case_id=case.case_id,
+            platform=case.platform,
             status="pipeline_error",
             exit_code=1,
             detail="--skip-preprocessing requested but artifacts are incomplete",
@@ -500,6 +503,7 @@ def run_case(
         status = "pipeline_error"
     record = RunRecord(
         case_id=case.case_id,
+        platform=case.platform,
         status=status,
         exit_code=completed.returncode,
         model=model,

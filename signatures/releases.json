@@ -545,6 +545,12 @@
       ],
       "cmake_targets": ["liblzma"],
       "compile_flags": ["-O1", "-fno-lto", "-fno-omit-frame-pointer", "-std=gnu99"],
+      "target_compile_flags": {
+        "windows_x86_64": ["-O1", "-fno-lto", "-fno-omit-frame-pointer", "-std=gnu11", "-UNDEBUG"]
+      },
+      "target_c_compilers": {
+        "windows_x86_64": "x86_64-w64-mingw32-gcc"
+      },
       "version_defines": {},
       "platform_defines": {"linux": [], "windows": []},
       "platform_include_headers": {"linux": [], "windows": []},

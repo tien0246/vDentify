@@ -1,0 +1,173 @@
+\chapter{Preliminaries}
+\label{chap:background}
+
+This chapter explains the binary representations and tools used by the design in \autoref{chap:solution}.
+
+\section{Binary Patch Diffing}
+\label{sec:bg_diff}
+
+An executable file holds machine code, data, relocation and linking information, and optionally symbols and debug records. \textit{Stripping} removes the local symbol table and the debug sections. It does not remove the instructions, the control flow they encode, names of imported shared-library symbols, which the dynamic linker still needs, or embedded strings, so a static analysis can still recover a great deal from a stripped binary. It loses every name the developer gave to a local function or variable.
+
+BinDiff \cite{bindiff} compares two binaries through their BinExport files, which describe each function's \ac{CFG}, call graph neighbors, and instructions \cite{binexport}. Matching does not rely on addresses, which change between builds. BinDiff runs a cascade of matching steps, starting with the most reliable attributes and working down to weaker ones, over function names, call graph position, flow graph structure, string references, and instruction signatures \cite{bindiff_concepts}. The result has three parts:
+
+\begin{itemize}
+  \item Matched function pairs, each with a \textit{similarity} in $[0, 1]$, where 1 means the two functions are structurally identical, and a \textit{confidence} in $[0, 1]$, which says how much the match itself can be trusted.
+  \item Unmatched functions of the pre-patch binary, for which no counterpart was found.
+  \item Unmatched functions of the post-patch binary.
+\end{itemize}
+
+BinDiff computes a function's similarity in two steps \cite{bindiff_concepts}. It first takes a weighted sum of four structural quotas: matched flow-graph edges (about 25\%), matched basic blocks (about 15\%), matched instructions (about 10\%), and the difference in the flow-graph MD index (about 50\%). It then multiplies that sum by the match confidence, so that a match found only by weak matching steps cannot score as highly similar:
+\begin{equation}
+  \operatorname{sim}(p) = \operatorname{conf}(p) \times \bigl(0.25\,e + 0.15\,b + 0.10\,i + 0.50\,m\bigr),
+\end{equation}
+where $e$, $b$, and $i$ are the matched shares of edges, blocks, and instructions, $m$ is the MD-index term, and the weights are the approximate values the documentation gives.
+
+A security patch usually changes a small number of functions a little. The pairs worth reading first are therefore those matched with high confidence and low similarity, and a function the patch added or removed shows up as unmatched. Similarity and confidence remain structural measures. A pair with similarity 0.7 has changed, but nothing in that number says whether the change matters for security.
+
+\section{Library Identification with FLIRT}
+\label{sec:bg_flirt}
+
+A program that links a library statically, such as zlib or OpenSSL, carries that library's code inside its own binary. After stripping, library functions resemble the program's own functions, and disassembly may give them generic placeholders instead of useful names. This complicates patch analysis: library code can make up a large share of the function list and change between builds for reasons unrelated to the patch.
+
+\ac{FLIRT} is \ac{IDA}'s mechanism for recognizing library functions from byte patterns \cite{flirt}. A signature file is built from a compiled library. Applying it to a binary renames every function whose bytes match a pattern in the file. \autoref{fig:flirt_effect} shows a generic function name before and after recognition. Applying the same signature to both revisions gives BinDiff a consistent function name to match.
+
+\begin{figure}[H]
+\centering
+\input{figs/flirt_effect}
+\caption{Generic function name before and after FLIRT recognition.}
+\label{fig:flirt_effect}
+\end{figure}
+
+Applying a signature carries risk. A pattern can match the wrong function, and two signature files can name the same function differently. \autoref{sec:solution_flirt} describes how vDentify selects signatures so that a wrong name is less likely than no name.
+
+\section{IDA Representations}
+\label{sec:bg_ida}
+
+vDentify opens each binary with \ac{IDA} through the ida-domain Python \ac{API} \cite{ida_domain_docs}, which exposes the database, its functions, the decompiler, and microcode as typed objects. Each function is then available at three levels, shown in \autoref{fig:ida_layers}: the disassembly \ac{IDA} produces, and the microcode and pseudocode the Hex-Rays decompiler \cite{idapro} derives from it.
+
+\begin{figure}[H]
+\centering
+\input{figs/ida_layers}
+\caption{IDA representations of a function.}
+\label{fig:ida_layers}
+\end{figure}
+
+\begin{description}
+  \item[Assembly.] Disassembly yields functions, their chunks, instructions with operands, basic blocks and the edges between them, call sites, string references, names, and imports. A call is either \textit{direct}, with a fixed target, or \textit{indirect}, through a register or memory operand whose target is not known statically.
+  \item[Microcode.] Hex-Rays first lifts machine code into microcode, its \ac{IR}, and optimizes it through a series of maturity levels \cite{hexrays_microcode}. Microcode instructions have explicit operands with sizes and kinds, including registers, stack slots, global addresses, and nested instructions. It is the level at which one can say that a value written by one instruction is read by a later one.
+  \item[Decompiled pseudocode.] The decompiler then turns microcode into C-like pseudocode with recovered types and local variables \cite{idapro}. This listing is what an analyst usually reads.
+\end{description}
+
+Each step up adds inference. The decompiler guesses types, merges variables, and restructures control flow, and it can fail on a function outright. A statement in decompiled text is therefore evidence about the decompiler's representation, not proof that the original source had the same syntax, and a failed decompilation is a fact about the analysis that must be recorded instead of stored as an empty body.
+
+\section{CodeQL}
+\label{sec:bg_codeql}
+
+CodeQL is a static analysis engine that stores a program as a relational database and queries it with the declarative language QL \cite{codeql_documentation}. It was built for source code, but the parts that matter here are independent of the language:
+
+\begin{itemize}
+  \item An \textit{extractor} reads the program and writes \acs{TRAP} files, which supply relational facts against the database schema \cite{codeql_trap}.
+  \item A database scheme declares the relations those tuples fill, with typed columns and entity types.
+  \item The database is \textit{finalized} from the TRAP files, after which it is read-only.
+  \item A \textit{QL library} wraps the raw relations in classes with methods, and \textit{queries} are written against those classes.
+\end{itemize}
+
+\autoref{fig:codeql_workflow} shows these parts in order.
+
+\begin{figure}[H]
+\centering
+\input{figs/codeql_workflow}
+\caption{Building and querying a CodeQL database.}
+\label{fig:codeql_workflow}
+\end{figure}
+
+CodeQL ships no extractor for binaries, so vDentify supplies its own extractor, scheme, and library. A scheme entry names a relation, its typed columns, and the entity type each identifier column refers to. \autoref{lst:dbscheme} shows two entries from the vDentify scheme: the input relation that records whether a file is the before or after binary, and the function relation that every function-level fact refers to.
+
+\begin{lstlisting}[style=qlCode, caption={Two relations from the vDentify database scheme.}, label={lst:dbscheme}]
+binary_inputs(
+  unique int id: @binary_input,
+  int file: @file ref,
+  string comparison_key: string ref,
+  string role: string ref,
+  int ordinal: int ref
+);
+
+functions(
+  unique int id: @function,
+  int file: @file ref,
+  string name: string ref,
+  int start_address: @address ref,
+  int end_address: @address ref
+);
+\end{lstlisting}
+
+A query then joins these relations through library classes instead of raw tuples. \autoref{lst:ql_query} is one query the BinQL service issues, with its arguments filled in. It lists the indirect call sites in one before-side function for which no target was resolved, so an analysis can report an unknown target instead of reading its absence as proof that nothing is called. vDentify builds a database instead of exporting the decompiler's output as text or \ac{JSON} because of the kind of question the analysis asks. ``Which callers of this function pass a value derived from its second argument?'' or ``is there a def-use edge from this register write to that memory access in the post-patch binary?'' are joins across several representations. In QL they are short declarative queries, the answers are reproducible, and the same query runs on both revisions. The design also puts both binaries into one database, so a query can compare them directly.
+
+\begin{lstlisting}[style=qlCode, caption={BinQL query for unresolved indirect call sites in one function.}, label={lst:ql_query}]
+import Binary
+from Binary::BinaryInput input, Binary::Function root, Binary::Call call,
+  string siteAddress, string mnemonic
+where input.getFile() = root.getFile() and
+  input.getRole() = "before" and
+  root.getName() = "sub_7E7B0" and
+  call.getCaller() = root and call.isIndirect() and
+  not call.isResolved() and
+  siteAddress = call.getInstruction().getAddress() and
+  mnemonic = call.getInstruction().getMnemonic()
+select siteAddress, mnemonic
+order by siteAddress
+\end{lstlisting}
+
+\section{Model Context Protocol}
+\label{sec:bg_mcp}
+
+The \ac{MCP} is an open protocol through which an application offers \textit{tools} to a language model \cite{mcp_spec}. Each tool has a name, a description, and a \ac{JSON} schema for its arguments. The model asks for a call, and its client runs the tool and returns the result. vDentify runs two \ac{MCP} servers built with FastMCP \cite{fastmcp}, one over the BinDiff result and one over the CodeQL database. Both are read-only with respect to the analysis artifacts, and every tool bounds the size of its result.
+
+Each result is limited to the relation named by the tool. A bounded query that returns no rows does not prove that the relation is absent elsewhere, so an explanation must stay within the query's scope.
+
+\section{Language Model Agents and CrewAI}
+\label{sec:bg_agents}
+
+An \textit{agent}, in the sense used here, is a language model placed in a loop with tools: it reads a task, decides whether to call a tool, reads the result, and repeats until it produces an answer or reaches an iteration limit. Systems that coordinate several such agents, with messages or delegation between them, are called \textit{multi-agent} systems \cite{wang2023survey}.
+
+vDentify uses CrewAI \cite{crewai}. Its main abstractions are:
+
+\begin{itemize}
+  \item An agent that combines a model with an assigned responsibility, an objective, contextual guidance, and available tools. Its settings limit the number of iterations and determine whether it can delegate work to another agent.
+  \item A task that describes the work and expected answer, with optional structured output validated against a Pydantic model \cite{pydantic}. An optional \textit{guardrail} can reject an answer with feedback, allowing the agent to retry within a set limit.
+  \item A crew that organizes tasks and determines their execution order, such as running them sequentially.
+\end{itemize}
+
+\autoref{fig:agent_loop} combines these abstractions with the \ac{MCP} tools of \autoref{sec:bg_mcp}. The agent alternates between model calls and tool calls until it submits an answer, which is validated before the task accepts it.
+
+\begin{figure}[H]
+\centering
+\input{figs/agent_loop}
+\caption{An agent with MCP tools, schema validation, and a guardrail.}
+\label{fig:agent_loop}
+\end{figure}
+
+Pydantic checks that a response has the required fields and types. vDentify then checks the function identities, CWE decisions, and evidence references against the current candidate and the records captured for it.
+
+\section{The CWE Taxonomy}
+\label{sec:bg_cwe}
+
+The \ac{CWE} is MITRE's catalog of software and hardware weakness types \cite{mitre_cwe}. Its Comprehensive View, view 2000, arranges the records in a hierarchy of \textit{abstraction} levels. A Pillar is the most abstract and groups weaknesses rather than describing one. Below it come Class, Base, and Variant records, each more specific than the last. Records are connected by ChildOf and CanPrecede relations. CanPrecede links one weakness to a later consequence. For example, an incorrectly computed length can lead to an out-of-bounds write.
+
+\autoref{fig:cwe_hierarchy} follows one ChildOf path from a Pillar down to a Variant.
+
+\begin{figure}[H]
+\centering
+\input{figs/cwe_hierarchy}
+\caption{One ChildOf path in the CWE Comprehensive View, with abstraction and mapping usage.}
+\label{fig:cwe_hierarchy}
+\end{figure}
+
+Each record also carries a \textit{mapping usage}, which is MITRE's own statement of whether it may be used to classify a real weakness: Allowed, Allowed-with-Review, Discouraged, or Prohibited. This is separate from abstraction. CWE-119 is a Class, which is often an acceptable level, yet MITRE marks it Discouraged because more specific records exist below it.
+
+Weakness classification is noisy even among human analysts. Records at neighbouring abstraction levels often describe the same defect, and public vulnerability databases frequently assign a record at the wrong level or none at all \cite{cvecwe2024,christey2013cwe}. For this reason \autoref{chap:evaluation} reports both an exact score and a family-level score.
+
+\section{Debug Information and Function Mapping}
+\label{sec:bg_debug_mapping}
+
+Before analysis, the benchmark reads debug information from each unstripped binary. Its \ac{DWARF} line program maps instruction addresses to source files and line numbers \cite{dwarf5}. The oracle uses ELF function symbols for Linux builds and DWARF subprogram records for Windows PE builds to map changed ranges to functions. Stripping removes this information, so the benchmark extracts it first and checks that the executable code remains unchanged before analysis.

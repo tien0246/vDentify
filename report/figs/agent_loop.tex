@@ -1,0 +1,19 @@
+% An agent with MCP tools, followed by schema validation and a guardrail.
+\begin{tikzpicture}[x=1mm, y=1mm]
+  \tikzset{stp/.style={vdbox, text width=24mm}}
+  \vddoc[text width=20mm]{task}{(13,0)}{Task}
+  \node[vdmodel, text width=24mm, minimum height=13mm] (agent) at (52,0) {Agent};
+  \node[stp] (client) at (97,0) {MCP client};
+  \node[stp] (server) at (140,0) {MCP server};
+  \draw[vdarrow] (task) -- (agent);
+  \draw[vdarrow] ([yshift=2.2mm]agent.east) -- node[vdlabel, above] {tool call} ([yshift=2.2mm]client.west);
+  \draw[vdarrow] ([yshift=-2.2mm]client.west) -- node[vdlabel, below] {result} ([yshift=-2.2mm]agent.east);
+  \draw[vdexchange] (client) -- (server);
+  \node[stp] (schema) at (52,-24) {Schema check};
+  \node[stp] (guard) at (97,-24) {Guardrail};
+  \vddoc[text width=18mm]{answer}{(140,-24)}{Accepted\\answer}
+  \draw[vdarrow] (agent) -- node[vdlabel, right] {answer} (schema);
+  \draw[vdarrow] (schema) -- (guard);
+  \draw[vdarrow] (guard) -- node[vdlabel, above] {pass} (answer);
+  \draw[vdreject] (guard.south) -- ++(0,-5.5) -| node[vdlabel, pos=0.3, below] {feedback, up to the retry limit} ($(agent.west)+(-6,-3.5)$) -- ($(agent.west)+(0,-3.5)$);
+\end{tikzpicture}

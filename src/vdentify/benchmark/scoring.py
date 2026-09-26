@@ -161,6 +161,7 @@ def score_case(
     if run is None or run.status != "complete":
         return CaseScore(
             case_id=case.case_id,
+            platform=case.platform,
             kind=case.kind,
             project=case.project,
             completed=False,
@@ -206,6 +207,7 @@ def score_case(
 
     return CaseScore(
         case_id=case.case_id,
+        platform=case.platform,
         kind=case.kind,
         project=case.project,
         completed=True,
@@ -286,7 +288,9 @@ def aggregate_scores(workspace: BenchmarkWorkspace, scores: list[CaseScore]) -> 
     build_records = load_build_records(workspace)
     successful_builds = [record for record in build_records if record.ok]
     run_records = [
-        run for case in load_cases(workspace) if (run := _load_run(workspace, case)) is not None
+        run
+        for case in load_cases(workspace, platform="both")
+        if (run := _load_run(workspace, case)) is not None
     ]
     preprocessing_attempts = [run for run in run_records if run.status != "missing_build"]
     mapping_total = 0
@@ -329,6 +333,10 @@ def aggregate_scores(workspace: BenchmarkWorkspace, scores: list[CaseScore]) -> 
             "scored_cases": len(scores),
             "completed_cases": len(completed),
             "failed_cases": len(scores) - len(completed),
+            "cases_by_platform": {
+                platform: sum(score.platform == platform for score in scores)
+                for platform in ("linux", "windows")
+            },
         },
         "build": {
             "attempted_cases": len(build_records),
@@ -403,12 +411,13 @@ def aggregate_scores(workspace: BenchmarkWorkspace, scores: list[CaseScore]) -> 
 def evaluate(workspace: BenchmarkWorkspace) -> tuple[CaseScore, ...]:
     taxonomy = get_cwe_taxonomy()
     scores = []
-    for case in load_cases(workspace):
+    for case in load_cases(workspace, platform="both"):
         try:
             score = score_case(workspace, case, taxonomy)
         except (OSError, ValueError, ScoringError) as error:
             score = CaseScore(
                 case_id=case.case_id,
+                platform=case.platform,
                 kind=case.kind,
                 project=case.project,
                 completed=False,
@@ -434,6 +443,19 @@ def write_report(workspace: BenchmarkWorkspace) -> dict[str, object]:
         if line.strip()
     ]
     report = aggregate_scores(workspace, scores)
+    # Build and pipeline counters describe the whole workspace; the answer
+    # metrics are what differ between a Linux and a Windows binary of one case.
+    by_platform: dict[str, dict[str, object]] = {}
+    for platform in ("linux", "windows"):
+        platform_scores = [score for score in scores if score.platform == platform]
+        if not platform_scores:
+            continue
+        platform_report = aggregate_scores(workspace, platform_scores)
+        by_platform[platform] = {
+            section: platform_report[section]
+            for section in ("execution", "detection", "localization", "classification")
+        }
+    report["by_platform"] = by_platform
     workspace.report_json_path.write_text(
         json.dumps(report, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
@@ -502,5 +524,26 @@ def write_report(workspace: BenchmarkWorkspace) -> dict[str, object]:
 - Agent errors: {evidence["agent_errors"]}
 - Pipeline limitations: {evidence["pipeline_limitations"]}
 """
+    if by_platform:
+        rows = []
+        for platform, sections in by_platform.items():
+            platform_execution = cast("dict[str, float]", sections["execution"])
+            platform_detection = cast("dict[str, float]", sections["detection"])
+            platform_localization = cast("dict[str, float]", sections["localization"])
+            platform_classification = cast("dict[str, float]", sections["classification"])
+            rows.append(
+                f"| {platform} | {platform_execution['completed_cases']}"
+                f"/{platform_execution['scored_cases']}"
+                f" | {platform_detection['f1']:.4f} | {platform_detection['specificity']:.4f}"
+                f" | {platform_detection['mcc']:.4f} | {platform_localization['recall_at_1']:.4f}"
+                f" | {platform_classification['cwe_f1']:.4f}"
+                f" | {platform_classification['family_f1']:.4f} |",
+            )
+        markdown += (
+            "\n## By Platform\n\n"
+            "| Platform | Completed | Detection F1 | Specificity | MCC | Recall@1 "
+            "| CWE F1 | Family F1 |\n"
+            "| --- | --- | --- | --- | --- | --- | --- | --- |\n" + "\n".join(rows) + "\n"
+        )
     workspace.report_markdown_path.write_text(markdown, encoding="utf-8")
     return report

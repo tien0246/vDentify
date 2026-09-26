@@ -80,7 +80,11 @@ def read_jsonl[ModelT: BaseModel](path: Path, model: type[ModelT]) -> tuple[Mode
     return tuple(entries)
 
 
-def load_cases(workspace: BenchmarkWorkspace) -> tuple[BenchmarkCase, ...]:
+def load_cases(
+    workspace: BenchmarkWorkspace,
+    *,
+    platform: Literal["linux", "windows", "both"] = "linux",
+) -> tuple[BenchmarkCase, ...]:
     """Return the case set every later stage builds, runs, and scores.
 
     The pinned manifest wins over whatever ``sync`` wrote. ``sync`` grows
@@ -99,17 +103,31 @@ def load_cases(workspace: BenchmarkWorkspace) -> tuple[BenchmarkCase, ...]:
     if os.getenv("VDENTIFY_BENCHMARK_ALL_CASES", "").strip() != "1":
         from vdentify.benchmark.pinned_cases import pinned_cases
 
-        return tuple(
+        cases = tuple(
             case for case in pinned_cases() if case.project not in EXCLUDED_PROJECTS
         )
-    cases = read_jsonl(workspace.cases_path, BenchmarkCase)
-    if not cases:
-        msg = (
-            f"no benchmark cases in {workspace.cases_path}; "
-            "run 'vdentify-benchmark sync' to import the AIxCC manifest"
-        )
-        raise DatasetError(msg)
-    return tuple(case for case in cases if case.project not in EXCLUDED_PROJECTS)
+    else:
+        cases = read_jsonl(workspace.cases_path, BenchmarkCase)
+        if not cases:
+            msg = (
+                f"no benchmark cases in {workspace.cases_path}; "
+                "run 'vdentify-benchmark sync' to import the AIxCC manifest"
+            )
+            raise DatasetError(msg)
+        cases = tuple(case for case in cases if case.project not in EXCLUDED_PROJECTS)
+
+    linux_cases = tuple(case for case in cases if case.platform == "linux")
+    if platform == "linux":
+        return linux_cases
+    from vdentify.benchmark.windows.cases import windows_case_variants
+
+    windows_cases = windows_case_variants(linux_cases)
+    if platform == "windows":
+        return windows_cases
+    if platform == "both":
+        return (*linux_cases, *windows_cases)
+    msg = f"unsupported benchmark platform: {platform}"
+    raise DatasetError(msg)
 
 
 class _Client:

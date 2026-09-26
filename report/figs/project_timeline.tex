@@ -1,0 +1,13 @@
+% Project phases leading to the current capstone. Cards 46 mm wide at x = 26, 80, 134.
+\begin{tikzpicture}[x=1mm, y=1mm]
+  \tikzset{phase/.style={vdbox, text width=41mm, minimum height=15mm, anchor=north}}
+  \draw[line width=0.9pt, draw=black!30, -{Stealth[length=2.6mm,width=2mm]}] (2,0) -- (158,0);
+  \foreach \x/\n/\c in {26/1/black!45, 80/2/black!45, 134/3/vdInk}
+    \node[circle, fill=\c, text=white, font=\sffamily\small\bfseries, inner sep=1pt,
+      minimum size=5.5mm] (m\n) at (\x,0) {\n};
+  \node[phase] (p1) at (26,-6) {\textbf{Phase 1}\\[1pt]{\footnotesize binary extraction,}\\{\footnotesize comparison, and queries}};
+  \node[phase] (p2) at (80,-6) {\textbf{Phase 2: PatchPOC}\\[1pt]{\footnotesize multi-agent analysis with}\\{\footnotesize CVE and advisory context}};
+  \node[phase, line width=1.2pt] (p3) at (134,-6) {\textbf{Phase 3: vDentify}\\[1pt]{\footnotesize binary evidence only,}\\{\footnotesize checks, review, benchmark}};
+  \foreach \n in {1,2,3} \draw[vdline, draw=black!35] (m\n) -- (p\n);
+  \node[vdgrouptitle, anchor=south] at (134,3.2) {this work};
+\end{tikzpicture}

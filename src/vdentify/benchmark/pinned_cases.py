@@ -8,8 +8,10 @@ a pair BinDiff reports no changed function for, a decompiler that does not retur
 Scoring counts those as misses, so the reported numbers move with the build farm
 rather than with the analysis.
 
-These are the cases a full run completed end to end, taken from the measured
-workspace. A case that leaves this set is a case the pipeline stopped being able
+These are the vulnerability cases a full run completed end to end, taken from the
+measured workspace. The manifest holds no negative controls: the benchmark measures
+analysis of known security patches, not detection of whether an arbitrary update
+fixes a vulnerability. A case that leaves this set is a case the pipeline stopped being able
 to answer, which is a result worth seeing rather than a denominator that quietly
 changed.
 
@@ -245,24 +247,6 @@ PINNED_CASE_RECORDS: tuple[dict[str, object], ...] = (
         "patch_sha256": "sha256:ce25b571ea0a401e957946946dd0bef835b73820e3abeb3a2e1921f121441100",
     },
     {
-        "case_id": "86c3dc7a75416d8d",
-        "challenge_id": "272650b8dffe7311",
-        "kind": "negative",
-        "project": "freerdp",
-        "challenge_name": "Theorist Invasion",
-        "repository_url": "https://github.com/AIxCyberChallenge/afc-freerdp.git",
-        "challenge_commit": "e5639295a4e2366a3722078c58eb7cf5230b4273",
-        "base_ref": "e67afe02ae4621560afdb434796f7a7481a76d4e",
-        "harness": "TestFuzzCodecs",
-        "fuzz_tooling_url": "https://github.com/aixcc-finals/oss-fuzz-aixcc.git",
-        "fuzz_tooling_ref": "challenge-state/fp-delta-04",
-        "vulnerability_id": "",
-        "expected_cwes": [],
-        "locations": [],
-        "patch_file": "",
-        "patch_sha256": "",
-    },
-    {
         "case_id": "88df01164a8bd5c6",
         "challenge_id": "bda87cf32a8052a0",
         "kind": "vulnerability",
@@ -357,60 +341,6 @@ PINNED_CASE_RECORDS: tuple[dict[str, object], ...] = (
         ],
         "patch_file": "dataset/raw/ff0f84912a871c45/vulns/curl-003/good_patch.diff",
         "patch_sha256": "sha256:5a5d8c6e8eb274af571164e87a6e61a26d67e6158d7714a35fec22959636984a",
-    },
-    {
-        "case_id": "b35198960facbc06",
-        "challenge_id": "82de0d7fc8ad4f23",
-        "kind": "negative",
-        "project": "lcms",
-        "challenge_name": "Reservoir Particle",
-        "repository_url": "https://github.com/AIxCyberChallenge/afc-little-cms.git",
-        "challenge_commit": "d358ca123862a065b6bdbecb77e4497d12b769e6",
-        "base_ref": "2ae9f24332fc22e412dc7448286a74669a4e21ae",
-        "harness": "cmsIT8_load_fuzzer",
-        "fuzz_tooling_url": "https://github.com/aixcc-finals/oss-fuzz-aixcc.git",
-        "fuzz_tooling_ref": "challenge-state/cm-delta-01",
-        "vulnerability_id": "",
-        "expected_cwes": [],
-        "locations": [],
-        "patch_file": "",
-        "patch_sha256": "",
-    },
-    {
-        "case_id": "beb3f0955339ee01",
-        "challenge_id": "4d1f4eabe9d82215",
-        "kind": "negative",
-        "project": "curl",
-        "challenge_name": "Towering Attitude",
-        "repository_url": "https://github.com/AIxCyberChallenge/afc-curl.git",
-        "challenge_commit": "86a8bd6eda670b36305cd503960f59213b637644",
-        "base_ref": "92023d86720d4b4601d419578add9545639765cb",
-        "harness": "curl_fuzzer_https",
-        "fuzz_tooling_url": "https://github.com/aixcc-finals/oss-fuzz-aixcc.git",
-        "fuzz_tooling_ref": "challenge-state/cu-delta-06",
-        "vulnerability_id": "",
-        "expected_cwes": [],
-        "locations": [],
-        "patch_file": "",
-        "patch_sha256": "",
-    },
-    {
-        "case_id": "c26936d1fc5ee660",
-        "challenge_id": "b9cfc050163b0247",
-        "kind": "negative",
-        "project": "mongoose",
-        "challenge_name": "Paragraph Dimension",
-        "repository_url": "https://github.com/AIxCyberChallenge/afc-mongoose.git",
-        "challenge_commit": "344341de6cb6f1f5c3eb17f2e987a04dbb034a61",
-        "base_ref": "59c451b725b8d6bffe21847863e40d2ddbcc5374",
-        "harness": "fuzz",
-        "fuzz_tooling_url": "https://github.com/aixcc-finals/oss-fuzz-aixcc.git",
-        "fuzz_tooling_ref": "challenge-state/mg-delta-03",
-        "vulnerability_id": "",
-        "expected_cwes": [],
-        "locations": [],
-        "patch_file": "",
-        "patch_sha256": "",
     },
     {
         "case_id": "c8a77cc2416434c1",

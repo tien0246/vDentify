@@ -1342,6 +1342,55 @@ def test_agent_error_is_terminal_but_not_reportable(tmp_path):
 
 
 
+def test_an_endpoint_failure_fails_the_run_instead_of_the_candidate(tmp_path):
+    import httpx
+    import openai
+
+    from vdentify.agents.candidate_pipeline import LLMEndpointError
+
+    request = httpx.Request("POST", "https://example.invalid/v1/chat/completions")
+
+    def analyze(call):
+        raise openai.InternalServerError(
+            "Error code: 502",
+            response=httpx.Response(502, request=request),
+            body=None,
+        )
+
+    pipeline = CandidatePipeline([_candidate()], tmp_path / "state.json")
+
+    with pytest.raises(LLMEndpointError):
+        pipeline.run(analyze)
+
+    # Never answered, so it is left for the next run rather than closed as an
+    # agent_error that scoring would count as the model missing the bug.
+    assert pipeline.states["candidate-1"].state is not CandidateState.AGENT_ERROR
+    assert pipeline.states["candidate-1"].failure_category == ""
+
+
+def test_an_anthropic_endpoint_failure_also_fails_the_run(tmp_path):
+    import anthropic
+    import httpx
+
+    from vdentify.agents.candidate_pipeline import LLMEndpointError
+
+    request = httpx.Request("POST", "https://example.invalid/v1/messages")
+
+    def analyze(call):
+        raise anthropic.InternalServerError(
+            "504 Gateway Time-out",
+            response=httpx.Response(504, request=request),
+            body=None,
+        )
+
+    pipeline = CandidatePipeline([_candidate()], tmp_path / "state.json")
+
+    with pytest.raises(LLMEndpointError):
+        pipeline.run(analyze)
+
+    assert pipeline.states["candidate-1"].state is not CandidateState.AGENT_ERROR
+
+
 def test_insufficient_assessment_is_not_reportable(tmp_path):
     assessment = _verified_with_flow_claim()
 

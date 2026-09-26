@@ -262,6 +262,8 @@ aggregates its rounds without mixing operations from another candidate.
   assessments only. See [Human Review](#human-review).
 - Completed and failed runs remain visible for inspection. Choose **Exit** or press `q`
   after the backend has stopped.
+- The dashboard opens in dark mode; the action bar toggles light mode. Set
+  `VDENTIFY_TUI_THEME=light` in the environment of `vdentify-tui` to open in light mode.
 
 At 120 columns and above, the dashboard uses a fixed sidebar and detail pane. From 80 to
 119 columns the sidebar uses a compact fixed width. Below 80 columns it switches between the

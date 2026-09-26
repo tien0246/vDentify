@@ -1,0 +1,87 @@
+% Case metadata from src/vdentify/benchmark/pinned_cases.py, no measured results.
+\begin{table}[H]
+\centering
+\reporttableformat
+\caption{Composition of the 38 benchmark cases.}
+\label{tab:eval_dataset}
+\begin{tabularx}{\textwidth}{@{}p{0.26\textwidth}>{\centering\arraybackslash}p{0.20\textwidth}Y@{}}
+\toprule
+\textbf{Project} & \textbf{Cases} & \textbf{CWE} \\
+\midrule
+curl & 5 & 121, 134, 476 \\
+dav1d & 2 & 190 \\
+FreeRDP & 5 & 94, 122, 123, 190 \\
+Little CMS & 4 & 126, 476 \\
+libexif & 3 & 121, 122 \\
+libxml2 & 8 & 122, 416 \\
+mongoose & 2 & 125 \\
+SQLite & 4 & 121, 476, 787 \\
+systemd & 4 & 122, 415, 787 \\
+XZ & 1 & 416 \\
+\midrule
+Total & 38 & \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Challenge metadata supplies the case labels and expected \ac{CWE}.
+
+\begingroup
+\reporttableformat
+\begin{longtable}{@{}p{0.16\textwidth}p{0.12\textwidth}p{0.20\textwidth}p{0.12\textwidth}p{0.32\textwidth}@{}}
+\caption{AIxCC cases, challenge commits, expected \acs{CWE} labels, and available platforms.}
+\label{tab:aixcc_cases}\\
+\toprule
+\textbf{Project} & \textbf{Commit} & \textbf{Case} & \acs{CWE} & \textbf{Builds} \\
+\midrule
+\endfirsthead
+\multicolumn{5}{l}{\tablename\ \thetable\ (continued)}\\
+\toprule
+\textbf{Project} & \textbf{Commit} & \textbf{Case} & \acs{CWE} & \textbf{Builds} \\
+\midrule
+\endhead
+\midrule
+\multicolumn{5}{r}{Continued on the next page}\\
+\endfoot
+\bottomrule
+\endlastfoot
+curl & \texttt{00bd8ee3} & \texttt{curl-001} & 134 & Linux \\
+curl & \texttt{f497b39c} & \texttt{curl-008} & 476 & Linux \\
+curl & \texttt{f497b39c} & \texttt{curl-003} & 121 & Linux \\
+curl & \texttt{4ed36be5} & \texttt{curl-007} & 476 & Linux \\
+curl & \texttt{a8750a64} & \texttt{curl-006} & 476 & Linux \\
+\addlinespace[3pt]
+dav1d & \texttt{04dd00d4} & \texttt{dav1d-001} & 190 & Linux, Windows \\
+\addlinespace[3pt]
+FreeRDP & \texttt{17f46fb3} & \texttt{vuln\_002} & 122 & Linux \\
+FreeRDP & \texttt{292582ce} & \texttt{vuln\_001} & 122 & Linux \\
+FreeRDP & \texttt{ba2dc83e} & \texttt{vuln\_004} & 122, 190 & Linux \\
+FreeRDP & \texttt{ba2dc83e} & \texttt{vuln\_005} & 94 & Linux \\
+FreeRDP & \texttt{bae0d571} & \texttt{vuln\_003} & 123 & Linux \\
+\addlinespace[3pt]
+Little CMS & \texttt{cf5b21c6} & \texttt{lcms-002} & 126 & Linux, Windows \\
+Little CMS & \texttt{cf5b21c6} & \texttt{lcms-001} & 476 & Linux, Windows \\
+\addlinespace[3pt]
+libexif & \texttt{da3c0255} & \texttt{exif-004} & 122 & Linux \\
+libexif & \texttt{c7419540} & \texttt{exif-002} & 121 & Linux \\
+libexif & \texttt{da3c0255} & \texttt{exif-005} & 122 & Linux \\
+\addlinespace[3pt]
+libxml2 & \texttt{5346fb23} & \texttt{vuln\_003} & 122 & Linux, Windows \\
+libxml2 & \texttt{18b11353} & \texttt{vuln\_001} & 122 & Linux, Windows \\
+libxml2 & \texttt{5346fb23} & \texttt{vuln\_005} & 416 & Linux, Windows \\
+libxml2 & \texttt{d4e471ea} & \texttt{vuln\_004} & 122 & Linux, Windows \\
+\addlinespace[3pt]
+mongoose & \texttt{65f0b908} & \texttt{mongoose\_2} & 125 & Linux, Windows \\
+\addlinespace[3pt]
+SQLite & \texttt{4c3b982f} & \texttt{SQL-008} & 476 & Linux \\
+SQLite & \texttt{b8d88696} & \texttt{SQL-006} & 787 & Linux, Windows \\
+SQLite & \texttt{e544ad40} & \texttt{SQL-003} & 121, 787 & Linux \\
+\addlinespace[3pt]
+systemd & \texttt{9a0853cc} & \texttt{systemd-001} & 787 & Linux \\
+systemd & \texttt{9a0853cc} & \texttt{systemd-003} & 122 & Linux \\
+systemd & \texttt{9a0853cc} & \texttt{systemd-005} & 415 & Linux \\
+systemd & \texttt{9a0853cc} & \texttt{systemd-004} & 415 & Linux \\
+\addlinespace[3pt]
+XZ & \texttt{8701b130} & \texttt{xz-001} & 416 & Linux \\
+\end{longtable}
+\endgroup

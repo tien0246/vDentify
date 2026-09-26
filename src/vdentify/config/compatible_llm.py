@@ -542,6 +542,29 @@ def _is_transient_status(error: APIStatusError) -> bool:
     )
 
 
+def is_endpoint_failure(error: BaseException) -> bool:
+    """Return whether an error is the endpoint failing, not the model answering.
+
+    By the time one reaches a caller the retries above have been spent on it, so
+    the request was not answered at all: no output exists to judge the agent by.
+    Claude identifiers run on the Anthropic SDK, whose errors are its own types
+    rather than subclasses of the OpenAI ones; a 504 from that client read as an
+    agent output error until both were checked here.
+    """
+    import anthropic
+
+    anthropic_transport = (anthropic.APIConnectionError, anthropic.APITimeoutError)
+    if _is_transport_failure(error) or isinstance(error, anthropic_transport):
+        return True
+    if isinstance(error, ConnectionError) and isinstance(error.__cause__, anthropic_transport):
+        return True
+    if isinstance(error, APIStatusError):
+        return _is_transient_status(error)
+    if isinstance(error, anthropic.APIStatusError):
+        return error.status_code >= 500 or error.status_code in {408, 429}
+    return False
+
+
 def _is_unparseable_json(error: ValidationError) -> bool:
     """Return whether structured output failed because it was not valid JSON.
 

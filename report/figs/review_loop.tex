@@ -1,0 +1,23 @@
+% Review decisions and the follow-up analysis they trigger.
+\begin{tikzpicture}[x=1mm, y=1mm]
+  \tikzset{stage/.style={vdbox, text width=26mm}}
+  \node[vdmodel, text width=26mm] (analysis) at (16,0) {Analysis};
+  \vddoc[text width=24mm]{queue}{(55,0)}{Review queue}
+  \node[stage] (reviewer) at (97,0) {Human reviewer};
+  \node[vddecision, text width=13mm] (digest) at (140,0) {digest\\current?};
+  \draw[vdarrow] (analysis) -- (queue);
+  \draw[vdarrow] (queue) -- (reviewer);
+  \draw[vdarrow] (reviewer) -- (digest);
+  \node[vdbad, text width=22mm, font=\sffamily\scriptsize] (stale) at (140,17) {refused as stale};
+  \draw[vdreject] (digest) -- node[vdlabel, right] {no} (stale);
+
+  \node[vdgood, text width=26mm] (accept) at (55,-26) {Accept};
+  \node[vddata, text width=26mm] (reject) at (97,-26) {Reject};
+  \node[stage] (needs) at (140,-26) {Needs evidence};
+  \draw[vdline] (digest.south) -- node[vdlabel, right] {yes} ++(0,-8) coordinate (d);
+  \draw[vdline] (d) -- (d -| accept);
+  \draw[vdarrow] (d -| accept) -- (accept.north);
+  \draw[vdarrow] (d -| reject) -- (reject.north);
+  \draw[vdarrow] (d) -- (needs.north);
+  \draw[vdfeedback] (needs.south) -- ++(0,-6) -| node[vdlabel, pos=0.25, below] {note to investigation and classification} (analysis.south);
+\end{tikzpicture}

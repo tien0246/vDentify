@@ -94,7 +94,7 @@ describe("frontend reducer", () => {
         candidate_id: "a",
         group: "initial",
         status: "completed",
-        data: { old_state: "investigating", new_state: "verified" },
+        data: { old_state: "investigating", new_state: "supported" },
       }),
       event({
         sequence: 3,
@@ -102,10 +102,10 @@ describe("frontend reducer", () => {
         candidate_id: "a",
         group: "initial",
         status: "completed",
-        data: { old_state: "investigating", new_state: "verified" },
+        data: { old_state: "investigating", new_state: "supported" },
       }),
     );
-    expect(state.candidates.a?.status).toBe("verified");
+    expect(state.candidates.a?.status).toBe("supported");
     expect(state.run.candidateCompleted).toBe(1);
   });
 

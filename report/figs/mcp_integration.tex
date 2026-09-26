@@ -1,0 +1,27 @@
+% MCP services and the tool groups the pipeline uses.
+\begin{tikzpicture}[x=1mm, y=1mm]
+  \tikzset{user/.style={vdbox, text width=32mm}, grp/.style={vdbox, text width=26mm}}
+  \node[user] (seed) at (24,0) {Candidate selection};
+  \node[vdmodel, text width=32mm] (inv) at (80,0) {Investigation};
+  \node[vdmodel, text width=32mm] (cls) at (136,0) {Classification};
+  \node[vdnote, anchor=north] at (cls.south) {no tools};
+  \node[vdbox, text width=88mm] (client) at (52,-16) {MCP client};
+  \draw[vdexchange] (seed.south) -- (seed.south |- client.north);
+  \draw[vdexchange] (inv.south) -- (inv.south |- client.north);
+
+  \node[grp] (diffq) at (24,-41.5) {Function matches};
+  \vdgroup*{diff}{(diffq)($(diffq.east)+(10,0)$)}{Diff service}{north east}
+  \node[vddb, text width=28mm] (bdb) at (24,-67) {BinDiff result};
+  \draw[vdarrow] (diff.south -| bdb) -- (bdb.north);
+
+  \node[grp] (g1) at (80,-36) {Code text};
+  \node[grp] (g2) at (112,-36) {Microcode};
+  \node[grp] (g3) at (80,-47) {Calls};
+  \node[grp] (g4) at (112,-47) {Memory};
+  \vdgroup*{binql}{(g1)(g4)}{BinQL service}{south west}
+  \node[vddb, text width=28mm] (cdb) at (96,-67) {CodeQL database};
+  \draw[vdarrow] (binql.south -| cdb) -- (cdb.north);
+
+  \draw[vdexchange] (client.south -| diffq) -- (diff.north -| diffq);
+  \draw[vdexchange] (client.south -| cdb) -- (binql.north -| cdb);
+\end{tikzpicture}

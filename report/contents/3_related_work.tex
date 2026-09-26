@@ -1,0 +1,74 @@
+\chapter{Related Work}
+\label{chap:related}
+
+Prior work on binary patches addresses four tasks: matching changed functions, testing for a known fix, checking whether a patch preserves behavior, and interpreting binary updates with language models. This chapter compares those tasks with vDentify's goal: infer a CWE classification from paired binaries and tie each finding to records from its static analysis.
+
+\section{Binary Diffing and Patch Analysis}
+\label{sec:rw_diffing}
+
+\subsection{Binary Code Similarity}
+\label{sec:rw_binary_similarity}
+
+Binary code similarity addresses localization: it matches functions across program versions so later analysis can focus on changed code. Haq and Caballero survey these methods and their evaluation. BinDiff uses structural evidence to match functions \cite{haq2021survey,bindiff}. Compiler optimization can upset these matches: Ren et al. report that optimization sequences tuned to maximize binary difference reduced detection of IoT malware variants by more than half \cite{ren2021optimization}. vDentify uses similarity to rank candidate functions. The score itself does not determine whether a change is security relevant.
+
+\subsection{Patch Presence Testing}
+\label{sec:rw_patch_presence}
+
+Patch-presence testing asks whether a known security fix appears in a binary, which makes it useful for exposure checks. FIBER derives fine-grained signatures from source patches, while PDiff uses patch semantics to handle changes in downstream kernels \cite{zhang2018fiber,jiang2020pdiff}. PS$^3$ uses symbolic signatures stable across compiler options, while PLocator localizes patch code in target binaries \cite{zhan2024ps3,patchloc2025}. These methods require the fix to be known before analysis, while vDentify infers the weakness from the binary pair.
+
+\subsection{Semantic Diffing}
+
+Semantic diffing examines a patch's behavioral effect after the changed functions are located. VeriBin \cite{veribin2025} compares original and patched binaries to check whether the patch preserves functionality. Given the addresses of affected functions, it uses symbolic execution to explore both versions and checks that the patch does not expand the accepted input space or alter externally visible behavior on valid inputs. If it cannot verify a property automatically, it asks an analyst for more information. VeriBin returns a safe-to-apply verdict. vDentify instead classifies the weakness the patch removes.
+
+\section{Program Analysis over Decompiled Code}
+\label{sec:rw_program_analysis}
+
+\subsection{Decompiler Fidelity}
+\label{sec:rw_decompiler_fidelity}
+
+Decompiler fidelity sets a limit on what analysis can infer from pseudocode. Cao et al. report that Hex-Rays reaches about 55\% semantic accuracy at almost all tested optimization levels \cite{cao2024decompilers}. DecompileBench compares six commercial decompilers with six LLM-based approaches over 23,400 functions from 130 programs. The LLM methods produce more understandable output, but their functional correctness is 52.2\% lower than that of commercial tools \cite{decompilebench2025}. vDentify stores assembly and microcode alongside pseudocode, so its analysis can use lower-level representations as well as reconstructed text.
+
+\subsection{Query Languages over Compiled Code}
+
+Patch2QL shows how query-based analysis can reuse a known source patch to find related defects in open-source projects \cite{wang2024patch2ql}. It assumes both source code and an identified defect. vDentify queries facts extracted from binaries before the weakness is known.
+
+\section{Language Models Applied to Binary Code}
+\label{sec:rw_llm}
+
+\subsection{Binary Understanding}
+\label{sec:rw_binary_llms}
+
+Binary-code benchmarks test whether models can name or describe functions, but do not measure vulnerability reconstruction from an update. Shang et al. evaluate function-name recovery and summarization. BinMetric covers six tasks and reports continuing difficulty with precise lifting and assembly synthesis \cite{shang2024howfar,shang2025binmetric}. vDentify applies a model to the different task of assigning a CWE classification to a change between two binary versions.
+
+\subsection{Binary Patch Reconstruction}
+\label{sec:rw_binary_patch_agents}
+
+Udeshi et al. summarize binary diffs and rank functions for malware detection, a triage task rather than reconstruction of a security patch's root cause \cite{udeshi2025bindiffsum}. Patch2Vuln is closer to vDentify: it reconstructs root causes from Linux distribution binary updates and uses local execution to test candidate behavior \cite{david2026patch2vuln}. vDentify classifies the weakness from paired binaries and ties each finding to evidence recorded by its analysis.
+
+\section{Summary and Positioning}
+\label{sec:rw_positioning}
+
+\autoref{tab:related_work_comparison} compares the capabilities that distinguish localization, patch checking, and vulnerability reconstruction.
+
+\begin{table}[H]
+\centering
+\reporttableformat
+\caption{Capabilities described in the cited work. Blank cells mean the publication does not claim or demonstrate the capability. Presence tests groups FIBER, PDiff, PS$^3$, and PLocator in \autoref{sec:rw_patch_presence}.}
+\label{tab:related_work_comparison}
+\setlength{\tabcolsep}{3pt}
+\begin{tabularx}{\textwidth}{@{}p{0.28\textwidth}*{6}{>{\centering\arraybackslash}X}@{}}
+\toprule
+\textbf{Capability} & \textbf{BinDiff} & \shortstack{\textbf{Presence}\\\textbf{tests}} & \textbf{VeriBin} & \shortstack{\textbf{Patch2}\\\textbf{QL}} & \shortstack{\textbf{Patch2}\\\textbf{Vuln}} & \textbf{vDentify} \\
+\midrule
+Stripped-binary input & \checkmark & \checkmark & \checkmark & & \checkmark & \checkmark \\
+Locates changed functions & \checkmark & \checkmark & & & \checkmark & \checkmark \\
+Needs patch details & & \checkmark & & \checkmark & & \\
+Reconstructs root cause & & & & & \checkmark & \checkmark \\
+Queryable database & & & & \checkmark & & \checkmark \\
+Behavior validation & & & \checkmark & & \checkmark & \\
+Evidence-bound findings & & & & & & \checkmark \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Patch2Vuln shares vDentify's reconstruction goal but adds local execution checks, whereas vDentify returns a CWE classification tied to records collected from the binary pair.

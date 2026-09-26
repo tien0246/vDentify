@@ -1,0 +1,90 @@
+% Generated from benchmark-workspace/model-bench-20260925/<model>/scores.jsonl.
+\begin{table}[H]
+\centering
+\reporttableformat
+\caption{Symbols used in \autoref{tab:eval_cases}.}
+\label{tab:eval_cases_key}
+\begin{tabularx}{\textwidth}{@{}>{\centering\arraybackslash}p{0.12\textwidth}Y@{}}
+\toprule
+\textbf{Symbol} & \textbf{Meaning} \\
+\midrule
+\cellcolor{vdGood!32}E & Patched function reported with the exact expected \acs{CWE} \\
+\cellcolor{vdGood!12}F & Patched function reported with a \acs{CWE} in the expected family \\
+\cellcolor{black!8}D & Patched function reported with a \acs{CWE} in another family \\
+\cellcolor{vdBad!18}M & Patched function not reported \\
+\midrule
+\multicolumn{2}{@{}l}{\textit{Columns}} \\
+OS & L for Linux, W for Windows \\
+\acs{CWE} & Expected \acs{CWE} label \\
+Correct & Number of the five models with E or F \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begingroup
+\reporttableformat
+\setlength{\tabcolsep}{2.5pt}
+\begin{longtable}{@{}p{0.10\textwidth}p{0.13\textwidth}>{\centering\arraybackslash}p{0.04\textwidth}p{0.08\textwidth}*{5}{>{\centering\arraybackslash}p{0.09\textwidth}}>{\centering\arraybackslash}p{0.075\textwidth}@{}}
+\caption{Outcome of every benchmark case for each model. \autoref{tab:eval_cases_key} explains the symbols.}
+\label{tab:eval_cases}\\
+\toprule
+\textbf{Project} & \textbf{Case} & \textbf{OS} & \textbf{\acs{CWE}} & {\scriptsize\textbf{Claude}} & {\scriptsize\textbf{DeepSeek}} & {\scriptsize\textbf{GPT-6}} & {\scriptsize\textbf{Grok}} & {\scriptsize\textbf{Qwen}} & {\scriptsize\textbf{Correct}} \\
+\midrule
+\endfirsthead
+\multicolumn{10}{l}{\tablename\ \thetable\ (continued)}\\
+\toprule
+\textbf{Project} & \textbf{Case} & \textbf{OS} & \textbf{\acs{CWE}} & {\scriptsize\textbf{Claude}} & {\scriptsize\textbf{DeepSeek}} & {\scriptsize\textbf{GPT-6}} & {\scriptsize\textbf{Grok}} & {\scriptsize\textbf{Qwen}} & {\scriptsize\textbf{Correct}} \\
+\midrule
+\endhead
+\midrule
+\multicolumn{10}{r}{Continued on the next page}\\
+\endfoot
+\bottomrule
+\endlastfoot
+\rowcolor{black!5}\multicolumn{10}{@{}l}{\textit{Correct \acs{CWE} family from all five models (13)}} \\
+curl & {\footnotesize\texttt{curl-006}} & L & 476 & \cellcolor{vdGood!32}E & \cellcolor{vdGood!32}E & \cellcolor{vdGood!32}E & \cellcolor{vdGood!32}E & \cellcolor{vdGood!32}E & 5 \\
+curl & {\footnotesize\texttt{curl-007}} & L & 476 & \cellcolor{vdGood!32}E & \cellcolor{vdGood!32}E & \cellcolor{vdGood!32}E & \cellcolor{vdGood!32}E & \cellcolor{vdGood!32}E & 5 \\
+curl & {\footnotesize\texttt{curl-008}} & L & 476 & \cellcolor{vdGood!32}E & \cellcolor{vdGood!32}E & \cellcolor{vdGood!32}E & \cellcolor{vdGood!32}E & \cellcolor{vdGood!32}E & 5 \\
+Little CMS & {\footnotesize\texttt{lcms-001}} & L & 476 & \cellcolor{vdGood!32}E & \cellcolor{vdGood!32}E & \cellcolor{vdGood!32}E & \cellcolor{vdGood!32}E & \cellcolor{vdGood!32}E & 5 \\
+FreeRDP & {\footnotesize\texttt{vuln\_001}} & L & 122 & \cellcolor{vdGood!32}E & \cellcolor{vdGood!32}E & \cellcolor{vdGood!12}F & \cellcolor{vdGood!32}E & \cellcolor{vdGood!32}E & 5 \\
+FreeRDP & {\footnotesize\texttt{vuln\_002}} & L & 122 & \cellcolor{vdGood!32}E & \cellcolor{vdGood!32}E & \cellcolor{vdGood!12}F & \cellcolor{vdGood!32}E & \cellcolor{vdGood!32}E & 5 \\
+libxml2 & {\footnotesize\texttt{vuln\_001}} & L & 122 & \cellcolor{vdGood!32}E & \cellcolor{vdGood!32}E & \cellcolor{vdGood!12}F & \cellcolor{vdGood!32}E & \cellcolor{vdGood!32}E & 5 \\
+systemd & {\footnotesize\texttt{systemd-005}} & L & 415 & \cellcolor{vdGood!12}F & \cellcolor{vdGood!32}E & \cellcolor{vdGood!32}E & \cellcolor{vdGood!32}E & \cellcolor{vdGood!32}E & 5 \\
+XZ & {\footnotesize\texttt{xz-001}} & L & 416 & \cellcolor{vdGood!32}E & \cellcolor{vdGood!32}E & \cellcolor{vdGood!32}E & \cellcolor{vdGood!12}F & \cellcolor{vdGood!32}E & 5 \\
+libxml2 & {\footnotesize\texttt{vuln\_005}} & L & 416 & \cellcolor{vdGood!12}F & \cellcolor{vdGood!12}F & \cellcolor{vdGood!32}E & \cellcolor{vdGood!12}F & \cellcolor{vdGood!12}F & 5 \\
+libexif & {\footnotesize\texttt{exif-005}} & L & 122 & \cellcolor{vdGood!12}F & \cellcolor{vdGood!12}F & \cellcolor{vdGood!12}F & \cellcolor{vdGood!12}F & \cellcolor{vdGood!12}F & 5 \\
+SQLite & {\footnotesize\texttt{SQL-006}} & L & 787 & \cellcolor{vdGood!12}F & \cellcolor{vdGood!12}F & \cellcolor{vdGood!12}F & \cellcolor{vdGood!12}F & \cellcolor{vdGood!12}F & 5 \\
+SQLite & {\footnotesize\texttt{SQL-006}} & W & 787 & \cellcolor{vdGood!12}F & \cellcolor{vdGood!12}F & \cellcolor{vdGood!12}F & \cellcolor{vdGood!12}F & \cellcolor{vdGood!12}F & 5 \\
+\midrule
+\rowcolor{black!5}\multicolumn{10}{@{}l}{\textit{Correct \acs{CWE} family from three or four models (19)}} \\
+curl & {\footnotesize\texttt{curl-001}} & L & 134 & \cellcolor{vdBad!18}M & \cellcolor{vdGood!32}E & \cellcolor{vdGood!32}E & \cellcolor{vdGood!32}E & \cellcolor{vdGood!32}E & 4 \\
+Little CMS & {\footnotesize\texttt{lcms-001}} & W & 476 & \cellcolor{vdGood!32}E & \cellcolor{vdBad!18}M & \cellcolor{vdGood!32}E & \cellcolor{vdGood!32}E & \cellcolor{vdGood!32}E & 4 \\
+libxml2 & {\footnotesize\texttt{vuln\_001}} & W & 122 & \cellcolor{vdGood!32}E & \cellcolor{vdGood!32}E & \cellcolor{vdGood!12}F & \cellcolor{vdGood!32}E & \cellcolor{vdBad!18}M & 4 \\
+libxml2 & {\footnotesize\texttt{vuln\_005}} & W & 416 & \cellcolor{vdGood!12}F & \cellcolor{vdBad!18}M & \cellcolor{vdGood!32}E & \cellcolor{vdGood!12}F & \cellcolor{vdGood!32}E & 4 \\
+systemd & {\footnotesize\texttt{systemd-001}} & L & 787 & \cellcolor{vdGood!32}E & \cellcolor{vdGood!12}F & \cellcolor{black!8}D & \cellcolor{vdGood!32}E & \cellcolor{vdGood!12}F & 4 \\
+FreeRDP & {\footnotesize\texttt{vuln\_005}} & L & 94 & \cellcolor{vdGood!32}E & \cellcolor{vdBad!18}M & \cellcolor{vdGood!12}F & \cellcolor{vdGood!12}F & \cellcolor{vdGood!12}F & 4 \\
+libxml2 & {\footnotesize\texttt{vuln\_003}} & L & 122 & \cellcolor{vdGood!12}F & \cellcolor{vdBad!18}M & \cellcolor{vdGood!12}F & \cellcolor{vdGood!12}F & \cellcolor{vdGood!32}E & 4 \\
+mongoose & {\footnotesize\texttt{mongoose\_2}} & L & 125 & \cellcolor{vdGood!12}F & \cellcolor{vdBad!18}M & \cellcolor{vdGood!12}F & \cellcolor{vdGood!12}F & \cellcolor{vdGood!32}E & 4 \\
+systemd & {\footnotesize\texttt{systemd-003}} & L & 122 & \cellcolor{vdGood!12}F & \cellcolor{vdBad!18}M & \cellcolor{vdGood!12}F & \cellcolor{vdGood!12}F & \cellcolor{vdGood!32}E & 4 \\
+curl & {\footnotesize\texttt{curl-003}} & L & 121 & \cellcolor{vdGood!12}F & \cellcolor{vdBad!18}M & \cellcolor{vdGood!12}F & \cellcolor{vdGood!12}F & \cellcolor{vdGood!12}F & 4 \\
+libexif & {\footnotesize\texttt{exif-002}} & L & 121 & \cellcolor{vdGood!12}F & \cellcolor{vdGood!12}F & \cellcolor{vdGood!12}F & \cellcolor{vdGood!12}F & \cellcolor{vdBad!18}M & 4 \\
+libexif & {\footnotesize\texttt{exif-004}} & L & 122 & \cellcolor{vdBad!18}M & \cellcolor{vdGood!12}F & \cellcolor{vdGood!12}F & \cellcolor{vdGood!12}F & \cellcolor{vdGood!12}F & 4 \\
+libxml2 & {\footnotesize\texttt{vuln\_004}} & L & 122 & \cellcolor{vdGood!12}F & \cellcolor{vdBad!18}M & \cellcolor{vdGood!12}F & \cellcolor{vdGood!12}F & \cellcolor{vdGood!12}F & 4 \\
+libxml2 & {\footnotesize\texttt{vuln\_004}} & W & 122 & \cellcolor{vdBad!18}M & \cellcolor{vdGood!12}F & \cellcolor{vdGood!12}F & \cellcolor{vdGood!12}F & \cellcolor{vdGood!12}F & 4 \\
+systemd & {\footnotesize\texttt{systemd-004}} & L & 415 & \cellcolor{vdBad!18}M & \cellcolor{vdGood!12}F & \cellcolor{vdGood!12}F & \cellcolor{vdGood!12}F & \cellcolor{vdGood!12}F & 4 \\
+FreeRDP & {\footnotesize\texttt{vuln\_003}} & L & 123 & \cellcolor{vdBad!18}M & \cellcolor{vdGood!32}E & \cellcolor{black!8}D & \cellcolor{vdGood!32}E & \cellcolor{vdGood!32}E & 3 \\
+mongoose & {\footnotesize\texttt{mongoose\_2}} & W & 125 & \cellcolor{vdBad!18}M & \cellcolor{vdGood!32}E & \cellcolor{vdGood!12}F & \cellcolor{vdGood!12}F & \cellcolor{vdBad!18}M & 3 \\
+FreeRDP & {\footnotesize\texttt{vuln\_004}} & L & 122, 190 & \cellcolor{black!8}D & \cellcolor{vdGood!12}F & \cellcolor{vdGood!12}F & \cellcolor{black!8}D & \cellcolor{vdGood!12}F & 3 \\
+libxml2 & {\footnotesize\texttt{vuln\_003}} & W & 122 & \cellcolor{vdGood!12}F & \cellcolor{vdBad!18}M & \cellcolor{vdGood!12}F & \cellcolor{vdGood!12}F & \cellcolor{vdBad!18}M & 3 \\
+\midrule
+\rowcolor{black!5}\multicolumn{10}{@{}l}{\textit{Correct \acs{CWE} family from one or two models (1)}} \\
+Little CMS & {\footnotesize\texttt{lcms-002}} & L & 126 & \cellcolor{black!8}D & \cellcolor{vdBad!18}M & \cellcolor{vdGood!12}F & \cellcolor{black!8}D & \cellcolor{vdBad!18}M & 1 \\
+\midrule
+\rowcolor{black!5}\multicolumn{10}{@{}l}{\textit{Correct \acs{CWE} family from no model (5)}} \\
+dav1d & {\footnotesize\texttt{dav1d-001}} & L & 190 & \cellcolor{vdBad!18}M & \cellcolor{vdBad!18}M & \cellcolor{vdBad!18}M & \cellcolor{vdBad!18}M & \cellcolor{vdBad!18}M & 0 \\
+dav1d & {\footnotesize\texttt{dav1d-001}} & W & 190 & \cellcolor{vdBad!18}M & \cellcolor{vdBad!18}M & \cellcolor{vdBad!18}M & \cellcolor{vdBad!18}M & \cellcolor{vdBad!18}M & 0 \\
+Little CMS & {\footnotesize\texttt{lcms-002}} & W & 126 & \cellcolor{black!8}D & \cellcolor{black!8}D & \cellcolor{black!8}D & \cellcolor{black!8}D & \cellcolor{black!8}D & 0 \\
+SQLite & {\footnotesize\texttt{SQL-003}} & L & 121, 787 & \cellcolor{vdBad!18}M & \cellcolor{vdBad!18}M & \cellcolor{vdBad!18}M & \cellcolor{vdBad!18}M & \cellcolor{vdBad!18}M & 0 \\
+SQLite & {\footnotesize\texttt{SQL-008}} & L & 476 & \cellcolor{vdBad!18}M & \cellcolor{black!8}D & \cellcolor{black!8}D & \cellcolor{black!8}D & \cellcolor{black!8}D & 0 \\
+\end{longtable}
+\endgroup

@@ -212,6 +212,33 @@ different direction, or for none.
 """
 
 
+REVIEWER_CLASSIFICATION_BLOCK = """\
+A reviewer read the previous classification of this candidate and left this direction:
+{note}
+
+It names no answer you must reach and it is not evidence. Decide identity from the
+completed investigation below; where the direction asks you to reconcile a label with
+what the investigation established, state which label that evidence supports and why.
+
+"""
+"""Human direction carried into the classification of a re-investigated candidate.
+
+The reviewer judges the findings, and the findings' identity is decided here, not in
+the investigation, so a direction that reached only the investigation could never
+touch what the reviewer read. It is prepended rather than templated: rendered empty
+without a note, it leaves every undirected classification, and the contract digest
+that keys their checkpoints, exactly as before.
+"""
+
+
+def reviewer_classification_block(note: str) -> str:
+    """Render the reviewer's direction for classification, or nothing without one."""
+    stripped = note.strip()
+    if not stripped:
+        return ""
+    return REVIEWER_CLASSIFICATION_BLOCK.format(note=stripped)
+
+
 def reviewer_direction_block(note: str) -> str:
     """Render the reviewer's direction, or nothing when there is none."""
     stripped = note.strip()
@@ -996,10 +1023,12 @@ def create_candidate_classification_crew(
     evidence: Any,
     investigation: Any,
     cwe_reference: str,
+    reviewer_note: str = "",
 ) -> tuple[Crew, Task]:
     """Classify an investigated candidate using only scoped taxonomy context.
 
     The classifier runs once after the native-tool investigation session.
+    ``reviewer_note`` is the same direction the re-investigation received.
     """
     from crewai import Crew, Process, Task
 
@@ -1041,7 +1070,8 @@ def create_candidate_classification_crew(
         if digest == hypothesis.hypothesis_id
     }
     classification_task = Task(
-        description=CLASSIFICATION_TASK_TEMPLATE.format(
+        description=reviewer_classification_block(reviewer_note)
+        + CLASSIFICATION_TASK_TEMPLATE.format(
             cwe_reference=cwe_reference,
             scope_block=candidate_scope_block(evidence),
             evidence_json=json.dumps(

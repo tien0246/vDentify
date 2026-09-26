@@ -964,6 +964,30 @@ def test_the_classifier_is_given_no_tools_at_all(monkeypatch):
 
 
 
+def test_a_reviewer_direction_reaches_the_classifier_only_when_given(monkeypatch):
+    from vdentify.agents.crew import create_candidate_classification_crew
+    from vdentify.schemas.models import CandidateInvestigation
+
+    _stub_agent_construction(monkeypatch)
+    investigation = CandidateInvestigation(conclusion="unresolved")
+
+    _crew, directed = create_candidate_classification_crew(
+        _plain_candidate(),
+        investigation,
+        cwe_reference="CWE-787: Out-of-bounds Write",
+        reviewer_note="Reconcile the finding label with the investigation.",
+    )
+    _crew, undirected = create_candidate_classification_crew(
+        _plain_candidate(),
+        investigation,
+        cwe_reference="CWE-787: Out-of-bounds Write",
+    )
+
+    assert "Reconcile the finding label with the investigation." in directed.description
+    assert "A reviewer read" not in undirected.description
+    assert directed.description.endswith(undirected.description)
+
+
 def test_the_schema_offers_no_evidence_judgement_to_the_classifier():
     """The refused decision is gone from the contract instead of policed in a retry.
 

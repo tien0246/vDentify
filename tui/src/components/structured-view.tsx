@@ -56,6 +56,7 @@ export function StructuredView(props: StructuredViewProps) {
         filetype="json"
         content={content()}
         syntaxStyle={jsonSyntaxStyle()}
+        fg={theme.text}
         selectable
         flexShrink={0}
       />

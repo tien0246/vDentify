@@ -84466,7 +84466,7 @@
       }
     },
     {
-      "id": "zig-0.13.0:e3a3dbf741b52a26227db1c0e7e553bf120f67e29bf3e62adbb76d7cfa7e27c9",
+      "id": "x86_64-w64-mingw32-gcc (GCC) 13-win32:2ff209915b32837c6dbd88e16acd1ef565078d9bd56b03cd57d500d2d3fe3a01",
       "library": {
         "artifact": "liblzma.a",
         "family": "xz",
@@ -84482,9 +84482,9 @@
         "version": "5.4.0"
       },
       "path": "files/xz/5.4.0/windows/x86_64/liblzma.sig",
-      "sha256": "e3a3dbf741b52a26227db1c0e7e553bf120f67e29bf3e62adbb76d7cfa7e27c9",
+      "sha256": "2ff209915b32837c6dbd88e16acd1ef565078d9bd56b03cd57d500d2d3fe3a01",
       "source": {
-        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=windows-x86_64; source sha256=7471ef5991f690268a8f2be019acec2e0564b7b233ca40035f339fe9a07f830b; archive sha256=c78e4c53e0ff932ac4dce0e8a732910c1cebedd8feb694784e5cbcaafa31e717",
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target compiler=x86_64-w64-mingw32-gcc; compiler_version=x86_64-w64-mingw32-gcc (GCC) 13-win32; target flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu11 -UNDEBUG; target=windows-x86_64; source sha256=7471ef5991f690268a8f2be019acec2e0564b7b233ca40035f339fe9a07f830b; archive sha256=011d1dfd5b48b35e03dfd216a787b4eaf94caa031d5289356ae5c269e60b7262",
         "license": "0BSD and Public Domain",
         "name": "XZ Utils",
         "revision": "v5.4.0",
@@ -84638,7 +84638,7 @@
       }
     },
     {
-      "id": "zig-0.13.0:6104372801610854323eaddb2068adfab67025d4bf24996fdce3f3acd7147516",
+      "id": "x86_64-w64-mingw32-gcc (GCC) 13-win32:6308a68bfab83e85340cb615471cb26da401cefdd62f68fa2ec3378f64079aa0",
       "library": {
         "artifact": "liblzma.a",
         "family": "xz",
@@ -84654,9 +84654,9 @@
         "version": "5.4.1"
       },
       "path": "files/xz/5.4.1/windows/x86_64/liblzma.sig",
-      "sha256": "6104372801610854323eaddb2068adfab67025d4bf24996fdce3f3acd7147516",
+      "sha256": "6308a68bfab83e85340cb615471cb26da401cefdd62f68fa2ec3378f64079aa0",
       "source": {
-        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=windows-x86_64; source sha256=e4b0f81582efa155ccf27bb88275254a429d44968e488fc94b806f2a61cd3e22; archive sha256=1d26a285ee8eb179df1a482b3a466b3f189875cafc671a18c98d1effc54f1700",
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target compiler=x86_64-w64-mingw32-gcc; compiler_version=x86_64-w64-mingw32-gcc (GCC) 13-win32; target flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu11 -UNDEBUG; target=windows-x86_64; source sha256=e4b0f81582efa155ccf27bb88275254a429d44968e488fc94b806f2a61cd3e22; archive sha256=c8bc7b547dda859a3443ee3568971db30d8e490b2c032492f38f11b68795c80b",
         "license": "0BSD and Public Domain",
         "name": "XZ Utils",
         "revision": "v5.4.1",
@@ -84810,7 +84810,7 @@
       }
     },
     {
-      "id": "zig-0.13.0:6eb8daa0697c49c1a81bc095b7bdf98b477798bdbcc7edd1ee2de21c4ea1ea9e",
+      "id": "x86_64-w64-mingw32-gcc (GCC) 13-win32:45e55e49924042527504503aea8358d7f5ea52e980e6a45cf7cf485107b0e63c",
       "library": {
         "artifact": "liblzma.a",
         "family": "xz",
@@ -84826,9 +84826,9 @@
         "version": "5.4.2"
       },
       "path": "files/xz/5.4.2/windows/x86_64/liblzma.sig",
-      "sha256": "6eb8daa0697c49c1a81bc095b7bdf98b477798bdbcc7edd1ee2de21c4ea1ea9e",
+      "sha256": "45e55e49924042527504503aea8358d7f5ea52e980e6a45cf7cf485107b0e63c",
       "source": {
-        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=windows-x86_64; source sha256=87947679abcf77cc509d8d1b474218fd16b72281e2797360e909deaee1ac9d05; archive sha256=c7ca0241a66e9aa1a7d9f3974199b255ad73bfe1546e7b55dc251f8c3aeb5429",
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target compiler=x86_64-w64-mingw32-gcc; compiler_version=x86_64-w64-mingw32-gcc (GCC) 13-win32; target flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu11 -UNDEBUG; target=windows-x86_64; source sha256=87947679abcf77cc509d8d1b474218fd16b72281e2797360e909deaee1ac9d05; archive sha256=5bbddefd0fbf69d7e1223d6168075c2a62030df5e45dc2bb5f96a264679ba619",
         "license": "0BSD and Public Domain",
         "name": "XZ Utils",
         "revision": "v5.4.2",
@@ -84982,7 +84982,7 @@
       }
     },
     {
-      "id": "zig-0.13.0:01e6c87ddb39e071d5838dad7f5919904f7f5fec685c5aae0034a646d72b0421",
+      "id": "x86_64-w64-mingw32-gcc (GCC) 13-win32:674ad29de1326b9ff29041995a685a90c024f86702b6805956475d6ec8f44b20",
       "library": {
         "artifact": "liblzma.a",
         "family": "xz",
@@ -84998,9 +84998,9 @@
         "version": "5.4.3"
       },
       "path": "files/xz/5.4.3/windows/x86_64/liblzma.sig",
-      "sha256": "01e6c87ddb39e071d5838dad7f5919904f7f5fec685c5aae0034a646d72b0421",
+      "sha256": "674ad29de1326b9ff29041995a685a90c024f86702b6805956475d6ec8f44b20",
       "source": {
-        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=windows-x86_64; source sha256=1c382e0bc2e4e0af58398a903dd62fff7e510171d2de47a1ebe06d1528e9b7e9; archive sha256=d3c85b98e2cfc7c56e340db66b0d3d40265decfffedde23012b798fd56ed55ab",
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target compiler=x86_64-w64-mingw32-gcc; compiler_version=x86_64-w64-mingw32-gcc (GCC) 13-win32; target flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu11 -UNDEBUG; target=windows-x86_64; source sha256=1c382e0bc2e4e0af58398a903dd62fff7e510171d2de47a1ebe06d1528e9b7e9; archive sha256=e5bb2291445fbbc02932a266bd05d139783a5d6141efe65ef40505fc9d48511f",
         "license": "0BSD and Public Domain",
         "name": "XZ Utils",
         "revision": "v5.4.3",
@@ -85154,7 +85154,7 @@
       }
     },
     {
-      "id": "zig-0.13.0:74b61ccec78f78344781ead867c420df135f1b62d6892641425a6931961fd2db",
+      "id": "x86_64-w64-mingw32-gcc (GCC) 13-win32:c01d6783ace6361be80e730ff10508eefeadb17c96752ca9e970d661a4d437ce",
       "library": {
         "artifact": "liblzma.a",
         "family": "xz",
@@ -85170,9 +85170,9 @@
         "version": "5.4.4"
       },
       "path": "files/xz/5.4.4/windows/x86_64/liblzma.sig",
-      "sha256": "74b61ccec78f78344781ead867c420df135f1b62d6892641425a6931961fd2db",
+      "sha256": "c01d6783ace6361be80e730ff10508eefeadb17c96752ca9e970d661a4d437ce",
       "source": {
-        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=windows-x86_64; source sha256=aae39544e254cfd27e942d35a048d592959bd7a79f9a624afb0498bb5613bdf8; archive sha256=d945d1d1c0db7bdf26585360a9baf2fda41564ccdecb9c4529dc261bb1e0f4f4",
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target compiler=x86_64-w64-mingw32-gcc; compiler_version=x86_64-w64-mingw32-gcc (GCC) 13-win32; target flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu11 -UNDEBUG; target=windows-x86_64; source sha256=aae39544e254cfd27e942d35a048d592959bd7a79f9a624afb0498bb5613bdf8; archive sha256=c8af952ba7059e7bcdb606c6eb07eb0b8ef49c00c1cd04bfe9c3126bc1a697ce",
         "license": "0BSD and Public Domain",
         "name": "XZ Utils",
         "revision": "v5.4.4",
@@ -85326,7 +85326,7 @@
       }
     },
     {
-      "id": "zig-0.13.0:ae125d1292857f8c349b757ac1bf9c777ea30d700a915bfd412ca1581face3f3",
+      "id": "x86_64-w64-mingw32-gcc (GCC) 13-win32:199402d6e4eb88c7d062e0dcbcc6a880a8c7b7c1a5aef2bd67abe0a691634d86",
       "library": {
         "artifact": "liblzma.a",
         "family": "xz",
@@ -85342,9 +85342,9 @@
         "version": "5.4.5"
       },
       "path": "files/xz/5.4.5/windows/x86_64/liblzma.sig",
-      "sha256": "ae125d1292857f8c349b757ac1bf9c777ea30d700a915bfd412ca1581face3f3",
+      "sha256": "199402d6e4eb88c7d062e0dcbcc6a880a8c7b7c1a5aef2bd67abe0a691634d86",
       "source": {
-        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=windows-x86_64; source sha256=135c90b934aee8fbc0d467de87a05cb70d627da36abe518c357a873709e5b7d6; archive sha256=f9e391140e4644bc81209f299f1a37578d9a7e96859292ccb6addb1f2c505276",
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target compiler=x86_64-w64-mingw32-gcc; compiler_version=x86_64-w64-mingw32-gcc (GCC) 13-win32; target flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu11 -UNDEBUG; target=windows-x86_64; source sha256=135c90b934aee8fbc0d467de87a05cb70d627da36abe518c357a873709e5b7d6; archive sha256=f6ce2ee31cf8d26d5cc6cadaf2ff341baba3eea35f2066250d29e028f9310d8b",
         "license": "0BSD and Public Domain",
         "name": "XZ Utils",
         "revision": "v5.4.5",
@@ -85498,7 +85498,7 @@
       }
     },
     {
-      "id": "zig-0.13.0:be17853b524b2742e3ab77253b980ef11a06420353081286a758f6ad8ff7ef65",
+      "id": "x86_64-w64-mingw32-gcc (GCC) 13-win32:0b754016cac05c92790bb57aa7919bcff3bbe5f31f90b8657df13892f194e272",
       "library": {
         "artifact": "liblzma.a",
         "family": "xz",
@@ -85514,9 +85514,9 @@
         "version": "5.4.6"
       },
       "path": "files/xz/5.4.6/windows/x86_64/liblzma.sig",
-      "sha256": "be17853b524b2742e3ab77253b980ef11a06420353081286a758f6ad8ff7ef65",
+      "sha256": "0b754016cac05c92790bb57aa7919bcff3bbe5f31f90b8657df13892f194e272",
       "source": {
-        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=windows-x86_64; source sha256=aeba3e03bf8140ddedf62a0a367158340520f6b384f75ca6045ccc6c0d43fd5c; archive sha256=ea80ecc7f4e070c6b4abc3d93b2a2785210dc75cdae7fe8bd01441aff492acfa",
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target compiler=x86_64-w64-mingw32-gcc; compiler_version=x86_64-w64-mingw32-gcc (GCC) 13-win32; target flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu11 -UNDEBUG; target=windows-x86_64; source sha256=aeba3e03bf8140ddedf62a0a367158340520f6b384f75ca6045ccc6c0d43fd5c; archive sha256=1b4a9b0b9d6f3c742b01d271dcbfa74209e41db1e9d67535b613df7652f6c422",
         "license": "0BSD and Public Domain",
         "name": "XZ Utils",
         "revision": "v5.4.6",
@@ -85670,7 +85670,7 @@
       }
     },
     {
-      "id": "zig-0.13.0:ae034bdc0c7f362e2634a208073bd02a384e6df7a464cdc0e25d9664da812afa",
+      "id": "x86_64-w64-mingw32-gcc (GCC) 13-win32:960fea8eb24554cb0b20a3814e89b8cd3ccd848c6d75e0da683d50a47f420ca4",
       "library": {
         "artifact": "liblzma.a",
         "family": "xz",
@@ -85686,9 +85686,9 @@
         "version": "5.4.7"
       },
       "path": "files/xz/5.4.7/windows/x86_64/liblzma.sig",
-      "sha256": "ae034bdc0c7f362e2634a208073bd02a384e6df7a464cdc0e25d9664da812afa",
+      "sha256": "960fea8eb24554cb0b20a3814e89b8cd3ccd848c6d75e0da683d50a47f420ca4",
       "source": {
-        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=windows-x86_64; source sha256=8db6664c48ca07908b92baedcfe7f3ba23f49ef2476864518ab5db6723836e71; archive sha256=90600cd6a6c77ca5063ce1a0b0c2d3dd914f0ef7bc01c3d503e03f2bf8001ae9",
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target compiler=x86_64-w64-mingw32-gcc; compiler_version=x86_64-w64-mingw32-gcc (GCC) 13-win32; target flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu11 -UNDEBUG; target=windows-x86_64; source sha256=8db6664c48ca07908b92baedcfe7f3ba23f49ef2476864518ab5db6723836e71; archive sha256=e5da1f71a65ee5f35a119e110ab190afa19a2a6b5fd7f2fc9f5af533d443c6cb",
         "license": "0BSD and Public Domain",
         "name": "XZ Utils",
         "revision": "v5.4.7",
@@ -85842,7 +85842,7 @@
       }
     },
     {
-      "id": "zig-0.13.0:59495d9bf4a55ba27c6aa9e929f6a97adf484fc83a132632a5c9319dc589bd96",
+      "id": "x86_64-w64-mingw32-gcc (GCC) 13-win32:952d97271e40ab0b472047da97fde956a5a7be98461ef10de4a63861cc0a171d",
       "library": {
         "artifact": "liblzma.a",
         "family": "xz",
@@ -85858,9 +85858,9 @@
         "version": "5.6.2"
       },
       "path": "files/xz/5.6.2/windows/x86_64/liblzma.sig",
-      "sha256": "59495d9bf4a55ba27c6aa9e929f6a97adf484fc83a132632a5c9319dc589bd96",
+      "sha256": "952d97271e40ab0b472047da97fde956a5a7be98461ef10de4a63861cc0a171d",
       "source": {
-        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=windows-x86_64; source sha256=8bfd20c0e1d86f0402f2497cfa71c6ab62d4cd35fd704276e3140bfb71414519; archive sha256=836bf8111e06975fa9559a4b0a3a7bb71e6924082c506fb09ec5e3e9e43fc8b3",
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target compiler=x86_64-w64-mingw32-gcc; compiler_version=x86_64-w64-mingw32-gcc (GCC) 13-win32; target flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu11 -UNDEBUG; target=windows-x86_64; source sha256=8bfd20c0e1d86f0402f2497cfa71c6ab62d4cd35fd704276e3140bfb71414519; archive sha256=776bb0f43bb6122cf8fbb5c20843b16f2d12ac00d9e720ce49e4a73b5bba2fc8",
         "license": "0BSD and Public Domain",
         "name": "XZ Utils",
         "revision": "v5.6.2",
@@ -86014,7 +86014,7 @@
       }
     },
     {
-      "id": "zig-0.13.0:fb4aa92f118fa045fce119a681deb7f91a27be56981fe180385e8c7d7cb53be4",
+      "id": "x86_64-w64-mingw32-gcc (GCC) 13-win32:921620351069fd98628f87cc91986c06f42af17052a06c538c00c41b36ad6a2a",
       "library": {
         "artifact": "liblzma.a",
         "family": "xz",
@@ -86030,9 +86030,9 @@
         "version": "5.6.3"
       },
       "path": "files/xz/5.6.3/windows/x86_64/liblzma.sig",
-      "sha256": "fb4aa92f118fa045fce119a681deb7f91a27be56981fe180385e8c7d7cb53be4",
+      "sha256": "921620351069fd98628f87cc91986c06f42af17052a06c538c00c41b36ad6a2a",
       "source": {
-        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=windows-x86_64; source sha256=b1d45295d3f71f25a4c9101bd7c8d16cb56348bbef3bbc738da0351e17c73317; archive sha256=8c54dfc3af2dbe63e7e255370a427730b296034aa7992876a96cc872c9fbd403",
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target compiler=x86_64-w64-mingw32-gcc; compiler_version=x86_64-w64-mingw32-gcc (GCC) 13-win32; target flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu11 -UNDEBUG; target=windows-x86_64; source sha256=b1d45295d3f71f25a4c9101bd7c8d16cb56348bbef3bbc738da0351e17c73317; archive sha256=8d3568e010b8f4f9342ffc64c99397f7d02d38e250f71b36ed7b9e18a3c2e207",
         "license": "0BSD and Public Domain",
         "name": "XZ Utils",
         "revision": "v5.6.3",
@@ -86186,7 +86186,7 @@
       }
     },
     {
-      "id": "zig-0.13.0:17705daff9c5d8b12848d550729763ad549de1868849056046ab0c4ffabc23f0",
+      "id": "x86_64-w64-mingw32-gcc (GCC) 13-win32:fb174c440bb8804bd7779ae411f6f7bca79bb4aa854d129fa2cd4822225e1bc6",
       "library": {
         "artifact": "liblzma.a",
         "family": "xz",
@@ -86202,9 +86202,9 @@
         "version": "5.6.4"
       },
       "path": "files/xz/5.6.4/windows/x86_64/liblzma.sig",
-      "sha256": "17705daff9c5d8b12848d550729763ad549de1868849056046ab0c4ffabc23f0",
+      "sha256": "fb174c440bb8804bd7779ae411f6f7bca79bb4aa854d129fa2cd4822225e1bc6",
       "source": {
-        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=windows-x86_64; source sha256=269e3f2e512cbd3314849982014dc199a7b2148cf5c91cedc6db629acdf5e09b; archive sha256=3ae7f18a1b6737185f6db85f7054cb85190d6a457e4cf1cf40d612e2f2dc43c3",
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target compiler=x86_64-w64-mingw32-gcc; compiler_version=x86_64-w64-mingw32-gcc (GCC) 13-win32; target flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu11 -UNDEBUG; target=windows-x86_64; source sha256=269e3f2e512cbd3314849982014dc199a7b2148cf5c91cedc6db629acdf5e09b; archive sha256=faa1926ae1e34b62d96a77a4798dba477a1344e42901f6ff2934fe6e0a8fcf6d",
         "license": "0BSD and Public Domain",
         "name": "XZ Utils",
         "revision": "v5.6.4",
@@ -86358,7 +86358,7 @@
       }
     },
     {
-      "id": "zig-0.13.0:f47114e7e433c320de44f9f70b702bc07407637a7ff0a8cab56f7e4665fdb431",
+      "id": "x86_64-w64-mingw32-gcc (GCC) 13-win32:aaf61d5eeb8b34eb082bb81f9dbb008e6a043f86501da843db8b82e5c5462dd1",
       "library": {
         "artifact": "liblzma.a",
         "family": "xz",
@@ -86374,9 +86374,9 @@
         "version": "5.8.0"
       },
       "path": "files/xz/5.8.0/windows/x86_64/liblzma.sig",
-      "sha256": "f47114e7e433c320de44f9f70b702bc07407637a7ff0a8cab56f7e4665fdb431",
+      "sha256": "aaf61d5eeb8b34eb082bb81f9dbb008e6a043f86501da843db8b82e5c5462dd1",
       "source": {
-        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=windows-x86_64; source sha256=b523c5e47d1490338c5121bdf2a6ecca2bcf0dce05a83ad40a830029cbe6679b; archive sha256=3b18d8e2e00d2ded8b56cbb74967337a3b23e59979c81d2f3f0a9501ef4a3776",
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target compiler=x86_64-w64-mingw32-gcc; compiler_version=x86_64-w64-mingw32-gcc (GCC) 13-win32; target flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu11 -UNDEBUG; target=windows-x86_64; source sha256=b523c5e47d1490338c5121bdf2a6ecca2bcf0dce05a83ad40a830029cbe6679b; archive sha256=d1f324aa9345781fc8a9bcd50c5567f9a3055787766fd63f123b0405665915fb",
         "license": "0BSD and Public Domain",
         "name": "XZ Utils",
         "revision": "v5.8.0",
@@ -86530,7 +86530,7 @@
       }
     },
     {
-      "id": "zig-0.13.0:c688885bfea890365c0d41c3b4cabf67eac3860c569fc25c9b88f517faa0e183",
+      "id": "x86_64-w64-mingw32-gcc (GCC) 13-win32:d006ff2835509289901c3f563526592b82e68d0be2db726a7aaeab3b2fbc74a5",
       "library": {
         "artifact": "liblzma.a",
         "family": "xz",
@@ -86546,9 +86546,9 @@
         "version": "5.8.1"
       },
       "path": "files/xz/5.8.1/windows/x86_64/liblzma.sig",
-      "sha256": "c688885bfea890365c0d41c3b4cabf67eac3860c569fc25c9b88f517faa0e183",
+      "sha256": "d006ff2835509289901c3f563526592b82e68d0be2db726a7aaeab3b2fbc74a5",
       "source": {
-        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=windows-x86_64; source sha256=507825b599356c10dca1cd720c9d0d0c9d5400b9de300af00e4d1ea150795543; archive sha256=bd83e9600f16df2876d209a67463fed577284a502ad8d752554385d1cdec55f2",
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target compiler=x86_64-w64-mingw32-gcc; compiler_version=x86_64-w64-mingw32-gcc (GCC) 13-win32; target flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu11 -UNDEBUG; target=windows-x86_64; source sha256=507825b599356c10dca1cd720c9d0d0c9d5400b9de300af00e4d1ea150795543; archive sha256=1adc835f4ca636ce9195a5e302f6a2367e30e7582b44d49bb0b0b41925a71106",
         "license": "0BSD and Public Domain",
         "name": "XZ Utils",
         "revision": "v5.8.1",
@@ -86702,7 +86702,7 @@
       }
     },
     {
-      "id": "zig-0.13.0:4c1454152cad827b6380ac42c3e8dbf8b4406055cae6d6c0919a73757f7ac508",
+      "id": "x86_64-w64-mingw32-gcc (GCC) 13-win32:dc5b7d96c16c16ed14bfe2270cf0eafd0ad88c53d91fd5fb30f21373e6e611ec",
       "library": {
         "artifact": "liblzma.a",
         "family": "xz",
@@ -86718,9 +86718,9 @@
         "version": "5.8.2"
       },
       "path": "files/xz/5.8.2/windows/x86_64/liblzma.sig",
-      "sha256": "4c1454152cad827b6380ac42c3e8dbf8b4406055cae6d6c0919a73757f7ac508",
+      "sha256": "dc5b7d96c16c16ed14bfe2270cf0eafd0ad88c53d91fd5fb30f21373e6e611ec",
       "source": {
-        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=windows-x86_64; source sha256=ce09c50a5962786b83e5da389c90dd2c15ecd0980a258dd01f70f9e7ce58a8f1; archive sha256=b9bb999211176833ac132c9ce1b6d8115e1fb8692f79367715ac57af30e57aa4",
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target compiler=x86_64-w64-mingw32-gcc; compiler_version=x86_64-w64-mingw32-gcc (GCC) 13-win32; target flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu11 -UNDEBUG; target=windows-x86_64; source sha256=ce09c50a5962786b83e5da389c90dd2c15ecd0980a258dd01f70f9e7ce58a8f1; archive sha256=98acdf01b71e2565c81619dca44294dd9d52ab5b92518f141bea5a0153e553a0",
         "license": "0BSD and Public Domain",
         "name": "XZ Utils",
         "revision": "v5.8.2",
@@ -86874,7 +86874,7 @@
       }
     },
     {
-      "id": "zig-0.13.0:fdef93097ff817f865eaa9d5b80f8d1ee62e92cf4f7215702b001447bd433da7",
+      "id": "x86_64-w64-mingw32-gcc (GCC) 13-win32:162c3495090c247ede2ec8d029d7aa8caf52a33c1c5ca708d7d0c272485e2f2d",
       "library": {
         "artifact": "liblzma.a",
         "family": "xz",
@@ -86890,9 +86890,9 @@
         "version": "5.8.3"
       },
       "path": "files/xz/5.8.3/windows/x86_64/liblzma.sig",
-      "sha256": "fdef93097ff817f865eaa9d5b80f8d1ee62e92cf4f7215702b001447bd433da7",
+      "sha256": "162c3495090c247ede2ec8d029d7aa8caf52a33c1c5ca708d7d0c272485e2f2d",
       "source": {
-        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=windows-x86_64; source sha256=3d3a1b973af218114f4f889bbaa2f4c037deaae0c8e815eec381c3d546b974a0; archive sha256=c9a65585438a3bbe915cb2ec2191230aff840e1ffaa56276104a4950df0411f7",
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target compiler=x86_64-w64-mingw32-gcc; compiler_version=x86_64-w64-mingw32-gcc (GCC) 13-win32; target flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu11 -UNDEBUG; target=windows-x86_64; source sha256=3d3a1b973af218114f4f889bbaa2f4c037deaae0c8e815eec381c3d546b974a0; archive sha256=1948c7fd2949958477f2da4db85350a496d2b1d68b70497dcce6270ccf7c5456",
         "license": "0BSD and Public Domain",
         "name": "XZ Utils",
         "revision": "v5.8.3",
@@ -87046,7 +87046,7 @@
       }
     },
     {
-      "id": "zig-0.13.0:37104501f03e670a38c07e14d9f71a7d93868dc491c4850ea66ba11f8cca03fe",
+      "id": "x86_64-w64-mingw32-gcc (GCC) 13-win32:495a58ddadee46f8b9ed793a7eed7a30a1c68daba11c4ac0b1cfdb0052103d89",
       "library": {
         "artifact": "liblzma.a",
         "family": "xz",
@@ -87062,9 +87062,9 @@
         "version": "5.8.4"
       },
       "path": "files/xz/5.8.4/windows/x86_64/liblzma.sig",
-      "sha256": "37104501f03e670a38c07e14d9f71a7d93868dc491c4850ea66ba11f8cca03fe",
+      "sha256": "495a58ddadee46f8b9ed793a7eed7a30a1c68daba11c4ac0b1cfdb0052103d89",
       "source": {
-        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target=windows-x86_64; source sha256=0014c7886930454fe8bd4228665b51af55eeae560ea135c9c4cd33f55b2591d9; archive sha256=845bf6961e11b3e186118a616db18004112a4c3f860b9782f24399c547d95bc8",
+        "build": "cmake static archive; flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu99; generation tools=none; generation=none; source replacements=none; configured replacements=none; target compiler=x86_64-w64-mingw32-gcc; compiler_version=x86_64-w64-mingw32-gcc (GCC) 13-win32; target flags=-O1 -fno-lto -fno-omit-frame-pointer -std=gnu11 -UNDEBUG; target=windows-x86_64; source sha256=0014c7886930454fe8bd4228665b51af55eeae560ea135c9c4cd33f55b2591d9; archive sha256=5870e8fbae7f1d2c122a5f39a2f2bbc9c6905341d8af50899cade8d819fc0eff",
         "license": "0BSD and Public Domain",
         "name": "XZ Utils",
         "revision": "v5.8.4",

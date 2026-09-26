@@ -248,11 +248,11 @@ describe("buildGanttRows", () => {
           elapsedSeconds: 4,
         }),
       ],
-      [candidate({ status: "verified" })],
+      [candidate({ status: "supported" })],
     );
     const rows = buildGanttRows(state, RUN_START_MS + 60_000);
     expect(rows[0]).toMatchObject({
-      status: "verified",
+      status: "supported",
       startOffsetSeconds: 2,
       durationSeconds: 4,
     });

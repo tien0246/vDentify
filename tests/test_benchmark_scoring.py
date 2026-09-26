@@ -5,6 +5,7 @@ from vdentify.benchmark.build import CaseOracle
 from vdentify.benchmark.models import (
     BenchmarkCase,
     CaseScore,
+    DatasetSummary,
 )
 from vdentify.benchmark.oracle import BinaryOracle, FunctionRange, SectionDigest
 from vdentify.benchmark.scoring import (
@@ -13,6 +14,7 @@ from vdentify.benchmark.scoring import (
     _wilson_interval,
     evaluate,
     score_case,
+    write_report,
 )
 from vdentify.benchmark.workspace import BenchmarkWorkspace
 from vdentify.cwe_taxonomy import get_cwe_taxonomy
@@ -43,7 +45,6 @@ def _oracle(case_id: str, function: str = "vulnerable") -> CaseOracle:
         before=before,
         after=after,
     )
-
 
 
 def _reported_finding(**overrides) -> SimpleNamespace:
@@ -93,7 +94,8 @@ def test_scoring_uses_function_and_cwe_evidence(monkeypatch, tmp_path: Path) -> 
     case = _case()
     workspace.case_build_dir(case.case_id).mkdir(parents=True)
     (workspace.case_build_dir(case.case_id) / "oracle.json").write_text(
-        _oracle(case.case_id).model_dump_json(), encoding="utf-8",
+        _oracle(case.case_id).model_dump_json(),
+        encoding="utf-8",
     )
     (workspace.case_run_dir(case.case_id)).mkdir(parents=True)
     (workspace.case_run_dir(case.case_id) / "run.json").write_text(
@@ -172,7 +174,8 @@ def test_load_outputs_reads_isolated_analysis_artifacts(tmp_path: Path) -> None:
 
 
 def test_negative_case_counts_reported_finding_as_false_positive(
-    monkeypatch, tmp_path: Path,
+    monkeypatch,
+    tmp_path: Path,
 ) -> None:
     workspace = BenchmarkWorkspace(tmp_path)
     workspace.ensure()
@@ -209,14 +212,16 @@ def test_negative_case_counts_reported_finding_as_false_positive(
 
 
 def test_positive_case_uses_case_level_confusion_units(
-    monkeypatch, tmp_path: Path,
+    monkeypatch,
+    tmp_path: Path,
 ) -> None:
     workspace = BenchmarkWorkspace(tmp_path)
     workspace.ensure()
     case = _case("8" * 16)
     workspace.case_build_dir(case.case_id).mkdir(parents=True)
     (workspace.case_build_dir(case.case_id) / "oracle.json").write_text(
-        _oracle(case.case_id).model_dump_json(), encoding="utf-8",
+        _oracle(case.case_id).model_dump_json(),
+        encoding="utf-8",
     )
     workspace.case_run_dir(case.case_id).mkdir(parents=True)
     (workspace.case_run_dir(case.case_id) / "run.json").write_text(
@@ -289,6 +294,58 @@ def test_localization_mean_excludes_negative_cases() -> None:
     assert _mean(scores, "recall_at_1", kind="vulnerability") == 1.0
 
 
+def test_report_separates_answer_metrics_by_platform(tmp_path: Path) -> None:
+    workspace = BenchmarkWorkspace(tmp_path)
+    workspace.ensure()
+    scores = [
+        CaseScore(
+            case_id="1" * 16,
+            kind="vulnerability",
+            project="example",
+            completed=True,
+            detected=True,
+            true_positive=1,
+            recall_at_1=1.0,
+        ),
+        CaseScore(
+            case_id="2" * 16,
+            platform="windows",
+            kind="vulnerability",
+            project="example",
+            completed=True,
+            detected=False,
+            false_negative=1,
+            recall_at_1=0.0,
+        ),
+    ]
+    workspace.summary_path.write_text(
+        DatasetSummary(
+            generated_at="2026-01-01T00:00:00Z",
+            organization="example",
+            repositories=1,
+            challenges=2,
+            cases=2,
+            vulnerability_cases=2,
+            negative_cases=0,
+            excluded=0,
+            cwe_catalog_sha256="sha256:" + "c" * 64,
+        ).model_dump_json(),
+        encoding="utf-8",
+    )
+    workspace.scores_path.write_text(
+        "".join(score.model_dump_json() + "\n" for score in scores),
+        encoding="utf-8",
+    )
+
+    report = write_report(workspace)
+
+    by_platform = report["by_platform"]
+    assert by_platform["linux"]["detection"]["recall"] == 1.0
+    assert by_platform["windows"]["detection"]["recall"] == 0.0
+    assert by_platform["windows"]["execution"]["scored_cases"] == 1
+    assert "## By Platform" in workspace.report_markdown_path.read_text(encoding="utf-8")
+
+
 def test_wilson_interval_exposes_small_negative_sample_uncertainty() -> None:
     interval = _wilson_interval(9, 10)
     assert interval is not None
@@ -296,7 +353,8 @@ def test_wilson_interval_exposes_small_negative_sample_uncertainty() -> None:
 
 
 def test_evaluate_isolates_scoring_failure_per_case(
-    monkeypatch, tmp_path: Path,
+    monkeypatch,
+    tmp_path: Path,
 ) -> None:
     workspace = BenchmarkWorkspace(tmp_path)
     workspace.ensure()
@@ -316,7 +374,7 @@ def test_evaluate_isolates_scoring_failure_per_case(
     )
     monkeypatch.setattr(
         "vdentify.benchmark.scoring.load_cases",
-        lambda _workspace: (failed_case, completed_case),
+        lambda _workspace, **_kwargs: (failed_case, completed_case),
     )
 
     def fake_score(_workspace, case, _taxonomy):

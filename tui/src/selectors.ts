@@ -103,7 +103,7 @@ export function currentCandidateScope(scopes: ScopeState[]): ScopeState | null {
 }
 
 export const TERMINAL_CANDIDATE_STATUSES = new Set([
-  "verified",
+  "supported",
   "rejected",
   "insufficient",
   "agent_error",

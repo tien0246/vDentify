@@ -8,6 +8,7 @@ import logging
 import shlex
 import sys
 from pathlib import Path
+from typing import Literal
 
 from vdentify.benchmark.build import build_cases
 from vdentify.benchmark.dataset import DatasetError, load_cases, sync_dataset
@@ -28,8 +29,9 @@ def _selected_cases(
     *,
     project: str = "",
     challenge: str = "",
+    platform: Literal["linux", "windows", "both"] = "linux",
 ) -> tuple[BenchmarkCase, ...]:
-    cases = load_cases(workspace)
+    cases = load_cases(workspace, platform=platform)
     if project:
         cases = tuple(case for case in cases if case.project == project)
     if challenge:
@@ -38,6 +40,7 @@ def _selected_cases(
             for case in cases
             if challenge in {
                 case.case_id,
+                case.source_case_id,
                 case.challenge_id,
                 case.challenge_name,
                 case.vulnerability_id,
@@ -55,6 +58,12 @@ def _add_filters(parser: argparse.ArgumentParser) -> None:
         "--challenge",
         default="",
         help="Run one case, challenge, vulnerability, or exact challenge name",
+    )
+    parser.add_argument(
+        "--platform",
+        choices=("linux", "windows", "both"),
+        default="both",
+        help="Build/run Linux cases, Windows cases, or both (default: both)",
     )
 
 
@@ -133,7 +142,10 @@ def execute(args: argparse.Namespace) -> int:
 
         concurrency = load_llm_config().benchmark_concurrency
         cases = _selected_cases(
-            workspace, project=args.project, challenge=args.challenge,
+            workspace,
+            project=args.project,
+            challenge=args.challenge,
+            platform=args.platform,
         )
         build_records = build_cases(
             workspace, cases, jobs=concurrency, force=args.force,
@@ -150,7 +162,10 @@ def execute(args: argparse.Namespace) -> int:
 
         config = load_llm_config()
         cases = _selected_cases(
-            workspace, project=args.project, challenge=args.challenge,
+            workspace,
+            project=args.project,
+            challenge=args.challenge,
+            platform=args.platform,
         )
         run_records = run_cases(
             workspace,

@@ -17,6 +17,14 @@ def test_cli_has_one_dataset_without_model_or_split_flags() -> None:
     assert not hasattr(args, "jobs")
 
 
+def test_cli_build_and_run_default_to_both_platforms() -> None:
+    parser = build_parser()
+
+    assert parser.parse_args(["build"]).platform == "both"
+    assert parser.parse_args(["run"]).platform == "both"
+    assert parser.parse_args(["run", "--platform", "linux"]).platform == "linux"
+
+
 def test_cli_run_modes_are_explicit_and_mutually_exclusive() -> None:
     parser = build_parser()
 
@@ -42,7 +50,8 @@ def test_cli_exposes_only_the_benchmark_stages() -> None:
 
 
 def test_case_failures_do_not_abort_later_benchmark_stages(
-    monkeypatch, tmp_path: Path,
+    monkeypatch,
+    tmp_path: Path,
 ) -> None:
     parser = build_parser()
     args = parser.parse_args(
@@ -69,7 +78,8 @@ def test_case_failures_do_not_abort_later_benchmark_stages(
 
 
 def test_a_failed_case_is_reported_and_reflected_in_the_status_code(
-    monkeypatch, tmp_path: Path,
+    monkeypatch,
+    tmp_path: Path,
 ) -> None:
     """The run still processes every case; it just stops calling that success.
 

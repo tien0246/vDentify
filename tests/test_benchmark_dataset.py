@@ -45,10 +45,14 @@ def _challenge(
 
 def test_case_identity_is_data_driven_and_stable() -> None:
     assert stable_id("repo", "commit", "harness") == stable_id(
-        "repo", "commit", "harness",
+        "repo",
+        "commit",
+        "harness",
     )
     assert stable_id("repo", "commit", "harness") != stable_id(
-        "repo", "commit", "other",
+        "repo",
+        "commit",
+        "other",
     )
 
 
@@ -80,7 +84,8 @@ def test_a_full_challenge_has_no_prior_state_to_pair_against(
     workspace = BenchmarkWorkspace(tmp_path)
     workspace.ensure()
     cases, excluded = _cases_for_challenge(
-        workspace, _challenge(challenge_type="full"),
+        workspace,
+        _challenge(challenge_type="full"),
     )
     assert not cases
     assert excluded[0].reason == "no_negative_pair"
@@ -103,9 +108,7 @@ def test_cpp_vulnerability_is_included(tmp_path: Path) -> None:
     vulnerability = VulnerabilityMetadata(
         vulnerability_id="example-001",
         harness="fuzz",
-        locations=(
-            SourceLocation(path="src/parser.cpp", start_line=10, end_line=12),
-        ),
+        locations=(SourceLocation(path="src/parser.cpp", start_line=10, end_line=12),),
         good_patch="good_patch.diff",
         patch_sha256=digest_bytes(b"patch"),
     )
@@ -123,11 +126,7 @@ def test_cpp_vulnerability_is_included(tmp_path: Path) -> None:
     )
     patch.parent.mkdir(parents=True)
     patch.write_text(
-        "--- a/src/parser.cpp\n"
-        "+++ b/src/parser.cpp\n"
-        "@@ -10 +10 @@\n"
-        "-old\n"
-        "+new\n",
+        "--- a/src/parser.cpp\n+++ b/src/parser.cpp\n@@ -10 +10 @@\n-old\n+new\n",
         encoding="utf-8",
     )
 
@@ -163,13 +162,16 @@ def test_patch_path_resolves_nested_blob_without_case_specific_rules() -> None:
                 ],
             }
 
-    assert _patch_path(
-        Client(),
-        repository="afc-example",
-        branch="challenges/example",
-        prefix=".aixcc/vulns/example",
-        patch_name="good_patch.diff",
-    ) == ".aixcc/vulns/example/patches/good_patch.diff"
+    assert (
+        _patch_path(
+            Client(),
+            repository="afc-example",
+            branch="challenges/example",
+            prefix=".aixcc/vulns/example",
+            patch_name="good_patch.diff",
+        )
+        == ".aixcc/vulns/example/patches/good_patch.diff"
+    )
 
 
 def _benchmark_case(project: str) -> BenchmarkCase:
@@ -220,7 +222,27 @@ def test_the_pinned_manifest_is_what_a_stage_reads(tmp_path: Path, monkeypatch) 
 
     assert len(cases) > 1
     assert all(case.project not in EXCLUDED_PROJECTS for case in cases)
-    assert {case.kind for case in cases} == {"vulnerability", "negative"}
+    assert {case.kind for case in cases} == {"vulnerability"}
+
+
+def test_platform_selection_includes_all_linux_and_supported_windows_cases(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    monkeypatch.delenv("VDENTIFY_BENCHMARK_ALL_CASES", raising=False)
+    workspace = BenchmarkWorkspace(tmp_path)
+
+    linux = load_cases(workspace, platform="linux")
+    windows = load_cases(workspace, platform="windows")
+    combined = load_cases(workspace, platform="both")
+
+    assert len(linux) == 29
+    assert len(windows) == 9
+    assert len(combined) == len(linux) + len(windows)
+    assert {case.platform for case in linux} == {"linux"}
+    assert {case.platform for case in windows} == {"windows"}
+    assert {case.source_case_id for case in windows} <= {case.case_id for case in linux}
+    assert all(case.case_id != case.source_case_id for case in windows)
 
 
 def test_a_republished_challenge_contributes_one_case(tmp_path: Path) -> None:
@@ -328,7 +350,8 @@ def test_a_case_without_a_patch_digest_is_never_deduplicated(tmp_path: Path) -> 
     workspace.ensure()
     first, _ = _cases_for_challenge(workspace, _challenge())
     second, _ = _cases_for_challenge(
-        workspace, _challenge(harnesses=("other-fuzz",)),
+        workspace,
+        _challenge(harnesses=("other-fuzz",)),
     )
 
     kept, duplicates = _without_republished_cases([*first, *second], [])

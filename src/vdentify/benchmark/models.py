@@ -78,6 +78,8 @@ class BenchmarkCase(BaseModel):
     model_config = _STRICT
 
     case_id: str = Field(pattern=r"^[0-9a-f]{16}$")
+    platform: Literal["linux", "windows"] = "linux"
+    source_case_id: str = ""
     challenge_id: str = Field(pattern=r"^[0-9a-f]{16}$")
     kind: CaseKind
     project: str = Field(min_length=1)
@@ -129,6 +131,7 @@ class BuildRecord(BaseModel):
     model_config = _STRICT
 
     case_id: str
+    platform: Literal["linux", "windows"] = "linux"
     ok: bool
     #: Identity of the case this record was produced from. A successful build
     #: was reused whenever build.json existed, so editing a case's commits or
@@ -169,6 +172,7 @@ class RunRecord(BaseModel):
     model_config = _STRICT
 
     case_id: str
+    platform: Literal["linux", "windows"] = "linux"
     status: RunStatus
     exit_code: int
     model: str = ""
@@ -185,6 +189,7 @@ class CaseScore(BaseModel):
     model_config = _STRICT
 
     case_id: str
+    platform: Literal["linux", "windows"] = "linux"
     kind: CaseKind
     project: str
     completed: bool
