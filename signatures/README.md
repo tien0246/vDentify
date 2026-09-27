@@ -13,11 +13,11 @@ System libraries use an explicit `linux` or `windows` target scope and must
 provide both x86-64 and ARM64 for that platform. A system runtime is never
 relabelled as a different operating-system ABI merely to fill a matrix.
 
-Current families include compression (`brotli`, `bzip2`, `lz4`, `xz`, `zlib`, `zstd`),
+The catalog covers compression (`brotli`, `bzip2`, `lz4`, `xz`, `zlib`),
 cryptography (`bearssl`, `libsodium`, `mbedtls`, `monocypher`, `openssl`),
 parsers (`cjson`, `http-parser`, `libyaml`, `lua`, `yyjson`), and runtime or
 utility libraries (`libc6`, `libstdc++`, `libtommath`, `mimalloc`, `utf8proc`,
-`xxhash`).
+`xxhash`). `releases.json` also lists `zstd`, which has no signatures yet.
 
 Signatures use one canonical layout:
 
@@ -28,9 +28,7 @@ files/<family>/<version>/<platform>/<architecture>/<archive-stem>.sig
 There are no alternate storage trees. `catalog.json` is the source of truth and
 records target metadata, source provenance, build details, archive hashes, and
 signature hashes. `releases.json` records the curated release window and exact
-source locator for each family. A family tracks the 30 newest published stable
-releases available from its authoritative source, or every release when fewer
-than 30 exist.
+source locator for each family.
 
 Portable archives are cross-compiled from the recorded upstream source revision
 with the catalogued toolchain. System-runtime archives come from the exact
