@@ -4,6 +4,25 @@ Two FastMCP servers expose the preprocessing artifacts read-only. They run as
 Docker Compose services (`docker-compose.yml`) and mount the output directory
 at `/data/output`.
 
+```mermaid
+flowchart LR
+    subgraph HOST["vdentify"]
+        SEL["Candidate selection"]
+        EVD["Compact evidence"]
+        INV["Investigation agent"]
+    end
+    subgraph COMPOSE["Docker Compose"]
+        DIFF["diff-server :8891"]
+        BINQL["binql-server :8892"]
+    end
+    OUT[("output directory<br/>diff.BinDiff, inputs/, codeql-db/")]
+    SEL --> DIFF
+    EVD --> BINQL
+    INV -- "subset of tools" --> BINQL
+    DIFF --> OUT
+    BINQL --> OUT
+```
+
 | Server | Service | Default port | Backed by |
 |---|---|---|---|
 | Diff MCP | `diff-server` | 8891 | `diff.BinDiff` and the BinExport files |

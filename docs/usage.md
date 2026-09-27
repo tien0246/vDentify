@@ -82,6 +82,19 @@ its conclusion, findings, and an `assessment_digest`. To review, copy the
 entries you want to decide, add a `decision`, and save them as
 `review-decisions.json` in the same directory:
 
+```mermaid
+flowchart TD
+    RUN["vdentify run"] --> Q["review-queue.json"]
+    Q --> H["Reviewer writes<br/>review-decisions.json"]
+    H --> F["vdentify --finalize-review"]
+    F --> D{"Decision per candidate"}
+    D -- "ACCEPT" --> PUB["Findings published"]
+    D -- "REJECT, NEEDS_EVIDENCE, or none" --> WH["Findings withheld<br/>with a diagnostic"]
+    D -- "NEEDS_EVIDENCE + note" --> RE["Re-investigate and reclassify<br/>with the note as a question"]
+    RE --> NEW["New unreviewed result,<br/>withheld"]
+    NEW -. "next review" .-> Q
+```
+
 ```json
 [
   {

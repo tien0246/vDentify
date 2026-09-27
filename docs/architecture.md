@@ -7,24 +7,43 @@ at a time.
 
 ## Pipeline
 
-```text
-before + after binaries
-  |
-  | 1. Preprocessing (Docker)          IDA + BinExport + BinDiff + TRAP + CodeQL
-  v
-artifacts: inputs/, diff.BinDiff, codeql-db/
-  |
-  | 2. MCP servers                     Diff MCP (BinDiff), BinQL MCP (CodeQL)
-  | 3. Candidate selection             deterministic, from BinDiff matches
-  | 4. Compact evidence                deterministic, paired before/after evidence
-  v
-per candidate, in parallel (VDENTIFY_CANDIDATE_CONCURRENCY):
-  | 5. Investigation (LLM + BinQL tools)   -> CandidateInvestigation
-  | 6. Classification (LLM, no tools)      -> CandidateAssessment
-  | 7. Deterministic gates
-  v
-  | 8. Human review (optional)             review-queue.json / review-decisions.json
-  | 9. Report assembly (deterministic)     -> VulnerabilityReport
+```mermaid
+flowchart TD
+    IN[/"before + after binaries"/]
+
+    subgraph DOCKER["1. Preprocessing (Docker)"]
+        IDA["IDA via ida_domain<br/>FLIRT and PDB symbols"] --> BX["BinExport + TRAP"]
+        BX --> BD["BinDiff"]
+        BX --> CQ["CodeQL database"]
+    end
+
+    subgraph MCP["2. MCP servers"]
+        DIFF["Diff MCP"]
+        BINQL["BinQL MCP"]
+    end
+
+    subgraph DET["Deterministic, no LLM"]
+        SEL["3. Candidate selection<br/>diff-candidates.json"]
+        EVD["4. Compact evidence<br/>evidence-bundle.json"]
+    end
+
+    subgraph CAND["Per candidate, in parallel"]
+        INV["5. Investigation<br/>LLM + BinQL tools"]
+        CLS["6. Classification<br/>LLM, scoped CWE taxonomy"]
+        GATE{"7. Gates"}
+    end
+
+    IN --> IDA
+    BD --> DIFF
+    CQ --> BINQL
+    DIFF --> SEL --> EVD
+    BINQL --> EVD
+    EVD --> INV
+    BINQL -. "tool calls" .-> INV
+    INV -- "CandidateInvestigation" --> CLS
+    CLS -- "CandidateAssessment" --> GATE
+    GATE --> REV["8. Human review<br/>optional"]
+    REV --> REP[["9. VulnerabilityReport"]]
 ```
 
 1. **Preprocessing** extracts both binaries with IDA (through `ida_domain`),
@@ -62,7 +81,22 @@ per candidate, in parallel (VDENTIFY_CANDIDATE_CONCURRENCY):
 ## Candidate states
 
 Each candidate moves through `pending`, `context_ready`, `investigating`, and
-ends in one of:
+ends in one of four states:
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending
+    pending --> context_ready: evidence collected
+    context_ready --> investigating
+    investigating --> concluded: assessment
+    investigating --> agent_error: unusable model output
+    state concluded {
+        supported
+        rejected
+        insufficient
+    }
+    concluded --> context_ready: reviewer note
+```
 
 | State | Meaning |
 |---|---|

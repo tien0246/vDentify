@@ -9,6 +9,20 @@ automatically unless `--skip-preprocessing` is given.
 `preprocessor/scripts/preprocess.py` runs four steps one after another, so only
 one memory-heavy tool runs at a time:
 
+```mermaid
+flowchart LR
+    B[/"before"/] --> S1["1. IDA extract<br/>symbols, BinExport, TRAP"]
+    A[/"after"/] --> S2["2. IDA extract<br/>symbols, BinExport, TRAP"]
+    S1 --> S3["3. BinDiff"]
+    S2 --> S3
+    S1 --> S4["4. CodeQL import"]
+    S2 --> S4
+    S3 --> D[("diff.BinDiff")]
+    S4 --> Q[("codeql-db/")]
+    SIG[("signatures/")] -. "FLIRT" .-> S1
+    SIG -. "FLIRT" .-> S2
+```
+
 1. Before binary: open it in IDA through `ida_domain`, apply symbols, write a
    BinExport file and TRAP facts.
 2. After binary: the same.

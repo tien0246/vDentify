@@ -12,6 +12,20 @@ A case is one `(challenge, vulnerability, harness)` binary pair. The vulnerable
 challenge source is `before`; the same source with the official `good_patch`
 applied is `after`.
 
+```mermaid
+flowchart LR
+    SRC["challenge source"] --> BEF["before build"]
+    SRC --> PATCH["+ good_patch"] --> AFT["after build"]
+    subgraph PAIR["binary pair"]
+        BEF
+        AFT
+    end
+    PAIR -- "strip" --> VD["vdentify<br/>sees the stripped pair only"]
+    PAIR -- "DWARF" --> OR["oracle<br/>changed functions, CWE"]
+    VD --> SC["score"]
+    OR --> SC
+```
+
 The default case set is the pinned manifest in
 `src/vdentify/benchmark/pinned_cases.py`: 29 Linux cases plus 9 Windows
 variants, 38 vulnerability cases in total. They are the cases the pipeline can
@@ -32,6 +46,11 @@ The oracle (changed functions and expected CWEs) is extracted from the
 unstripped binaries and their DWARF, and stays in the benchmark workspace.
 
 ## Commands
+
+```mermaid
+flowchart LR
+    SY["sync"] --> BU["build"] --> RU["run"] --> EV["evaluate"] --> RP["report"]
+```
 
 ```bash
 make bench-sync        # fetch and pin AIxCC metadata and patches

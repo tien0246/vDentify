@@ -14,6 +14,15 @@ the binary.
 - Output: a `VulnerabilityReport` (Rich console view and optional JSON).
 - Frontends: `vdentify` (CLI) and `vdentify-tui` (interactive OpenTUI dashboard).
 
+```mermaid
+flowchart LR
+    B[/"before binary"/] --> P["Preprocessing<br/>IDA, BinDiff, CodeQL"]
+    A[/"after binary"/] --> P
+    P --> S["Candidate selection<br/>and evidence"]
+    S --> L["Per-candidate LLM<br/>investigation and classification"]
+    L --> R[["VulnerabilityReport"]]
+```
+
 ![vDentify TUI](docs/screenshots/dark.png)
 
 ## Quick start
