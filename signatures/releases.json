@@ -1457,15 +1457,18 @@
     {
       "family": "openssl",
       "source_name": "OpenSSL",
-      "source_url_template": "https://github.com/openssl/openssl/releases/download/openssl-{version}/openssl-{version}.tar.gz",
+      "source_url_template": "https://github.com/openssl/openssl/releases/download/{revision}/openssl-{version}.tar.gz",
       "upstream_repository": "https://github.com/openssl/openssl",
-      "release_limit": 30,
-      "available_stable_releases": 66,
-      "releases_checked_at": "2026-07-23",
+      "release_limit": 152,
+      "available_stable_releases": 152,
+      "releases_checked_at": "2026-10-02",
       "license": "Apache-2.0",
       "toolchain": "zig-0.13.0",
       "build_system": "configure_make",
-      "configure_command": ["perl", "Configure"],
+      "configure_command": [
+        "perl",
+        "Configure"
+      ],
       "configure_options": [
         "no-shared",
         "no-tests",
@@ -1473,34 +1476,53 @@
         "no-asm"
       ],
       "target_configurations": {
-        "linux_x86_64": ["linux-x86_64"],
-        "linux_arm64": ["linux-aarch64"],
-        "windows_x86_64": ["mingw64"],
-        "windows_arm64": ["mingwarm64"]
+        "linux_x86_64": [
+          "linux-x86_64"
+        ],
+        "linux_arm64": [
+          "linux-generic64"
+        ],
+        "windows_x86_64": [
+          "mingw64"
+        ],
+        "windows_arm64": [
+          "mingw64"
+        ]
       },
-      "make_targets": ["build_libs"],
-      "compile_flags": ["-O2", "-fno-lto"],
+      "make_targets": [
+        "build_libs"
+      ],
+      "compile_flags": [
+        "-O2",
+        "-fno-lto"
+      ],
       "version_defines": {},
-      "platform_defines": {"linux": [], "windows": []},
-      "platform_include_headers": {"linux": [], "windows": []},
+      "platform_defines": {
+        "linux": [],
+        "windows": []
+      },
+      "platform_include_headers": {
+        "linux": [],
+        "windows": []
+      },
       "include_directories": [],
       "generated_files": [],
       "generation_commands": [],
       "source_replacements": [
         {
-          "path": "Configurations/10-main.conf",
-          "versions": ["3.5.7", "3.4.6", "3.0.21", "3.5.6", "3.4.5", "3.3.7", "3.0.20", "3.5.5", "3.4.4", "3.3.6", "3.0.19", "3.5.4", "3.4.3", "3.3.5", "3.2.6", "3.0.18", "3.5.3", "3.5.2", "3.5.1", "3.4.2", "3.3.4", "3.2.5", "3.0.17", "3.5.0"],
-          "before": "    \"mingw64\" => {\n        # As for uplink_arch. Applink makes it possible to use\n        # .dll compiled with one compiler with application compiled with\n        # another compiler. It's possible to engage Applink support in\n        # mingw64 build, but it's not done, because until mingw64\n        # supports structured exception handling, one can't seriously\n        # consider its binaries for using with non-mingw64 run-time\n        # environment. And as mingw64 is always consistent with itself,\n        # Applink is never engaged and can as well be omitted.\n        inherit_from     => [ \"mingw-common\" ],\n        cflags           => \"-m64\",\n        sys_id           => \"MINGW64\",\n        bn_ops           => add(\"SIXTY_FOUR_BIT\"),\n        asm_arch         => 'x86_64',\n        uplink_arch      => undef,\n        perlasm_scheme   => \"mingw64\",\n        shared_rcflag    => \"--target=pe-x86-64\",\n        multilib         => \"64\",\n    },\n",
-          "after": "    \"mingw64\" => {\n        # As for uplink_arch. Applink makes it possible to use\n        # .dll compiled with one compiler with application compiled with\n        # another compiler. It's possible to engage Applink support in\n        # mingw64 build, but it's not done, because until mingw64\n        # supports structured exception handling, one can't seriously\n        # consider its binaries for using with non-mingw64 run-time\n        # environment. And as mingw64 is always consistent with itself,\n        # Applink is never engaged and can as well be omitted.\n        inherit_from     => [ \"mingw-common\" ],\n        cflags           => \"-m64\",\n        sys_id           => \"MINGW64\",\n        bn_ops           => add(\"SIXTY_FOUR_BIT\"),\n        asm_arch         => 'x86_64',\n        uplink_arch      => undef,\n        perlasm_scheme   => \"mingw64\",\n        shared_rcflag    => \"--target=pe-x86-64\",\n        multilib         => \"64\",\n    },\n\n    \"mingwarm64\" => {\n        inherit_from     => [ \"mingw-common\" ],\n        cflags           => \"\",\n        sys_id           => \"MINGWARM64\",\n        bn_ops           => add(\"SIXTY_FOUR_BIT\"),\n        asm_arch         => 'aarch64',\n        uplink_arch      => 'armv8',\n        perlasm_scheme   => \"win64\",\n        shared_rcflag    => \"\",\n        multilib         => \"-arm64\",\n    },\n"
-        },
-        {
           "path": "ssl/quic/quic_reactor.c",
-          "versions": ["3.6.1", "3.5.5"],
+          "versions": [
+            "3.6.1",
+            "3.5.5"
+          ],
           "before": "#if defined(OPENSSL_SYS_WINDOWS)\n/*\n",
           "after": "#if defined(OPENSSL_SYS_WINDOWS)\n\n/* Work around for MinGW builds. */\n#if defined(__MINGW32__) && !defined(SIO_UDP_NETRESET)\n#define SIO_UDP_NETRESET _WSAIOW(IOC_VENDOR, 15)\n#endif\n\n/*\n"
         }
       ],
-      "generation_tools": ["make", "perl"],
+      "generation_tools": [
+        "make",
+        "perl"
+      ],
       "artifacts": [
         {
           "name": "libcrypto.a",
@@ -1519,39 +1541,958 @@
           "built_archive_path": "libssl.a"
         }
       ],
-      "symbol_markers": ["OPENSSL_init_crypto", "OPENSSL_version"],
-      "string_markers": ["OpenSSL"],
+      "symbol_markers": [
+        "OPENSSL_init_crypto",
+        "OPENSSL_version"
+      ],
+      "string_markers": [
+        "OpenSSL"
+      ],
       "versions": [
-        {"version": "4.0.1", "revision": "openssl-4.0.1"},
-        {"version": "3.6.3", "revision": "openssl-3.6.3"},
-        {"version": "3.5.7", "revision": "openssl-3.5.7"},
-        {"version": "3.4.6", "revision": "openssl-3.4.6"},
-        {"version": "3.0.21", "revision": "openssl-3.0.21"},
-        {"version": "4.0.0", "revision": "openssl-4.0.0"},
-        {"version": "3.6.2", "revision": "openssl-3.6.2"},
-        {"version": "3.5.6", "revision": "openssl-3.5.6"},
-        {"version": "3.4.5", "revision": "openssl-3.4.5"},
-        {"version": "3.3.7", "revision": "openssl-3.3.7"},
-        {"version": "3.0.20", "revision": "openssl-3.0.20"},
-        {"version": "3.6.1", "revision": "openssl-3.6.1"},
-        {"version": "3.5.5", "revision": "openssl-3.5.5"},
-        {"version": "3.4.4", "revision": "openssl-3.4.4"},
-        {"version": "3.3.6", "revision": "openssl-3.3.6"},
-        {"version": "3.0.19", "revision": "openssl-3.0.19"},
-        {"version": "3.6.0", "revision": "openssl-3.6.0"},
-        {"version": "3.5.4", "revision": "openssl-3.5.4"},
-        {"version": "3.4.3", "revision": "openssl-3.4.3"},
-        {"version": "3.3.5", "revision": "openssl-3.3.5"},
-        {"version": "3.2.6", "revision": "openssl-3.2.6"},
-        {"version": "3.0.18", "revision": "openssl-3.0.18"},
-        {"version": "3.5.3", "revision": "openssl-3.5.3"},
-        {"version": "3.5.2", "revision": "openssl-3.5.2"},
-        {"version": "3.5.1", "revision": "openssl-3.5.1"},
-        {"version": "3.4.2", "revision": "openssl-3.4.2"},
-        {"version": "3.3.4", "revision": "openssl-3.3.4"},
-        {"version": "3.2.5", "revision": "openssl-3.2.5"},
-        {"version": "3.0.17", "revision": "openssl-3.0.17"},
-        {"version": "3.5.0", "revision": "openssl-3.5.0"}
+        {
+          "version": "4.0.3",
+          "revision": "openssl-4.0.3"
+        },
+        {
+          "version": "3.6.5",
+          "revision": "openssl-3.6.5"
+        },
+        {
+          "version": "3.5.9",
+          "revision": "openssl-3.5.9"
+        },
+        {
+          "version": "3.4.8",
+          "revision": "openssl-3.4.8"
+        },
+        {
+          "version": "4.0.2",
+          "revision": "openssl-4.0.2"
+        },
+        {
+          "version": "3.6.4",
+          "revision": "openssl-3.6.4"
+        },
+        {
+          "version": "3.5.8",
+          "revision": "openssl-3.5.8"
+        },
+        {
+          "version": "3.4.7",
+          "revision": "openssl-3.4.7"
+        },
+        {
+          "version": "3.0.22",
+          "revision": "openssl-3.0.22"
+        },
+        {
+          "version": "4.0.1",
+          "revision": "openssl-4.0.1",
+          "target_configurations": {"linux_arm64": ["linux-aarch64"]}
+        },
+        {
+          "version": "3.6.3",
+          "revision": "openssl-3.6.3",
+          "target_configurations": {"linux_arm64": ["linux-aarch64"]}
+        },
+        {
+          "version": "3.5.7",
+          "revision": "openssl-3.5.7",
+          "target_configurations": {"linux_arm64": ["linux-aarch64"]}
+        },
+        {
+          "version": "3.4.6",
+          "revision": "openssl-3.4.6",
+          "target_configurations": {"linux_arm64": ["linux-aarch64"]}
+        },
+        {
+          "version": "3.0.21",
+          "revision": "openssl-3.0.21",
+          "target_configurations": {"linux_arm64": ["linux-aarch64"]}
+        },
+        {
+          "version": "4.0.0",
+          "revision": "openssl-4.0.0",
+          "target_configurations": {"linux_arm64": ["linux-aarch64"]}
+        },
+        {
+          "version": "3.6.2",
+          "revision": "openssl-3.6.2",
+          "target_configurations": {"linux_arm64": ["linux-aarch64"]}
+        },
+        {
+          "version": "3.5.6",
+          "revision": "openssl-3.5.6",
+          "target_configurations": {"linux_arm64": ["linux-aarch64"]}
+        },
+        {
+          "version": "3.4.5",
+          "revision": "openssl-3.4.5",
+          "target_configurations": {"linux_arm64": ["linux-aarch64"]}
+        },
+        {
+          "version": "3.3.7",
+          "revision": "openssl-3.3.7",
+          "target_configurations": {"linux_arm64": ["linux-aarch64"]}
+        },
+        {
+          "version": "3.0.20",
+          "revision": "openssl-3.0.20",
+          "target_configurations": {"linux_arm64": ["linux-aarch64"]}
+        },
+        {
+          "version": "3.6.1",
+          "revision": "openssl-3.6.1",
+          "target_configurations": {"linux_arm64": ["linux-aarch64"]}
+        },
+        {
+          "version": "3.5.5",
+          "revision": "openssl-3.5.5",
+          "target_configurations": {"linux_arm64": ["linux-aarch64"]}
+        },
+        {
+          "version": "3.4.4",
+          "revision": "openssl-3.4.4",
+          "target_configurations": {"linux_arm64": ["linux-aarch64"]}
+        },
+        {
+          "version": "3.3.6",
+          "revision": "openssl-3.3.6",
+          "target_configurations": {"linux_arm64": ["linux-aarch64"]}
+        },
+        {
+          "version": "3.0.19",
+          "revision": "openssl-3.0.19",
+          "target_configurations": {"linux_arm64": ["linux-aarch64"]}
+        },
+        {
+          "version": "3.6.0",
+          "revision": "openssl-3.6.0",
+          "target_configurations": {"linux_arm64": ["linux-aarch64"]}
+        },
+        {
+          "version": "3.5.4",
+          "revision": "openssl-3.5.4",
+          "target_configurations": {"linux_arm64": ["linux-aarch64"]}
+        },
+        {
+          "version": "3.4.3",
+          "revision": "openssl-3.4.3",
+          "target_configurations": {"linux_arm64": ["linux-aarch64"]}
+        },
+        {
+          "version": "3.3.5",
+          "revision": "openssl-3.3.5",
+          "target_configurations": {"linux_arm64": ["linux-aarch64"]}
+        },
+        {
+          "version": "3.2.6",
+          "revision": "openssl-3.2.6",
+          "target_configurations": {"linux_arm64": ["linux-aarch64"]}
+        },
+        {
+          "version": "3.0.18",
+          "revision": "openssl-3.0.18",
+          "target_configurations": {"linux_arm64": ["linux-aarch64"]}
+        },
+        {
+          "version": "3.5.3",
+          "revision": "openssl-3.5.3",
+          "target_configurations": {"linux_arm64": ["linux-aarch64"]}
+        },
+        {
+          "version": "3.5.2",
+          "revision": "openssl-3.5.2",
+          "target_configurations": {"linux_arm64": ["linux-aarch64"]}
+        },
+        {
+          "version": "3.5.1",
+          "revision": "openssl-3.5.1",
+          "target_configurations": {"linux_arm64": ["linux-aarch64"]}
+        },
+        {
+          "version": "3.4.2",
+          "revision": "openssl-3.4.2",
+          "target_configurations": {"linux_arm64": ["linux-aarch64"]}
+        },
+        {
+          "version": "3.3.4",
+          "revision": "openssl-3.3.4",
+          "target_configurations": {"linux_arm64": ["linux-aarch64"]}
+        },
+        {
+          "version": "3.2.5",
+          "revision": "openssl-3.2.5",
+          "target_configurations": {"linux_arm64": ["linux-aarch64"]}
+        },
+        {
+          "version": "3.0.17",
+          "revision": "openssl-3.0.17",
+          "target_configurations": {"linux_arm64": ["linux-aarch64"]}
+        },
+        {
+          "version": "3.5.0",
+          "revision": "openssl-3.5.0",
+          "target_configurations": {"linux_arm64": ["linux-aarch64"]}
+        },
+        {
+          "version": "3.4.1",
+          "revision": "openssl-3.4.1"
+        },
+        {
+          "version": "3.3.3",
+          "revision": "openssl-3.3.3"
+        },
+        {
+          "version": "3.2.4",
+          "revision": "openssl-3.2.4"
+        },
+        {
+          "version": "3.1.8",
+          "revision": "openssl-3.1.8"
+        },
+        {
+          "version": "3.0.16",
+          "revision": "openssl-3.0.16"
+        },
+        {
+          "version": "3.4.0",
+          "revision": "openssl-3.4.0"
+        },
+        {
+          "version": "3.3.2",
+          "revision": "openssl-3.3.2"
+        },
+        {
+          "version": "3.2.3",
+          "revision": "openssl-3.2.3"
+        },
+        {
+          "version": "3.1.7",
+          "revision": "openssl-3.1.7"
+        },
+        {
+          "version": "3.0.15",
+          "revision": "openssl-3.0.15"
+        },
+        {
+          "version": "3.3.1",
+          "revision": "openssl-3.3.1"
+        },
+        {
+          "version": "3.2.2",
+          "revision": "openssl-3.2.2"
+        },
+        {
+          "version": "3.1.6",
+          "revision": "openssl-3.1.6"
+        },
+        {
+          "version": "3.0.14",
+          "revision": "openssl-3.0.14"
+        },
+        {
+          "version": "3.3.0",
+          "revision": "openssl-3.3.0"
+        },
+        {
+          "version": "3.2.1",
+          "revision": "openssl-3.2.1"
+        },
+        {
+          "version": "3.1.5",
+          "revision": "openssl-3.1.5"
+        },
+        {
+          "version": "3.0.13",
+          "revision": "openssl-3.0.13"
+        },
+        {
+          "version": "3.2.0",
+          "revision": "openssl-3.2.0"
+        },
+        {
+          "version": "3.1.4",
+          "revision": "openssl-3.1.4"
+        },
+        {
+          "version": "3.0.12",
+          "revision": "openssl-3.0.12"
+        },
+        {
+          "version": "3.1.3",
+          "revision": "openssl-3.1.3"
+        },
+        {
+          "version": "3.0.11",
+          "revision": "openssl-3.0.11"
+        },
+        {
+          "version": "1.1.1w",
+          "revision": "OpenSSL_1_1_1w",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "3.1.2",
+          "revision": "openssl-3.1.2"
+        },
+        {
+          "version": "3.0.10",
+          "revision": "openssl-3.0.10"
+        },
+        {
+          "version": "1.1.1v",
+          "revision": "OpenSSL_1_1_1v",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "3.1.1",
+          "revision": "openssl-3.1.1"
+        },
+        {
+          "version": "3.0.9",
+          "revision": "openssl-3.0.9"
+        },
+        {
+          "version": "1.1.1u",
+          "revision": "OpenSSL_1_1_1u",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "3.1.0",
+          "revision": "openssl-3.1.0"
+        },
+        {
+          "version": "1.1.1t",
+          "revision": "OpenSSL_1_1_1t",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "3.0.8",
+          "revision": "openssl-3.0.8"
+        },
+        {
+          "version": "1.1.1s",
+          "revision": "OpenSSL_1_1_1s",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "3.0.7",
+          "revision": "openssl-3.0.7"
+        },
+        {
+          "version": "3.0.6",
+          "revision": "openssl-3.0.6",
+          "source_url": "https://codeload.github.com/openssl/openssl/tar.gz/refs/tags/openssl-3.0.6"
+        },
+        {
+          "version": "1.1.1r",
+          "revision": "OpenSSL_1_1_1r",
+          "source_url": "https://codeload.github.com/openssl/openssl/tar.gz/refs/tags/OpenSSL_1_1_1r",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "3.0.5",
+          "revision": "openssl-3.0.5"
+        },
+        {
+          "version": "1.1.1q",
+          "revision": "OpenSSL_1_1_1q",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "3.0.4",
+          "revision": "openssl-3.0.4"
+        },
+        {
+          "version": "1.1.1p",
+          "revision": "OpenSSL_1_1_1p",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "3.0.3",
+          "revision": "openssl-3.0.3"
+        },
+        {
+          "version": "1.1.1o",
+          "revision": "OpenSSL_1_1_1o",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "3.0.2",
+          "revision": "openssl-3.0.2"
+        },
+        {
+          "version": "1.1.1n",
+          "revision": "OpenSSL_1_1_1n",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.1.1m",
+          "revision": "OpenSSL_1_1_1m",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "3.0.1",
+          "revision": "openssl-3.0.1"
+        },
+        {
+          "version": "3.0.0",
+          "revision": "openssl-3.0.0"
+        },
+        {
+          "version": "1.1.1l",
+          "revision": "OpenSSL_1_1_1l",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.1.1k",
+          "revision": "OpenSSL_1_1_1k",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.1.1j",
+          "revision": "OpenSSL_1_1_1j",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.1.1i",
+          "revision": "OpenSSL_1_1_1i",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.1.1h",
+          "revision": "OpenSSL_1_1_1h",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.1.1g",
+          "revision": "OpenSSL_1_1_1g",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.1.1f",
+          "revision": "OpenSSL_1_1_1f",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.1.1e",
+          "revision": "OpenSSL_1_1_1e",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.0.2u",
+          "revision": "OpenSSL_1_0_2u",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.1.1d",
+          "revision": "OpenSSL_1_1_1d",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.1.0l",
+          "revision": "OpenSSL_1_1_0l",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.0.2t",
+          "revision": "OpenSSL_1_0_2t",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.0.2s",
+          "revision": "OpenSSL_1_0_2s",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.1.0k",
+          "revision": "OpenSSL_1_1_0k",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.1.1c",
+          "revision": "OpenSSL_1_1_1c",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.1.1b",
+          "revision": "OpenSSL_1_1_1b",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.0.2r",
+          "revision": "OpenSSL_1_0_2r",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.1.1a",
+          "revision": "OpenSSL_1_1_1a",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.1.0j",
+          "revision": "OpenSSL_1_1_0j",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.0.2q",
+          "revision": "OpenSSL_1_0_2q",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.1.1",
+          "revision": "OpenSSL_1_1_1",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.1.0i",
+          "revision": "OpenSSL_1_1_0i",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.0.2p",
+          "revision": "OpenSSL_1_0_2p",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.1.0h",
+          "revision": "OpenSSL_1_1_0h",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.0.2o",
+          "revision": "OpenSSL_1_0_2o",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.0.2n",
+          "revision": "OpenSSL_1_0_2n",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.1.0g",
+          "revision": "OpenSSL_1_1_0g",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.0.2m",
+          "revision": "OpenSSL_1_0_2m",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.1.0f",
+          "revision": "OpenSSL_1_1_0f",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.0.2l",
+          "revision": "OpenSSL_1_0_2l",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.1.0e",
+          "revision": "OpenSSL_1_1_0e",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.1.0d",
+          "revision": "OpenSSL_1_1_0d",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.0.2k",
+          "revision": "OpenSSL_1_0_2k",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.1.0c",
+          "revision": "OpenSSL_1_1_0c",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.1.0b",
+          "revision": "OpenSSL_1_1_0b",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.0.2j",
+          "revision": "OpenSSL_1_0_2j",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.1.0a",
+          "revision": "OpenSSL_1_1_0a",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.0.2i",
+          "revision": "OpenSSL_1_0_2i",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.0.1u",
+          "revision": "OpenSSL_1_0_1u",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.1.0",
+          "revision": "OpenSSL_1_1_0",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.0.2h",
+          "revision": "OpenSSL_1_0_2h",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.0.1t",
+          "revision": "OpenSSL_1_0_1t",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.0.2g",
+          "revision": "OpenSSL_1_0_2g",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.0.1s",
+          "revision": "OpenSSL_1_0_1s",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.0.2f",
+          "revision": "OpenSSL_1_0_2f",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.0.1r",
+          "revision": "OpenSSL_1_0_1r",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.0.2e",
+          "revision": "OpenSSL_1_0_2e",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.0.1q",
+          "revision": "OpenSSL_1_0_1q",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.0.2d",
+          "revision": "OpenSSL_1_0_2d",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.0.1p",
+          "revision": "OpenSSL_1_0_1p",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.0.2c",
+          "revision": "OpenSSL_1_0_2c",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.0.1o",
+          "revision": "OpenSSL_1_0_1o",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.0.2b",
+          "revision": "OpenSSL_1_0_2b",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.0.1n",
+          "revision": "OpenSSL_1_0_1n",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.0.2a",
+          "revision": "OpenSSL_1_0_2a",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.0.1m",
+          "revision": "OpenSSL_1_0_1m",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.0.2",
+          "revision": "OpenSSL_1_0_2",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.0.1l",
+          "revision": "OpenSSL_1_0_1l",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.0.1k",
+          "revision": "OpenSSL_1_0_1k",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.0.1j",
+          "revision": "OpenSSL_1_0_1j",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.0.1i",
+          "revision": "OpenSSL_1_0_1i",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.0.1h",
+          "revision": "OpenSSL_1_0_1h",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.0.1g",
+          "revision": "OpenSSL_1_0_1g",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.0.1f",
+          "revision": "OpenSSL_1_0_1f",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        },
+        {
+          "version": "1.0.1e",
+          "revision": "OpenSSL_1_0_1e",
+          "configure_options": [
+            "no-shared",
+            "no-asm"
+          ]
+        }
       ]
     },
     {

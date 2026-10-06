@@ -41,6 +41,9 @@ class Release:
     revision: str
     source_locator: str
     target_source_locators: dict[str, str]
+    configure_options: tuple[str, ...] | None = None
+    source_url: str | None = None
+    target_configurations: dict[str, tuple[str, ...]] | None = None
 
 
 @dataclass(frozen=True)
@@ -456,12 +459,51 @@ def _parse_recipe(value: object, index: int) -> LibraryRecipe:
         if set(target_source_locators) - set(targets):
             msg = f"{release_context}.target_source_locators contains an undeclared target"
             raise ValueError(msg)
+        raw_configure_options = release.get("configure_options")
+        release_configure_options = (
+            None
+            if raw_configure_options is None
+            else _require_strings(
+                raw_configure_options,
+                f"{release_context}.configure_options",
+            )
+        )
+        if release_configure_options == ():
+            msg = f"{release_context}.configure_options must not be empty"
+            raise ValueError(msg)
+        raw_source_url = release.get("source_url")
+        raw_release_configurations = _require_object(
+            release.get("target_configurations", {}),
+            f"{release_context}.target_configurations",
+        )
+        release_target_configurations = {
+            target_name: _require_strings(
+                configurations,
+                f"{release_context}.target_configurations.{target_name}",
+            )
+            for target_name, configurations in raw_release_configurations.items()
+        }
+        if set(release_target_configurations) - set(targets):
+            msg = f"{release_context}.target_configurations contains an undeclared target"
+            raise ValueError(msg)
+        if any(not configurations for configurations in release_target_configurations.values()):
+            msg = f"{release_context}.target_configurations values must not be empty"
+            raise ValueError(msg)
         versions_list.append(
             Release(
                 version=version,
                 revision=revision,
                 source_locator=source_locator,
                 target_source_locators=target_source_locators,
+                configure_options=release_configure_options,
+                source_url=(
+                    None
+                    if raw_source_url is None
+                    else _require_string(raw_source_url, f"{release_context}.source_url")
+                ),
+                target_configurations=(
+                    release_target_configurations or None
+                ),
             ),
         )
     versions = tuple(versions_list)
@@ -722,7 +764,7 @@ def _download_file(source_url: str, destination: Path) -> None:
 
 
 def _download_source(recipe: LibraryRecipe, release: Release, destination: Path) -> str:
-    source_url = recipe.source_url_template.format(
+    source_url = release.source_url or recipe.source_url_template.format(
         version=release.version,
         revision=release.revision,
         source_locator=release.source_locator,
@@ -1229,6 +1271,7 @@ def _build_autotools_archives(
 def _build_configure_make_archives(
     zig: Path,
     recipe: LibraryRecipe,
+    release: Release,
     source_root: Path,
     output_dir: Path,
 ) -> dict[str, dict[str, Path]]:
@@ -1257,11 +1300,20 @@ def _build_configure_make_archives(
             "CFLAGS": " ".join(compile_arguments),
             "RANLIB": f"{zig} ranlib",
         }
+        configure_options = (
+            release.configure_options
+            if release.configure_options is not None
+            else recipe.configure_options
+        )
+        target_configurations = {
+            **recipe.target_configurations,
+            **(release.target_configurations or {}),
+        }
         subprocess.run(
             [
                 *recipe.configure_command,
-                *recipe.target_configurations[target_name],
-                *recipe.configure_options,
+                *target_configurations[target_name],
+                *configure_options,
             ],
             cwd=build_source,
             check=True,
@@ -1371,10 +1423,15 @@ def _build_fingerprint(
     ).hexdigest()
     recipe_payload = asdict(recipe)
     del recipe_payload["versions"]
+    release_payload = asdict(release)
+    if release.source_url is None:
+        del release_payload["source_url"]
+    if release.target_configurations is None:
+        del release_payload["target_configurations"]
     payload = {
         "implementation_sha256": implementation_sha256,
         "recipe": recipe_payload,
-        "release": asdict(release),
+        "release": release_payload,
         "targets": TARGETS,
         "autotools_hosts": AUTOTOOLS_HOSTS,
         "zig_version": (
@@ -1550,6 +1607,7 @@ def build_release(
         archives = _build_configure_make_archives(
             zig,
             recipe,
+            release,
             source_root,
             archive_dir,
         )

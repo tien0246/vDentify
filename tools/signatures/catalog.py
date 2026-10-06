@@ -432,6 +432,20 @@ def sync_family(args: argparse.Namespace) -> None:
                 )
                 or "none"
             )
+            configure_option_summary = " ".join(
+                release.configure_options
+                if release.configure_options is not None
+                else recipe.configure_options
+            ) or "none"
+            release_target_configurations = release.target_configurations or {}
+            effective_target_configurations = {
+                **recipe.target_configurations,
+                **release_target_configurations,
+            }
+            target_configuration_summary = ";".join(
+                f"{target_name}={' '.join(effective_target_configurations[target_name])}"
+                for target_name in recipe.targets
+            )
             for artifact in recipe.artifacts:
                 target_toolchains = {
                     target_name: _target_c_compiler_version(compiler)
@@ -463,6 +477,8 @@ def sync_family(args: argparse.Namespace) -> None:
                     license=recipe.license,
                     build=(
                         f"{recipe.build_system} static archive; "
+                        f"configure options={configure_option_summary}; "
+                        f"target configurations={target_configuration_summary}; "
                         f"flags={' '.join(recipe.compile_flags)}; "
                         f"generation tools={','.join(recipe.generation_tools) or 'none'}; "
                         f"generation={generation_summary}; "

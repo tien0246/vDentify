@@ -11,6 +11,7 @@ from typing import ClassVar
 import pytest
 
 from tools.signatures import catalog
+from tools.signatures import releases as release_builder
 from tools.signatures.catalog import FLAIR_PROCESSOR_IDS, _remove_collision_patterns
 from tools.signatures.releases import (
     ArtifactRecipe,
@@ -18,6 +19,7 @@ from tools.signatures.releases import (
     _apply_configured_replacements,
     _artifact_sources,
     _build_cmake_archives,
+    _build_configure_make_archives,
     _download_file,
     _normalize_windows_libtool_static_archive,
     _prepare_source,
@@ -302,24 +304,77 @@ def test_source_replacement_rejects_unexpected_upstream_content(tmp_path: Path):
         _prepare_source(tmp_path, recipe, release)
 
 
-def test_openssl_backports_the_upstream_mingw_arm64_target(
-    tmp_path: Path,
-):
+def test_openssl_recipe_covers_requested_release_range():
     recipe = get_library_recipe("openssl")
-    release = next(item for item in recipe.versions if item.version == "3.5.7")
-    replacement = next(
-        item for item in recipe.source_replacements if item.path == "Configurations/10-main.conf"
+    assert recipe.versions[0].version == "4.0.3"
+    assert recipe.versions[-1].version == "1.0.1e"
+    assert recipe.configure_options == ("no-shared", "no-tests", "no-module", "no-asm")
+    assert recipe.target_configurations["linux_arm64"] == ("linux-generic64",)
+    assert recipe.target_configurations["windows_arm64"] == ("mingw64",)
+    legacy = next(item for item in recipe.versions if item.version == "1.0.2u")
+    assert legacy.configure_options == ("no-shared", "no-asm")
+    preserved = next(item for item in recipe.versions if item.version == "4.0.1")
+    assert preserved.target_configurations == {"linux_arm64": ("linux-aarch64",)}
+    assert (
+        next(item for item in recipe.versions if item.version == "3.0.16").target_configurations
+        is None
     )
-    configuration = tmp_path / replacement.path
-    configuration.parent.mkdir(parents=True)
-    configuration.write_text(replacement.before, encoding="utf-8")
+    missing_release_archive = next(item for item in recipe.versions if item.version == "3.0.6")
+    assert missing_release_archive.source_url == (
+        "https://codeload.github.com/openssl/openssl/tar.gz/refs/tags/openssl-3.0.6"
+    )
+    missing_patch_archive = next(item for item in recipe.versions if item.version == "1.1.1r")
+    assert missing_patch_archive.source_url == (
+        "https://codeload.github.com/openssl/openssl/tar.gz/refs/tags/OpenSSL_1_1_1r"
+    )
 
-    _prepare_source(tmp_path, recipe, release)
 
-    assert configuration.read_text(encoding="utf-8") == replacement.after
-    assert '"mingwarm64" => {' in replacement.after
-    assert "asm_arch         => 'aarch64'" in replacement.after
-    assert "3.6.0" not in replacement.versions
+def test_release_source_url_override_is_used(tmp_path: Path, monkeypatch):
+    recipe = get_library_recipe("openssl")
+    release = next(item for item in recipe.versions if item.version == "3.0.6")
+    downloaded = []
+
+    monkeypatch.setattr(
+        release_builder,
+        "_download_file",
+        lambda url, destination: downloaded.append(url),
+    )
+
+    assert release_builder._download_source(recipe, release, tmp_path / "source.tar.gz") == (
+        release.source_url
+    )
+    assert downloaded == [release.source_url]
+
+
+def test_configure_make_build_uses_release_configure_options(tmp_path: Path, monkeypatch):
+    recipe = get_library_recipe("openssl")
+    recipe = replace(
+        recipe,
+        targets=("linux_x86_64",),
+        target_configurations={"linux_x86_64": ("linux-x86_64",)},
+    )
+    release = replace(
+        next(item for item in recipe.versions if item.version == "1.0.2u"),
+        target_configurations={"linux_x86_64": ("linux-generic64",)},
+    )
+    source_root = tmp_path / "source"
+    source_root.mkdir()
+    commands = []
+
+    def fake_run(command, *, cwd, check, env):
+        commands.append(command)
+        if command[0] == "make":
+            for artifact in recipe.artifacts:
+                (Path(cwd) / artifact.built_archive_path).write_bytes(b"archive")
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(release_builder.subprocess, "run", fake_run)
+    archives = _build_configure_make_archives(
+        Path("zig"), recipe, release, source_root, tmp_path / "archives",
+    )
+
+    assert commands[0] == ["perl", "Configure", "linux-generic64", "no-shared", "no-asm"]
+    assert set(archives) == {"libcrypto.a", "libssl.a"}
 
 
 def test_openssl_backports_the_upstream_mingw_udp_reset_definition(
